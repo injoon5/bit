@@ -2,7 +2,8 @@
 
 > Personal software for one person (you). Never a product. Installed from Xcode only.
 > Draft 1 includes your answers. Where you didn't pick, I took my recommendation and marked it **(default)**. Change anything by saying so.
-> Mockups: [Design/ios-home.html](Design/ios-home.html) · [Design/mac-directions.html](Design/mac-directions.html)
+> Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
+> **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 
 ---
 
@@ -14,7 +15,7 @@
 3. **Invisible sync.** Things Cloud is the model. No spinners, no "last synced", no conflict dialogs. A delay of a couple of seconds is fine.
 4. **Never lose a keystroke.** Paragraph-level 3-way merge. When that's impossible, the losing version goes into history.
 5. **Data can leave.** One-click export to `.md` + front matter. Agents get a proper API instead of raw files.
-6. **Small on purpose.** No plugins, templates, relations, widgets, Spotlight, Shortcuts or AI. AI stays out of the editor too. There's no global switch, so every text view sets `writingToolsBehavior = .none`, `inlinePredictionType = .no`, and grammar checking off (`grammarCheckingType = .no` on iOS 27, `isGrammarCheckingEnabled = false` on Mac).
+6. **Small on purpose.** No plugins, templates, relations, widgets, Spotlight, Shortcuts or AI. AI stays out of the editor too. There's no global switch, so every text view sets `writingToolsBehavior = .none`, `inlinePredictionType = .no`, and grammar checking off (`grammarCheckingType = .no` on iOS 27, `isGrammarCheckingEnabled = false` on Mac). M0 finding: on the Mac, AppKit still injects a Writing Tools submenu into the **Edit menu** even with `.none`; `EditMenuCleaner` strips it by selector.
 
 **Platforms, in order:** Mac + iPhone first → iPad later (the iPhone app in a split view, no special work until then).
 
@@ -105,6 +106,8 @@ CommonMark + GFM, plus:
 | Collection view | ` ```bit-view collection=p:… view=gallery ``` ` | |
 | Footnote | `[^1]` | |
 
+**Lines are paragraphs (M0 decision).** The editor treats every line as its own paragraph, so a single Return starts a new paragraph, as in Bear or Notion. The stored markdown is exactly what was typed. The HTML and Typst renderers follow the editor, not CommonMark: a single newline is a paragraph break. That way print, share pages and the editor agree. `.md` export keeps the text as is.
+
 Images resize inline. Galleries = consecutive images. PDFs show as file chips that open Quick Look (Q16). Headings fold (Q18). A minimal outline appears only on long pages, as a quiet button in the toolbar (Q19).
 
 **Formatting bar on iPhone (Q10):** only things that are hard to type on a phone keyboard: `[[` link · `@` date · task · indent / outdent · table · image · math · undo. ⌘B / ⌘I / ⌘K insert markdown on both platforms. Slash commands (`/table`, `/date`, `/math`) too (Q11).
@@ -161,13 +164,26 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 - An incremental parser in BitKit produces attribute runs and hidden-marker ranges.
 - **Link tokens and date chips are styled text** (attributes + custom fragment drawing), **not** attachment views. Attachment views only for tables, math, images, embeds and collection views.
 - Guardrails: never touch `layoutManager` or `NSTextTable` (either silently and permanently drops the view to TextKit 1). A debug assertion catches the fallback. Never restyle while Korean IME marked text is active.
-- Known risks for the M0 spike: estimated document height (the scroller jumps on long docs) and tap-to-caret accuracy far down a long doc.
+- ~~Known risks for the M0 spike~~ → measured in M0 ([results](research/m0/results.md)):
+  - **Estimated height is a real problem**: hundreds of height changes, jumps up to 15k pt, and the scroller knob runs backwards on a 20k-word note. **Fix (decided):** lay out the whole document after open, in idle chunks. That costs 115–120 ms for 20k words and makes the height exact, with no jitter.
+  - Tap-to-caret: exact at 50/90/99% depth on both platforms. No FB15241823 symptom.
+  - Typing 90% into 20k words: 3 ms per keystroke (budget 8.3 ms). The incremental parse takes 0.2 ms.
+- **Live preview, as built in M0:**
+  - Inline markers (`**`, `` ` ``, `[[`, `]]`, `@`) are hidden with a 0.01 pt clear font, so they have zero width. `|p:id` is always hidden.
+  - Block markers (`## `, `- `, `- [ ] `, `> `, `1. `) keep a fixed-width slot and only change color, so nothing reflows when they show. The bullet, checkbox and quote bar are drawn by `BitLayoutFragment` in the marker's place. On the Mac, heading markers hang in a 44 pt margin.
+  - On iPhone there is no room for a margin, so heading markers sit inline and collapse.
+  - Markers reveal per span when the selection touches the span (both ends inclusive), and only while the view is first responder. They don't reveal during a drag selection (it would reflow under the mouse).
+  - Typing attributes never come from a hidden marker, so Korean marked text is always visible.
+- Date chips show the ISO date (`2026-11-29`) in M0. The mockup's "Today" / "Dec 3" labels need display text that differs from storage; see the open question in §15.
 - **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items).
 
 **Fonts (Q46):** SF Pro or New York per page. Code: SF Mono.
 - SF Pro → Korean in **Apple SD Gothic Neo** (system cascade).
 - New York → Korean in **Nanum Myeongjo**, bundled in the app (OFL license, so OK to embed; Regular / Bold / ExtraBold). It is wired in through a custom font cascade list (`kCTFontCascadeListAttribute`), so the text system picks it per glyph.
-- **Matching:** New York has many weights while Nanum Myeongjo has three, so weights are mapped (≤500 → Regular, 600–700 → Bold, 800+ → ExtraBold). Hangul is scaled to sit on New York's cap height and x-height (a size factor around 0.95–1.0 and a baseline nudge, tuned by eye in a specimen at 13 / 17 / 28 / 40 pt), so mixed lines don't jump in size or baseline. The same pairing is used in Typst print and on share pages (web font), so a page looks the same everywhere.
+- **Matching:** New York has many weights while Nanum Myeongjo has three, so weights are mapped (≤500 → Regular, 600–700 → Bold, 800+ → ExtraBold).
+  - Hangul is scaled **0.93**, the same Hangul-to-cap-height ratio as Apple's SF + SD Gothic Neo.
+  - M0 finding: Core Text honors a cascade entry's matrix *scale* but ignores its size and translation, so there is **no baseline nudge**. Fixed per-block line heights keep mixed lines from jumping instead.
+  - Hangul has no italics, so italic text gets a synthetic oblique on the Hangul cascade entry, for both fonts. The same pairing is used in Typst print and on share pages (web font), so a page looks the same everywhere.
 - Daily note titles use the **system language** by default (e.g. "Saturday, November 29" / "11월 29일 토요일"), with a Settings override (System / English / 한국어 / custom format).
 
 **Tables:** the text storage keeps the pipe-table markdown.
@@ -180,6 +196,11 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 ## 9. Print (Q43)
 
 Typst, A4, themes first: **Essay** and **Report**. Content only (Q44).
+- M0: typst 0.15.1 behind a small C ABI (`Packages/TypstKit/rust`), built into an xcframework for macOS, iOS and the iOS Simulator by `build-xcframework.sh` (not committed; about 3 minutes clean).
+- `TypstRenderer` (BitKit) walks the editor's own parse, so screen and paper agree.
+- System New York, SF and SD Gothic Neo are read from the OS on both platforms, plus the bundled Nanum.
+- Speed: 35–140 ms per note.
+- Cost: about 55 MB of binary per app. Trim in M3.
 → **I need your examples:** the project folder has none yet. Drop them into `Design/print-examples/` (PDFs or photos are fine).
 
 ---
@@ -213,6 +234,8 @@ bit/
   Design/                         mockups, previews, print-examples, Typst themes
 ```
 
+As built in M0: `Packages/{BitKit, BitTextKit, TypstKit}`, `Apps/{Mac, iOS, Shared}` (Shared = code compiled into both apps), `Server/`, `research/m0/` (results, screenshots, sample PDFs). BitKit has an executable `bit-sync-probe` for the server spike.
+
 Concurrency: BitKit uses Swift 6 with no default isolation and `Sendable` struct records (GRDB 7). The app targets use MainActor default isolation, and `@concurrent` for real background work (parsing big docs, sync, export).
 
 Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only for the parser, the merge and the sync (Q62).
@@ -224,8 +247,8 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | # | Goal |
 |---|---|
 | P | **Prototypes (now).** HTML mockups → you pick → I make a second round of variants of your picks |
-| M0 | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo |
-| M1 | Mac + iPhone, local only: tree, daily notes, links + completion, backlinks, search, per-page settings, export |
+| M0 ✓ | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo. **Done**: [results](research/m0/results.md) |
+| M1 | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. Plan in §16 |
 | M2 | Sync: outbox, DO, WebSocket, APNs, R2 attachments, revisions, 3-way merge, Access + device tokens |
 | M3 | Tables + print (Typst Essay / Report) + math |
 | M4 | Collections (table / list / gallery) + share links + read-only web view |
@@ -265,3 +288,65 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 - **Q-K.** Korean in New York pages: serif (AppleMyungjo) or sans (Apple SD Gothic Neo)?
 - **Q-L.** Domain: `bit.ij5.dev` OK?
 - **Q-M.** Print examples → `Design/print-examples/`.
+
+---
+
+## 15. Decisions made during M0
+
+| # | Decision | Why |
+|---|---|---|
+| M0-1 | Each markdown line is a paragraph, in the editor and in the HTML/Typst renderers | One Return = one paragraph, like Bear/Notion; print and screen agree |
+| M0-2 | Hide inline markers with a 0.01 pt clear font; give block markers fixed-width slots | Storage stays exact markdown (caret, undo, IME map 1:1); nothing reflows when block markers show |
+| M0-3 | Reveal markers only while editing; never during a drag selection | Read-only glance stays clean; revealing reflows the line under the mouse |
+| M0-4 | Lay out the whole document after open (idle chunks) | TextKit 2's estimated height makes the scroller jump; 20k words cost about 120 ms once |
+| M0-5 | Hangul scale 0.93, no baseline nudge, fixed line heights | Core Text cascade honors scale only |
+| M0-6 | Synthetic oblique for Hangul italics | Otherwise `*강조*` is invisible |
+| M0-7 | iPhone heading markers inline (collapse), Mac ones hang | No margin on a phone |
+| M0-8 | Strip Writing Tools from the Mac Edit menu | `.none` doesn't remove it there |
+| M0-9 | Mac sidebar: stock `.sidebar` item + opaque background view (research option A); SF Symbols until page icons land | As researched; the stock outline view wins over the mockup's custom rows |
+| M0-10 | "Aa" is a stock menu toolbar item (Mac) / pull-down `UIMenu` (iPhone) in M0 | Popover/sheet (as designed) comes in M1 with the real settings |
+| M0-11 | Window title + subtitle instead of the mockup's toolbar breadcrumb | Stock unified toolbar title; looks native on 27 |
+| M0-12 | Op log protocol: `push`/`ack`/`ops`, `seq` assigned by the DO, dedupe by `opId`, HLC as a sortable string `wallMs-counter-node` | Simple, idempotent; LWW compares strings anywhere |
+| M0-13 | Bundle id `dev.ij5.bit` on both platforms | Same app for Handoff later |
+| M0-14 | iOS "go to top" uses `setContentOffset`, not `scrollRangeToVisible` | The latter doesn't scroll back to the start on a TextKit 2 `UITextView` (27.3) |
+
+**Open questions for you**
+- **Q-N. Date chips:** show the ISO date as typed (`2026-11-29`, what M0 does), or friendly labels like the mockup ("Today", "Fri", "Dec 3")? Friendly labels mean the chip draws text that isn't in the storage, which costs some custom drawing and a rule for the caret inside the chip. Recommendation: friendly labels, with the ISO date revealed when the caret enters, like other markers.
+- **Q-O. Signing:** to run on your iPhone I need your Apple Developer Team ID (or I keep using the Simulator until M1 ends).
+
+## 16. M1 plan (proposed)
+
+Goal: both apps usable every day for local notes. No sync yet, but every write already goes through the outbox, so M2 only adds the network.
+
+1. **Store (BitKit).**
+   - GRDB 7 and SQLite in WAL mode: `page`, `outbox`, `revision`, `link`.
+   - FTS5 with the trigram tokenizer, so Korean substring search works without a morphological analyzer.
+   - Title derived from the first line.
+   - A `Store` actor; `ValueObservation` feeds the UI.
+   - Tests: title derivation, outbox written in the same transaction.
+2. **Editor hardening.**
+   - Full layout after open in idle chunks (M0-4).
+   - Click or tap a checkbox to toggle the task.
+   - Return continues lists and tasks; Tab / ⇧Tab indents.
+   - ⌘B / ⌘I / ⌘K insert markdown.
+   - Paste as plain text.
+   - Links are clickable (`textView(_:clickedOn:)` / `UITextItem`).
+   - Marker fade (120 ms).
+   - Then rerun the M0 benchmark suite.
+3. **`[[` and `@` completion.**
+   - Mac: a child panel with a stock `NSTableView` (recents first, fuzzy, "Create page…" row).
+   - iPhone: the formatting bar (`inputAccessoryView`) turns into a suggestion strip.
+   - Natural dates (`@today`, `@fri`, `@dec 3`) are written out as ISO.
+4. **Mac shell.**
+   - Real tree in the `NSOutlineView` (drag reorder, new page, rename, trash).
+   - ⌘K quick open panel.
+   - "Aa" `NSPopover` (font, width).
+   - Backlinks at the end of the page, word count, multiple windows and restoration.
+5. **iPhone shell.**
+   - Library: Today row, Pinned, Recent cards, Pages tree.
+   - Toolbar-integrated search that doubles as quick open.
+   - Editor with the formatting bar and the "Aa" sheet; context menus and swipe actions on rows.
+6. **Daily notes.** UUIDv5 ids, the editable template, a "Due today" mirror of dated tasks.
+7. **Export.** `.md` + front matter, one folder per page tree, zipped.
+
+Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enable it) typing through the input method, real clicks deep in the long note, vsync frame pacing, and window-chrome screenshots.

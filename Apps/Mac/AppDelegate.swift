@@ -29,6 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.showWindow(nil)
         NSApp.activate()
 
+        if UserDefaults.standard.bool(forKey: "BitTripTextKit1") {
+            // Guard self-test: touching layoutManager must be caught (asserts in Debug).
+            let tv = wc.editor.textView
+            benchLog("before: textKit2=\(tv.textLayoutManager != nil) fallbacks=\(BitTextView.fallbackCount)")
+            _ = tv.layoutManager
+            benchLog("after: textKit2=\(tv.textLayoutManager != nil) fallbacks=\(BitTextView.fallbackCount)")
+            NSApp.terminate(nil)
+            return
+        }
         if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
             let caret = UserDefaults.standard.string(forKey: "BitCaretAfter")
             Task { @MainActor in

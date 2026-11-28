@@ -86,7 +86,8 @@ public final class BitTextView: UITextView {
     fileprivate func flushStyles() {
         assertTextKit2()
         let sel = selectedRange
-        engine.flush(selection: sel)
+        // Markers reveal only while editing.
+        engine.flush(selection: isFirstResponder ? sel : nil)
         if sel.length == 0, !engine.isComposing() {
             typingAttributes = engine.typingAttributes(at: sel.location)
         }
@@ -122,6 +123,8 @@ public final class BitTextView: UITextView {
         weak var owner: BitTextView?
         func textViewDidChange(_ textView: UITextView) { owner?.flushStyles() }
         func textViewDidChangeSelection(_ textView: UITextView) { owner?.flushStyles() }
+        func textViewDidBeginEditing(_ textView: UITextView) { owner?.flushStyles() }
+        func textViewDidEndEditing(_ textView: UITextView) { owner?.flushStyles() }
     }
 }
 #endif

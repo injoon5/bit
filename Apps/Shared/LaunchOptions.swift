@@ -24,6 +24,11 @@ struct LaunchOptions {
     }()
 }
 
+/// Progress line on stderr (unbuffered), so a hung benchmark shows where it stopped.
+func benchLog(_ message: String) {
+    FileHandle.standardError.write(Data("bench: \(message)\n".utf8))
+}
+
 /// Collects benchmark results and prints them as one JSON line (`BITBENCH {...}`),
 /// so a script can grep it out of the console.
 final class BenchReport {
@@ -34,7 +39,7 @@ final class BenchReport {
     func emit() {
         let data = (try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys, .prettyPrinted])) ?? Data()
         let json = String(decoding: data, as: UTF8.self)
-        print("BITBENCH-BEGIN\n\(json)\nBITBENCH-END")
+        FileHandle.standardError.write(Data("BITBENCH-BEGIN\n\(json)\nBITBENCH-END\n".utf8))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bit-bench.json")
         try? data.write(to: url)
         print("BITBENCH-FILE \(url.path)")

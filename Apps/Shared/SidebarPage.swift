@@ -2,13 +2,13 @@ import Foundation
 import BitKit
 
 /// Static stand-in for the page tree until M1 brings the store.
-struct SidebarPage: Hashable {
+nonisolated struct SidebarPage: Hashable, Sendable {
     let id: String
     let title: String
     let symbol: String
     var parentTitle: String? = nil
     var children: [SidebarPage] = []
-    var text: (() -> String)? = nil
+    var text: (@Sendable () -> String)? = nil
 
     static func == (a: SidebarPage, b: SidebarPage) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -26,7 +26,7 @@ struct SidebarPage: Hashable {
     static let long = SidebarPage(id: "long", title: "A very long note", symbol: "doc.text",
                                   parentTitle: "Spikes", text: { SidebarPage.longText() })
 
-    struct Section {
+    struct Section: Sendable {
         let title: String?
         let pages: [SidebarPage]
     }

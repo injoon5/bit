@@ -1,0 +1,74 @@
+{
+  "font" : "sfPro",
+  "jumps" : {
+    "cmdDownCaretVisible" : true,
+    "cmdUpCaretVisible" : true,
+    "gapBelowLastLinePt" : 36.200000000000003,
+    "scrollToEndAtBottom" : false,
+    "scrollToEndLastLineVisible" : true
+  },
+  "open" : {
+    "estimatedHeightAtOpen" : 35404.5,
+    "fullParseMs" : 36.299999999999997,
+    "fullStyleMs" : 30.300000000000001,
+    "lines" : 1052,
+    "loadMs" : 94.099999999999994,
+    "toFirstFrameMs" : 133.30000000000001,
+    "utf16" : 115417,
+    "words" : 20920
+  },
+  "platform" : "macOS Version 27.3 (Build 26C5047e)",
+  "scrollSweep" : {
+    "droppedFrames" : 0,
+    "droppedPct" : 0,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1035,
+    "heightAtEnd" : 42205.5,
+    "heightChanges" : 586,
+    "heightMax" : 44797.5,
+    "heightMin" : 27492,
+    "knobMovedBackwardFrames" : 186,
+    "maxHeightJumpPt" : 8843,
+    "maxMs" : 2.4900000000000002,
+    "method" : "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
+    "p50Ms" : 0.79000000000000004,
+    "p95Ms" : 1.3899999999999999,
+    "p99Ms" : 1.51,
+    "stepPt" : 40
+  },
+  "tapToCaret" : [
+    {
+      "apiExact" : 24,
+      "at" : "50%",
+      "clickExact" : 0,
+      "clickVisuallyCorrect" : 0,
+      "tested" : 24,
+      "worstExample" : "expected 57564 got 0",
+      "worstMissChars" : 57564
+    },
+    {
+      "apiExact" : 18,
+      "at" : "90%",
+      "clickExact" : 0,
+      "clickVisuallyCorrect" : 0,
+      "tested" : 18,
+      "worstExample" : "expected 102913 got 0",
+      "worstMissChars" : 102913
+    },
+    {
+      "apiExact" : 21,
+      "at" : "99%",
+      "clickExact" : 0,
+      "clickVisuallyCorrect" : 0,
+      "tested" : 21,
+      "worstExample" : "expected 113644 got 0",
+      "worstMissChars" : 113644
+    }
+  ],
+  "textKit1Fallbacks" : 0,
+  "textKit2" : true,
+  "trueHeight" : {
+    "ensureLayoutWholeDocMs" : 0.80000000000000004,
+    "height" : 42205.5
+  }
+}

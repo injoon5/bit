@@ -133,11 +133,26 @@ public final class BitTextView: NSTextView {
         flushStyles()
     }
 
+    private var isEditing: Bool { window?.firstResponder === self }
+
+    override public func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { DispatchQueue.main.async { [weak self] in self?.flushStyles() } }
+        return ok
+    }
+
+    override public func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { DispatchQueue.main.async { [weak self] in self?.flushStyles() } }
+        return ok
+    }
+
     private func flushStyles() {
         // Never style inside an editing transaction; didChangeText follows it.
         guard textStorage?.editedMask.isEmpty ?? true else { return }
         let sel = selectedRange()
-        engine.flush(selection: sel)
+        // Markers reveal only while editing (live preview), never in a read-only glance.
+        engine.flush(selection: isEditing ? sel : nil)
         if sel.length == 0, !engine.isComposing() {
             typingAttributes = engine.typingAttributes(at: sel.location)
         }

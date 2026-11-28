@@ -56,7 +56,7 @@ public final class EditorEngine: NSObject {
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
-        restyleAll(selection: 0..<0)
+        restyleAll(selection: nil)
     }
 
     public func restyleAll(selection: Range<Int>?) {
@@ -70,12 +70,13 @@ public final class EditorEngine: NSObject {
     // MARK: - Called by the text view
 
     /// Applies pending styles and marker reveals. Call after text and selection changes.
-    public func flush(selection: NSRange) {
+    /// Pass `nil` when the view is not editing: then every marker stays hidden.
+    public func flush(selection: NSRange?) {
         guard !isComposing() else {
             stats.deferredWhileComposing += 1
             return
         }
-        let sel = selection.location..<(selection.location + selection.length)
+        let sel = selection.map { $0.location..<($0.location + $0.length) }
         var lines = IndexSet()
         if let dirty {
             let r = document.lineIndices(touching: clamp(dirty))
@@ -151,7 +152,7 @@ public final class EditorEngine: NSObject {
 
 extension EditorEngine: NSTextStorageDelegate {
     nonisolated public func textStorage(_ textStorage: NSTextStorage,
-                                        didProcessEditing editedMask: NSTextStorageEditActions,
+                                        didProcessEditing editedMask: TextStorageEditActions,
                                         range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
         MainActor.assumeIsolated {

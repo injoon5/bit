@@ -5,7 +5,7 @@ import BitKit
 /// outline disclosure. Recent cards, search and the toolbar come in M1.
 final class LibraryViewController: UICollectionViewController {
 
-    private enum Item: Hashable {
+    nonisolated private enum Item: Hashable, Sendable {
         case header(String)
         case page(SidebarPage)
     }

@@ -4,6 +4,7 @@ public typealias PlatformFont = NSFont
 public typealias PlatformColor = NSColor
 public typealias PlatformFontDescriptor = NSFontDescriptor
 public typealias PlatformFontWeight = NSFont.Weight
+public typealias TextStorageEditActions = NSTextStorageEditActions
 
 nonisolated extension PlatformColor {
     static var bitText: PlatformColor { .labelColor }
@@ -23,6 +24,7 @@ public typealias PlatformFont = UIFont
 public typealias PlatformColor = UIColor
 public typealias PlatformFontDescriptor = UIFontDescriptor
 public typealias PlatformFontWeight = UIFont.Weight
+public typealias TextStorageEditActions = NSTextStorage.EditActions
 
 nonisolated extension PlatformColor {
     static var bitText: PlatformColor { .label }

@@ -16,12 +16,14 @@ final class MacBench {
     func run(_ which: Set<String>) async {
         report.set("platform", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         report.set("font", tv.engine.theme.font.rawValue)
+        benchLog("start \(which.sorted())")
         await frames(10)
+        benchLog("frames ok")
         if which.contains("ime") { await imeProtocol(); await imeRealKeyboard() }
         if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
         if which.contains("scroll") { await scrollSweep(); await jumps() }
         if which.contains("caret") { await caretAccuracy() }
-        if which.contains("fullLayout") { await fullLayoutVariant() }
+        if which.contains("scroll") { await fullLayoutVariant() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
         report.emit()
@@ -30,6 +32,7 @@ final class MacBench {
     // MARK: - Open
 
     private func openLong() async {
+        benchLog("openLong")
         let text = SidebarPage.longText()
         let t0 = CACurrentMediaTime()
         wc.open(.long)
@@ -50,33 +53,39 @@ final class MacBench {
 
     // MARK: - Scrolling
 
-    private func scrollSweep() async {
+    private func scrollSweep(key: String = "scrollSweep") async {
+        benchLog(key)
         tv.scrollToBeginningOfDocument(nil)
         await frames(3)
+        // Each step scrolls, then forces layout + display synchronously and
+        // times the main-thread work. No vsync needed (works with the screen
+        // locked); a step slower than the frame budget is a dropped frame.
         var stats = FrameStats()
+        stats.expected = 1.0 / 120
         var heights: [CGFloat] = []
         var knobBackwards = 0
         var lastKnob: CGFloat = 0
         let step: CGFloat = 40   // ≈ 4,800 pt/s at 120 Hz: a brisk trackpad scroll
         let clip = scrollView.contentView
         var y: CGFloat = 0
-        var last: CFTimeInterval = 0
-        let driver = FrameDriver(view: tv)
-        stats.expected = 1.0 / Double(NSScreen.main?.maximumFramesPerSecond ?? 120)
-        await driver.run { ts in
-            if last > 0 { stats.intervals.append(ts - last) }
-            last = ts
-            let height = self.tv.frame.height
+        var i = 0
+        while true {
+            let height = tv.frame.height
             heights.append(height)
             let maxY = max(0, height - clip.bounds.height)
             let knob = maxY > 0 ? y / maxY : 0
             if knob + 0.0005 < lastKnob { knobBackwards += 1 }
             lastKnob = knob
-            if y >= maxY { return false }
+            if y >= maxY { break }
             y = min(maxY, y + step)
+            let t0 = CACurrentMediaTime()
             clip.scroll(to: NSPoint(x: 0, y: y))
-            self.scrollView.reflectScrolledClipView(clip)
-            return true
+            scrollView.reflectScrolledClipView(clip)
+            tv.window?.layoutIfNeeded()
+            tv.window?.displayIfNeeded()
+            stats.intervals.append(CACurrentMediaTime() - t0)
+            i += 1
+            if i % 8 == 0 { await Task.yield() }
         }
         var changes = 0
         var maxJump: CGFloat = 0
@@ -84,7 +93,8 @@ final class MacBench {
             changes += 1
             maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
         }
-        report.set("scrollSweep", stats.summary.merging([
+        report.set(key, stats.summary.merging([
+            "method": "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
             "stepPt": step,
             "heightChanges": changes,
             "maxHeightJumpPt": round1(maxJump),
@@ -94,15 +104,10 @@ final class MacBench {
             "knobMovedBackwardFrames": knobBackwards,
         ]) { a, _ in a })
 
-        // True height after forcing layout of the whole document.
-        let t0 = CACurrentMediaTime()
-        if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
-        let ensureMs = (CACurrentMediaTime() - t0) * 1000
-        await frames(2)
-        report.set("trueHeight", ["height": round1(tv.frame.height), "ensureLayoutWholeDocMs": round1(ensureMs)])
     }
 
     private func jumps() async {
+        benchLog("jumps")
         // Fresh layout state: reload, then ⌘↓ (moveToEndOfDocument) and check the caret is on screen.
         wc.open(.long)
         await frames(3)
@@ -162,6 +167,7 @@ final class MacBench {
     // MARK: - Tap to caret
 
     private func caretAccuracy() async {
+        benchLog("caretAccuracy")
         var results: [[String: Any]] = []
         for fraction in [0.5, 0.9, 0.99] {
             wc.open(.long)           // fresh, mostly estimated layout
@@ -253,12 +259,19 @@ final class MacBench {
 
     // MARK: - Full layout variant (the escape hatch)
 
+    /// The escape hatch from research §3: lay out the whole document on open,
+    /// so the height is exact. Measures its cost and re-runs the sweep.
     private func fullLayoutVariant() async {
+        benchLog("fullLayoutVariant")
         wc.open(.long)
+        let before = tv.frame.height
         let t0 = CACurrentMediaTime()
         if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
         let ms = (CACurrentMediaTime() - t0) * 1000
-        report.set("fullLayoutOnOpenMs", round1(ms))
+        await frames(2)
+        report.set("fullLayoutOnOpen", ["ensureLayoutMs": round1(ms), "heightBefore": round1(before),
+                                        "heightAfter": round1(tv.frame.height)])
+        await scrollSweep(key: "scrollSweepAfterFullLayout")
     }
 
     // MARK: - Korean IME
@@ -266,6 +279,7 @@ final class MacBench {
     /// Protocol-level: replays the exact NSTextInputClient calls the 2-Set and
     /// 3-Set Korean input methods make, next to hidden markers.
     private func imeProtocol() async {
+        benchLog("imeProtocol")
         wc.open(.sample)
         await frames(2)
         // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
@@ -346,6 +360,7 @@ final class MacBench {
     /// Real input method: switch this text view's input context to Korean 2-Set
     /// and send key events through the window, so the actual IME composes.
     private func imeRealKeyboard() async {
+        benchLog("imeRealKeyboard")
         wc.open(.sample)
         await frames(2)
         guard let ctx = tv.inputContext else { return }
@@ -410,10 +425,13 @@ final class MacBench {
 
     // MARK: - Helpers
 
+    /// Lets n "frames" pass: forced layout + display, then a short sleep for the run loop.
     private func frames(_ n: Int) async {
-        let driver = FrameDriver(view: tv)
-        var count = 0
-        await driver.run { _ in count += 1; return count < n }
+        for _ in 0..<n {
+            tv.window?.layoutIfNeeded()
+            tv.window?.displayIfNeeded()
+            try? await Task.sleep(for: .milliseconds(12))
+        }
     }
 
     private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }

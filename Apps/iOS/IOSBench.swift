@@ -17,7 +17,7 @@ final class IOSBench {
         report.set("font", tv.engine.theme.font.rawValue)
         if which.contains("ime") { await imeProtocol() }
         if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
-        if which.contains("scroll") { await scrollSweep(); await jumps() }
+        if which.contains("scroll") { await scrollSweep(); await jumps(); await fullLayoutVariant() }
         if which.contains("caret") { await caretAccuracy() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
@@ -41,7 +41,7 @@ final class IOSBench {
         ])
     }
 
-    private func scrollSweep() async {
+    private func scrollSweep(key: String = "scrollSweep") async {
         tv.setContentOffset(CGPoint(x: 0, y: -tv.adjustedContentInset.top), animated: false)
         await frames(3)
         var stats = FrameStats()
@@ -72,16 +72,34 @@ final class IOSBench {
             changes += 1
             maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
         }
-        report.set("scrollSweep", stats.summary.merging([
+        report.set(key, stats.summary.merging([
             "stepPt": step, "heightChanges": changes, "maxHeightJumpPt": r1(maxJump),
             "heightMin": r1(heights.min() ?? 0), "heightMax": r1(heights.max() ?? 0),
             "knobMovedBackwardFrames": knobBack,
         ]) { a, _ in a })
+    }
+
+    /// The escape hatch: full layout on open, then the same sweep and jumps.
+    private func fullLayoutVariant() async {
+        tv.load(SidebarPage.longText())
+        await frames(2)
+        let before = tv.contentSize.height
         let t0 = CACurrentMediaTime()
         if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
         let ms = (CACurrentMediaTime() - t0) * 1000
         await frames(2)
-        report.set("trueHeight", ["height": r1(tv.contentSize.height), "ensureLayoutWholeDocMs": r1(ms)])
+        report.set("fullLayoutOnOpen", ["ensureLayoutMs": r1(ms), "heightBefore": r1(before), "heightAfter": r1(tv.contentSize.height)])
+        await scrollSweep(key: "scrollSweepAfterFullLayout")
+        let end = (tv.text as NSString).length
+        tv.selectedRange = NSRange(location: end, length: 0)
+        tv.scrollRangeToVisible(tv.selectedRange)
+        await frames(3)
+        let caretEnd = caretVisible()
+        tv.selectedRange = NSRange(location: 0, length: 0)
+        tv.scrollRangeToVisible(tv.selectedRange)
+        await frames(3)
+        report.set("jumpsAfterFullLayout", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible(),
+                                            "offsetAtStart": r1(tv.contentOffset.y)])
     }
 
     private func jumps() async {
@@ -95,7 +113,7 @@ final class IOSBench {
         tv.selectedRange = NSRange(location: 0, length: 0)
         tv.scrollRangeToVisible(tv.selectedRange)
         await frames(3)
-        report.set("jumps", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible()])
+        report.set("jumps", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible(), "offsetAtStart": r1(tv.contentOffset.y)])
     }
 
     private func caretVisible() -> Bool {

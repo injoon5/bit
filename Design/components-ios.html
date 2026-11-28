@@ -1,0 +1,1088 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>iPhone Components</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Apple SD Gothic Neo",sans-serif;-webkit-font-smoothing:antialiased}
+
+/* ---------- page chrome (uses host theme vars when present) ---------- */
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 22px}
+.top h1{font-size:20px;font-weight:650;letter-spacing:-.01em;color:var(--foreground,#111)}
+.top p{font-size:13px;color:var(--muted-foreground,#777);margin-top:4px;max-width:60ch;line-height:1.45}
+.seg{display:inline-flex;border:1px solid var(--border,#ddd);border-radius:9px;padding:2px;gap:2px}
+.seg button{all:unset;cursor:pointer;font-size:12px;padding:5px 10px;border-radius:7px;color:var(--muted-foreground,#777)}
+.seg button[aria-pressed=true]{background:var(--secondary,#eee);color:var(--foreground,#111);font-weight:600}
+
+.grid{display:flex;flex-wrap:wrap;gap:40px 26px;justify-content:center;padding:14px 0}
+.cand{width:calc(393px * var(--z));display:flex;flex-direction:column}
+.dw{width:calc(393px * var(--z));height:calc(852px * var(--z));}
+.device{zoom:var(--z)}
+:root{--z:.8}
+.meta{margin-top:14px}
+.meta h2{font-size:15px;font-weight:650;display:flex;gap:8px;align-items:baseline;color:var(--foreground,#111)}
+.meta h2 b{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--muted-foreground,#888);font-variant-numeric:tabular-nums}
+.meta p{font-size:12.5px;line-height:1.45;color:var(--muted-foreground,#777);margin-top:4px}
+.meta code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11.5px}
+
+/* ---------- iOS tokens (same as iphone-home.html, plus a few) ---------- */
+.ios{
+  --bg:#FFFFFF;--grouped:#F2F2F7;--cell:#FFFFFF;--label:#000;--label2:rgba(60,60,67,.6);--label3:rgba(60,60,67,.3);
+  --sep:rgba(60,60,67,.17);--tint:#007AFF;--tintbg:rgba(0,122,255,.1);--fill:rgba(120,120,128,.12);
+  --glass:rgba(255,255,255,.58);--glassb:rgba(255,255,255,.85);--gsh:0 8px 24px rgba(0,0,0,.09),0 0 0 .5px rgba(0,0,0,.07);
+  --fade:rgba(255,255,255,.92);--fadeg:rgba(242,242,247,.92);
+  --sf:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Apple SD Gothic Neo",sans-serif;
+  --ny:"New York",ui-serif,"Iowan Old Style","Nanum Myeongjo",Georgia,serif;
+  --red:#FF3B30;--green:#34C759;--orange:#FF9500;--indigo:#5856D6;--gray:#8E8E93;--teal:#30B0C7;
+  --sheet:rgba(246,246,249,.84);--scell:#FFFFFF;--thumb:#FFFFFF;--sw:rgba(120,120,128,.16);--sbtn:rgba(120,120,128,.12);
+  --menu:rgba(250,250,252,.8);--menusep:rgba(60,60,67,.08);--hl:rgba(255,204,0,.38);--dim:rgba(0,0,0,.2);
+  --kbbg:rgba(214,217,223,.92);--key:#FFFFFF;--key2:#B8BDC6;--keysh:0 1px 0 rgba(0,0,0,.28);--keyt:#000;
+}
+.ios.dark{
+  --bg:#000;--grouped:#000;--cell:#1C1C1E;--label:#fff;--label2:rgba(235,235,245,.6);--label3:rgba(235,235,245,.28);
+  --sep:rgba(84,84,88,.55);--tint:#0A84FF;--tintbg:rgba(10,132,255,.18);--fill:rgba(120,120,128,.24);
+  --glass:rgba(48,48,52,.55);--glassb:rgba(255,255,255,.12);--gsh:0 8px 24px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.06);
+  --fade:rgba(0,0,0,.9);--fadeg:rgba(0,0,0,.9);
+  --red:#FF453A;--green:#30D158;--orange:#FF9F0A;--indigo:#5E5CE6;--gray:#8E8E93;--teal:#40C8E0;
+  --sheet:rgba(30,30,32,.86);--scell:#2C2C2E;--thumb:#636366;--sw:rgba(120,120,128,.32);--sbtn:rgba(120,120,128,.24);
+  --menu:rgba(40,40,42,.82);--menusep:rgba(255,255,255,.08);--hl:rgba(255,214,10,.3);--dim:rgba(0,0,0,.45);
+  --kbbg:rgba(40,40,42,.94);--key:#6A6A6E;--key2:#444447;--keysh:0 1px 0 rgba(0,0,0,.55);--keyt:#fff;
+}
+
+.device{width:393px;height:852px;border-radius:58px;position:relative;
+  box-shadow:0 0 0 11px #161618,0 0 0 12.5px #3b3b3e,0 28px 60px rgba(0,0,0,.22)}
+.screen{position:absolute;inset:0;border-radius:58px;overflow:hidden;background:var(--bg);color:var(--label);font-size:17px;letter-spacing:-.41px}
+.screen.g{background:var(--grouped)}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:20px;background:#000;z-index:90}
+.status{position:absolute;top:0;left:0;right:0;height:54px;display:flex;justify-content:space-between;align-items:center;padding:6px 32px 0 52px;font-weight:600;font-size:17px;z-index:80}
+.status .r{display:flex;gap:6px;align-items:center}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:139px;height:5px;border-radius:3px;background:var(--label);z-index:95}
+.content{position:absolute;inset:0;padding-top:54px}
+
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.glass{background:var(--glass);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);
+  box-shadow:var(--gsh),inset 0 1px 0 var(--glassb)}
+.nav{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;position:relative;z-index:20}
+.nav .rg{display:flex;gap:8px;align-items:center}
+.gb{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--label)}
+.gb.pri{background:var(--tint);color:#fff;box-shadow:0 6px 18px rgba(0,122,255,.28),inset 0 1px 0 rgba(255,255,255,.35)}
+.gc{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 4px;color:var(--label)}
+.gc>span{width:40px;height:44px;display:grid;place-items:center}
+.gc .aa{font-size:16px;font-weight:600;letter-spacing:0}
+.gc>span.on{color:var(--tint)}
+.lt{font-size:34px;font-weight:700;letter-spacing:.37px;padding:0 20px 10px;line-height:1.15}
+.navt{font-size:17px;font-weight:600;position:absolute;left:0;right:0;text-align:center;pointer-events:none}
+.navt small{display:block;font-size:12px;font-weight:500;color:var(--label2);letter-spacing:0;margin-top:-1px}
+.topfade{position:absolute;left:0;right:0;top:0;height:120px;background:linear-gradient(var(--fade) 55%,transparent);z-index:15;pointer-events:none}
+.screen.g .topfade{background:linear-gradient(var(--fadeg) 55%,transparent)}
+
+.bbar{position:absolute;left:0;right:0;bottom:0;padding:26px 20px 34px;display:flex;align-items:center;gap:10px;z-index:30;
+  background:linear-gradient(to top,var(--fade) 45%,transparent)}
+.screen.g .bbar{background:linear-gradient(to top,var(--fadeg) 45%,transparent)}
+.bbar .gb{width:48px;height:48px;border-radius:24px}
+.bbar .tint,.tint{color:var(--tint)}
+.search{flex:1;height:48px;border-radius:24px;display:flex;align-items:center;gap:8px;padding:0 16px;color:var(--label2);font-size:17px}
+.search .mic{margin-left:auto}
+
+/* lists (from iphone-home) */
+.sh{font-size:20px;font-weight:700;letter-spacing:.38px;padding:14px 20px 8px;display:flex;justify-content:space-between;align-items:baseline}
+.sh small{font-size:15px;font-weight:400;color:var(--tint);letter-spacing:-.2px}
+.group{margin:0 16px 8px;background:var(--cell);border-radius:26px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;position:relative}
+.row+.row::before{content:"";position:absolute;top:0;left:56px;right:0;height:.5px;background:var(--sep);z-index:2}
+.noi .row+.row::before{left:16px}
+.ico{width:28px;text-align:center;font-size:20px;line-height:1;flex:none}
+.trail{margin-left:auto;color:var(--label2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.trail svg.i{width:13px;height:13px;color:var(--label3);stroke-width:2.6}
+.row.child{padding-left:44px}
+.row.child+.row::before,.row+.row.child::before{left:84px}
+.row .sub{font-size:13px;color:var(--label2);letter-spacing:-.08px;margin-top:1px}
+.row .t{display:flex;flex-direction:column;min-width:0}
+.row .t>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev{transition:transform .2s}
+.chev.open{transform:rotate(90deg)}
+.ring{width:16px;height:16px;border-radius:50%;background:conic-gradient(var(--tint) 0 40%,var(--fill) 40% 100%);-webkit-mask:radial-gradient(circle,transparent 4.5px,#000 5px);mask:radial-gradient(circle,transparent 4.5px,#000 5px)}
+.today2{display:flex;align-items:center;gap:12px;padding:11px 14px 11px 18px;min-height:60px}
+.today2 .tsun{width:40px;height:40px;border-radius:20px;background:var(--tintbg);color:var(--tint);display:grid;place-items:center;flex:none}
+.today2 .tsun svg.i{width:22px;height:22px}
+.today2 .tt{display:flex;flex-direction:column;gap:1px;min-width:0}
+.today2 .tt b{font-size:17px;font-weight:600;letter-spacing:-.41px}
+.today2 .tt span{font-size:13px;color:var(--label2);letter-spacing:-.08px}
+.today2 .tleft{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:15px;color:var(--label2);font-variant-numeric:tabular-nums}
+.today2 .tch{width:13px;height:13px;color:var(--label3);stroke-width:2.6}
+
+/* doc */
+.doc{padding:6px 24px 140px}
+.doc h1{font-size:28px;font-weight:700;letter-spacing:.36px;line-height:1.2;margin:6px 0 4px}
+.props{font-size:13px;color:var(--label2);display:flex;gap:6px;margin-bottom:16px;letter-spacing:-.08px;font-family:var(--sf);align-items:center;flex-wrap:wrap}
+.props i{font-style:normal;color:var(--label3)}
+.doc h3{font-size:17px;font-weight:600;margin:16px 0 6px}
+.doc p{line-height:1.5;margin-bottom:10px}
+.task{display:flex;gap:12px;align-items:flex-start;padding:5px 0;line-height:1.45}
+.cb{width:22px;height:22px;border-radius:50%;border:1.6px solid var(--label3);flex:none;margin-top:1px;display:grid;place-items:center}
+.cb.on{background:var(--tint);border-color:var(--tint);color:#fff}
+.cb.on svg.i{width:13px;height:13px;stroke-width:3.2}
+.task.done>span:not(.cb){color:var(--label2);text-decoration:line-through;text-decoration-color:var(--label3)}
+.lnk{border-bottom:1px solid var(--label3);font-weight:500}
+.date{color:var(--tint);background:var(--tintbg);border-radius:6px;padding:0 5px;font-size:15px;font-weight:500;white-space:nowrap;font-family:var(--sf);letter-spacing:-.2px}
+.tag{color:var(--label2)}
+.caret{display:inline-block;width:2px;height:1.2em;background:var(--tint);vertical-align:-.24em;border-radius:1px;margin:0 -1px 0 1px}
+.mk{color:var(--label3);font-weight:400}
+.marked{background:var(--tintbg);box-shadow:inset 0 -1.5px 0 var(--tint)}
+/* New York pages */
+.ny{font-family:var(--ny);letter-spacing:0}
+.ny p,.ny .task{font-size:18px;line-height:1.55}
+.ny h1{font-size:30px;font-weight:700;letter-spacing:0;line-height:1.18}
+.ny h3{font-size:19px;font-weight:700}
+
+/* editor scroll region (keyboard up) */
+.ed{position:absolute;left:0;right:0;top:54px;bottom:404px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:0 24px 14px}
+
+/* ---------- keyboard ---------- */
+.kb{position:absolute;left:0;right:0;bottom:0;height:336px;padding:6px 3px 0;border-radius:30px 30px 0 0;z-index:40;
+  background:var(--kbbg);backdrop-filter:blur(30px) saturate(160%);-webkit-backdrop-filter:blur(30px) saturate(160%);
+  box-shadow:inset 0 1px 0 var(--glassb),0 -1px 0 rgba(0,0,0,.04);letter-spacing:0}
+.kb .pred{height:40px;display:flex;align-items:center;margin:0 6px 6px;color:var(--keyt);font-size:16.5px}
+.kb .pred span{flex:1;text-align:center;position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+.kb .pred span+span::before{content:"";position:absolute;left:0;top:-4px;bottom:-4px;width:1px;background:var(--keyt);opacity:.15}
+.kb .pred .q{color:var(--label2)}
+.kr{display:flex;gap:6px;justify-content:center;margin-bottom:11px}
+.k{width:33.3px;height:42px;border-radius:8.5px;background:var(--key);box-shadow:var(--keysh);display:grid;place-items:center;color:var(--keyt);font-size:23px;font-weight:400;line-height:1}
+.ko .k{font-size:19px}
+.k.s{background:var(--key2);width:44px;font-size:16px}
+.k.s svg.i{width:22px;height:22px;stroke-width:1.7}
+.kr.r3{justify-content:space-between;padding:0 0}
+.kr.r3 .mid{display:flex;gap:6px}
+.k.sp{flex:1;font-size:16px}
+.k.ret{width:92px}
+.kb .bot{display:flex;justify-content:space-between;padding:4px 24px 0;color:var(--keyt)}
+.kb .bot svg.i{width:26px;height:26px;stroke-width:1.6;opacity:.85}
+
+/* formatting bar */
+.fbar{position:absolute;left:8px;right:8px;bottom:344px;display:flex;gap:6px;z-index:41;align-items:center}
+.fbar .grp{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 3px}
+.fbar .sp1{flex:1}
+.fbar .gb{width:44px;height:44px}
+.fbar .it{width:36px;height:44px;flex:none;display:grid;place-items:center;color:var(--label);font-size:18px;font-weight:600;letter-spacing:-.5px}
+.fbar .it svg.i{width:22px;height:22px}
+.fbar .it.on{color:var(--tint)}
+.fx{font-family:var(--ny);font-style:italic;font-weight:500;font-size:19px}
+.fx b{font-style:normal;font-weight:400;font-family:var(--sf);margin-right:1px}
+
+/* link suggestions */
+.sugg{position:absolute;left:8px;right:8px;bottom:344px;border-radius:28px;padding:6px;z-index:41}
+.sugg .s{display:flex;align-items:center;gap:12px;height:54px;padding:0 12px;border-radius:22px;position:relative}
+.sugg .s.sel{background:var(--fill)}
+.sugg .s .t{display:flex;flex-direction:column;min-width:0;flex:1}
+.sugg .s .t b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sugg .s .t b em{font-style:normal;font-weight:600;color:var(--tint)}
+.sugg .s .t span{font-size:13px;color:var(--label2);letter-spacing:-.08px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sugg .s .when{font-size:13px;color:var(--label3);margin-left:auto;flex:none}
+.sugg .s.new{color:var(--tint)}
+.sugg .s.new .pl{width:28px;height:28px;border-radius:14px;background:var(--tintbg);display:grid;place-items:center}
+.sugg .s.new .pl svg.i{width:16px;height:16px;stroke-width:2.4}
+.sugg .hr{height:.5px;background:var(--sep);margin:2px 14px}
+.ret-hint{font-size:12px;color:var(--label3);border:1px solid var(--label3);border-radius:5px;padding:0 4px;flex:none;line-height:16px}
+
+/* ---------- sheets ---------- */
+.dim{position:absolute;inset:0;background:var(--dim);z-index:44}
+.sheet{position:absolute;left:8px;right:8px;bottom:8px;border-radius:40px 40px 50px 50px;z-index:45;color:var(--label);
+  background:var(--sheet);backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%);
+  box-shadow:0 10px 40px rgba(0,0,0,.18),inset 0 1px 0 var(--glassb),0 0 0 .5px rgba(0,0,0,.05);padding:0 16px 24px}
+.sheet.large{left:0;right:0;bottom:0;top:62px;border-radius:38px 38px 0 0;padding-bottom:0}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--label3);margin:6px auto 0}
+.shead{height:58px;display:flex;align-items:center;justify-content:space-between;position:relative;margin:0 -4px}
+.shead .ttl{position:absolute;left:0;right:0;text-align:center;font-size:17px;font-weight:600;pointer-events:none;line-height:1.15}
+.shead .ttl small{display:block;font-size:12px;font-weight:500;color:var(--label2);letter-spacing:0}
+.sbtn{width:44px;height:44px;border-radius:22px;background:var(--sbtn);display:grid;place-items:center;color:var(--label)}
+.sbtn svg.i{width:20px;height:20px;stroke-width:2.1}
+.sbtn.pri{background:var(--tint);color:#fff}
+.sbtn.txt{width:auto;padding:0 16px;font-size:17px;font-weight:600}
+.sbtn.dis{color:var(--label3)}
+.sgroup{background:var(--scell);border-radius:24px;overflow:hidden}
+.slab{font-size:13px;color:var(--label2);padding:16px 16px 7px;text-transform:uppercase;letter-spacing:.02em}
+.sfoot{font-size:13px;color:var(--label2);padding:7px 16px 0;line-height:1.38;letter-spacing:-.08px}
+.segc{display:flex;background:var(--fill);border-radius:18px;padding:2px;height:34px;flex:none}
+.segc span{flex:1;display:grid;place-items:center;font-size:14px;font-weight:500;border-radius:16px;padding:0 10px;letter-spacing:-.15px;white-space:nowrap}
+.segc .on{background:var(--thumb);box-shadow:0 2px 8px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.04);font-weight:600}
+.sw{width:62px;height:28px;border-radius:14px;background:var(--sw);position:relative;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:38px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.04)}
+.sw.on{background:var(--green)}.sw.on::after{left:22px}
+.rico{width:22px;color:var(--label2);display:grid;place-items:center;flex:none}
+.rico svg.i{width:21px;height:21px}
+.sgroup .row+.row::before{left:50px}
+.sgroup.noi .row+.row::before{left:16px}
+.val{color:var(--label2)}
+.btnrow{display:flex;gap:10px}
+.pbtn{flex:1;height:50px;border-radius:25px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px;font-weight:600;background:var(--tint);color:#fff}
+.pbtn.sec{background:var(--sbtn);color:var(--tint)}
+.pbtn svg.i{width:20px;height:20px;stroke-width:2.1}
+
+/* aa sheet */
+.fonts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fopt{background:var(--scell);border-radius:22px;height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;position:relative}
+.fopt .smp{font-size:30px;line-height:1.1;letter-spacing:-.3px}
+.fopt .smp .ko{font-size:25px;margin-left:6px}
+.fopt .nm{font-size:13px;color:var(--label2);font-family:var(--sf);letter-spacing:-.08px}
+.fopt.on{box-shadow:inset 0 0 0 2.5px var(--tint)}
+.fopt.on .nm{color:var(--tint);font-weight:600}
+.stat{display:flex;justify-content:center;gap:6px;font-size:13px;color:var(--label2);font-variant-numeric:tabular-nums;margin-top:14px;letter-spacing:-.08px}
+
+/* share sheet */
+.lcard{background:var(--scell);border-radius:26px;padding:20px 16px 16px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.lcard .gl{width:52px;height:52px;border-radius:26px;background:var(--tintbg);color:var(--tint);display:grid;place-items:center;margin-bottom:12px;position:relative}
+.lcard .gl svg.i{width:28px;height:28px;stroke-width:1.7}
+.lcard .gl i{position:absolute;right:-1px;top:-1px;width:14px;height:14px;border-radius:7px;background:var(--green);box-shadow:0 0 0 3px var(--scell)}
+.lcard .url{font-size:19px;font-weight:600;letter-spacing:-.3px}
+.lcard .url span{color:var(--label2);font-weight:500}
+.lcard .ds{font-size:13px;color:var(--label2);margin:4px 0 16px;letter-spacing:-.08px}
+.lcard .btnrow{width:100%}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-weight:600;font-size:15px}
+.live i{width:8px;height:8px;border-radius:4px;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 25%,transparent)}
+.destr{color:var(--red);justify-content:center}
+
+/* context menu */
+.blurall{position:absolute;inset:0;z-index:44;backdrop-filter:blur(6px) saturate(140%);-webkit-backdrop-filter:blur(6px) saturate(140%);background:var(--dim)}
+.pv{position:absolute;left:24px;right:24px;top:118px;height:322px;border-radius:28px;background:var(--bg);z-index:46;overflow:hidden;
+  box-shadow:0 20px 50px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.06)}
+.pv .doc{padding:18px 20px;font-size:15px}
+.pv .doc h1{font-size:24px;margin:0 0 4px}
+.pv .doc p{font-size:15px;line-height:1.45}
+.pv .doc h3{font-size:15px;margin:10px 0 4px}
+.cmenu{position:absolute;left:24px;width:252px;top:452px;border-radius:26px;z-index:46;overflow:hidden;padding:6px 0;
+  background:var(--menu);backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%);
+  box-shadow:0 18px 50px rgba(0,0,0,.25),inset 0 1px 0 var(--glassb),0 0 0 .5px rgba(0,0,0,.06)}
+.cmenu .mi{display:flex;align-items:center;gap:14px;height:44px;padding:0 18px;font-size:17px}
+.cmenu .mi svg.i{width:21px;height:21px;color:var(--label)}
+.cmenu .mi.red,.cmenu .mi.red svg.i{color:var(--red)}
+.cmenu .mi .vv{margin-left:auto;color:var(--label2);font-size:15px}
+.cmenu .mi .vv svg.i{width:14px;height:14px;color:var(--label3);stroke-width:2.4}
+.cmenu .gap{height:.5px;background:var(--sep);margin:6px 18px}
+.cmenu .mh{font-size:13px;color:var(--label2);padding:6px 18px 4px;letter-spacing:-.08px}
+.cmenu .mi.chk{position:relative}
+.cmenu .mi .ck{width:16px;color:var(--label);display:grid;place-items:center}
+.cmenu .mi .ck svg.i{width:16px;height:16px;stroke-width:2.6}
+
+/* swipe */
+.srow{position:relative;overflow:hidden}
+.srow .rc{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;background:var(--cell);position:relative;z-index:1}
+.srow.child .rc{padding-left:44px}
+.act{position:absolute;top:0;bottom:0;display:flex;color:#fff}
+.act.l{left:0}.act.r{right:0}
+.act span{width:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;font-weight:600;letter-spacing:0}
+.act span svg.i{width:21px;height:21px;stroke-width:2}
+.hint{font-size:13px;color:var(--label2);padding:10px 36px 0;line-height:1.4;letter-spacing:-.08px}
+
+/* search */
+.scopes{display:flex;gap:8px;padding:6px 16px 6px;overflow:hidden}
+.scope{height:36px;border-radius:18px;display:flex;align-items:center;gap:6px;padding:0 15px;font-size:15px;font-weight:500;background:var(--cell);letter-spacing:-.24px;white-space:nowrap;flex:none}
+.scope em{font-style:normal;color:var(--label2);font-variant-numeric:tabular-nums;font-weight:400}
+.scope.on{background:var(--tint);color:#fff}
+.scope.on em{color:rgba(255,255,255,.75)}
+.sfield{position:absolute;left:16px;right:16px;display:flex;gap:10px;align-items:center;z-index:41}
+.sfield .search{color:var(--label)}
+.sfield .search .ph{color:var(--label2)}
+.sfield .clr{width:20px;height:20px;border-radius:10px;background:var(--label3);color:var(--bg);display:grid;place-items:center;margin-left:auto}
+.sfield .clr svg.i{width:11px;height:11px;stroke-width:3}
+.rs .row{min-height:46px}
+.rs .row+.row::before{left:47px}
+.rs .row svg.i{width:19px;height:19px;color:var(--label2)}
+.res{padding:12px 16px;display:flex;gap:12px;position:relative}
+.res+.res::before{content:"";position:absolute;top:0;left:56px;right:0;height:.5px;background:var(--sep)}
+.res .ico{margin-top:1px}
+.res .t{min-width:0;flex:1}
+.res .t b{font-weight:600;font-size:17px;display:block}
+.res .t .path{font-size:13px;color:var(--label2);margin-top:1px;letter-spacing:-.08px}
+.res .t .sn{font-size:15px;line-height:1.38;color:var(--label2);margin-top:4px;letter-spacing:-.24px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.res .t .sn mark,.res .t b mark{background:var(--hl);color:var(--label);border-radius:3px;padding:0 1px}
+.res .cb{margin-top:1px}
+
+/* daily */
+.due{background:var(--grouped);border-radius:22px;padding:12px 14px 6px;margin:4px 0 18px}
+.ios:not(.dark) .due{background:#F4F4F7}
+.ios.dark .due{background:#1C1C1E}
+.due .dh{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;color:var(--label2);margin-bottom:4px;font-family:var(--sf);letter-spacing:-.08px}
+.due .task{padding:7px 0;font-family:var(--sf)}
+.due .task+.task{border-top:.5px solid var(--sep)}
+.due .src{display:block;font-size:13px;color:var(--label2);margin-top:1px;letter-spacing:-.08px}
+.task.done .src{text-decoration:none}
+.eyebrow{font-size:13px;font-weight:600;color:var(--tint);text-transform:uppercase;letter-spacing:.02em;font-family:var(--sf);display:flex;align-items:center;gap:6px;margin-top:4px}
+.eyebrow svg.i{width:15px;height:15px;stroke-width:2.3}
+
+/* table */
+.tblw{position:relative;margin:6px -24px 0;overflow:hidden}
+.tbls{display:flex}
+.tcol0{position:absolute;left:0;top:0;bottom:0;z-index:3;background:var(--bg);padding-left:24px;box-shadow:6px 0 10px -6px rgba(0,0,0,.18)}
+.ios.dark .tcol0{box-shadow:6px 0 10px -6px rgba(0,0,0,.8)}
+.tgr{border-collapse:collapse;font-size:15px;letter-spacing:-.2px;white-space:nowrap}
+.tgr th{font-size:12px;font-weight:600;color:var(--label2);text-align:left;padding:0 18px 0 0;height:34px;border-bottom:.5px solid var(--sep);letter-spacing:0}
+.tgr td{padding:0 18px 0 0;height:42px;border-bottom:.5px solid var(--sep)}
+.tgr td.c,.tgr th.c{text-align:center}
+.tgr .y{color:var(--tint)} .tgr .n{color:var(--label3)}
+.tgr td.cell-sel{position:relative;color:var(--tint);font-weight:600}
+.tgr td.cell-sel::after{content:"";position:absolute;inset:5px 6px 5px -8px;border-radius:9px;box-shadow:inset 0 0 0 2px var(--tint);background:var(--tintbg)}
+.tgr .d0{font-weight:600}
+.tgr .typ{display:inline-block;width:14px;color:var(--label3);font-size:11px;margin-right:2px}
+.sbar{height:4px;border-radius:2px;background:var(--label3);width:120px;margin:8px 0 0 130px;opacity:.8}
+.calh{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 8px}
+.calh b{font-size:17px;font-weight:600;display:flex;align-items:center;gap:4px}
+.calh b svg.i{width:14px;height:14px;color:var(--tint);stroke-width:2.6}
+.calh .ar{display:flex;gap:24px;color:var(--tint)}
+.calh .ar svg.i{width:20px;height:20px;stroke-width:2.3}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;row-gap:2px}
+.cal .wd{font-size:13px;font-weight:600;color:var(--label3);height:22px;text-transform:uppercase}
+.cal span{height:41px;display:grid;place-items:center;font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:0}
+.cal span i{font-style:normal;width:42px;height:42px;border-radius:21px;display:grid;place-items:center}
+.cal .trip i{color:var(--tint)}
+.cal .sel i{background:var(--tint);color:#fff;font-weight:600}
+.cal .tdy i{color:var(--red);font-weight:600}
+
+/* collection */
+.cover{border-radius:5px;flex:none;display:flex;align-items:flex-end;padding:4px;font-family:var(--ny);font-size:6px;line-height:1.1;font-weight:700;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.1)}
+.pill{display:inline-flex;align-items:center;height:24px;border-radius:12px;padding:0 9px;font-size:13px;font-weight:600;letter-spacing:-.08px;white-space:nowrap}
+.pill.rd{background:var(--tintbg);color:var(--tint)}
+.pill.to{background:var(--fill);color:var(--label2)}
+.pill.fn{background:color-mix(in srgb,var(--green) 16%,transparent);color:color-mix(in srgb,var(--green) 80%,var(--label))}
+.lrow{display:flex;align-items:center;gap:14px;padding:10px 16px;position:relative}
+.lrow+.lrow::before{content:"";position:absolute;top:0;left:62px;right:0;height:.5px;background:var(--sep)}
+.lrow .cover{width:32px;height:46px}
+.lrow .t{flex:1;min-width:0}
+.lrow .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .t span{font-size:13px;color:var(--label2);letter-spacing:-.08px}
+.chips{display:flex;gap:8px;padding:0 16px 12px;overflow:hidden}
+.ggrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px;padding:0 16px}
+.gcard{background:var(--cell);border-radius:22px;padding:8px 8px 12px;display:flex;flex-direction:column}
+.gcard .cover{height:152px;border-radius:15px;padding:12px 12px 13px;font-size:17px;line-height:1.12;flex-direction:column;align-items:flex-start;justify-content:space-between;letter-spacing:-.1px}
+.gcard .cover small{font-family:var(--sf);font-size:9.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+.gcard .gt{font-size:15px;font-weight:600;margin:10px 6px 0;letter-spacing:-.24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gcard .ga{font-size:13px;color:var(--label2);margin:1px 6px 8px;letter-spacing:-.08px}
+.gcard .pill{align-self:flex-start;margin-left:6px;height:22px;font-size:12px}
+
+/* move sheet */
+.sfld{height:40px;border-radius:20px;background:var(--fill);display:flex;align-items:center;gap:7px;padding:0 12px;color:var(--label2);margin-bottom:14px}
+.sfld svg.i{width:18px;height:18px}
+.mt .row{min-height:48px}
+.mt .row.sel{color:var(--tint)}
+.mt .row.sel .ck{margin-left:auto;color:var(--tint)}
+.mt .row.sel .ck svg.i{width:18px;height:18px;stroke-width:2.6}
+.mt .row.off{opacity:.38}
+.mt .dis2{margin-left:auto;width:20px;display:grid;place-items:center;color:var(--tint);flex:none}
+.mt .ck+.dis2,.mt .cur+.dis2{margin-left:10px}
+.mt .dis2 svg.i{width:13px;height:13px;stroke-width:2.6}
+.mt .dis{width:16px;display:grid;place-items:center;color:var(--label3);flex:none;margin-right:-6px}
+.mt .dis svg.i{width:12px;height:12px;stroke-width:2.8}
+.mt .row.child{padding-left:38px}
+.mt .row.child+.row::before,.mt .row+.row.child::before{left:78px}
+.mt .row.gchild{padding-left:60px}
+.cur{font-size:13px;color:var(--label2);margin-left:auto}
+
+/* settings */
+.sq{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:#fff;flex:none}
+.sq svg.i{width:18px;height:18px;stroke-width:2.1}
+.set .row+.row::before{left:58px}
+.set .row{min-height:50px}
+.acct{display:flex;align-items:center;gap:14px;padding:14px 16px}
+.av{width:56px;height:56px;border-radius:28px;background:linear-gradient(140deg,#7BA7FF,#5856D6);color:#fff;display:grid;place-items:center;font-size:22px;font-weight:600;flex:none}
+.acct .an b{font-size:19px;font-weight:600;display:block;letter-spacing:-.3px}
+.acct .an>span{font-size:13px;color:var(--label2);letter-spacing:-.08px}
+.dot{width:8px;height:8px;border-radius:4px;background:var(--green);display:inline-block}
+.slab0{font-size:13px;color:var(--label2);padding:16px 36px 7px;text-transform:uppercase;letter-spacing:.02em}
+.sfoot0{font-size:13px;color:var(--label2);padding:0 36px 6px;line-height:1.38;letter-spacing:-.08px;margin-top:-1px}
+
+/* QR */
+.qrw{display:flex;flex-direction:column;align-items:center;text-align:center;padding:4px 0 0}
+.qr{width:200px;height:200px;border-radius:24px;background:#fff;padding:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 6px 20px rgba(0,0,0,.08)}
+.qrw h4{font-size:20px;font-weight:700;margin-top:18px;letter-spacing:-.2px}
+.qrw p{font-size:15px;color:var(--label2);margin-top:6px;line-height:1.4;letter-spacing:-.24px;max-width:300px}
+.qrw .exp{font-size:13px;color:var(--label2);margin-top:12px;font-variant-numeric:tabular-nums;display:flex;gap:6px;align-items:center}
+
+/* properties */
+.prow{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;position:relative}
+.prow+.prow::before{content:"";position:absolute;top:0;left:50px;right:0;height:.5px;background:var(--sep)}
+.prow .pk{display:flex;align-items:center;gap:12px;color:var(--label2);width:112px;flex:none}
+.prow .pk svg.i{width:20px;height:20px}
+.prow .pv2{flex:1;display:flex;gap:6px;justify-content:flex-end;align-items:center;min-width:0;white-space:nowrap}
+.tchip{height:26px;border-radius:13px;padding:0 10px;display:inline-flex;align-items:center;font-size:14px;background:var(--fill);letter-spacing:-.15px}
+.stars{color:var(--orange);letter-spacing:2px;font-size:17px}
+.stars i{font-style:normal;color:var(--label3)}
+
+/* history */
+.hrow{display:flex;gap:12px;padding:11px 16px;position:relative;align-items:center}
+.hrow+.hrow::before{content:"";position:absolute;top:0;left:58px;right:0;height:.5px;background:var(--sep)}
+.hrow .hi{width:30px;height:30px;border-radius:15px;background:var(--fill);display:grid;place-items:center;color:var(--label2);flex:none}
+.hrow .hi svg.i{width:17px;height:17px}
+.hrow .t{flex:1;min-width:0}
+.hrow .t b{font-weight:500;display:block;font-variant-numeric:tabular-nums}
+.hrow .t span{font-size:13px;color:var(--label2);letter-spacing:-.08px}
+.hrow .dl{font-size:13px;font-variant-numeric:tabular-nums;text-align:right;line-height:1.3}
+.hrow .dl .p{color:var(--green)} .hrow .dl .m{color:var(--red)}
+.hrow.sel{background:var(--fill)}
+.hrow.warn .hi{background:color-mix(in srgb,var(--orange) 18%,transparent);color:var(--orange)}
+.diffp{background:var(--scell);border-radius:24px;padding:14px 16px;font-family:var(--ny);font-size:15.5px;line-height:1.5;letter-spacing:0}
+.diffp del{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent);text-decoration-color:color-mix(in srgb,var(--red) 60%,transparent);border-radius:3px}
+.diffp ins{color:color-mix(in srgb,var(--green) 85%,var(--label));background:color-mix(in srgb,var(--green) 14%,transparent);text-decoration:none;border-radius:3px}
+.diffp .dm{font-family:var(--sf);font-size:12px;color:var(--label2);margin-bottom:6px;letter-spacing:0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></symbol>
+  <symbol id="compose" viewBox="0 0 24 24"><path d="M11 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-4"/><path d="M17.6 3.9l2.5 2.5-8 8-3.4.9.9-3.4z"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="chevd" viewBox="0 0 24 24"><path d="M5.5 9l6.5 6.5L18.5 9"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 2.6V5M12 19v2.4M2.6 12H5M19 12h2.4M5.35 5.35l1.7 1.7M16.95 16.95l1.7 1.7M5.35 18.65l1.7-1.7M16.95 7.05l1.7-1.7"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3h6.5L19 8.5V18a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V5.5A2.5 2.5 0 0 1 7.5 3"/><path d="M13 3v6h6"/></symbol>
+  <symbol id="table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 10h17M3.5 15h17M10 10v9.5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+  <symbol id="sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M9 3.5h6l-.8 5.2 3.3 3.3v1.8h-11V12l3.3-3.3z"/><path d="M12 13.8v6.7"/></symbol>
+  <symbol id="move" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M9.5 13.5h6M13 11l2.5 2.5L13 16"/></symbol>
+  <symbol id="dup" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="3"/><path d="M15.5 8.5V6.5A2.5 2.5 0 0 0 13 4H6.5A2.5 2.5 0 0 0 4 6.5V13a2.5 2.5 0 0 0 2.5 2.5h2"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="share" viewBox="0 0 24 24"><path d="M12 3.5v11M8 7l4-3.5L16 7"/><path d="M8.5 10.5H7.5A2.5 2.5 0 0 0 5 13v5a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18v-5a2.5 2.5 0 0 0-2.5-2.5h-1"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5v-2h5v2M6.5 6.5l1 12.4a1.8 1.8 0 0 0 1.8 1.6h5.4a1.8 1.8 0 0 0 1.8-1.6l1-12.4"/><path d="M10 10.5v6M14 10.5v6"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-2.4 2.5-3.5 5.4-3.5 8.5s1.1 6 3.5 8.5M12 3.5c2.4 2.5 3.5 5.4 3.5 8.5s-1.1 6-3.5 8.5"/></symbol>
+  <symbol id="kbd" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2.6"/><path d="M6.8 7.2h.4M10.2 7.2h.4M13.6 7.2h.4M17 7.2h.4M6.8 10.6h.4M17 10.6h.4M9.7 11.4h4.6M9 18.3l3 2.4 3-2.4"/></symbol>
+  <symbol id="indent" viewBox="0 0 24 24"><path d="M4 5h16M11 10h9M11 14.5h9M4 19.5h16M4.5 9.3l3.2 2.9-3.2 2.9"/></symbol>
+  <symbol id="outdent" viewBox="0 0 24 24"><path d="M4 5h16M11 10h9M11 14.5h9M4 19.5h16M7.7 9.3l-3.2 2.9 3.2 2.9"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17.2l5-4.4 4 3.4 3-2.4 4.5 3.8"/></symbol>
+  <symbol id="undo" viewBox="0 0 24 24"><path d="M8.5 5.5l-4 4 4 4"/><path d="M4.5 9.5h10a5 5 0 0 1 0 10H11"/></symbol>
+  <symbol id="taskc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.6 5-5.2"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><path d="M14 14h2.5v2.5M20 14v.2M14 20h.2M17.5 20H20v-3"/></symbol>
+  <symbol id="laptop" viewBox="0 0 24 24"><rect x="5" y="5.5" width="14" height="9.5" rx="1.8"/><path d="M2.5 18.5h19"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.8"/><path d="M10.6 5.2h2.8"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.6 6.5h.3M4.6 12h.3M4.6 17.5h.3"/></symbol>
+  <symbol id="gal" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></symbol>
+  <symbol id="updown" viewBox="0 0 24 24"><path d="M8 4.5v15M4.5 8L8 4.5 11.5 8M16 19.5v-15M12.5 16l3.5 3.5 3.5-3.5"/></symbol>
+  <symbol id="filter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8 9.5h8M9.5 12.5h5M11 15.5h2"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4.5H15"/></symbol>
+  <symbol id="focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M4 8.5V6.5A2.5 2.5 0 0 1 6.5 4h2M15.5 4h2A2.5 2.5 0 0 1 20 6.5v2M20 15.5v2a2.5 2.5 0 0 1-2.5 2.5h-2M8.5 20h-2A2.5 2.5 0 0 1 4 17.5v-2"/></symbol>
+  <symbol id="width" viewBox="0 0 24 24"><path d="M4 5v14M20 5v14M7.5 12h9M10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/></symbol>
+  <symbol id="tray" viewBox="0 0 24 24"><path d="M3.5 13.5l2.4-7.2A2 2 0 0 1 7.8 5h8.4a2 2 0 0 1 1.9 1.3l2.4 7.2v5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M3.5 13.5h5l1 2h5l1-2h5"/></symbol>
+  <symbol id="shift" viewBox="0 0 24 24"><path d="M12 4.5l7.5 8h-4v6.5h-7v-6.5h-4z"/></symbol>
+  <symbol id="del" viewBox="0 0 24 24"><path d="M9 5.5h10a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H9L2.8 12z"/><path d="M11.8 9.5l5 5M16.8 9.5l-5 5"/></symbol>
+  <symbol id="ret" viewBox="0 0 24 24"><path d="M19 5.5v6a3 3 0 0 1-3 3H5.5"/><path d="M9.5 10.5l-4 4 4 4"/></symbol>
+  <symbol id="emoji" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.3a4.3 4.3 0 0 0 7 0M9.4 9.6h.2M14.4 9.6h.2"/></symbol>
+  <symbol id="text" viewBox="0 0 24 24"><path d="M5 6.5h14M12 6.5v12"/></symbol>
+  <symbol id="circ" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/></symbol>
+  <symbol id="hash" viewBox="0 0 24 24"><path d="M9.5 4l-2 16M16.5 4l-2 16M4.5 9h16M3.5 15h16"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.8-5 2.8 1-5.6-4.1-3.9 5.6-.7z"/></symbol>
+  <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="arrowdn" viewBox="0 0 24 24"><path d="M12 4v15M6.5 13.5L12 19l5.5-5.5"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4l9 15.5H3z"/><path d="M12 10v4.2M12 17.1v.2"/></symbol>
+  <symbol id="merge" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="12" r="2"/><path d="M7 7.5v9M7 9c0 3 4 3 8 3"/></symbol>
+  <symbol id="font" viewBox="0 0 24 24"><path d="M3.5 18.5l5-13 5 13M5.3 14h6.4M15 12.5a3 3 0 1 1 5.5 1.7v4.3M20.5 14.5a3 3 0 1 0 0 3.5"/></symbol>
+  <symbol id="house" viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5v8a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 19z"/><path d="M10 20.5v-5h4v5"/></symbol>
+  <symbol id="updn" viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/></symbol>
+  <symbol id="export" viewBox="0 0 24 24"><path d="M12 14V3.5M8 7l4-3.5L16 7M5 13v5a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18v-5"/></symbol>
+</svg>
+
+<div class="top">
+  <div>
+    <h1>iPhone · components</h1>
+    <p>bit on iOS 26 with Liquid Glass. Each frame names the UIKit piece it maps to. These are directions: the real thing follows the SDK.</p>
+  </div>
+  <div class="seg" id="theme"><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></div>
+</div>
+
+<div class="grid">
+
+<!-- ============ 1 · Editor + formatting bar ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="topfade"></div>
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+        <span class="rg"><span class="gc glass"><span class="aa">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span>
+    <span class="gb pri"><svg class="i" style="stroke-width:2.4"><use href="#check"/></svg></span></span>
+   </div>
+   <div class="ed ny">
+    <p>The best tools are quiet. They show up when you need them, and the rest of the time the writing is the point.</p>
+    <p>좋은 도구는 조용하다. 필요할 때만 나타나고, 나머지 시간에는 글이 주인공이다.</p>
+    <h3 style="font-size:19px;margin:8px 0 4px">Before the next draft</h3>
+    <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Reread the <span class="lnk">Typography</span> notes</span></div>
+    <div class="task"><span class="cb"></span><span>Cut section two in half <span class="date">Dec 3</span></span></div>
+    <div class="task"><span class="cb"></span><span>Slow is not the same as quie<span class="caret"></span></span></div>
+   </div>
+  </div>
+  <div class="fbar">
+   <div class="grp glass">
+    <span class="it">[[</span>
+    <span class="it" style="font-size:20px;font-weight:500">@</span>
+    <span class="it on"><svg class="i"><use href="#taskc"/></svg></span>
+    <span class="it"><svg class="i"><use href="#indent"/></svg></span>
+    <span class="it"><svg class="i"><use href="#outdent"/></svg></span>
+   </div>
+   <div class="grp glass">
+    <span class="it"><svg class="i"><use href="#table"/></svg></span>
+    <span class="it"><svg class="i"><use href="#image"/></svg></span>
+    <span class="it"><span class="fx"><b>√</b>x</span></span>
+   </div>
+   <span class="sp1"></span>
+   <span class="gb glass"><svg class="i"><use href="#undo"/></svg></span>
+  </div>
+  <div class="kb" data-l="en" data-p="“quie”|quiet|quietly"></div>
+ </div></div></div>
+ <div class="meta"><h2><b>01</b>Editor · formatting bar</h2><p>Stock: <code>UIToolbar</code> of <code>UIBarButtonItem</code> groups as the text view’s <code>inputAccessoryView</code>. Task is tinted because the caret is in a task line. New York page.</p></div></section>
+
+<!-- ============ 2 · [[ link completion ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="topfade"></div>
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+        <span class="rg"><span class="gb pri"><svg class="i" style="stroke-width:2.4"><use href="#check"/></svg></span></span>
+   </div>
+   <div class="ed" style="bottom:600px"></div>
+   <div class="doc" style="position:absolute;left:0;right:0;top:104px;padding-top:0">
+    <h1 style="margin-top:0">Saturday, November 29</h1>
+    <p style="margin-top:8px">Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.</p>
+    <p>숙소 후보는 여기에 정리: <span class="mk">[[</span><span class="marked">도쿄</span><span class="caret"></span></p>
+   </div>
+  </div>
+  <div class="sugg glass">
+   <div class="s sel"><span class="ico">🗾</span><span class="t"><b><em>도쿄</em> 여행</b><span>Pages · edited yesterday</span></span><span class="ret-hint">return</span></div>
+   <div class="s"><span class="ico">☕️</span><span class="t"><b><em>도쿄</em> 카페 리스트</b><span>도쿄 여행</span></span></div>
+   <div class="s"><span class="ico">🚄</span><span class="t"><b><em>도쿄</em> → 교토, Day 4</b><span>도쿄 여행 › 일정</span></span></div>
+   <div class="hr"></div>
+   <div class="s new"><span class="pl"><svg class="i"><use href="#plus"/></svg></span><span class="t"><b style="font-weight:500">Create “도쿄”</b><span>New page inside Saturday, November 29</span></span></div>
+  </div>
+  <div class="kb ko" data-l="ko" data-p="도쿄|도쿄에|도쿄의"></div>
+ </div></div></div>
+ <div class="meta"><h2><b>02</b><code style="font-size:14px">[[</code> link completion</h2><p>Custom: UIKit has no inline completion list. Built as a <code>UITableView</code> of stock list cells that replaces the accessory toolbar. Recent pages first, “Create” last.</p></div></section>
+
+<!-- ============ 3 · Aa sheet ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="gc glass"><span class="aa on">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="doc ny" data-doc="ny"></div>
+  </div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <div class="shead"><span></span><span class="ttl">Page</span><span class="sbtn"><svg class="i"><use href="#x"/></svg></span></div>
+   <div class="sgroup noi">
+    <div class="row"><span style="font-family:var(--sf)">SF Pro <span class="val" style="margin-left:4px">가나다</span></span></div>
+    <div class="row"><span style="font-family:var(--ny);font-size:18px;letter-spacing:0">New York <span class="val" style="margin-left:4px">가나다</span></span><span class="trail tint"><svg class="i" style="width:18px;height:18px;color:var(--tint);stroke-width:2.6"><use href="#check"/></svg></span></div>
+   </div>
+   <div class="sgroup noi" style="margin-top:12px">
+    <div class="row"><span>Width</span><span style="margin-left:auto;width:232px" class="segc"><span>Narrow</span><span class="on">Standard</span><span>Wide</span></span></div>
+    <div class="row"><span>Share</span><span style="margin-left:auto;width:232px" class="segc"><span>Off</span><span>Snapshot</span><span class="on">Live</span></span></div>
+    <div class="row"><span class="tint">bit.ij5.dev/s/slowly</span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span>Focus Mode</span><span class="sw" style="margin-left:auto"></span></div>
+   </div>
+   <div class="sfoot" style="text-align:center;font-variant-numeric:tabular-nums">1,284 words · 7,410 characters · 6 min read</div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>03</b>Page “Aa” sheet</h2><p>Stock: <code>UISheetPresentationController</code> <code>.medium</code> detent with an inset-grouped list, <code>UISegmentedControl</code> and <code>UISwitch</code>. Each font name is set in its own font.</p></div></section>
+
+<!-- ============ 4 · Share link ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="gc glass"><span class="aa on">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="doc ny" data-doc="ny"></div>
+  </div>
+  <div class="sheet" style="top:330px">
+   <div class="grab"></div>
+   <div class="shead"><span class="sbtn"><svg class="i"><use href="#back"/></svg></span><span class="ttl">Share Link</span><span class="sbtn"><svg class="i"><use href="#x"/></svg></span></div>
+   <div class="sgroup">
+    <div class="row" style="min-height:60px"><span class="rico tint"><svg class="i"><use href="#globe"/></svg></span><span class="t"><span style="font-weight:600">bit.ij5.dev/s/slowly</span><span class="sub">Anyone with the link can read it</span></span></div>
+    <div class="row tint"><span class="rico tint"><svg class="i"><use href="#dup"/></svg></span><span>Copy Link</span></div>
+    <div class="row tint"><span class="rico tint"><svg class="i"><use href="#share"/></svg></span><span>Share…</span></div>
+   </div>
+   <div class="sgroup noi" style="margin-top:20px">
+    <div class="row"><span>Mode</span><span style="margin-left:auto;width:196px" class="segc"><span>Snapshot</span><span class="on">Live</span></span></div>
+    <div class="row"><span>Updated</span><span class="trail">Just now</span></div>
+   </div>
+   <div class="sfoot">Live pages follow your edits within a few seconds. A snapshot stays as it is until you tap Update. Not indexed by search engines.</div>
+   <div class="sgroup noi" style="margin-top:20px">
+    <div class="row destr"><span>Revoke Link</span></div>
+   </div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>04</b>Share link</h2><p>Stock: pushed inside the same sheet’s navigation stack; inset-grouped list with action rows, a <code>UISegmentedControl</code> and a destructive row.</p></div></section>
+
+<!-- ============ 5 · Context menu ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="nav"><span></span><span class="gb glass"><svg class="i"><use href="#more"/></svg></span></div>
+   <div class="lt">Library</div>
+   <div class="group">
+    <div class="today2">
+     <span class="tgr"><b>Today</b><span>Saturday, November 29</span></span>
+     <span class="tleft"><span class="ring"></span>3</span>
+     <svg class="i tch"><use href="#chev"/></svg>
+    </div>
+   </div>
+   <div class="sh">Pinned</div>
+   <div class="group">
+    <div class="row"><span class="ico">📚</span><span>Reading list</span><span class="trail">24<svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🛠️</span><span>Projects</span><span class="trail">8<svg class="i"><use href="#chev"/></svg></span></div>
+   </div>
+   <div class="sh">Pages</div>
+   <div class="group">
+    <div class="row"><span class="ico">✍️</span><span>Essays</span><span class="trail">5<svg class="i chev"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🧭</span><span>bit — design notes</span><span class="trail">3<svg class="i chev open"><use href="#chev"/></svg></span></div>
+    <div class="row child"><span class="ico">🔁</span><span>Sync engine</span></div>
+    <div class="row child"><span class="ico">🔤</span><span>Typography</span></div>
+    <div class="row"><span class="ico">🗾</span><span>도쿄 여행</span><span class="trail"><svg class="i chev"><use href="#chev"/></svg></span></div>
+   </div>
+  </div>
+  <div class="blurall"></div>
+  <div class="pv">
+   <div class="doc">
+    <h1>Sync engine</h1>
+    <div class="props">bit — design notes<i>·</i>Edited 2h ago</div>
+    <p>Every change is written to the local database <i>and</i> to an outbox in the same transaction. The UI never waits.</p>
+    <p>서버는 순서만 매기고 절대 병합하지 않는다. Merging happens on the device, per paragraph.</p>
+    <h3>Open questions</h3>
+    <div class="task" style="font-size:15px"><span class="cb" style="width:19px;height:19px"></span><span>APNs budget for silent pushes</span></div>
+   </div>
+  </div>
+  <div class="cmenu">
+   <div class="mi"><svg class="i"><use href="#pin"/></svg>Pin</div>
+   <div class="mi"><svg class="i"><use href="#move"/></svg>Move…</div>
+   <div class="mi"><svg class="i"><use href="#dup"/></svg>Duplicate</div>
+   <div class="gap"></div>
+   <div class="mi"><svg class="i"><use href="#link"/></svg>Copy Link</div>
+   <div class="mi"><svg class="i"><use href="#globe"/></svg>Share Link…</div>
+   <div class="gap"></div>
+   <div class="mi red"><svg class="i"><use href="#trash"/></svg>Delete</div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>05</b>Context menu on a page</h2><p>Stock: <code>UIContextMenuInteraction</code> with a preview provider (the preview is the real page, rendered small).</p></div></section>
+
+<!-- ============ 6 · Swipe actions ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="topfade"></div>
+   <div class="nav"><span></span><span class="navt">Library</span><span class="gb glass"><svg class="i"><use href="#more"/></svg></span></div>
+   <div class="sh" style="padding-top:8px">Pages</div>
+   <div class="group">
+    <div class="srow"><div class="act l" style="background:var(--orange)"><span><svg class="i"><use href="#pin"/></svg>Pin</span></div>
+     <div class="rc" style="transform:translateX(76px)"><span class="ico">✍️</span><span>Essays</span><span class="trail">5<svg class="i chev"><use href="#chev"/></svg></span></div></div>
+    <div class="row"><span class="ico">🧭</span><span>bit — design notes</span><span class="trail">3<svg class="i chev open"><use href="#chev"/></svg></span></div>
+    <div class="row child"><span class="ico">🔁</span><span>Sync engine</span></div>
+    <div class="srow child"><div class="act r"><span style="background:var(--indigo)"><svg class="i"><use href="#move"/></svg>Move</span><span style="background:var(--red)"><svg class="i"><use href="#trash"/></svg>Trash</span></div>
+     <div class="rc" style="transform:translateX(-152px)"><span class="ico">🔤</span><span>Typography</span></div></div>
+    <div class="row"><span class="ico">🗾</span><span>도쿄 여행</span><span class="trail">4<svg class="i chev"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🎧</span><span>Listening log</span><span class="trail"><svg class="i chev"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🧾</span><span>Taxes 2025</span><span class="trail">2<svg class="i chev"><use href="#chev"/></svg></span></div>
+   </div>
+   <p class="hint">Two states drawn at once. Full swipe right pins; full swipe left moves to Trash, with an Undo toast instead of a confirmation.</p>
+
+   <div class="sh">Pinned</div>
+   <div class="group">
+    <div class="srow"><div class="act l" style="background:var(--gray)"><span><svg class="i"><use href="#pin"/></svg>Unpin</span></div>
+     <div class="rc" style="transform:translateX(76px)"><span class="ico">📚</span><span>Reading list</span><span class="trail">24<svg class="i"><use href="#chev"/></svg></span></div></div>
+    <div class="row"><span class="ico">🛠️</span><span>Projects</span><span class="trail">8<svg class="i"><use href="#chev"/></svg></span></div>
+   </div>
+  </div>
+  <div class="bbar">
+   <span class="gb glass"><svg class="i"><use href="#cal"/></svg></span>
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search<svg class="i mic" style="width:19px;height:19px"><use href="#mic"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>06</b>Swipe actions</h2><p>Stock: <code>UISwipeActionsConfiguration</code>, leading Pin (Unpin under Pinned), trailing Move and Trash. Two states drawn at once.</p></div></section>
+
+<!-- ============ 7a · Search idle ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="nav"><span class="navt">Search</span></div>
+   <div class="scopes"><span class="segc" style="flex:1"><span class="on">All</span><span>Pages</span><span>Tasks</span><span>Daily</span></span></div>
+   <div class="sh" style="font-size:17px;padding-top:14px">Recent <small>Clear</small></div>
+   <div class="group rs">
+    <div class="row"><svg class="i"><use href="#clock"/></svg><span>sync engine</span></div>
+    <div class="row"><svg class="i"><use href="#clock"/></svg><span>료칸</span></div>
+    <div class="row"><svg class="i"><use href="#clock"/></svg><span>#essay</span></div>
+    <div class="row"><svg class="i"><use href="#clock"/></svg><span>@today</span><span class="trail" style="font-size:13px">open tasks</span></div>
+   </div>
+  </div>
+  <div class="sfield" style="bottom:344px">
+   <span class="search glass"><svg class="i" style="width:19px;height:19px;color:var(--label2)"><use href="#search"/></svg><span class="caret" style="margin-left:-2px"></span><span class="ph">Pages, tasks, dates</span><svg class="i mic" style="width:19px;height:19px;color:var(--label2)"><use href="#mic"/></svg></span>
+   <span class="gb glass" style="width:48px;height:48px;border-radius:24px"><svg class="i"><use href="#x"/></svg></span>
+  </div>
+  <div class="kb" data-l="en" data-p="I|The|I’m"></div>
+ </div></div></div>
+ <div class="meta"><h2><b>07</b>Search · active</h2><p>Stock: <code>UISearchController</code> in the bottom toolbar (iOS 26) with <code>scopeButtonTitles</code>; recents are a plain list.</p></div></section>
+
+<!-- ============ 7b · Search results ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="topfade"></div>
+   <div class="nav"><span class="navt">Search</span></div>
+   <div class="scopes"><span class="segc" style="flex:1"><span class="on">All</span><span>Pages</span><span>Tasks</span><span>Daily</span></span></div>
+   <div class="sh" style="font-size:17px;padding-top:12px">Pages</div>
+   <div class="group">
+    <div class="res"><span class="ico">🔁</span><span class="t"><b><mark>Sync</mark> engine</b><span class="path">bit — design notes</span><span class="sn">Ops go to an outbox in the same transaction. <mark>Sync</mark> should feel invisible, like Things Cloud.</span></span></div>
+    <div class="res"><span class="ico">📄</span><span class="t"><b>On writing slowly</b><span class="path">Essays</span><span class="sn">…a tool that never asks you to <mark>sync</mark>, save or pick a folder. 그냥 쓰면 된다.</span></span></div>
+   </div>
+   <div class="sh" style="font-size:17px">Tasks</div>
+   <div class="group">
+    <div class="res"><span class="cb"></span><span class="t"><b style="font-weight:400"><mark>Sync</mark> spike: DO WebSocket echo <span class="date">Dec 3</span></b><span class="path">🛠️ Projects › bit</span></span></div>
+   </div>
+   <div class="sh" style="font-size:17px">Daily <small>See all 9</small></div>
+   <div class="group">
+    <div class="res"><span class="ico">📅</span><span class="t"><b>Friday, November 28</b><span class="sn">Finished the <mark>sync</mark> design. 내일은 표 편집기.</span></span></div>
+   </div>
+  </div>
+  <div class="bbar">
+   <span class="search glass" style="color:var(--label)"><svg class="i" style="width:19px;height:19px;color:var(--label2)"><use href="#search"/></svg>sync<span class="clr" style="width:20px;height:20px;border-radius:10px;background:var(--label3);display:grid;place-items:center;margin-left:auto;color:var(--bg)"><svg class="i" style="width:11px;height:11px;stroke-width:3"><use href="#x"/></svg></span></span>
+   <span class="gb glass"><svg class="i"><use href="#x"/></svg></span>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>07b</b>Search · results</h2><p>Stock: same controller, keyboard dismissed on scroll. Result cells are <code>UIListContentConfiguration</code> with attributed (highlighted) text.</p></div></section>
+
+<!-- ============ 8 · Daily note ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="rg"><span class="gc glass"><span><svg class="i"><use href="#back"/></svg></span><span style="color:var(--label3)"><svg class="i"><use href="#chev"/></svg></span></span><span class="gb glass"><svg class="i"><use href="#cal"/></svg></span></span>
+   </div>
+   <div class="doc" style="padding-top:2px">
+    <div class="eyebrow">Today</div>
+    <h1 style="margin-top:2px">Saturday, November 29</h1>
+    <div class="props" style="margin-bottom:12px">Week 48<i>·</i>Daily</div>
+    <div class="due">
+     <div class="dh"><span>Due today</span><span>1 of 3</span></div>
+     <div class="task"><span class="cb"></span><span>Book the ryokan for Day 3<span class="src">🗾 도쿄 여행</span></span></div>
+     <div class="task"><span class="cb"></span><span>Send Min-ji the second draft<span class="src">✍️ Essays › On writing slowly</span></span></div>
+     <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Outbox schema review<span class="src">🔁 Sync engine</span></span></div>
+    </div>
+    <h3>Morning</h3>
+    <p>Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로 — keep the grid quiet, no borders on the outside.</p>
+    <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Run, 5 km by the river</span></div>
+    <div class="task"><span class="cb"></span><span>Read 30 pages of <span class="lnk">Piranesi</span></span></div>
+    <h3>Notes</h3>
+    <p>Min-ji: “a notes app should feel like a pencil.” 맞는 말.</p>
+   </div>
+  </div>
+  <div class="bbar">
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search<svg class="i mic" style="width:19px;height:19px"><use href="#mic"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>08</b>Daily note</h2><p>Stock: <code>UINavigationBar</code> items (back, ‹ › group, calendar). Custom: the “Due today” box is part of the text view, not a control.</p></div></section>
+
+<!-- ============ 9 · Table + cell sheet ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="gc glass"><span class="aa">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="doc" style="padding-top:0">
+    <h1>도쿄 여행</h1>
+    <div class="props">Dec 12 – 16<i>·</i>Trip<i>·</i>5 nights</div>
+    <div class="tblw">
+     <div class="tcol0"><table class="tgr"><thead><tr><th>Day</th></tr></thead><tbody>
+      <tr><td class="d0">Day 1</td></tr><tr><td class="d0">Day 2</td></tr><tr><td class="d0">Day 3</td></tr><tr><td class="d0">Day 4</td></tr><tr><td class="d0">Day 5</td></tr></tbody></table></div>
+     <div class="tbls" style="padding-left:96px">
+      <table class="tgr"><thead><tr><th>Date</th><th>Plan</th><th>Stay</th><th class="c">Booked</th></tr></thead><tbody>
+       <tr><td>Fri, Dec 12</td><td>기요스미 정원, coffee</td><td>Asakusa</td><td class="c y">✓</td></tr>
+       <tr><td>Sat, Dec 13</td><td>야나카 산책, slow day</td><td>Asakusa</td><td class="c y">✓</td></tr>
+       <tr><td class="cell-sel">Sun, Dec 14</td><td>Hakone day trip</td><td>료칸, Gora</td><td class="c n">—</td></tr>
+       <tr><td>Mon, Dec 15</td><td>시모키타자와</td><td>Shibuya</td><td class="c y">✓</td></tr>
+       <tr><td>Tue, Dec 16</td><td>Flight 14:20</td><td class="n">—</td><td class="c n">—</td></tr>
+      </tbody></table>
+     </div>
+    </div>
+    <div class="sbar"></div>
+   </div>
+  </div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <div class="shead"><span class="sbtn"><svg class="i"><use href="#x"/></svg></span><span class="ttl">Date<small>Day 3</small></span><span class="sbtn pri"><svg class="i" style="stroke-width:2.6"><use href="#check"/></svg></span></div>
+   <div class="sgroup" style="padding:12px 12px 6px">
+    <div class="calh"><b>December 2025 <svg class="i"><use href="#chev"/></svg></b><span class="ar"><svg class="i"><use href="#back"/></svg><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="cal" id="calgrid"></div>
+   </div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>09</b>Table · tap a cell</h2><p>Custom: the grid is a text attachment with a horizontal scroll view and a pinned first column. Stock: the cell sheet uses an inline <code>UIDatePicker</code>.</p></div></section>
+
+<!-- ============ 10a · Collection list + view menu ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="gc glass"><span class="on"><svg class="i"><use href="#list"/></svg></span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="lt">Reading list</div>
+   <div class="group" id="rlist"></div>
+  </div>
+  <div class="bbar">
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search Reading list</span>
+   <span class="gb glass tint"><svg class="i"><use href="#plus"/></svg></span>
+  </div>
+  <div class="cmenu" style="left:auto;right:16px;top:108px;width:262px">
+   <div class="mh">View as</div>
+   <div class="mi"><span class="ck"></span>Table<span class="vv"><svg class="i" style="width:20px;height:20px;color:var(--label)"><use href="#table"/></svg></span></div>
+   <div class="mi"><span class="ck"><svg class="i"><use href="#check"/></svg></span>List<span class="vv"><svg class="i" style="width:20px;height:20px;color:var(--label)"><use href="#list"/></svg></span></div>
+   <div class="mi"><span class="ck"></span>Gallery<span class="vv"><svg class="i" style="width:20px;height:20px;color:var(--label)"><use href="#gal"/></svg></span></div>
+   <div class="gap"></div>
+   <div class="mi"><svg class="i"><use href="#updown"/></svg>Sort<span class="vv">Status <svg class="i"><use href="#chev"/></svg></span></div>
+   <div class="mi"><svg class="i"><use href="#filter"/></svg>Filter<span class="vv">None <svg class="i"><use href="#chev"/></svg></span></div>
+   <div class="mi"><svg class="i"><use href="#eye"/></svg>Properties…</div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>10</b>Collection · list + view menu</h2><p>Stock: a bar button with a <code>UIMenu</code> pull-down: an inline single-selection section (Table / List / Gallery), then Sort and Filter submenus.</p></div></section>
+
+<!-- ============ 10b · Gallery ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="topfade" style="height:100px"></div>
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="gc glass"><span class="on"><svg class="i"><use href="#gal"/></svg></span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="lt">Reading list</div>
+   <div class="ggrid" id="rgal"></div>
+  </div>
+  <div class="bbar">
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search Reading list</span>
+   <span class="gb glass tint"><svg class="i"><use href="#plus"/></svg></span>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>10b</b>Collection · gallery</h2><p>Stock: <code>UICollectionViewCompositionalLayout</code>, 2 columns. Custom: the card content (a color-block cover with the title in New York, plus a status pill).</p></div></section>
+
+<!-- ============ 11 · Move to ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav"><span class="gb glass"><svg class="i"><use href="#back"/></svg></span><span class="gc glass"><span class="aa">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span></div>
+   <div class="doc"><h1>Typography</h1><p>SF Pro for UI, New York for long reading.</p></div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet large" style="background:var(--grouped)">
+   <div class="grab"></div>
+   <div class="shead"><span class="sbtn"><svg class="i"><use href="#x"/></svg></span><span class="ttl">Move<small>🔤 Typography</small></span><span class="sbtn txt pri">Move</span></div>
+   <div class="sfld"><svg class="i"><use href="#search"/></svg>Search pages</div>
+   <div class="sgroup mt">
+    <div class="row"><span class="ico" style="color:var(--label2)"><svg class="i" style="width:21px;height:21px"><use href="#tray"/></svg></span><span>Top level</span></div>
+    <div class="row"><span class="ico">📚</span><span>Reading list</span></div>
+    <div class="row"><span class="ico">🛠️</span><span>Projects</span><span class="dis2"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row sel"><span class="ico">✍️</span><span>Essays</span><span class="ck"><svg class="i"><use href="#check"/></svg></span><span class="dis2"><svg class="i chev open"><use href="#chev"/></svg></span></div>
+    <div class="row child"><span class="ico">📄</span><span>On writing slowly</span></div>
+    <div class="row child"><span class="ico">📄</span><span>The cost of whimsy</span></div>
+    <div class="row"><span class="ico">🧭</span><span>bit — design notes</span><span class="cur">Current</span><span class="dis2"><svg class="i chev open"><use href="#chev"/></svg></span></div>
+    <div class="row child"><span class="ico">🔁</span><span>Sync engine</span></div>
+    <div class="row child off"><span class="ico">🔤</span><span>Typography</span></div>
+    <div class="row"><span class="ico">🗾</span><span>도쿄 여행</span><span class="dis2"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🎧</span><span>Listening log</span></div>
+   </div>
+   <div class="sfoot">Typography and its 2 subpages will move into Essays.</div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>11</b>Move to…</h2><p>Stock: sheet at <code>.large</code> with a <code>UISearchController</code> and an outline list (<code>UICellAccessory.outlineDisclosure</code>).</p></div></section>
+
+<!-- ============ 12 · Settings ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="nav"><span class="gb glass"><svg class="i"><use href="#back"/></svg></span></div>
+   <div class="lt">Settings</div>
+   <div class="group"><div class="acct"><span class="av">IJ</span><span class="an"><b>Injoon</b><span>Signed in via ij5.dev</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div></div>
+   <div class="slab0">Devices</div>
+   <div class="group set">
+    <div class="row"><span class="sq" style="background:var(--gray)"><svg class="i"><use href="#phone"/></svg></span><span class="t"><span>This iPhone</span><span class="sub">iPhone 17 Pro</span></span><span class="trail"><span class="dot"></span></span></div>
+    <div class="row"><span class="sq" style="background:var(--gray)"><svg class="i"><use href="#laptop"/></svg></span><span class="t"><span>MacBook Pro</span><span class="sub">Active 2 min ago · nearby</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="sq" style="background:var(--tint)"><svg class="i"><use href="#qr"/></svg></span><span class="tint">Pair New Device…</span></div>
+   </div>
+   <div class="slab0">Pages</div>
+   <div class="group set">
+    <div class="row"><span class="sq" style="background:var(--orange)"><svg class="i"><use href="#house"/></svg></span><span>Open to</span><span class="trail">Library<svg class="i"><use href="#updn"/></svg></span></div>
+    <div class="row"><span class="sq" style="background:var(--indigo)"><svg class="i"><use href="#font"/></svg></span><span>Default font</span><span class="trail">New York<svg class="i"><use href="#updn"/></svg></span></div>
+    <div class="row"><span class="sq" style="background:var(--red)"><svg class="i"><use href="#cal"/></svg></span><span>Daily note title</span><span class="trail">System<svg class="i"><use href="#chev"/></svg></span></div>
+   </div>
+   <div class="sfoot0">Today’s note is called “Saturday, November 29”. It follows the system language.</div>
+   <div class="group set" style="margin-top:14px">
+    <div class="row"><span class="sq" style="background:var(--gray)"><svg class="i"><use href="#trash"/></svg></span><span>Trash</span><span class="trail">12<svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="sq" style="background:var(--teal)"><svg class="i"><use href="#export"/></svg></span><span>Export as Markdown…</span></div>
+   </div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>12</b>Settings</h2><p>Stock: inset-grouped list. Open to and Default font use <code>UICellAccessory.popUpMenu</code>; Daily note title pushes a list.</p></div></section>
+
+<!-- ============ 12b · Pair device ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen g">
+  <div class="content">
+   <div class="nav"><span class="gb glass"><svg class="i"><use href="#back"/></svg></span></div>
+   <div class="lt">Settings</div>
+   <div class="group"><div class="acct"><span class="av">IJ</span><span class="an"><b>Injoon</b><span>Signed in via ij5.dev</span></span></div></div>
+   <div class="slab0">Devices</div>
+   <div class="group set">
+    <div class="row"><span class="sq" style="background:var(--gray)"><svg class="i"><use href="#phone"/></svg></span><span>This iPhone</span></div>
+    <div class="row"><span class="sq" style="background:var(--gray)"><svg class="i"><use href="#laptop"/></svg></span><span>MacBook Pro</span></div>
+   </div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet" style="top:300px">
+   <div class="grab"></div>
+   <div class="shead"><span></span><span class="ttl">Pair New Device</span><span class="sbtn"><svg class="i"><use href="#x"/></svg></span></div>
+   <div class="qrw">
+    <div class="qr"><svg id="qrcode" viewBox="0 0 29 29" width="172" height="172" shape-rendering="crispEdges"></svg></div>
+    <h4>Scan with the other device</h4>
+    <p>Open bit on the new device and choose “Pair with Another Device”. Or sign in with ij5.dev there.</p>
+    <span class="exp"><svg class="i" style="width:15px;height:15px"><use href="#clock"/></svg>Code expires in 4:52</span>
+   </div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>12b</b>Pair new device</h2><p>Stock: sheet with a list. Custom: only the one-time QR image.</p></div></section>
+
+<!-- ============ 13a · Properties sheet ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav"><span class="gb glass"><svg class="i"><use href="#back"/></svg></span><span class="gc glass"><span class="aa">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span></div>
+   <div class="doc ny" style="padding-top:0">
+    <h1>Piranesi</h1>
+    <div class="props" style="color:var(--tint)">Susanna Clarke<i>·</i>Reading<i>·</i>Started Nov 3</div>
+    <p>The beauty of the House is immeasurable; its kindness infinite.</p>
+   </div>
+  </div>
+  <div class="sheet" style="top:250px">
+   <div class="grab"></div>
+   <div class="shead"><span></span><span class="ttl">Properties</span><span class="sbtn pri"><svg class="i" style="stroke-width:2.6"><use href="#check"/></svg></span></div>
+   <div class="sgroup">
+    <div class="prow"><span class="pk"><svg class="i"><use href="#person"/></svg>Author</span><span class="pv2">Susanna Clarke</span></div>
+    <div class="prow"><span class="pk"><svg class="i"><use href="#circ"/></svg>Status</span><span class="pv2"><span class="val">Reading</span><svg class="i" style="width:14px;height:14px;color:var(--label3);stroke-width:2.4"><use href="#updn"/></svg></span></div>
+    <div class="prow"><span class="pk"><svg class="i"><use href="#cal"/></svg>Started</span><span class="pv2"><span class="tchip">Nov 3, 2025</span></span></div>
+    <div class="prow"><span class="pk"><svg class="i"><use href="#star"/></svg>Rating</span><span class="pv2"><span class="val">4 of 5</span></span></div>
+    <div class="prow"><span class="pk"><svg class="i"><use href="#hash"/></svg>Tags</span><span class="pv2"><span class="val">fiction, fantasy</span><svg class="i" style="width:13px;height:13px;color:var(--label3);stroke-width:2.6"><use href="#chev"/></svg></span></div>
+    <div class="prow"><span class="pk"><svg class="i"><use href="#link"/></svg>URL</span><span class="pv2 tint" style="overflow:hidden;text-overflow:ellipsis;display:block;text-align:right">bloomsbury.com/piranesi</span></div>
+   </div>
+   <div class="sgroup noi" style="margin-top:12px">
+    <div class="row tint"><svg class="i" style="width:20px;height:20px"><use href="#plus"/></svg>Add Property</div>
+   </div>
+   <div class="sfoot">Shared by every page in Reading list. Rename or change types from the collection.</div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>13</b>Properties</h2><p>Stock: sheet with <code>.valueCell</code> rows, a compact <code>UIDatePicker</code> and pop-up menus. Opens when you tap the property line under the title.</p></div></section>
+
+<!-- ============ 13b · Version history ============ -->
+<section class="cand"><div class="dw"><div class="device ios"><div class="screen">
+  <div class="content">
+   <div class="nav"><span class="gb glass"><svg class="i"><use href="#back"/></svg></span></div>
+   <div class="doc ny"><h1>On writing slowly</h1></div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet large" style="background:var(--grouped)">
+   <div class="grab"></div>
+   <div class="shead"><span class="sbtn"><svg class="i"><use href="#x"/></svg></span><span class="ttl">History<small>On writing slowly</small></span><span class="sbtn txt pri">Restore</span></div>
+   <div class="diffp"><div class="dm">8:02 AM · MacBook Pro · compared with now</div>
+    The best tools are <del>invisible</del> <ins>quiet</ins>. They show up when you need them, and the rest of the time the writing is the point.</div>
+   <div class="slab" style="padding-top:18px">Today</div>
+   <div class="sgroup">
+    <div class="hrow"><span class="hi"><svg class="i"><use href="#phone"/></svg></span><span class="t"><b>9:41 AM</b><span>This iPhone · current</span></span><span class="dl"><span class="p">+42</span></span></div>
+    <div class="hrow sel"><span class="hi"><svg class="i"><use href="#laptop"/></svg></span><span class="t"><b>8:02 AM</b><span>MacBook Pro</span></span><span class="dl"><span class="p">+118</span> <span class="m">−9</span></span></div>
+    <div class="hrow warn"><span class="hi"><svg class="i"><use href="#merge"/></svg></span><span class="t"><b>7:55 AM</b><span>Both devices edited “Before the next draft”. Kept the newer one.</span></span></div>
+   </div>
+   <div class="slab">Thursday</div>
+   <div class="sgroup">
+    <div class="hrow"><span class="hi"><svg class="i"><use href="#laptop"/></svg></span><span class="t"><b>11:20 PM</b><span>MacBook Pro</span></span><span class="dl"><span class="p">+604</span></span></div>
+    <div class="hrow"><span class="hi"><svg class="i"><use href="#phone"/></svg></span><span class="t"><b>8:47 AM</b><span>This iPhone · created</span></span><span class="dl"><span class="p">+31</span></span></div>
+   </div>
+  </div>
+ </div></div></div>
+ <div class="meta"><h2><b>13b</b>Version history</h2><p>Stock: sheet with a subtitle-cell list. Custom: the diff preview (attributed text). Merge fallbacks are flagged in orange.</p></div></section>
+
+</div>
+
+<script>
+(function(){
+  // status bar, island, home indicator
+  var SB='<div class="island"></div><div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>';
+  document.querySelectorAll('.screen').forEach(function(s){s.insertAdjacentHTML('afterbegin',SB);s.insertAdjacentHTML('beforeend','<div class="homebar"></div>')});
+
+  // keyboards
+  function ic(id){return '<svg class="i"><use href="#'+id+'"/></svg>'}
+  document.querySelectorAll('.kb').forEach(function(el){
+    var ko=el.dataset.l==='ko';
+    var r1=ko?'ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ':'qwertyuiop',r2=ko?'ㅁㄴㅇㄹㅎㅗㅓㅏㅣ':'asdfghjkl',r3=ko?'ㅋㅌㅊㅍㅠㅜㅡ':'zxcvbnm';
+    function keys(s){return Array.from(s).map(function(c){return '<span class="k">'+c+'</span>'}).join('')}
+    var p=(el.dataset.p||'').split('|');
+    el.innerHTML='<div class="pred">'+p.map(function(t,i){return '<span'+(t.charAt(0)==='“'?' class="q"':'')+'>'+t+'</span>'}).join('')+'</div>'+
+      '<div class="kr">'+keys(r1)+'</div><div class="kr">'+keys(r2)+'</div>'+
+      '<div class="kr r3"><span class="k s">'+ic('shift')+'</span><span class="mid">'+keys(r3)+'</span><span class="k s">'+ic('del')+'</span></div>'+
+      '<div class="kr"><span class="k s" style="width:44px;font-size:16px">123</span><span class="k s">'+ic('emoji')+'</span><span class="k sp">'+(ko?'스페이스':'space')+'</span><span class="k s ret">'+ic('ret')+'</span></div>'+
+      '<div class="bot">'+ic('globe')+ic('mic')+'</div>';
+  });
+
+  // NY doc used behind sheets
+  var NY='<h1>On writing slowly</h1><div class="props">Essays<i>·</i>Draft<i>·</i>Edited 9:38</div>'+
+   '<p>Most notes apps wanted me to build a system before I could write a sentence. Blocks, databases, plugins, templates.</p>'+
+   '<p>The best tools are quiet. 좋은 도구는 조용하다. 필요할 때만 나타나고, 나머지 시간에는 글이 주인공이다.</p>'+
+   '<h3>Before the next draft</h3><div class="task done"><span class="cb on">'+ic('check')+'</span><span>Reread the Typography notes</span></div>'+
+   '<div class="task"><span class="cb"></span><span>Cut section two in half <span class="date">Dec 3</span></span></div>';
+  document.querySelectorAll('[data-doc=ny]').forEach(function(d){d.innerHTML=NY});
+
+  // calendar Dec 2025 (starts Monday; week starts Sunday)
+  var cal=document.getElementById('calgrid'),h='';
+  'S M T W T F S'.split(' ').forEach(function(d){h+='<div class="wd">'+d+'</div>'});
+  h+='<span></span>';
+  for(var d=1;d<=31;d++){var c=d===14?'sel':'';h+='<span class="'+c+'"><i>'+d+'</i></span>'}
+  cal.innerHTML=h;
+
+  // reading list
+  var B=[
+   ['Piranesi','Susanna Clarke','rd','Reading','#4E7A8C','#EAF2F2'],
+   ['작별하지 않는다','한강','rd','Reading','#E4E6E8','#2B3440'],
+   ['The Creative Act','Rick Rubin','to','To read','#ECE3D2','#1E1E1E'],
+   ['Four Thousand Weeks','Oliver Burkeman','fn','Finished','#D9653F','#FFF4EC'],
+   ['소년이 온다','한강','fn','Finished','#3A4656','#F1EDE4'],
+   ['불편한 편의점','김호연','to','To read','#F0C24F','#2E2A1E'],
+   ['Tomorrow, and Tomorrow, and Tomorrow','Gabrielle Zevin','to','To read','#2F6FB0','#FFFFFF'],
+   ['The Design of Everyday Things','Don Norman','fn','Finished','#C8352E','#FFFFFF']
+  ];
+  var L='';B.forEach(function(b){L+='<div class="lrow"><span class="cover" style="background:'+b[4]+';color:'+b[5]+'"></span><span class="t"><b>'+b[0]+'</b><span>'+b[1]+'</span></span><span class="trail" style="font-size:15px">'+b[3]+'</span></div>'});
+  document.getElementById('rlist').innerHTML=L;
+  var G='';B.slice(0,6).forEach(function(b){G+='<div class="gcard"><span class="cover" style="background:'+b[4]+';color:'+b[5]+'"><small>'+b[1]+'</small><span>'+b[0]+'</span></span><span class="gt">'+b[0]+'</span><span class="ga">'+b[1]+'</span><span class="pill '+b[2]+'">'+b[3]+'</span></div>'});
+  document.getElementById('rgal').innerHTML=G;
+
+  // QR (decorative, deterministic)
+  var q=document.getElementById('qrcode'),n=29,s='',seed=7;
+  function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647}
+  function finder(x,y){return '<rect x="'+x+'" y="'+y+'" width="7" height="7" fill="#000"/><rect x="'+(x+1)+'" y="'+(y+1)+'" width="5" height="5" fill="#fff"/><rect x="'+(x+2)+'" y="'+(y+2)+'" width="3" height="3" fill="#000"/>'}
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var inF=(x<8&&y<8)||(x>n-9&&y<8)||(x<8&&y>n-9);if(inF)continue;
+    if(rnd()<.48)s+='<rect x="'+x+'" y="'+y+'" width="1" height="1" fill="#000"/>';
+  }
+  q.innerHTML=s+finder(0,0)+finder(n-7,0)+finder(0,n-7);
+
+  // theme
+  var bs=document.querySelectorAll('#theme button');
+  function set(v){document.querySelectorAll('.device').forEach(function(d){d.classList.toggle('dark',v==='dark')});bs.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.v===v)})}
+  bs.forEach(function(b){b.onclick=function(){set(b.dataset.v)}});
+  var hv=(location.hash||'').slice(1);
+  if(hv==='dark'||hv==='light')set(hv);
+  else{try{if(document.documentElement.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches)set('dark')}catch(e){}}
+
+  // zoom
+  function fit(){var w=document.body.clientWidth,z;
+    if(w>=1180)z=Math.min(.8,(w-20-3*26)/4/393);
+    else if(w>=880)z=Math.min(.8,(w-20-2*26)/3/393);
+    else if(w>=520)z=Math.min(.84,(w-20-26)/2/393);
+    else z=Math.min(.9,(w-40)/393);
+    document.documentElement.style.setProperty('--z',z.toFixed(3))}
+  fit();addEventListener('resize',fit);
+})();
+</script>
+</body>
+</html>

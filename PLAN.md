@@ -8,12 +8,13 @@
 
 ## 0. Principles
 
-1. **Native.** UIKit on iPhone, AppKit on Mac. No Catalyst, no web views in the editor. iOS / macOS 26+, Liquid Glass, follow the HIG, prefer system components.
+1. **Native.** UIKit on iPhone, AppKit on Mac. No Catalyst, no web views in the editor. **iOS / macOS 27 minimum** (the editor needs 27-only TextKit hooks; see [research](research/appkit-uikit.md)), Liquid Glass, follow the HIG.
+   **No custom components unless really needed.** Use stock controls (NSOutlineView source list, NSMenu, NSPopover + NSTableView, UISearchController, sheets, UIContextMenu, swipe actions, UIListContentConfiguration…). Custom code is only for what the SDK doesn't have (likely: the inline table grid, link/date tokens inside text), and even those copy system styling.
 2. **Text is text.** A page is one markdown string. No blocks.
 3. **Invisible sync.** Things Cloud is the model. No spinners, no "last synced", no conflict dialogs. A delay of a couple of seconds is fine.
 4. **Never lose a keystroke.** Paragraph-level 3-way merge. When that's impossible, the losing version goes into history.
 5. **Data can leave.** One-click export to `.md` + front matter. Agents get a proper API instead of raw files.
-6. **Small on purpose.** No plugins, templates, relations, widgets, Spotlight, Shortcuts or AI.
+6. **Small on purpose.** No plugins, templates, relations, widgets, Spotlight, Shortcuts or AI. AI stays out of the editor too. There's no global switch, so every text view sets `writingToolsBehavior = .none`, `inlinePredictionType = .no`, and grammar checking off (`grammarCheckingType = .no` on iOS 27, `isGrammarCheckingEnabled = false` on Mac).
 
 **Platforms, in order:** Mac + iPhone first → iPad later (the iPhone app in a split view, no special work until then).
 
@@ -30,7 +31,7 @@
 | D5 | Metadata | Structured properties in the DB, exported as front matter **(default)** |
 | D6 | Links | **B** — `[[Title\|p:id]]` with fast `[[` completion (fuzzy, recents first, "Create page…" as the last row) |
 | D7 | Syntax display | Live preview: markers show only around the cursor (Q9: yes) **(default)** |
-| D8 | Tables | GFM pipe table + `{: …}` attribute line, custom grid view. Typed columns + sort (Q30), no formulas **(default)** |
+| D8 | Tables | GFM pipe table + `{: …}` attribute line. Mac: a **stock NSTableView** as an inline attachment. iPhone: a read-only grid + an edit sheet. Typed columns + sort (Q30), no formulas. Not `NSTextTable` (it forces TextKit 1 and one paragraph per cell) |
 | D9 | Database | Collections = page whose children share a schema. Views: **table, list, gallery** (Q32). No relations (Q33) **(default)** |
 | D10 | Print | Typst embedded via Rust, A4 **(default)** |
 | D11 | Shared core | Swift package for everything; Rust only for Typst **(default)** |
@@ -40,7 +41,10 @@
 | D15 | Nearby | Handoff + Network.framework P2P sync + presence signals (Q41) **(default)**; scheduled late |
 | D16 | Build tool | XcodeGen (simple YAML, easy for me to edit headless) |
 | D17 | Daily notes | One page per day; **editable** daily template (Q21); tasks with a date show up in that day's note (Q20 b) |
-| D18 | Visual direction | **Open** — pick from the Mac mockup |
+| D18 | Visual direction | **Mac: A · Quiet with B's flush sidebar** ([mac.html](Design/mac.html)). **iPhone: A · Library + Recent cards** ([iphone-home.html](Design/iphone-home.html)). System accent. Page icons only in sidebar and lists |
+| D19 | Aliases (Q23) | **No.** One parent per page |
+
+> Mockups are **directions, not specs**. Where the SDK's native component behaves or looks a bit different, the native one wins, unless it breaks something important (then we discuss).
 
 ### Per-page settings (the "Aa" popover)
 Stored as page properties and synced:
@@ -133,8 +137,9 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 
 ## 6. Auth (D14: B + C)
 
-- **Cloudflare Access** guards `bit.ij5.dev`, with **GitHub** as the identity provider. The policy allows only your GitHub account.
-- **First device:** the app opens `ASWebAuthenticationSession` → Access login with GitHub → `/api/auth/device` (the Worker checks the `Cf-Access-Jwt-Assertion`) → mints a long-lived **device token** → redirects to `bit://auth?token=…` → stored in the Keychain.
+- **Cloudflare Access** guards `bit.ij5.dev`. The identity provider is **your own OAuth service at ij5.dev**, added to Access as a generic OIDC provider (it works the same way GitHub login would). The policy allows only your account.
+  → Need from you: the ij5.dev issuer URL, a client id + secret for Access, and whether it speaks OIDC (`/.well-known/openid-configuration`) or plain OAuth 2.
+- **First device:** the app opens `ASWebAuthenticationSession` → Access login via ij5.dev → `/api/auth/device` (the Worker checks the `Cf-Access-Jwt-Assertion`) → mints a long-lived **device token** → redirects to `bit://auth?token=…` → stored in the Keychain.
 - **More devices:** sign in the same way, **or** pair by QR code from a signed-in device (B). The QR carries a one-time code that the Worker exchanges for a new device token.
 - **Agents / scripts:** **Access service tokens** (C) with a scoped API (read pages, write pages, append to the daily note).
 - Revoke any device from Settings → Devices.
@@ -152,11 +157,23 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 
 ## 8. Editor
 
-TextKit 2 on both platforms (NSTextView / UITextView). An incremental parser in BitKit produces attribute runs and hidden-marker ranges. Inline views (link tokens, date chips, images, tables, math, collection views) use `NSTextAttachmentViewProvider`. Korean IME (marked text) correctness is a first-class test case (Q5).
+**Subclass `NSTextView` / `UITextView` on TextKit 2. No custom text view** (STTextView-style). That would lose IME, accessibility, undo and selection behavior, which the Korean requirement depends on, and Apple's TextKit engineers recommend subclassing. 27-only hooks give viewport-layout control and keep inline views alive.
+- An incremental parser in BitKit produces attribute runs and hidden-marker ranges.
+- **Link tokens and date chips are styled text** (attributes + custom fragment drawing), **not** attachment views. Attachment views only for tables, math, images, embeds and collection views.
+- Guardrails: never touch `layoutManager` or `NSTextTable` (either silently and permanently drops the view to TextKit 1). A debug assertion catches the fallback. Never restyle while Korean IME marked text is active.
+- Known risks for the M0 spike: estimated document height (the scroller jumps on long docs) and tap-to-caret accuracy far down a long doc.
+- **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items).
 
-**Fonts (Q46):** SF Pro or New York per page. Korean fallback: **Apple SD Gothic Neo** for SF Pro. For New York either **AppleMyungjo** (serif, matches) or SD Gothic Neo (calmer). → Q-K below. Code: SF Mono.
+**Fonts (Q46):** SF Pro or New York per page. Code: SF Mono.
+- SF Pro → Korean in **Apple SD Gothic Neo** (system cascade).
+- New York → Korean in **Nanum Myeongjo**, bundled in the app (OFL license, so OK to embed; Regular / Bold / ExtraBold). It is wired in through a custom font cascade list (`kCTFontCascadeListAttribute`), so the text system picks it per glyph.
+- **Matching:** New York has many weights while Nanum Myeongjo has three, so weights are mapped (≤500 → Regular, 600–700 → Bold, 800+ → ExtraBold). Hangul is scaled to sit on New York's cap height and x-height (a size factor around 0.95–1.0 and a baseline nudge, tuned by eye in a specimen at 13 / 17 / 28 / 40 pt), so mixed lines don't jump in size or baseline. The same pairing is used in Typst print and on share pages (web font), so a page looks the same everywhere.
+- Daily note titles use the **system language** by default (e.g. "Saturday, November 29" / "11월 29일 토요일"), with a Settings override (System / English / 한국어 / custom format).
 
-**Tables:** a quiet custom grid (hairline rows, no outer box, as in the mockup). Tab / Shift-Tab between cells, drag column edges, paste from Numbers, click a header to sort typed columns. On iPhone, editing happens in a sheet.
+**Tables:** the text storage keeps the pipe-table markdown.
+- **Mac:** a stock `NSTableView` in an attachment. Column resize, header sorting and Tab between cells come free; it's styled quiet (hairlines, no outer box).
+- **iPhone:** a read-only grid; tapping a cell opens an edit sheet.
+- **M3 spike:** check whether iOS 27's now-public `NSTextTable` works under TextKit 2. If it does, revisit.
 
 ---
 
@@ -172,7 +189,9 @@ Typst, A4, themes first: **Essay** and **Report**. Content only (Q44).
 - Follow the system appearance (Q45). Embrace Liquid Glass in the chrome; keep the editor surface flat and quiet (Q49).
 - "A little whimsy, Apple-style" (Q48): spring physics on checkboxes and disclosure, a satisfying task tick, a soft "today" transition. Nothing bouncy in the editor.
 - iPhone: standard toolbar buttons, no Magic Plus (Q47). Share extension only (Q54).
-- Mac: no global hotkey or menu bar extra (Q53). Full menus and shortcuts, ⌘K quick open, multiple windows.
+- Mac: no global hotkey or menu bar extra (Q53). Full menus and shortcuts, ⌘K quick open, multiple windows, window restoration.
+- Mac sidebar: macOS 27 sidebars are already edge to edge and full height (Tahoe's floating inset is gone). For B's opaque look, keep the stock `.sidebar` split item and place an opaque background view inside it. No private defaults.
+- iPhone: the toolbar search field also works as quick open. Scene-based lifecycle (required by the iOS 27 SDK).
 - References: Notion (calm), Linear (precision), Craft typography without the whimsy (Q51).
 
 ---
@@ -194,6 +213,8 @@ bit/
   Design/                         mockups, previews, print-examples, Typst themes
 ```
 
+Concurrency: BitKit uses Swift 6 with no default isolation and `Sendable` struct records (GRDB 7). The app targets use MainActor default isolation, and `@concurrent` for real background work (parsing big docs, sync, export).
+
 Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only for the parser, the merge and the sync (Q62).
 
 ---
@@ -203,7 +224,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | # | Goal |
 |---|---|
 | P | **Prototypes (now).** HTML mockups → you pick → I make a second round of variants of your picks |
-| M0 | Spikes: TextKit 2 live-preview editor (Korean IME, 20k words), Typst → PDF on iOS, DO WebSocket echo |
+| M0 | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo |
 | M1 | Mac + iPhone, local only: tree, daily notes, links + completion, backlinks, search, per-page settings, export |
 | M2 | Sync: outbox, DO, WebSocket, APNs, R2 attachments, revisions, 3-way merge, Access + device tokens |
 | M3 | Tables + print (Typst Essay / Report) + math |
@@ -213,7 +234,23 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 
 ---
 
-## 13. Open questions (round 2)
+## 13. Round 2 answers
+
+| Q | Answer |
+|---|---|
+| Q-A iPhone home | A · Library + Recent cards under Pinned. Settings: "Open to: Library / Today" |
+| Q-B Mac | A · Quiet + B's flush sidebar (if native AppKit allows it, see research) |
+| Q-C Accent | System accent color |
+| Q-D Page icon | Sidebar and lists only |
+| Q-H Daily title | System language, overridable in Settings |
+| Q-J Quick notes | Go into **today's daily note**. A top-level Inbox is one setting away (I read "sure" as no strong preference) |
+| Q-K Korean serif | Nanum Myeongjo, bundled and tuned to match New York |
+| Q-L Domain | `bit.ij5.dev` |
+| D14 | ij5.dev OAuth as the Access identity provider |
+
+Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-I (week start), Q-M (print examples). The component mockups suggest defaults for E–G.
+
+## 14. Open questions (round 2, archived)
 
 - **Q-A.** iPhone home: A Library / B Today first / C Tabs / D Home / E Journal stream, or a mix? (I recommend **A**, plus an "Open to Today" setting borrowed from B.)
 - **Q-B.** Mac direction: A Quiet / B Precise / C Paper, or a mix (e.g. A's chrome + B's sidebar density)?

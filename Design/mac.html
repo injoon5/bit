@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mac Window</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Apple SD Gothic Neo",sans-serif;-webkit-font-smoothing:antialiased}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 16px}
+.top h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.top p{font-size:13px;color:var(--muted-foreground,#777);margin-top:4px;max-width:52ch;line-height:1.45}
+.ctl{display:flex;gap:8px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--border,#ddd);border-radius:9px;padding:2px;gap:2px}
+.seg button{all:unset;cursor:pointer;font-size:12px;padding:5px 10px;border-radius:7px;color:var(--muted-foreground,#777)}
+.seg button[aria-pressed=true]{background:var(--secondary,#eee);color:var(--foreground,#111);font-weight:600}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:18px}
+.notes div{font-size:12.5px;line-height:1.5;color:var(--muted-foreground,#777)}
+.notes b{display:block;color:var(--foreground,#111);font-size:13px;margin-bottom:3px}
+.notes div.on b::after{content:"  ← showing";font-weight:500;color:var(--muted-foreground,#999)}
+
+/* stage + wallpaper */
+.stage{border-radius:var(--radius,12px);overflow:hidden;padding:26px;display:flex;justify-content:center;
+  background:radial-gradient(120% 90% at 10% 0%,#C9D7EA 0%,transparent 55%),radial-gradient(90% 80% at 100% 100%,#E9D3C3 0%,transparent 60%),#DCDDE3}
+.stage.dark{background:radial-gradient(120% 90% at 10% 0%,#22324A 0%,transparent 55%),radial-gradient(90% 80% at 100% 100%,#3A2A22 0%,transparent 60%),#15161A}
+.zoomer{width:calc(1180px * var(--z));height:calc(780px * var(--z))}
+.win{zoom:var(--z)}
+
+/* ---------- direction tokens ---------- */
+.win{
+  --sf:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Apple SD Gothic Neo",sans-serif;
+  --ny:"New York","New York Medium",ui-serif,"Iowan Old Style","Nanum Myeongjo",Georgia,serif;
+  width:1180px;height:780px;border-radius:24px;position:relative;overflow:hidden;display:flex;
+  background:var(--win);color:var(--text);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.25),0 30px 70px rgba(0,0,0,.28),0 8px 20px rgba(0,0,0,.12);
+  font-size:13px;letter-spacing:-.08px;
+}
+/* A · Quiet */
+.win[data-dir=a]{--win:#FFFFFF;--side:#F5F5F6;--text:#1F1F1E;--text2:#787774;--text3:#B5B4B0;--sep:rgba(0,0,0,.075);
+  --accent:#007AFF;--sel:rgba(0,122,255,.13);--selText:#0060D6;--lnk:rgba(31,31,30,.28);--chip:rgba(0,0,0,.045);
+  --h1:40px;--h1w:700;--body:16px;--lh:1.68;--h2:22px;--ui:13px;--row:28px;--icon:none}
+/* B · Precise */
+.win[data-dir=b]{--win:#FCFCFD;--side:#F4F4F6;--text:#17171A;--text2:#6B6B76;--text3:#A9A9B3;--sep:rgba(20,20,40,.085);
+  --accent:#5B5BD6;--sel:rgba(91,91,214,.12);--selText:#3E3EB8;--lnk:rgba(91,91,214,.45);--chip:rgba(20,20,40,.05);
+  --h1:30px;--h1w:620;--body:15px;--lh:1.62;--h2:18px;--ui:12.5px;--row:27px;--icon:none}
+/* C · Paper */
+.win[data-dir=c]{--win:#FBF8F2;--side:rgba(241,236,226,.8);--text:#2A2520;--text2:#86796A;--text3:#BDB2A3;--sep:rgba(60,40,20,.09);
+  --accent:#B0522F;--sel:rgba(176,82,47,.11);--selText:#8E3F22;--lnk:rgba(176,82,47,.45);--chip:rgba(60,40,20,.055);
+  --h1:38px;--h1w:650;--body:17px;--lh:1.72;--h2:22px;--ui:13px;--row:30px;--icon:block}
+.dark .win[data-dir=a]{--win:#191919;--side:#1F1F21;--text:#E7E6E3;--text2:#9B9A97;--text3:#5E5D5A;--sep:rgba(255,255,255,.08);--accent:#0A84FF;--sel:rgba(10,132,255,.2);--selText:#7DBBFF;--lnk:rgba(231,230,227,.3);--chip:rgba(255,255,255,.06)}
+.dark .win[data-dir=b]{--win:#111113;--side:#17171A;--text:#EDEDF0;--text2:#8B8B96;--text3:#55555E;--sep:rgba(255,255,255,.075);--accent:#8D8DF7;--sel:rgba(141,141,247,.16);--selText:#C3C3FF;--lnk:rgba(141,141,247,.5);--chip:rgba(255,255,255,.06)}
+.dark .win[data-dir=c]{--win:#1C1916;--side:rgba(40,35,30,.82);--text:#ECE4D8;--text2:#A49684;--text3:#665C50;--sep:rgba(255,240,220,.08);--accent:#E08B64;--sel:rgba(224,139,100,.15);--selText:#F2B193;--lnk:rgba(224,139,100,.5);--chip:rgba(255,240,220,.06)}
+
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* sidebar: Tahoe floating glass panel */
+.side{width:252px;margin:8px 0 8px 8px;border-radius:18px;background:var(--side);
+  backdrop-filter:blur(30px) saturate(160%);-webkit-backdrop-filter:blur(30px) saturate(160%);
+  box-shadow:0 0 0 .5px var(--sep),0 2px 10px rgba(0,0,0,.05);display:flex;flex-direction:column;padding:12px 10px 10px;font-size:var(--ui);flex:none;z-index:2}
+.win .side{margin:0;border-radius:0;box-shadow:inset -.5px 0 0 var(--sep);padding-top:14px}
+.lights{display:flex;gap:8px;padding:4px 6px 18px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.si{height:var(--row);display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;color:var(--text);white-space:nowrap}
+.si .em{width:18px;text-align:center;font-size:14px;line-height:1}
+.si svg.i{color:var(--text2)}
+.si.k svg.i{color:var(--accent)}
+.si .ct{margin-left:auto;color:var(--text3);font-size:11.5px;font-variant-numeric:tabular-nums}
+.si.sel{background:var(--sel);color:var(--selText);font-weight:550}
+.si.ch{padding-left:30px}
+.si .dis{width:10px;color:var(--text3);margin-left:-4px}
+.si .dis svg.i{width:10px;height:10px;stroke-width:2.4}
+.sh{font-size:11px;font-weight:650;color:var(--text3);padding:16px 8px 5px;letter-spacing:.01em}
+.side .foot{margin-top:auto;color:var(--text2)}
+
+/* main */
+.main{flex:1;position:relative;min-width:0;display:flex;flex-direction:column}
+.tb{height:52px;display:flex;align-items:center;gap:10px;padding:0 14px 0 14px;position:absolute;top:8px;left:0;right:0;z-index:5}
+.cap{height:34px;border-radius:17px;display:flex;align-items:center;padding:0 3px;color:var(--text);
+  background:color-mix(in srgb,var(--win) 70%,transparent);backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);
+  box-shadow:0 0 0 .5px var(--sep),0 2px 8px rgba(0,0,0,.06),inset 0 1px 0 rgba(255,255,255,.35)}
+.cap>span{min-width:34px;height:34px;display:grid;place-items:center;padding:0 6px;border-radius:15px;cursor:pointer}
+.cap .aa{font-weight:600;font-size:13.5px}
+.cap>span.on{background:var(--chip)}
+.crumb{font-size:13px;color:var(--text2);display:flex;gap:6px;align-items:center;padding:0 6px}
+.crumb b{color:var(--text);font-weight:600}
+.sp{flex:1}
+.scroll{flex:1;overflow:hidden;padding-top:70px}
+
+/* doc */
+.doc{margin:0 auto;padding:0 56px 60px;width:calc(var(--w) + 112px);max-width:100%;font-family:var(--sf);font-size:var(--body);line-height:var(--lh);letter-spacing:-.15px}
+.doc[data-font=ny]{font-family:var(--ny);letter-spacing:0}
+.doc[data-w=narrow]{--w:580px}.doc[data-w=standard]{--w:690px}.doc[data-w=wide]{--w:820px}
+.doc .pic{display:var(--icon);font-size:44px;line-height:1;margin:14px 0 14px}
+.doc h1{font-size:var(--h1);font-weight:var(--h1w);letter-spacing:-.022em;line-height:1.15;margin:0 0 12px}
+.doc h1{margin-top:22px}
+.doc h2{font-size:var(--h2);font-weight:650;letter-spacing:-.015em;margin:26px 0 6px;line-height:1.3}
+.doc p{margin:0 0 12px}
+.props{display:flex;flex-wrap:wrap;gap:6px 18px;font-family:var(--sf);font-size:12.5px;color:var(--text2);margin:0 0 22px;letter-spacing:-.05px}
+.props span{display:inline-flex;align-items:center;gap:6px}
+.props em{font-style:normal;color:var(--text)}
+.pill{justify-self:start;display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:6px;background:var(--chip);color:var(--text)}
+.pill i{width:6px;height:6px;border-radius:50%;background:#E0A030}
+.win[data-dir=b] .props{display:grid;grid-template-columns:90px 1fr;gap:6px 10px;padding:10px 0 14px;border-bottom:.5px solid var(--sep)}
+.lk{text-decoration:underline;text-decoration-color:var(--lnk);text-underline-offset:3px;text-decoration-thickness:1px;font-weight:500}
+.lk .e{font-size:.85em;margin-right:2px;text-decoration:none;display:inline-block}
+.mk{color:var(--text3);font-weight:400}
+.caret{display:inline-block;width:2px;height:1.15em;background:var(--accent);vertical-align:-.2em;margin:0 -1px;animation:bl 1.1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.math{font-family:"Latin Modern Math","STIX Two Math","Cambria Math",var(--ny);font-style:italic;white-space:nowrap}
+.math sup{font-size:.7em}
+.callout{display:flex;gap:12px;margin:18px 0;padding:2px 0 2px 16px;box-shadow:inset 2px 0 0 var(--accent);color:var(--text)}
+.callout .ci{flex:none}
+.callout b{font-weight:600}
+.tasks{margin:6px 0 14px}
+.task{display:flex;gap:10px;align-items:baseline;padding:2px 0}
+.box{width:15px;height:15px;border-radius:4.5px;box-shadow:inset 0 0 0 1.3px var(--text3);flex:none;position:relative;top:2px;display:grid;place-items:center}
+.box.on{background:var(--accent);box-shadow:none;color:#fff}
+.box.on svg.i{width:11px;height:11px;stroke-width:3}
+.task.done .tx{color:var(--text2);text-decoration:line-through;text-decoration-color:var(--text3)}
+.date{font-family:var(--sf);font-size:.82em;font-weight:550;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,transparent);border-radius:5px;padding:1px 5px;white-space:nowrap}
+
+/* table: no outer container, hairlines only */
+.tbl{width:100%;border-collapse:collapse;margin:14px 0 20px;font-family:var(--sf);font-size:calc(var(--body) - 2px);letter-spacing:-.1px}
+.tbl th{font-weight:600;color:var(--text2);font-size:12px;text-align:left;padding:6px 12px 6px 0;border-bottom:.5px solid var(--sep);letter-spacing:0}
+.tbl td{padding:7px 12px 7px 0;border-bottom:.5px solid var(--sep)}
+.tbl td:first-child{font-weight:550}
+.tbl .c{text-align:center}
+.tbl th.c{text-align:center}
+.y{color:var(--accent)} .n{color:var(--text3)}
+.tbl tr.hl td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+
+.bl{margin-top:40px;padding-top:14px;border-top:.5px solid var(--sep);font-family:var(--sf);font-size:13px}
+.bl .h{font-size:11.5px;font-weight:650;color:var(--text3);margin-bottom:6px;letter-spacing:.01em}
+.bl .r{display:flex;gap:10px;padding:5px 0;color:var(--text)}
+.bl .r span:last-child{color:var(--text2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wc{position:absolute;right:18px;bottom:12px;font-size:11.5px;color:var(--text3);font-variant-numeric:tabular-nums;z-index:4}
+
+/* popover */
+.pop{position:absolute;top:56px;right:58px;width:276px;border-radius:16px;padding:14px;z-index:10;font-size:12.5px;color:var(--text);
+  background:color-mix(in srgb,var(--win) 82%,transparent);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);
+  box-shadow:0 0 0 .5px var(--sep),0 18px 40px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.08);display:none}
+.pop.open{display:block}
+.pop .lab{font-size:11px;font-weight:650;color:var(--text2);margin:0 0 6px}
+.pop .row{margin-bottom:14px}
+.pop .row:last-child{margin-bottom:0}
+.ps{display:flex;background:var(--chip);border-radius:9px;padding:2px}
+.ps button{all:unset;flex:1;text-align:center;height:26px;line-height:26px;border-radius:7px;cursor:pointer;font-size:12px;color:var(--text)}
+.ps button[aria-pressed=true]{background:var(--win);box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 .5px var(--sep);font-weight:600}
+.ps .ff-sf{font-family:var(--sf)} .ps .ff-ny{font-family:var(--ny);font-size:13px}
+.tg{display:flex;align-items:center;justify-content:space-between}
+.sw{width:32px;height:19px;border-radius:10px;background:var(--chip);box-shadow:inset 0 0 0 .5px var(--sep);position:relative;cursor:pointer}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .18s}
+.sw.on{background:#34C759}.sw.on::after{left:15px}
+.focus .side,.focus .tb .cap.l,.focus .bl,.focus .props{opacity:.0;transition:opacity .3s}
+.side,.tb .cap.l,.bl,.props{transition:opacity .3s}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 2.6V5M12 19v2.4M2.6 12H5M19 12h2.4M5.35 5.35l1.7 1.7M16.95 16.95l1.7 1.7M5.35 18.65l1.7-1.7M16.95 7.05l1.7-1.7"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></symbol>
+  <symbol id="chevd" viewBox="0 0 24 24"><path d="M5.5 9l6.5 6.5L18.5 9"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="share" viewBox="0 0 24 24"><path d="M12 3.5v11M8 7.5l4-4 4 4M6 11v7.5A2.5 2.5 0 0 0 8.5 21h7a2.5 2.5 0 0 0 2.5-2.5V11"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+</svg>
+
+<div class="top">
+  <div>
+    <h1>Mac · main window</h1>
+    <p>Direction A with the flush sidebar from B. System accent. Click <b>Aa</b> for per-page font (SF Pro or New York + Nanum Myeongjo), width, share and focus.</p>
+  </div>
+  <div class="ctl">
+    <div class="seg" id="theme"><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></div>
+  </div>
+</div>
+
+<div class="stage" id="stage">
+ <div class="zoomer"><div class="win" id="win" data-dir="a">
+
+  <aside class="side">
+   <div class="lights"><i></i><i></i><i></i></div>
+   <div class="si k"><svg class="i"><use href="#sun"/></svg>Today<span class="ct">3</span></div>
+   <div class="si"><svg class="i"><use href="#cal"/></svg>Journal</div>
+   <div class="sh">Pinned</div>
+   <div class="si"><span class="em">📚</span>Reading list<span class="ct">24</span></div>
+   <div class="si"><span class="em">🛠️</span>Projects<span class="ct">8</span></div>
+   <div class="sh">Pages</div>
+   <div class="si"><span class="dis"><svg class="i"><use href="#chevd"/></svg></span><span class="em">✍️</span>Essays</div>
+   <div class="si ch sel"><span class="em">📄</span>On writing slowly</div>
+   <div class="si ch"><span class="em">📄</span>Why native still matters</div>
+   <div class="si ch"><span class="em">📄</span>Craft, and the cost of whimsy</div>
+   <div class="si"><span class="dis"><svg class="i"><use href="#chev"/></svg></span><span class="em">🧭</span>bit — design notes</div>
+   <div class="si"><span class="dis"><svg class="i"><use href="#chev"/></svg></span><span class="em">🗾</span>도쿄 여행</div>
+   <div class="si"><span class="dis"></span><span class="em">🎧</span>Albums of the year</div>
+   <div class="si foot"><svg class="i"><use href="#plus"/></svg>New Page</div>
+  </aside>
+
+  <section class="main" id="main">
+   <div class="tb">
+    <span class="cap l"><span><svg class="i"><use href="#sidebar"/></svg></span></span>
+    <span class="cap l"><span><svg class="i"><use href="#back"/></svg></span><span><svg class="i"><use href="#fwd"/></svg></span></span>
+    <span class="crumb">Essays <svg class="i" style="width:10px;height:10px;stroke-width:2.4"><use href="#chev"/></svg> <b>On writing slowly</b></span>
+    <span class="sp"></span>
+    <span class="cap"><span class="aa" id="aa">Aa</span><span><svg class="i"><use href="#share"/></svg></span><span><svg class="i"><use href="#more"/></svg></span></span>
+    <span class="cap l"><span><svg class="i"><use href="#search"/></svg></span></span>
+   </div>
+
+   <div class="pop" id="pop">
+    <div class="row"><div class="lab">Font for this page</div>
+     <div class="ps" id="pf"><button class="ff-sf" data-v="sf" aria-pressed="true">SF Pro</button><button class="ff-ny" data-v="ny" aria-pressed="false">New York</button></div></div>
+    <div class="row"><div class="lab">Width</div>
+     <div class="ps" id="pw"><button data-v="narrow" aria-pressed="false">Narrow</button><button data-v="standard" aria-pressed="true">Standard</button><button data-v="wide" aria-pressed="false">Wide</button></div></div>
+    <div class="row"><div class="lab">Share link</div>
+     <div class="ps" id="ph"><button data-v="off" aria-pressed="true">Off</button><button data-v="snap" aria-pressed="false">Snapshot</button><button data-v="live" aria-pressed="false">Live</button></div></div>
+    <div class="row tg"><span>Focus mode</span><span class="sw" id="fm"></span></div>
+   </div>
+
+   <div class="scroll">
+    <article class="doc" id="doc" data-font="sf" data-w="standard">
+     <h1>On writing slowly</h1>
+     <div class="props">
+      <span>Status</span><span class="pill"><i></i>Draft</span>
+      <span>Tags</span><span><em>#essay</em>&nbsp;<em>#tools</em></span>
+      <span>Edited</span><span><em>Nov 29, 9:38</em></span>
+     </div>
+
+     <p>Most of my notes apps wanted me to build a system before I could write a sentence. Blocks, databases, plugins, templates. I'd spend an evening on structure and write nothing. This essay is about the opposite: tools that stay out of the way, and the <span class="lk"><span class="e">📄</span>cost of whimsy</span> when they don't.</p>
+     <p>Good tools are <span class="mk">**</span>quiet<span class="caret"></span><span class="mk">**</span>. 좋은 도구는 조용하다. 필요할 때만 나타나고, 나머지 시간에는 글이 주인공이다.</p>
+
+     <div class="callout"><span class="ci">💡</span><span><b>Rule of thumb.</b> If a feature needs a tutorial, it probably belongs in a different app.</span></div>
+
+     <h2>What I kept from each app</h2>
+     <table class="tbl">
+      <thead><tr><th>App</th><th class="c">Native</th><th class="c">Sync</th><th class="c">Export</th><th>Kept</th></tr></thead>
+      <tbody>
+       <tr><td>Notion</td><td class="c n">—</td><td class="c y">●</td><td class="c n">—</td><td>Calm layout, nested pages</td></tr>
+       <tr><td>Obsidian</td><td class="c n">—</td><td class="c n">—</td><td class="c y">●</td><td>Markdown, links</td></tr>
+       <tr class="hl"><td>Things 3</td><td class="c y">●</td><td class="c y">●</td><td class="c n">—</td><td>Sync you never think about</td></tr>
+      </tbody>
+     </table>
+
+     <h2>Before the next draft</h2>
+     <div class="tasks">
+      <div class="task done"><span class="box on"><svg class="i"><use href="#check"/></svg></span><span class="tx">Cut the second section in half</span></div>
+      <div class="task"><span class="box"></span><span class="tx">Find a closing quote <span class="date">Today</span></span></div>
+      <div class="task"><span class="box"></span><span class="tx">Ask about the math: is <span class="math">e<sup>iπ</sup> + 1 = 0</span> too cute for an intro?</span></div>
+     </div>
+
+     <div class="bl">
+      <div class="h">LINKED FROM 2 PAGES</div>
+      <div class="r"><span>📅</span><span>Saturday, November 29</span><span>…draft of On writing slowly — 결론이 아직 약하다.</span></div>
+      <div class="r"><span>✍️</span><span>Essays</span><span>…</span></div>
+     </div>
+    </article>
+   </div>
+   <div class="wc">1,284 words</div>
+  </section>
+ </div></div>
+</div>
+
+
+<script>
+(function(){
+  var win=document.getElementById('win'),stage=document.getElementById('stage'),doc=document.getElementById('doc');
+  function seg(id,fn){var bs=document.querySelectorAll('#'+id+' button');bs.forEach(function(b){b.onclick=function(){bs.forEach(function(x){x.setAttribute('aria-pressed',x===b)});fn(b.dataset.v)}});return bs}
+  function press(id,v){document.querySelectorAll('#'+id+' button').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.v===v)})}
+  function setFont(v){doc.dataset.font=v;press('pf',v)}
+  seg('dir',function(v){win.dataset.dir=v;setFont(v==='c'?'ny':'sf');
+    document.querySelectorAll('#notes div').forEach(function(n){n.classList.toggle('on',n.dataset.v===v)})});
+  seg('theme',function(v){stage.classList.toggle('dark',v==='dark')});
+  seg('pf',function(v){doc.dataset.font=v});
+  seg('pw',function(v){doc.dataset.w=v});
+  seg('ph',function(){});
+  var pop=document.getElementById('pop'),aa=document.getElementById('aa');
+  aa.onclick=function(e){e.stopPropagation();pop.classList.toggle('open');aa.classList.toggle('on',pop.classList.contains('open'))};
+  pop.onclick=function(e){e.stopPropagation()};
+  win.onclick=function(){pop.classList.remove('open');aa.classList.remove('on')};
+  var fm=document.getElementById('fm');
+  fm.onclick=function(){fm.classList.toggle('on');win.classList.toggle('focus',fm.classList.contains('on'))};
+  try{if(document.documentElement.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches){stage.classList.add('dark');press('theme','dark')}}catch(e){}
+  function fit(){var w=stage.clientWidth-52;var z=Math.min(1,w/1180);document.documentElement.style.setProperty('--z',z.toFixed(3))}
+  var h=(location.hash||'').slice(1).split(',');
+  h.forEach(function(v){var b=document.querySelector('#dir button[data-v="'+v+'"],#theme button[data-v="'+v+'"]');if(b)b.click();if(v==='ny')document.querySelector('#pf button[data-v=ny]').click();if(v==='pop')aa.click()});
+  fit();addEventListener('resize',fit);
+})();
+</script>
+</body>
+</html>

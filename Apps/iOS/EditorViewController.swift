@@ -42,6 +42,9 @@ final class EditorViewController: UIViewController {
         navigationItem.rightBarButtonItems = [aa]
 
         let options = LaunchOptions.current
+        if options.exportPDF != nil {
+            Task { await PDFRendering.runFromLaunchArgument(font: options.font ?? .newYork) }
+        }
         if !options.bench.isEmpty {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))

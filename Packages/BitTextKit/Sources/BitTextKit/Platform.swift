@@ -16,7 +16,7 @@ nonisolated extension PlatformColor {
 }
 
 nonisolated extension PlatformFontDescriptor {
-    func withItalic() -> PlatformFontDescriptor { withSymbolicTraits(.italic) }
+    public func withItalic() -> PlatformFontDescriptor { withSymbolicTraits(.italic) }
 }
 #else
 import UIKit
@@ -36,7 +36,7 @@ nonisolated extension PlatformColor {
 }
 
 nonisolated extension PlatformFontDescriptor {
-    func withItalic() -> PlatformFontDescriptor { withSymbolicTraits(.traitItalic) ?? self }
+    public func withItalic() -> PlatformFontDescriptor { withSymbolicTraits(.traitItalic) ?? self }
 }
 #endif
 

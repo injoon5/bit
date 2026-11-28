@@ -39,6 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             }
         }
+        if options.exportPDF != nil {
+            Task { @MainActor in
+                await PDFRendering.runFromLaunchArgument(font: options.font ?? .newYork)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if !options.bench.isEmpty {
             Task { @MainActor in
                 await MacBench(window: wc).run(options.bench)

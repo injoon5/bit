@@ -20,6 +20,8 @@ packages:
     path: Packages/BitKit
   BitTextKit:
     path: Packages/BitTextKit
+  TypstKit:
+    path: Packages/TypstKit
 
 targets:
   BitMac:
@@ -31,6 +33,7 @@ targets:
     dependencies:
       - package: BitKit
       - package: BitTextKit
+      - package: TypstKit
     settings:
       base:
         PRODUCT_NAME: bit
@@ -58,6 +61,7 @@ targets:
     dependencies:
       - package: BitKit
       - package: BitTextKit
+      - package: TypstKit
     info:
       path: Apps/iOS/Info.plist
       properties:

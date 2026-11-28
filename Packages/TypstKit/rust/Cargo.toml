@@ -1,0 +1,22 @@
+[package]
+name = "bit_typst"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+# Fallback fonts (math, mono) so PDFs render even without system fonts.
+typst-assets = { version = "0.15.1", features = ["fonts"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+panic = "unwind"

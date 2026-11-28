@@ -1,0 +1,4 @@
+module BitTypstFFI {
+    header "bit_typst.h"
+    export *
+}

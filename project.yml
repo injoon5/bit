@@ -1,0 +1,81 @@
+# XcodeGen spec. Generate with `xcodegen` (the .xcodeproj is not committed).
+name: bit
+options:
+  bundleIdPrefix: dev.ij5
+  deploymentTarget:
+    iOS: "27.0"
+    macOS: "27.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+
+packages:
+  BitKit:
+    path: Packages/BitKit
+  BitTextKit:
+    path: Packages/BitTextKit
+
+targets:
+  BitMac:
+    type: application
+    platform: macOS
+    sources:
+      - Apps/Mac
+      - Apps/Shared
+    dependencies:
+      - package: BitKit
+      - package: BitTextKit
+    settings:
+      base:
+        PRODUCT_NAME: bit
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ij5.bit
+        MARKETING_VERSION: "0.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        # App targets: MainActor default isolation (BitKit stays nonisolated).
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: bit
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+
+  BitiOS:
+    type: application
+    platform: iOS
+    sources:
+      - Apps/iOS
+      - Apps/Shared
+    dependencies:
+      - package: BitKit
+      - package: BitTextKit
+    info:
+      path: Apps/iOS/Info.plist
+      properties:
+        CFBundleDisplayName: bit
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_NAME: bit
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ij5.bit
+        MARKETING_VERSION: "0.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_STYLE: Automatic

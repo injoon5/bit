@@ -1,0 +1,170 @@
+import Foundation
+import CoreGraphics
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// Hands out `BitLayoutFragment`s. Set as the text layout manager's delegate.
+public final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
+    nonisolated public func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
+                                              textLayoutFragmentFor location: any NSTextLocation,
+                                              in textElement: NSTextElement) -> NSTextLayoutFragment {
+        BitLayoutFragment(textElement: textElement, range: textElement.elementRange)
+    }
+}
+
+/// Draws what attributes alone can't: rounded chips behind dates and inline
+/// code, the code block background, the quote bar, bullets and checkboxes in
+/// place of hidden list markers. Text itself is drawn by `super`.
+nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
+
+    private var containerWidth: CGFloat {
+        textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
+    }
+
+    override var renderingSurfaceBounds: CGRect {
+        // Allow drawing across the whole container width (code block
+        // background, hanging decorations), not just the glyphs.
+        let frame = layoutFragmentFrame
+        let full = CGRect(x: -frame.minX, y: 0, width: containerWidth, height: frame.height)
+        return super.renderingSurfaceBounds.union(full)
+    }
+
+    override func draw(at point: CGPoint, in context: CGContext) {
+        guard let paragraph = textElement as? NSTextParagraph else {
+            super.draw(at: point, in: context)
+            return
+        }
+        let text = paragraph.attributedString
+        let length = text.length
+
+        context.saveGState()
+        if length > 0, let block = text.attribute(.bitBlock, at: 0, effectiveRange: nil) as? String {
+            drawBlock(block, text: text, at: point, in: context)
+        }
+        if length > 0 { drawChips(text, at: point, in: context) }
+        context.restoreGState()
+
+        super.draw(at: point, in: context)
+
+        if length > 0 {
+            context.saveGState()
+            drawDecorations(text, at: point, in: context)
+            context.restoreGState()
+        }
+    }
+
+    // MARK: - Blocks
+
+    private func drawBlock(_ block: String, text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let frame = layoutFragmentFrame
+        switch BlockDecoration(rawValue: block) {
+        case .code:
+            let left = (style?.headIndent ?? 0) - 12
+            let right = containerWidth + (style?.tailIndent ?? 0) + 12
+            let rect = CGRect(x: point.x - frame.minX + left, y: point.y,
+                              width: right - left, height: frame.height)
+            context.setFillColor(resolve(.bitFill))
+            context.fill(rect)
+        case .quote:
+            let x = point.x - frame.minX + (style?.firstLineHeadIndent ?? 0) + 1
+            let rect = CGRect(x: x, y: point.y + 2, width: 3, height: frame.height - 4 - (style?.paragraphSpacing ?? 0))
+            context.setFillColor(resolve(.bitSeparator))
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+            context.fillPath()
+        case nil:
+            break
+        }
+    }
+
+    // MARK: - Chips
+
+    private func drawChips(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        text.enumerateAttribute(.bitChip, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let kind = (value as? String).flatMap(ChipKind.init(rawValue:)) else { return }
+            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
+            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            for line in textLineFragments {
+                let lineRange = line.characterRange
+                let a = max(range.location, lineRange.location)
+                let b = min(NSMaxRange(range), NSMaxRange(lineRange))
+                guard a < b else { continue }
+                let x0 = line.locationForCharacter(at: a).x
+                let x1 = line.locationForCharacter(at: b).x
+                let baseline = line.typographicBounds.minY + line.glyphOrigin.y - offset
+                let ascent = font?.ascender ?? 12, descent = -(font?.descender ?? -3)
+                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0 - 4,
+                                  y: point.y + baseline - ascent - 1,
+                                  width: x1 - x0 + 8, height: ascent + descent + 2)
+                let color: CGColor = kind == .date
+                    ? resolve(.bitAccent).copy(alpha: 0.12) ?? resolve(.bitFill)
+                    : resolve(.bitFill)
+                context.setFillColor(color)
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil))
+                context.fillPath()
+            }
+        }
+    }
+
+    // MARK: - Bullets and checkboxes
+
+    private func drawDecorations(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard let first = textLineFragments.first else { return }
+        text.enumerateAttribute(.bitDecoration, in: NSRange(location: 0, length: text.length)) { value, range, stop in
+            guard let kind = (value as? String).flatMap(DecorationKind.init(rawValue:)) else { return }
+            stop.pointee = true
+            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
+            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            let size = font?.pointSize ?? 16
+            let capHeight = font?.capHeight ?? size * 0.7
+            let x = point.x + first.typographicBounds.minX + first.locationForCharacter(at: range.location).x
+            let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
+            let centerY = baseline - capHeight / 2
+
+            switch kind {
+            case .bullet:
+                let r = max(2.2, size * 0.15)
+                context.setFillColor(resolve(.bitSecondary))
+                context.fillEllipse(in: CGRect(x: x + size * 0.3 - r, y: centerY - r, width: 2 * r, height: 2 * r))
+            case .task, .taskDone:
+                let side = (size * 0.95).rounded()
+                let box = CGRect(x: x + 1, y: centerY - side / 2, width: side, height: side)
+                let path = CGPath(roundedRect: box, cornerWidth: side * 0.3, cornerHeight: side * 0.3, transform: nil)
+                if kind == .taskDone {
+                    context.setFillColor(resolve(.bitAccent))
+                    context.addPath(path)
+                    context.fillPath()
+                    let check = CGMutablePath()
+                    check.move(to: CGPoint(x: box.minX + side * 0.27, y: box.midY + side * 0.02))
+                    check.addLine(to: CGPoint(x: box.minX + side * 0.44, y: box.minY + side * 0.70))
+                    check.addLine(to: CGPoint(x: box.minX + side * 0.75, y: box.minY + side * 0.31))
+                    context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+                    context.setLineWidth(max(1.6, side * 0.13))
+                    context.setLineCap(.round)
+                    context.setLineJoin(.round)
+                    context.addPath(check)
+                    context.strokePath()
+                } else {
+                    context.setStrokeColor(resolve(.bitTertiary))
+                    context.setLineWidth(1.3)
+                    context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.65, dy: 0.65),
+                                           cornerWidth: side * 0.28, cornerHeight: side * 0.28, transform: nil))
+                    context.strokePath()
+                }
+            }
+        }
+    }
+
+    private func resolve(_ color: PlatformColor) -> CGColor {
+        #if os(macOS)
+        var result = color.cgColor
+        NSAppearance.currentDrawing().performAsCurrentDrawingAppearance { result = color.cgColor }
+        return result
+        #else
+        return color.resolvedColor(with: UITraitCollection.current).cgColor
+        #endif
+    }
+}

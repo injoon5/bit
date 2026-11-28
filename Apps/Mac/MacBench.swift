@@ -1,0 +1,451 @@
+import AppKit
+import QuartzCore
+import BitKit
+import BitTextKit
+
+/// M0 measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
+/// or Debug ▸ Run Editor Benchmarks. Prints one JSON report (`BITBENCH-BEGIN`).
+final class MacBench {
+    private let wc: MainWindowController
+    private let report = BenchReport()
+    private var tv: BitTextView { wc.editor.textView }
+    private var scrollView: NSScrollView { wc.editor.scrollView }
+
+    init(window: MainWindowController) { wc = window }
+
+    func run(_ which: Set<String>) async {
+        report.set("platform", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        report.set("font", tv.engine.theme.font.rawValue)
+        await frames(10)
+        if which.contains("ime") { await imeProtocol(); await imeRealKeyboard() }
+        if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
+        if which.contains("scroll") { await scrollSweep(); await jumps() }
+        if which.contains("caret") { await caretAccuracy() }
+        if which.contains("fullLayout") { await fullLayoutVariant() }
+        report.set("textKit2", tv.isOnTextKit2)
+        report.set("textKit1Fallbacks", BitTextView.fallbackCount)
+        report.emit()
+    }
+
+    // MARK: - Open
+
+    private func openLong() async {
+        let text = SidebarPage.longText()
+        let t0 = CACurrentMediaTime()
+        wc.open(.long)
+        let loadMs = (CACurrentMediaTime() - t0) * 1000
+        await frames(2)
+        let firstFrameMs = (CACurrentMediaTime() - t0) * 1000
+        report.set("open", [
+            "words": SampleDocuments.wordCount(text),
+            "utf16": (text as NSString).length,
+            "lines": tv.engine.document.lines.count,
+            "loadMs": round1(loadMs),
+            "fullParseMs": round1(tv.engine.stats.lastParseMs),
+            "fullStyleMs": round1(tv.engine.stats.lastFullStyleMs),
+            "toFirstFrameMs": round1(firstFrameMs),
+            "estimatedHeightAtOpen": round1(tv.frame.height),
+        ])
+    }
+
+    // MARK: - Scrolling
+
+    private func scrollSweep() async {
+        tv.scrollToBeginningOfDocument(nil)
+        await frames(3)
+        var stats = FrameStats()
+        var heights: [CGFloat] = []
+        var knobBackwards = 0
+        var lastKnob: CGFloat = 0
+        let step: CGFloat = 40   // ≈ 4,800 pt/s at 120 Hz: a brisk trackpad scroll
+        let clip = scrollView.contentView
+        var y: CGFloat = 0
+        var last: CFTimeInterval = 0
+        let driver = FrameDriver(view: tv)
+        stats.expected = 1.0 / Double(NSScreen.main?.maximumFramesPerSecond ?? 120)
+        await driver.run { ts in
+            if last > 0 { stats.intervals.append(ts - last) }
+            last = ts
+            let height = self.tv.frame.height
+            heights.append(height)
+            let maxY = max(0, height - clip.bounds.height)
+            let knob = maxY > 0 ? y / maxY : 0
+            if knob + 0.0005 < lastKnob { knobBackwards += 1 }
+            lastKnob = knob
+            if y >= maxY { return false }
+            y = min(maxY, y + step)
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            self.scrollView.reflectScrolledClipView(clip)
+            return true
+        }
+        var changes = 0
+        var maxJump: CGFloat = 0
+        for i in 1..<max(1, heights.count) where heights[i] != heights[i - 1] {
+            changes += 1
+            maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
+        }
+        report.set("scrollSweep", stats.summary.merging([
+            "stepPt": step,
+            "heightChanges": changes,
+            "maxHeightJumpPt": round1(maxJump),
+            "heightMin": round1(heights.min() ?? 0),
+            "heightMax": round1(heights.max() ?? 0),
+            "heightAtEnd": round1(heights.last ?? 0),
+            "knobMovedBackwardFrames": knobBackwards,
+        ]) { a, _ in a })
+
+        // True height after forcing layout of the whole document.
+        let t0 = CACurrentMediaTime()
+        if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
+        let ensureMs = (CACurrentMediaTime() - t0) * 1000
+        await frames(2)
+        report.set("trueHeight", ["height": round1(tv.frame.height), "ensureLayoutWholeDocMs": round1(ensureMs)])
+    }
+
+    private func jumps() async {
+        // Fresh layout state: reload, then ⌘↓ (moveToEndOfDocument) and check the caret is on screen.
+        wc.open(.long)
+        await frames(3)
+        tv.moveToEndOfDocument(nil)
+        await frames(3)
+        let endCaret = caretVisible()
+        let gap = lastLineGap()
+        tv.moveToBeginningOfDocument(nil)
+        await frames(3)
+        let startCaret = caretVisible()
+        // Jump to the end with the scroller (no caret move): scrollToEndOfDocument.
+        tv.scrollToEndOfDocument(nil)
+        await frames(3)
+        let clip = scrollView.contentView
+        let atBottom = abs(clip.bounds.maxY - tv.frame.height) < 2
+        let lastVisible = lastLineVisible()
+        report.set("jumps", [
+            "cmdDownCaretVisible": endCaret,
+            "cmdUpCaretVisible": startCaret,
+            "scrollToEndAtBottom": atBottom,
+            "scrollToEndLastLineVisible": lastVisible,
+            "gapBelowLastLinePt": round1(gap),
+        ])
+    }
+
+    private func caretVisible() -> Bool {
+        let sel = tv.selectedRange()
+        guard let rect = segmentRect(sel.location, length: 0) else { return false }
+        return scrollView.contentView.bounds.intersects(rect.insetBy(dx: -1, dy: -1))
+    }
+
+    private func lastLineVisible() -> Bool {
+        guard let rect = segmentRect(max(0, tv.string.utf16.count - 1), length: 1) else { return false }
+        return scrollView.contentView.bounds.intersects(rect)
+    }
+
+    private func lastLineGap() -> CGFloat {
+        guard let rect = segmentRect(max(0, tv.string.utf16.count - 1), length: 1) else { return -1 }
+        return tv.frame.height - rect.maxY
+    }
+
+    /// The frame of a character range in text view coordinates (TextKit 2 segments).
+    private func segmentRect(_ location: Int, length: Int) -> CGRect? {
+        guard let tlm = tv.textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: location),
+              let end = cm.location(start, offsetBy: length),
+              let range = NSTextRange(location: start, end: end) else { return nil }
+        var result: CGRect?
+        tlm.enumerateTextSegments(in: range, type: length == 0 ? .selection : .standard, options: []) { _, frame, _, _ in
+            result = result.map { $0.union(frame) } ?? frame
+            return true
+        }
+        let origin = tv.textContainerOrigin
+        return result?.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    // MARK: - Tap to caret
+
+    private func caretAccuracy() async {
+        var results: [[String: Any]] = []
+        for fraction in [0.5, 0.9, 0.99] {
+            wc.open(.long)           // fresh, mostly estimated layout
+            await frames(3)
+            let clip = scrollView.contentView
+            let target = (tv.frame.height - clip.bounds.height) * fraction
+            clip.scroll(to: NSPoint(x: 0, y: target))
+            scrollView.reflectScrolledClipView(clip)
+            await frames(3)
+            results.append(await clickTest(label: "\(Int(fraction * 100))%", samples: 24))
+        }
+        report.set("tapToCaret", results)
+    }
+
+    private func clickTest(label: String, samples: Int) async -> [String: Any] {
+        guard let window = tv.window else { return [:] }
+        var rng = SystemRandomNumberGenerator()
+        var apiExact = 0, clickExact = 0, clickEquivalent = 0, tested = 0
+        var worstChars = 0
+        var worstExample = ""
+        let storage = tv.textStorage!
+        for _ in 0..<samples {
+            // Pick a visible, non-hidden character.
+            let visible = scrollView.contentView.bounds.insetBy(dx: 0, dy: 60)
+            guard let range = visibleCharacterRange(in: visible) else { continue }
+            var index = -1
+            for _ in 0..<50 {
+                let i = Int.random(in: range, using: &rng)
+                let ch = (storage.string as NSString).character(at: i)
+                if ch == 10 || ch == 32 { continue }
+                if let f = storage.attribute(.font, at: i, effectiveRange: nil) as? NSFont, f.pointSize < 1 { continue }
+                if let c = storage.attribute(.foregroundColor, at: i, effectiveRange: nil) as? NSColor, c.alphaComponent == 0 { continue }
+                index = i
+                break
+            }
+            guard index >= 0, let rect = segmentRect(index, length: 1), visible.contains(CGPoint(x: rect.midX, y: rect.midY)) else { continue }
+            let point = CGPoint(x: rect.minX + rect.width * 0.25, y: rect.midY)
+            tested += 1
+
+            // (a) API: what a click would resolve to.
+            let api = tv.characterIndexForInsertion(at: point)
+            if api == index { apiExact += 1 }
+
+            // (b) A synthesized click through the window.
+            let windowPoint = tv.convert(point, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: windowPoint, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    window.sendEvent(e)
+                }
+            }
+            await frames(2)
+            let got = tv.selectedRange().location
+            if got == index { clickExact += 1; clickEquivalent += 1 } else if onlyHiddenBetween(got, index) {
+                clickEquivalent += 1
+            } else {
+                let d = abs(got - index)
+                if d > worstChars {
+                    worstChars = d
+                    worstExample = "expected \(index) got \(got)"
+                }
+            }
+        }
+        return ["at": label, "tested": tested, "apiExact": apiExact, "clickExact": clickExact,
+                "clickVisuallyCorrect": clickEquivalent, "worstMissChars": worstChars, "worstExample": worstExample]
+    }
+
+    /// True when every character between a and b is a collapsed (zero-width) marker.
+    private func onlyHiddenBetween(_ a: Int, _ b: Int) -> Bool {
+        let lo = min(a, b), hi = max(a, b)
+        guard let storage = tv.textStorage, hi <= storage.length else { return false }
+        for i in lo..<hi {
+            let f = storage.attribute(.font, at: i, effectiveRange: nil) as? NSFont
+            if (f?.pointSize ?? 10) >= 1 { return false }
+        }
+        return true
+    }
+
+    private func visibleCharacterRange(in rect: CGRect) -> ClosedRange<Int>? {
+        let origin = tv.textContainerOrigin
+        let top = CGPoint(x: rect.minX - origin.x + 100, y: rect.minY - origin.y)
+        let bottom = CGPoint(x: rect.maxX - origin.x - 100, y: rect.maxY - origin.y)
+        guard let tlm = tv.textLayoutManager, let cm = tlm.textContentManager,
+              let f1 = tlm.textLayoutFragment(for: top), let f2 = tlm.textLayoutFragment(for: bottom) else { return nil }
+        let a = cm.offset(from: cm.documentRange.location, to: f1.rangeInElement.location)
+        let b = cm.offset(from: cm.documentRange.location, to: f2.rangeInElement.endLocation) - 1
+        return a < b ? a...b : nil
+    }
+
+    // MARK: - Full layout variant (the escape hatch)
+
+    private func fullLayoutVariant() async {
+        wc.open(.long)
+        let t0 = CACurrentMediaTime()
+        if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        report.set("fullLayoutOnOpenMs", round1(ms))
+    }
+
+    // MARK: - Korean IME
+
+    /// Protocol-level: replays the exact NSTextInputClient calls the 2-Set and
+    /// 3-Set Korean input methods make, next to hidden markers.
+    private func imeProtocol() async {
+        wc.open(.sample)
+        await frames(2)
+        // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
+        let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
+        // 3-Set typing "한글": final consonants come from their own keys; same protocol, different marked strings.
+        let threeSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
+        // Backspace during composition: 한 → 하 → ㅎ → cancelled, then retype.
+        let backspace: [Step] = [.mark("ㄷ"), .mark("다"), .mark("닫"), .mark("다"), .mark("ㄷ"), .mark(""), .mark("ㅇ"), .mark("어"), .commit("어")]
+
+        let s = tv.string as NSString
+        func after(_ needle: String) -> Int { NSMaxRange(s.range(of: needle)) }
+        func before(_ needle: String) -> Int { s.range(of: needle).location }
+        let scenarios: [(String, Int, [Step], String)] = [
+            ("after closing ** (bold)", after("**quiet**"), twoSet, "한글"),
+            ("inside bold", before("iet**."), twoSet, "한글"),
+            ("before [[ link", before("[[Craft"), twoSet, "한글"),
+            ("after ]] link (|p:id hidden)", after("|p:01JD8Y2K]]"), threeSet, "한글"),
+            ("after @date chip", after("@2026-11-29"), twoSet, "한글"),
+            ("task start (hidden - [ ])", after("- [ ] "), twoSet, "한글"),
+            ("heading start (hanging ##)", after("## What"), backspace, "어"),
+            ("inside *italic*", before("조용하다*"), twoSet, "한글"),
+        ]
+        var results: [[String: Any]] = []
+        for (name, location, steps, expected) in scenarios {
+            results.append(await runIME(name: name, at: location, steps: steps, expected: expected))
+            wc.open(.sample)
+            await frames(1)
+        }
+        report.set("imeProtocol", results)
+    }
+
+    enum Step { case mark(String), commit(String) }
+
+    private func runIME(name: String, at location: Int, steps: [Step], expected: String) async -> [String: Any] {
+        tv.setSelectedRange(NSRange(location: location, length: 0))
+        await frames(1)
+        let before = tv.engine.stats
+        var invisibleMarked = 0
+        var markedSamples = 0
+        for step in steps {
+            switch step {
+            case .mark(let s):
+                let r = tv.hasMarkedText() ? tv.markedRange() : tv.selectedRange()
+                tv.setMarkedText(s, selectedRange: NSRange(location: (s as NSString).length, length: 0), replacementRange: r)
+                if tv.hasMarkedText() {
+                    let m = tv.markedRange()
+                    if m.length > 0 {
+                        markedSamples += 1
+                        let a = tv.textStorage!.attributes(at: m.location, effectiveRange: nil)
+                        let size = (a[.font] as? NSFont)?.pointSize ?? 0
+                        let alpha = (a[.foregroundColor] as? NSColor)?.alphaComponent ?? 1
+                        if size < 1 || alpha == 0 { invisibleMarked += 1 }
+                    }
+                }
+            case .commit(let s):
+                tv.insertText(s, replacementRange: tv.hasMarkedText() ? tv.markedRange() : tv.selectedRange())
+            }
+            await frames(1)
+        }
+        let after = tv.engine.stats
+        let text = tv.string as NSString
+        let inserted = text.substring(with: NSRange(location: location, length: min((expected as NSString).length, text.length - location)))
+        // After commit the inserted text must be visible and styled.
+        let a = tv.textStorage!.attributes(at: location, effectiveRange: nil)
+        let visibleAfter = ((a[.font] as? NSFont)?.pointSize ?? 0) >= 1
+        return [
+            "scenario": name,
+            "textCorrect": inserted == expected,
+            "restylesWhileComposing": after.restylesWhileComposing - before.restylesWhileComposing,
+            "deferredFlushes": after.deferredWhileComposing - before.deferredWhileComposing,
+            "markedTextInvisibleSamples": invisibleMarked,
+            "markedSamples": markedSamples,
+            "visibleAfterCommit": visibleAfter,
+            "fontAfterCommit": (a[.font] as? NSFont)?.fontName ?? "?",
+        ]
+    }
+
+    /// Real input method: switch this text view's input context to Korean 2-Set
+    /// and send key events through the window, so the actual IME composes.
+    private func imeRealKeyboard() async {
+        wc.open(.sample)
+        await frames(2)
+        guard let ctx = tv.inputContext else { return }
+        let id = "com.apple.inputmethod.Korean.2SetKorean"
+        guard ctx.keyboardInputSources?.contains(id) == true else {
+            report.set("imeReal", ["skipped": "Korean 2-Set not enabled"])
+            return
+        }
+        let previous = ctx.selectedKeyboardInputSource
+        ctx.selectedKeyboardInputSource = id
+        await frames(5)
+        var results: [[String: Any]] = []
+        let s = tv.string as NSString
+        let spots: [(String, Int)] = [
+            ("after closing ** (bold)", NSMaxRange(s.range(of: "**quiet**"))),
+            ("before [[ link", s.range(of: "[[Craft").location),
+            ("after @date", NSMaxRange(s.range(of: "@2026-11-29"))),
+            ("task start", NSMaxRange(s.range(of: "- [ ] "))),
+        ]
+        // g k s r m f → ㅎ ㅏ ㄴ ㄱ ㅡ ㄹ = 한글, then space commits.
+        let keys: [(UInt16, String)] = [(5, "g"), (40, "k"), (1, "s"), (15, "r"), (46, "m"), (3, "f"), (49, " ")]
+        for (name, location) in spots {
+            wc.open(.sample)
+            await frames(2)
+            tv.window?.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: location, length: 0))
+            await frames(2)
+            let before = tv.engine.stats
+            var sawMarked = false
+            for (code, chars) in keys {
+                send(key: code, chars: chars)
+                try? await Task.sleep(for: .milliseconds(60))
+                if tv.hasMarkedText() { sawMarked = true }
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            let after = tv.engine.stats
+            let text = tv.string as NSString
+            let got = text.substring(with: NSRange(location: location, length: min(3, text.length - location)))
+            results.append([
+                "scenario": name,
+                "typed": got,
+                "textCorrect": got == "한글 ",
+                "imeComposed": sawMarked,
+                "restylesWhileComposing": after.restylesWhileComposing - before.restylesWhileComposing,
+                "deferredFlushes": after.deferredWhileComposing - before.deferredWhileComposing,
+            ])
+        }
+        ctx.selectedKeyboardInputSource = previous
+        report.set("imeReal", results)
+    }
+
+    private func send(key: UInt16, chars: String) {
+        guard let window = tv.window else { return }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: window.windowNumber, context: nil, characters: chars,
+                                        charactersIgnoringModifiers: chars, isARepeat: false, keyCode: key) {
+                window.sendEvent(e)
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func frames(_ n: Int) async {
+        let driver = FrameDriver(view: tv)
+        var count = 0
+        await driver.run { _ in count += 1; return count < n }
+    }
+
+    private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    private func round1(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
+}
+
+/// Calls a closure on every display refresh until it returns false.
+final class FrameDriver: NSObject {
+    private weak var view: NSView?
+    private var link: CADisplayLink?
+    private var body: ((CFTimeInterval) -> Bool)?
+    private var done: CheckedContinuation<Void, Never>?
+
+    init(view: NSView) { self.view = view }
+
+    func run(_ body: @escaping (CFTimeInterval) -> Bool) async {
+        guard let view else { return }
+        self.body = body
+        await withCheckedContinuation { c in
+            done = c
+            link = view.displayLink(target: self, selector: #selector(tick(_:)))
+            link?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        if body?(link.timestamp) != true {
+            link.invalidate()
+            self.link = nil
+            body = nil
+            done?.resume()
+            done = nil
+        }
+    }
+}

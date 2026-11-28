@@ -1,0 +1,13 @@
+{
+  // bit sync server: one Worker in front of one Durable Object ("Vault").
+  // M0: local only (`npm run dev`). Not deployed.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bit-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
+  "observability": { "enabled": true }
+}

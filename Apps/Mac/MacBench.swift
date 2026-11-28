@@ -23,6 +23,8 @@ final class MacBench {
         if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
         if which.contains("scroll") { await scrollSweep(); await jumps() }
         if which.contains("caret") { await caretAccuracy() }
+        if which.contains("typing") { await typing() }
+        if which.contains("menus") { await writingToolsMenus() }
         if which.contains("scroll") { await fullLayoutVariant() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
@@ -272,6 +274,97 @@ final class MacBench {
         report.set("fullLayoutOnOpen", ["ensureLayoutMs": round1(ms), "heightBefore": round1(before),
                                         "heightAfter": round1(tv.frame.height)])
         await scrollSweep(key: "scrollSweepAfterFullLayout")
+    }
+
+    // MARK: - Typing deep in a long note
+
+    /// Per-keystroke cost 90% into the 20k-word note: insert + incremental parse +
+    /// restyle + layout + display, measured synchronously.
+    private func typing() async {
+        benchLog("typing")
+        wc.open(.long)
+        await frames(2)
+        let ns = tv.string as NSString
+        // A plain paragraph line about 90% in.
+        let target = Int(Double(ns.length) * 0.9)
+        let lineIdx = tv.engine.document.lineIndex(containing: target)
+        let line = tv.engine.document.lines[(lineIdx..<tv.engine.document.lines.count).first {
+            if case .paragraph = tv.engine.document.lines[$0].style.block { return tv.engine.document.lines[$0].length > 40 }
+            return false
+        } ?? lineIdx]
+        tv.window?.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: line.start + 20, length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
+        await frames(3)
+
+        func time(_ body: () -> Void) -> Double {
+            let t0 = CACurrentMediaTime()
+            body()
+            tv.window?.layoutIfNeeded()
+            tv.window?.displayIfNeeded()
+            return (CACurrentMediaTime() - t0) * 1000
+        }
+        var latin: [Double] = [], korean: [Double] = [], structural: [Double] = []
+        for ch in "quiet tools stay out of the way while you write ".map(String.init) {
+            latin.append(time { tv.insertText(ch, replacementRange: tv.selectedRange()) })
+            await Task.yield()
+        }
+        for _ in 0..<8 {
+            for step in ["ㅎ", "하", "한"] {
+                korean.append(time { tv.setMarkedText(step, selectedRange: NSRange(location: 1, length: 0),
+                                                      replacementRange: tv.hasMarkedText() ? tv.markedRange() : tv.selectedRange()) })
+            }
+            korean.append(time { tv.insertText("한", replacementRange: tv.markedRange()) })
+        }
+        // Edits that change structure: newline (splits a line), ** (restyles a span), ``` (opens a fence → cascades).
+        for s in ["\n", "**", "x", "**", "\n"] {
+            structural.append(time { tv.insertText(s, replacementRange: tv.selectedRange()) })
+        }
+        structural.append(time { tv.insertText("```\n", replacementRange: tv.selectedRange()) })
+        structural.append(time { tv.insertText("```\n", replacementRange: tv.selectedRange()) })
+        func stats(_ a: [Double]) -> [String: Double] {
+            let s = a.sorted()
+            return ["p50": round1(s[s.count / 2]), "p95": round1(s[min(s.count - 1, Int(Double(s.count) * 0.95))]), "max": round1(s.last ?? 0)]
+        }
+        report.set("typingAt90pct", ["latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean),
+                                     "structuralEditMs": stats(structural), "budgetMs": 8.33,
+                                     "lastParseMs": round1(tv.engine.stats.lastParseMs)])
+    }
+
+    // MARK: - Writing Tools menus
+
+    /// Research §4 left open whether `writingToolsBehavior = .none` also removes
+    /// Writing Tools from the Edit menu and the context menu.
+    private func writingToolsMenus() async {
+        benchLog("menus")
+        wc.open(.sample)
+        tv.window?.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: 40, length: 10))
+        await frames(2)
+        func titles(_ menu: NSMenu?) -> [String] {
+            guard let menu else { return [] }
+            menu.update()
+            return menu.items.flatMap { [$0.title] + titles($0.submenu) }
+        }
+        let edit = NSApp.mainMenu?.items.first { $0.title == "Edit" }?.submenu
+        if let edit {
+            let actions = edit.items.flatMap { [$0] + ($0.submenu?.items ?? []) }.compactMap { $0.action.map(NSStringFromSelector) }
+            benchLog("edit menu actions: \(actions)")
+        }
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: tv.convert(NSPoint(x: 200, y: 120), to: nil), modifierFlags: [],
+                                       timestamp: 0, windowNumber: tv.window?.windowNumber ?? 0, context: nil,
+                                       eventNumber: 0, clickCount: 1, pressure: 1)
+        let context = event.flatMap { tv.menu(for: $0) }
+        let words = ["Writing Tools", "Proofread", "Rewrite", "Summarize", "Apple Intelligence", "Grammar"]
+        func hits(_ t: [String]) -> [String] { t.filter { title in words.contains { title.localizedCaseInsensitiveContains($0) } } }
+        report.set("writingToolsMenus", [
+            "editMenuHits": hits(titles(edit)),
+            "contextMenuHits": hits(titles(context)),
+            "editMenuItems": titles(edit).filter { !$0.isEmpty },
+            "contextMenuItems": titles(context).filter { !$0.isEmpty },
+            "writingToolsBehavior": tv.writingToolsBehavior == .none ? "none" : "other",
+            "grammarChecking": tv.isGrammarCheckingEnabled,
+        ])
     }
 
     // MARK: - Korean IME

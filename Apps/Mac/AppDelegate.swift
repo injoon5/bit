@@ -87,6 +87,7 @@ enum MainMenu {
         add(file, to: main)
 
         let edit = NSMenu(title: "Edit")
+        edit.delegate = EditMenuCleaner.shared
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(.separator())

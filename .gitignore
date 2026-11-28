@@ -1,0 +1,10 @@
+.DS_Store
+xcuserdata/
+DerivedData/
+*.xcodeproj/
+build/
+.build/
+node_modules/
+.wrangler/
+target/
+.dev.vars

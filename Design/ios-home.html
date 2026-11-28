@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>iPhone Home Candidates</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Apple SD Gothic Neo",sans-serif;-webkit-font-smoothing:antialiased}
+
+/* ---------- page chrome (uses host theme vars when present) ---------- */
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 22px}
+.top h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.top p{font-size:13px;color:var(--muted-foreground,#777);margin-top:4px;max-width:46ch;line-height:1.45}
+.seg{display:inline-flex;border:1px solid var(--border,#ddd);border-radius:9px;padding:2px;gap:2px}
+.seg button{all:unset;cursor:pointer;font-size:12px;padding:5px 10px;border-radius:7px;color:var(--muted-foreground,#777)}
+.seg button[aria-pressed=true]{background:var(--secondary,#eee);color:var(--foreground,#111);font-weight:600}
+
+.grid{display:flex;flex-wrap:wrap;gap:34px 26px;justify-content:center}
+.cand{width:calc(393px * var(--z));display:flex;flex-direction:column;gap:16px}
+.dw{width:calc(393px * var(--z));height:calc(852px * var(--z));}
+.device{zoom:var(--z)}
+:root{--z:.8}
+.meta h2{font-size:15px;font-weight:650;display:flex;gap:8px;align-items:baseline}
+.meta h2 b{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--muted-foreground,#888)}
+.meta h2 .rec{font-size:10.5px;font-weight:650;letter-spacing:.02em;padding:2px 7px;border-radius:99px;background:var(--primary,#0a84ff);color:var(--primary-foreground,#fff)}
+.meta p{font-size:12.5px;line-height:1.5;color:var(--muted-foreground,#777);margin-top:6px}
+.meta ul{margin-top:8px;padding-left:15px;font-size:12px;line-height:1.55;color:var(--muted-foreground,#777)}
+.meta li b{color:var(--foreground,#111);font-weight:600}
+
+/* ---------- iOS tokens ---------- */
+.ios{
+  --bg:#FFFFFF;--grouped:#F2F2F7;--cell:#FFFFFF;--label:#000;--label2:rgba(60,60,67,.6);--label3:rgba(60,60,67,.3);
+  --sep:rgba(60,60,67,.17);--tint:#007AFF;--tintbg:rgba(0,122,255,.1);--fill:rgba(120,120,128,.12);
+  --glass:rgba(255,255,255,.58);--glassb:rgba(255,255,255,.85);--gsh:0 8px 24px rgba(0,0,0,.09),0 0 0 .5px rgba(0,0,0,.07);
+  --fade:rgba(255,255,255,.92);--fadeg:rgba(242,242,247,.92);
+}
+.ios.dark{
+  --bg:#000;--grouped:#000;--cell:#1C1C1E;--label:#fff;--label2:rgba(235,235,245,.6);--label3:rgba(235,235,245,.28);
+  --sep:rgba(84,84,88,.55);--tint:#0A84FF;--tintbg:rgba(10,132,255,.18);--fill:rgba(120,120,128,.24);
+  --glass:rgba(48,48,52,.55);--glassb:rgba(255,255,255,.12);--gsh:0 8px 24px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.06);
+  --fade:rgba(0,0,0,.9);--fadeg:rgba(0,0,0,.9);
+}
+
+.device{width:393px;height:852px;border-radius:58px;position:relative;
+  box-shadow:0 0 0 11px #161618,0 0 0 12.5px #3b3b3e,0 28px 60px rgba(0,0,0,.22)}
+.grid{padding:14px 0}
+.meta{margin-top:10px}
+.dw{padding:0}
+.screen{position:absolute;inset:0;border-radius:58px;overflow:hidden;background:var(--bg);color:var(--label);font-size:17px;letter-spacing:-.41px}
+.screen.g{background:var(--grouped)}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:20px;background:#000;z-index:50}
+.status{position:absolute;top:0;left:0;right:0;height:54px;display:flex;justify-content:space-between;align-items:center;padding:6px 32px 0 52px;font-weight:600;font-size:17px;z-index:40}
+.status .r{display:flex;gap:6px;align-items:center}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:139px;height:5px;border-radius:3px;background:var(--label);z-index:60}
+.content{position:absolute;inset:0;padding-top:54px}
+
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.glass{background:var(--glass);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);
+  box-shadow:var(--gsh),inset 0 1px 0 var(--glassb)}
+.nav{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;position:relative;z-index:20}
+.gb{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--label)}
+.gc{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 4px;color:var(--label)}
+.gc>span{width:40px;height:44px;display:grid;place-items:center}
+.gc .aa{font-size:16px;font-weight:600;letter-spacing:0}
+.lt{font-size:34px;font-weight:700;letter-spacing:.37px;padding:0 20px 10px;line-height:1.15}
+.eyebrow{font-size:13px;font-weight:600;color:var(--label2);padding:0 20px;text-transform:uppercase;letter-spacing:.02em}
+
+.bbar{position:absolute;left:0;right:0;bottom:0;padding:26px 20px 34px;display:flex;align-items:center;gap:10px;z-index:30;
+  background:linear-gradient(to top,var(--fade) 45%,transparent)}
+.screen.g .bbar{background:linear-gradient(to top,var(--fadeg) 45%,transparent)}
+.bbar .gb{width:48px;height:48px;border-radius:24px}
+.bbar .tint{color:var(--tint)}
+.search{flex:1;height:48px;border-radius:24px;display:flex;align-items:center;gap:8px;padding:0 16px;color:var(--label2);font-size:17px}
+.search .mic{margin-left:auto}
+
+/* lists */
+.sh{font-size:20px;font-weight:700;letter-spacing:.38px;padding:14px 20px 8px;display:flex;justify-content:space-between;align-items:baseline}
+.sh small{font-size:15px;font-weight:400;color:var(--tint);letter-spacing:-.2px}
+.group{margin:0 16px 8px;background:var(--cell);border-radius:26px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;position:relative}
+.row+.row::before{content:"";position:absolute;top:0;left:56px;right:0;height:.5px;background:var(--sep)}
+.ico{width:28px;text-align:center;font-size:20px;line-height:1;flex:none}
+.trail{margin-left:auto;color:var(--label2);display:flex;align-items:center;gap:6px}
+.trail svg.i{width:13px;height:13px;color:var(--label3);stroke-width:2.6}
+.row.child{padding-left:44px}
+.row.child+.row::before,.row+.row.child::before{left:84px}
+.row .sub{font-size:13px;color:var(--label2);letter-spacing:-.08px;margin-top:1px}
+.row .t{display:flex;flex-direction:column;min-width:0}
+.row .t span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plain .row{padding:0 20px}
+.plain .row+.row::before{left:60px}
+.plain .row{min-height:60px}
+.chev{transition:transform .2s}
+.chev.open{transform:rotate(90deg)}
+
+/* today card */
+.today{padding:16px 18px 16px;display:flex;flex-direction:column;gap:6px}
+.today .k{font-size:13px;font-weight:600;color:var(--tint);display:flex;align-items:center;gap:6px}
+.today .k svg.i{width:16px;height:16px;stroke-width:2.2}
+.today .d{font-size:22px;font-weight:700;letter-spacing:.35px}
+.today .pv{font-size:15px;line-height:1.4;color:var(--label2);letter-spacing:-.24px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.today .ft{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--label2);margin-top:4px}
+.ring{width:16px;height:16px;border-radius:50%;background:conic-gradient(var(--tint) 0 40%,var(--fill) 40% 100%);-webkit-mask:radial-gradient(circle,transparent 4.5px,#000 5px);mask:radial-gradient(circle,transparent 4.5px,#000 5px)}
+
+/* doc */
+.doc{padding:6px 24px 140px}
+.doc h1{font-size:28px;font-weight:700;letter-spacing:.36px;line-height:1.2;margin:6px 0 4px}
+.doc .props{font-size:13px;color:var(--label2);display:flex;gap:12px;margin-bottom:18px}
+.doc h3{font-size:17px;font-weight:600;margin:18px 0 6px}
+.doc p{line-height:1.5;margin-bottom:10px}
+.task{display:flex;gap:12px;align-items:flex-start;padding:5px 0;line-height:1.45}
+.cb{width:22px;height:22px;border-radius:50%;border:1.6px solid var(--label3);flex:none;margin-top:1px;display:grid;place-items:center}
+.cb.on{background:var(--tint);border-color:var(--tint);color:#fff}
+.cb.on svg.i{width:13px;height:13px;stroke-width:3.2}
+.task.done span{color:var(--label2);text-decoration:line-through;text-decoration-color:var(--label3)}
+.lnk{border-bottom:1px solid var(--label3);font-weight:500}
+.date{color:var(--tint);background:var(--tintbg);border-radius:6px;padding:0 5px;font-size:15px;font-weight:500;white-space:nowrap}
+.tag{color:var(--label2)}
+
+/* week strip */
+.week{display:grid;grid-template-columns:repeat(7,1fr);padding:4px 14px 12px;text-align:center;gap:2px}
+.week div{display:flex;flex-direction:column;align-items:center;gap:4px}
+.week .l{font-size:12px;font-weight:600;color:var(--label2)}
+.week .n{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;font-size:19px;font-weight:500}
+.week .sel .n{background:var(--tint);color:#fff;font-weight:650}
+.week .dot{width:5px;height:5px;border-radius:3px;background:var(--label3)}
+.week .no .dot{background:transparent}
+.hair{height:.5px;background:var(--sep);margin:0 0 6px}
+
+/* tab bar */
+.tabbar{position:absolute;left:0;right:0;bottom:0;padding:22px 20px 30px;display:flex;gap:10px;align-items:center;z-index:30;
+  background:linear-gradient(to top,var(--fade) 45%,transparent)}
+.tabs{flex:1;height:62px;border-radius:31px;display:flex;padding:4px}
+.tab{flex:1;border-radius:27px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;font-weight:600;letter-spacing:.1px;color:var(--label)}
+.tab.on{background:var(--fill);color:var(--tint)}
+.tab svg.i{width:24px;height:24px}
+.tabbar .gb{width:62px;height:62px;border-radius:31px}
+
+/* cards */
+.hscroll{display:flex;gap:12px;padding:0 20px 6px;overflow:hidden}
+.card{width:156px;height:178px;flex:none;border-radius:22px;background:var(--cell);padding:14px;display:flex;flex-direction:column;gap:6px}
+.card .e{font-size:24px}
+.card .ct{font-size:15px;font-weight:600;letter-spacing:-.24px;line-height:1.25}
+.card .cs{font-size:13px;line-height:1.35;color:var(--label2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.card .cm{font-size:12px;color:var(--label3);margin-top:auto}
+.cta{margin:0 16px 6px;border-radius:26px;background:var(--cell);padding:14px 16px;display:flex;align-items:center;gap:12px}
+.cta .sun{width:40px;height:40px;border-radius:20px;background:var(--tintbg);color:var(--tint);display:grid;place-items:center}
+.cta .t b{display:block;font-size:17px;font-weight:600}
+.cta .t span{font-size:13px;color:var(--label2)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 20px}
+.chip{height:36px;border-radius:18px;background:var(--cell);display:flex;align-items:center;gap:7px;padding:0 14px 0 11px;font-size:15px;font-weight:500;letter-spacing:-.24px}
+
+/* stream */
+.day{padding:4px 24px 18px}
+.day .dk{font-size:13px;font-weight:600;color:var(--label2);text-transform:uppercase;letter-spacing:.02em;margin-bottom:2px}
+.day.now .dk{color:var(--tint)}
+.day h2{font-size:24px;font-weight:700;letter-spacing:.3px;margin-bottom:8px}
+.day p{font-size:16px;line-height:1.5;margin-bottom:6px;letter-spacing:-.3px}
+.day .task{font-size:16px}
+.day.past{opacity:.92}
+.daysep{height:.5px;background:var(--sep);margin:2px 24px 16px}
+.navt{font-size:17px;font-weight:600;position:absolute;left:0;right:0;text-align:center;pointer-events:none}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></symbol>
+  <symbol id="compose" viewBox="0 0 24 24"><path d="M11 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-4"/><path d="M17.6 3.9l2.5 2.5-8 8-3.4.9.9-3.4z"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3h6.5L19 8.5V18a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V5.5A2.5 2.5 0 0 1 7.5 3"/><path d="M13 3v6h6"/></symbol>
+  <symbol id="table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 10h17M3.5 15h17M10 10v9.5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+  <symbol id="sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+</svg>
+
+<div class="top">
+  <div>
+    <h1>iPhone · home candidates</h1>
+    <p>What you see when bit opens. iOS 26 / Liquid Glass, native components only. Same content in all five so only the structure differs.</p>
+  </div>
+  <div class="seg" id="theme">
+    <button data-t="light" aria-pressed="true">Light</button>
+    <button data-t="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+
+<div class="grid">
+
+<!-- ============ A · Library ============ -->
+<section class="cand">
+ <div class="dw"><div class="device ios"><div class="screen g">
+  <div class="island"></div>
+  <div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>
+  <div class="content">
+   <div class="nav"><span></span><span class="gb glass"><svg class="i"><use href="#more"/></svg></span></div>
+   <div class="lt">Library</div>
+
+   <div class="group">
+    <div class="today">
+     <div class="k"><svg class="i"><use href="#sun"/></svg>Today</div>
+     <div class="d">Saturday, November 29</div>
+     <div class="pv">Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로 — keep the grid quiet, no borders on the outside.</div>
+     <div class="ft"><span class="ring"></span>2 of 5 tasks · 412 words</div>
+    </div>
+   </div>
+
+   <div class="sh">Pinned</div>
+   <div class="group">
+    <div class="row"><span class="ico">📚</span><span>Reading list</span><span class="trail">24<svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🛠️</span><span>Projects</span><span class="trail">8<svg class="i"><use href="#chev"/></svg></span></div>
+   </div>
+
+   <div class="sh">Pages</div>
+   <div class="group">
+    <div class="row"><span class="ico">✍️</span><span>Essays</span><span class="trail">5<svg class="i chev"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🧭</span><span>bit — design notes</span><span class="trail">3<svg class="i chev open"><use href="#chev"/></svg></span></div>
+    <div class="row child"><span class="ico">🔁</span><span>Sync engine</span></div>
+    <div class="row child"><span class="ico">🔤</span><span>Typography</span></div>
+    <div class="row"><span class="ico">🗾</span><span>도쿄 여행</span><span class="trail"><svg class="i chev"><use href="#chev"/></svg></span></div>
+   </div>
+  </div>
+  <div class="bbar">
+   <span class="gb glass"><svg class="i"><use href="#cal"/></svg></span>
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search<svg class="i mic" style="width:19px;height:19px"><use href="#mic"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+  <div class="homebar"></div>
+ </div></div></div>
+ <div class="meta">
+  <h2><b>A</b>Library<span class="rec">rec</span></h2>
+  <p>Notes.app-shaped. Today sits on top as a card, then Pinned, then the page tree. Search lives in the bottom bar, where iOS 26 puts it.</p>
+  <ul><li><b>Good:</b> one screen shows everything; feels the most native</li><li><b>Cost:</b> today is one tap away instead of zero (an "Open to Today" setting fixes this)</li></ul>
+ </div>
+</section>
+
+<!-- ============ B · Today first ============ -->
+<section class="cand">
+ <div class="dw"><div class="device ios"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#back"/></svg></span>
+    <span class="navt">November</span>
+    <span class="gc glass"><span class="aa">Aa</span><span><svg class="i"><use href="#more"/></svg></span></span>
+   </div>
+   <div class="week">
+    <div><span class="l">M</span><span class="n">24</span><span class="dot"></span></div>
+    <div><span class="l">T</span><span class="n">25</span><span class="dot"></span></div>
+    <div class="no"><span class="l">W</span><span class="n">26</span><span class="dot"></span></div>
+    <div><span class="l">T</span><span class="n">27</span><span class="dot"></span></div>
+    <div><span class="l">F</span><span class="n">28</span><span class="dot"></span></div>
+    <div class="sel"><span class="l">S</span><span class="n">29</span><span class="dot"></span></div>
+    <div class="no"><span class="l">S</span><span class="n">30</span><span class="dot"></span></div>
+   </div>
+   <div class="hair"></div>
+   <div class="doc">
+    <h1>Saturday, November 29</h1>
+    <div class="props"><span>412 words</span><span>Edited 9:38</span></div>
+    <h3>Tasks</h3>
+    <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Write up the sync design</span></div>
+    <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Reply to Minji about the trip</span></div>
+    <div class="task"><span class="cb"></span><span>Prototype the table editor <span class="date">Today</span></span></div>
+    <div class="task"><span class="cb"></span><span>Pick print theme for essays</span></div>
+    <h3>Notes</h3>
+    <p>Finished the sync design in <span class="lnk">🔁 Sync engine</span>. 오후에는 표 편집기 프로토타입을 만들어 보기로.</p>
+    <p>Things gets away with no sync UI at all. Try the same — no spinner, no "last synced" label. <span class="tag">#bit</span></p>
+   </div>
+  </div>
+  <div class="bbar" style="justify-content:space-between">
+   <span class="gb glass"><svg class="i"><use href="#search"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+  <div class="homebar"></div>
+ </div></div></div>
+ <div class="meta">
+  <h2><b>B</b>Today first</h2>
+  <p>Opens straight into today's note, ready to type. A week strip moves between days. Back goes to the library (A, without the Today card).</p>
+  <ul><li><b>Good:</b> zero taps to capture; daily notes become the habit</li><li><b>Cost:</b> other pages feel secondary; the week strip uses vertical space</li></ul>
+ </div>
+</section>
+
+<!-- ============ C · Tabs ============ -->
+<section class="cand">
+ <div class="dw"><div class="device ios"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>
+  <div class="content">
+   <div class="nav"><span></span><span class="gc glass"><span><svg class="i"><use href="#sort"/></svg></span><span><svg class="i"><use href="#compose"/></svg></span></span></div>
+   <div class="lt">Pages</div>
+   <div class="plain">
+    <div class="row"><span class="ico">📚</span><span class="t"><span>Reading list</span><span class="sub">Collection · 24 items</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🛠️</span><span class="t"><span>Projects</span><span class="sub">Collection · 8 items</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">✍️</span><span class="t"><span>Essays</span><span class="sub">5 pages</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🧭</span><span class="t"><span>bit — design notes</span><span class="sub">Edited 2 hours ago</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🗾</span><span class="t"><span>도쿄 여행</span><span class="sub">Edited yesterday</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">📄</span><span class="t"><span>On writing slowly</span><span class="sub">Edited Thursday</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+    <div class="row"><span class="ico">🎧</span><span class="t"><span>Albums of the year</span><span class="sub">Edited Nov 21</span></span><span class="trail"><svg class="i"><use href="#chev"/></svg></span></div>
+   </div>
+  </div>
+  <div class="tabbar">
+   <div class="tabs glass">
+    <div class="tab"><svg class="i"><use href="#sun"/></svg>Today</div>
+    <div class="tab on"><svg class="i"><use href="#doc"/></svg>Pages</div>
+    <div class="tab"><svg class="i"><use href="#cal"/></svg>Journal</div>
+   </div>
+   <span class="gb glass"><svg class="i"><use href="#search"/></svg></span>
+  </div>
+  <div class="homebar"></div>
+ </div></div></div>
+ <div class="meta">
+  <h2><b>C</b>Tabs</h2>
+  <p>iOS 26 floating tab bar: Today · Pages · Journal, with search as its own round button. Each tab keeps its own navigation stack.</p>
+  <ul><li><b>Good:</b> very clear; switching areas is one thumb tap</li><li><b>Cost:</b> tab bars suit apps with distinct modes; a notes app mostly has one. It also hides the hierarchy.</li></ul>
+ </div>
+</section>
+
+<!-- ============ D · Home ============ -->
+<section class="cand">
+ <div class="dw"><div class="device ios"><div class="screen g">
+  <div class="island"></div>
+  <div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>
+  <div class="content">
+   <div class="nav"><span></span><span class="gb glass"><svg class="i"><use href="#more"/></svg></span></div>
+   <div class="eyebrow">Saturday, November 29</div>
+   <div class="lt">Home</div>
+   <div class="cta">
+    <span class="sun"><svg class="i"><use href="#sun"/></svg></span>
+    <span class="t"><b>Today's note</b><span>3 tasks left · last edit 9:38</span></span>
+    <span class="trail"><svg class="i"><use href="#chev"/></svg></span>
+   </div>
+   <div class="sh">Recent <small>See all</small></div>
+   <div class="hscroll">
+    <div class="card"><span class="e">🔁</span><span class="ct">Sync engine</span><span class="cs">Ops go to an outbox in the same transaction. The server numbers them and never merges.</span><span class="cm">2h ago</span></div>
+    <div class="card"><span class="e">📄</span><span class="ct">On writing slowly</span><span class="cs">좋은 도구는 조용하다. 필요할 때만 나타나고, 나머지 시간에는 글이 주인공이다.</span><span class="cm">Thursday</span></div>
+    <div class="card"><span class="e">🗾</span><span class="ct">도쿄 여행</span><span class="cs">Day 1 — Kiyosumi, then coffee.</span><span class="cm">Yesterday</span></div>
+   </div>
+   <div class="sh">Pinned</div>
+   <div class="chips">
+    <span class="chip"><span>📚</span>Reading list</span>
+    <span class="chip"><span>🛠️</span>Projects</span>
+    <span class="chip"><span>✍️</span>Essays</span>
+    <span class="chip"><span>🧭</span>bit — design</span>
+   </div>
+  </div>
+  <div class="bbar">
+   <span class="gb glass"><svg class="i"><use href="#sidebar"/></svg></span>
+   <span class="search glass"><svg class="i" style="width:19px;height:19px"><use href="#search"/></svg>Search<svg class="i mic" style="width:19px;height:19px"><use href="#mic"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+  <div class="homebar"></div>
+ </div></div></div>
+ <div class="meta">
+  <h2><b>D</b>Home (recents)</h2>
+  <p>Notion-style home: Today, recent pages as cards, pinned chips. The full tree is behind the sidebar button.</p>
+  <ul><li><b>Good:</b> fastest way back to what you were doing; feels warm</li><li><b>Cost:</b> cards show less per screen; the tree is a level deeper</li></ul>
+ </div>
+</section>
+
+<!-- ============ E · Journal stream ============ -->
+<section class="cand">
+ <div class="dw"><div class="device ios"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>9:41</span><span class="r"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><rect x="23" y="4" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></span></div>
+  <div class="content">
+   <div class="nav">
+    <span class="gb glass"><svg class="i"><use href="#sidebar"/></svg></span>
+    <span class="navt">Journal</span>
+    <span class="gb glass"><svg class="i"><use href="#cal"/></svg></span>
+   </div>
+   <div class="day now">
+    <div class="dk">Today</div>
+    <h2>Saturday, November 29</h2>
+    <div class="task"><span class="cb"></span><span>Prototype the table editor</span></div>
+    <div class="task"><span class="cb"></span><span>Pick print theme for essays</span></div>
+    <p>Finished the sync design in <span class="lnk">🔁 Sync engine</span>. 오후에는 표 편집기 프로토타입을 만들어 보기로.</p>
+   </div>
+   <div class="daysep"></div>
+   <div class="day past">
+    <div class="dk">Yesterday</div>
+    <h2>Friday, November 28</h2>
+    <p>Read about how Things Cloud keeps a history of changes per property. Server stays dumb; clients merge.</p>
+    <div class="task done"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span>Book the Kiyosumi hotel</span></div>
+   </div>
+   <div class="daysep"></div>
+   <div class="day past">
+    <div class="dk">Thursday</div>
+    <h2>November 27</h2>
+    <p>Draft of <span class="lnk">📄 On writing slowly</span> — 결론이 아직 약하다.</p>
+   </div>
+  </div>
+  <div class="bbar" style="justify-content:space-between">
+   <span class="gb glass"><svg class="i"><use href="#search"/></svg></span>
+   <span class="gb glass tint"><svg class="i"><use href="#compose"/></svg></span>
+  </div>
+  <div class="homebar"></div>
+ </div></div></div>
+ <div class="meta">
+  <h2><b>E</b>Journal stream</h2>
+  <p>Logseq-style: today on top and editable, past days scroll below it. Pages live in the sidebar sheet (left button).</p>
+  <ul><li><b>Good:</b> lovely for daily writing; past days have context</li><li><b>Cost:</b> one long text surface per day is harder to build; everything else is hidden</li></ul>
+ </div>
+</section>
+
+</div>
+
+<script>
+(function(){
+  var devs=document.querySelectorAll('.ios');
+  var btns=document.querySelectorAll('#theme button');
+  function set(t){
+    devs.forEach(function(d){d.classList.toggle('dark',t==='dark')});
+    btns.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.t===t)});
+  }
+  btns.forEach(function(b){b.onclick=function(){set(b.dataset.t)}});
+  var pref='light';
+  try{pref=document.documentElement.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch(e){}
+  set(pref);
+  function fit(){
+    var w=document.body.clientWidth;
+    var z=w<760?Math.min(.84,(w-50)/2/393):.8;
+    if(w<520)z=Math.min(.9,(w-40)/393);
+    document.documentElement.style.setProperty('--z',z.toFixed(3));
+  }
+  fit();addEventListener('resize',fit);
+})();
+</script>
+</body>
+</html>

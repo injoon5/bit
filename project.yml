@@ -27,6 +27,19 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 
+# Both apps: one name, bundle id and version.
+settingGroups:
+  app:
+    PRODUCT_NAME: bit
+    PRODUCT_BUNDLE_IDENTIFIER: dev.ij5.bit
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    # Apps/Shared/AppIcon.icon (research/brand/brand.md).
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    # App targets: MainActor default isolation (BitKit stays nonisolated).
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+
 packages:
   BitKit:
     path: Packages/BitKit
@@ -50,16 +63,8 @@ targets:
       - package: BitTextKit
       - package: TypstKit
     settings:
+      groups: [app]
       base:
-        PRODUCT_NAME: bit
-        PRODUCT_BUNDLE_IDENTIFIER: dev.ij5.bit
-        MARKETING_VERSION: "0.0.1"
-        CURRENT_PROJECT_VERSION: "1"
-        # Apps/Shared/AppIcon.icon (research/brand/brand.md).
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # App targets: MainActor default isolation (BitKit stays nonisolated).
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        SWIFT_APPROACHABLE_CONCURRENCY: YES
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
@@ -88,6 +93,8 @@ targets:
       path: Apps/iOS/Info.plist
       properties:
         CFBundleDisplayName: bit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # ProMotion: let our own display links (benchmarks, motion) run at 120 Hz.
         CADisableMinimumFrameDurationOnPhone: true
@@ -104,13 +111,7 @@ targets:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
            UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:
+      groups: [app]
       base:
-        PRODUCT_NAME: bit
-        PRODUCT_BUNDLE_IDENTIFIER: dev.ij5.bit
-        MARKETING_VERSION: "0.0.1"
-        CURRENT_PROJECT_VERSION: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        SWIFT_APPROACHABLE_CONCURRENCY: YES
         CODE_SIGN_STYLE: Automatic

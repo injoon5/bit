@@ -30,6 +30,21 @@ enum App {
         if extra > 0, store.summaries().count < extra {
             for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
         }
+        // A feature tour in your own vault (`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`).
+        if UserDefaults.standard.bool(forKey: "BitDemo") {
+            let dir = UserDefaults.standard.string(forKey: "BitDemoPhotos").map { URL(fileURLWithPath: $0) }
+            let files = (dir.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? [])
+                .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
+            let photos = files.compactMap { url in
+                (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg",
+                                                                  name: url.lastPathComponent) }
+            }
+            let pdf = UserDefaults.standard.string(forKey: "BitDemoPDF").flatMap { path in
+                (try? Data(contentsOf: URL(fileURLWithPath: path))).map { Store.DemoFile(data: $0, mime: "application/pdf", name: (path as NSString).lastPathComponent) }
+            }
+            let made = (try? await store.seedDemo(photos: photos, pdf: pdf)) ?? false
+            print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
+        }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
         if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {

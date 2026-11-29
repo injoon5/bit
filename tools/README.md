@@ -30,3 +30,6 @@ without keystrokes and log what they find.
 M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollectionKind table|list|gallery`
 (the view shown), `-BitBench collection` (open, scroll sweep, sort + filter at N rows),
 `-BitSharePage "<title>[:snapshot|live|off]"` (share a page on a scratch vault without clicks).
+`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` adds the feature tour
+("Start here", pinned, and a page per feature) to whatever store it runs on;
+it skips if "Start here" already exists. Added to your own vault on 2026-11-29.

@@ -423,6 +423,27 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
+    /// A Recent card lifts in a container outside its row: UIKit's default
+    /// clips the lift (and its shadow) to the row's scroller (your note).
+    override func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                                 highlightPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        cardPreview(at: indexPath)
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                                 dismissalPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        cardPreview(at: indexPath)
+    }
+
+    private func cardPreview(at indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) as? RecentCardCell else { return nil }
+        let params = UIPreviewParameters()
+        params.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 26)
+        params.backgroundColor = .secondarySystemGroupedBackground
+        let center = view.convert(CGPoint(x: cell.bounds.midX, y: cell.bounds.midY), from: cell)
+        return UITargetedPreview(view: cell, parameters: params, target: UIPreviewTarget(container: view, center: center))
+    }
+
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
         guard let ip = indexPaths.first, let id = pageId(at: ip), let s = tree.all[id] else { return nil }

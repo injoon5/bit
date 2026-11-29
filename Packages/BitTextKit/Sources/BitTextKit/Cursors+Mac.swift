@@ -89,3 +89,11 @@ final class OverlayCursorTracker: NSResponder {
     override func cursorUpdate(with event: NSEvent) { update(event) }
 }
 #endif
+
+#if os(macOS)
+// Overlay roots: whatever of them isn't a field or a link shows the arrow,
+// never the text's I-beam behind them.
+extension MacCollectionPane: CursorProviding { func cursor(at point: NSPoint) -> NSCursor? { .arrow } }
+extension MacPropertiesView: CursorProviding { func cursor(at point: NSPoint) -> NSCursor? { .arrow } }
+extension BitTableView: CursorProviding { func cursor(at point: NSPoint) -> NSCursor? { .arrow } }
+#endif

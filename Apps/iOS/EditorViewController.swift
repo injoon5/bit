@@ -272,22 +272,23 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     }
 }
 
-/// The keyboard accessory (Q10): only what's hard to type on a phone.
-/// `[[` · `@` · task · indent · outdent · undo · redo · hide keyboard, as a
-/// horizontally scrolling row of stock glass buttons (nothing folds away into
-/// a "…" menu). While completing, the same row shows suggestions instead.
-final class FormattingBar: UIInputView {
+/// The keyboard accessory (Q10), reworked in M2 (M2-7): only the five things
+/// you use. Link · Task · Bold · Indent on the left (long-press Indent for
+/// Outdent), Hide Keyboard on the right. It's a clear view, not a keyboard-
+/// style `UIInputView`, so the glass buttons float over the page instead of
+/// sitting on a black strip. While completing, the row shows suggestions.
+final class FormattingBar: UIView {
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
-    private let tools = UIScrollView()
-    private let toolStack = UIStackView()
+    private let tools = UIStackView()
     private let strip = UIScrollView()
     private let stack = UIStackView()
     private var items: [CompletionItem] = []
 
     init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 52), inputViewStyle: .keyboard)
-        allowsSelfSizing = true
+        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 54))
+        backgroundColor = .clear
+        autoresizingMask = .flexibleWidth
         func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
             var config = UIButton.Configuration.glass()
             config.cornerStyle = .capsule
@@ -295,52 +296,77 @@ final class FormattingBar: UIInputView {
                 config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
                     .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)]))
             }
-            if let symbol { config.image = UIImage(systemName: symbol) }
-            config.contentInsets = .init(top: 8, leading: 14, bottom: 8, trailing: 14)
+            if let symbol {
+                config.image = UIImage(systemName: symbol)
+                config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .medium)
+            }
+            config.contentInsets = .init(top: 10, leading: 14, bottom: 10, trailing: 14)
             let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
             b.accessibilityLabel = label
+            b.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             return b
         }
-        let buttons = [
+        let indent = button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) }
+        // Long-press for the opposite: a stock menu on the same button.
+        indent.menu = UIMenu(children: [
+            UIAction(title: "Outdent", image: UIImage(systemName: "decrease.indent")) { [weak self] _ in self?.textView?.indent(outdent: true) },
+            UIAction(title: "Indent", image: UIImage(systemName: "increase.indent")) { [weak self] _ in self?.textView?.indent(outdent: false) },
+        ])
+        indent.accessibilityHint = "Touch and hold to outdent"
+        let left = [
             button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
-            button(title: "@", label: "Date") { [weak self] in self?.textView?.insertDateMarker() },
             button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
-            button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) },
-            button(symbol: "decrease.indent", label: "Outdent") { [weak self] in self?.textView?.indent(outdent: true) },
-            button(symbol: "arrow.uturn.backward", label: "Undo") { [weak self] in self?.textView?.undoManager?.undo() },
-            button(symbol: "arrow.uturn.forward", label: "Redo") { [weak self] in self?.textView?.undoManager?.redo() },
-            button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() },
+            button(symbol: "bold", label: "Bold") { [weak self] in self?.textView?.toggleBoldface(nil) },
+            indent,
         ]
-        for (scroll, stack) in [(tools, toolStack), (strip, self.stack)] {
-            stack.axis = .horizontal
-            stack.spacing = 8
-            stack.alignment = .center
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            scroll.showsHorizontalScrollIndicator = false
-            scroll.alwaysBounceHorizontal = true
-            scroll.clipsToBounds = false
-            scroll.translatesAutoresizingMaskIntoConstraints = false
-            scroll.addSubview(stack)
-            addSubview(scroll)
-            NSLayoutConstraint.activate([
-                scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-                scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-                scroll.topAnchor.constraint(equalTo: topAnchor),
-                scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),
-                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),
-                stack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-                stack.heightAnchor.constraint(equalToConstant: 42),
-            ])
-        }
-        buttons.forEach(toolStack.addArrangedSubview)
+        let hide = button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        for v in left + [spacer, hide] { tools.addArrangedSubview(v) }
+        tools.axis = .horizontal
+        tools.spacing = 8
+        tools.alignment = .center
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tools)
+
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        strip.showsHorizontalScrollIndicator = false
+        strip.alwaysBounceHorizontal = true
+        strip.clipsToBounds = false
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.addSubview(stack)
+        addSubview(strip)
+        NSLayoutConstraint.activate([
+            tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            tools.centerYAnchor.constraint(equalTo: centerYAnchor),
+            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            strip.topAnchor.constraint(equalTo: topAnchor),
+            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            stack.heightAnchor.constraint(equalToConstant: 44),
+        ])
         strip.isHidden = true
+    }
+
+    /// Touches between the buttons fall through to the page under the bar.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // The suggestion strip scrolls, so it takes the whole row.
+        guard strip.isHidden else { return super.point(inside: point, with: event) }
+        let p = convert(point, to: tools)
+        return tools.arrangedSubviews.contains { $0 is UIControl && $0.frame.insetBy(dx: -4, dy: -6).contains(p) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 52) }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 54) }
 
     func show(suggestions: [CompletionItem]) {
         items = suggestions

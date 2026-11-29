@@ -137,6 +137,22 @@ public enum ServerMessage: Sendable, Decodable {
     }
 }
 
+/// The server's snapshot (`GET /api/snapshot`): every entity's latest state
+/// and the seq it covers, for a device that starts over.
+public struct SyncSnapshot: Codable, Sendable {
+    /// One entity: its latest fields and each field's clock.
+    public struct Entity: Codable, Sendable {
+        public var entity: String
+        public var id: String
+        public var fields: [String: JSONValue]
+        public var clocks: [String: String]
+        public var deleted: Bool
+    }
+
+    public var entities: [Entity]
+    public var seq: Int
+}
+
 /// Client-side bookkeeping for the op log, independent of the transport.
 ///
 /// - `lastSeq` only advances over a contiguous run of seen seqs, so a missed

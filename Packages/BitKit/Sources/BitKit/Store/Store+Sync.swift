@@ -145,20 +145,23 @@ extension Store {
         return result
     }
 
-    /// One entity of the server snapshot: its latest fields and each field's clock.
-    public struct SnapshotEntity: Codable, Sendable {
-        public var entity: String
-        public var id: String
-        public var fields: [String: JSONValue]
-        public var clocks: [String: String]
-        public var deleted: Bool
+    /// How far this device has applied the server's log (acks of our own ops
+    /// advance it too).
+    func setLastSeq(_ seq: Int) async throws {
+        try await pool.write { db in try Self.setMeta(Self.lastSeqKey, String(seq), db: db) }
+    }
+
+    /// The server compacted its log past our `lastSeq`: the next connect
+    /// bootstraps from the snapshot again (`lastSeq == 0`).
+    func resetToSnapshot() async throws {
+        try await setLastSeq(0)
     }
 
     /// Bootstraps from the server's snapshot (a new device, or one that fell
     /// behind compaction): each entity is applied as ops grouped by clock, so
     /// the same LWW and merge rules hold as for live ops.
     @discardableResult
-    func applySnapshot(_ entities: [SnapshotEntity], seq: Int) async throws -> RemoteResult {
+    func applySnapshot(_ entities: [SyncSnapshot.Entity], seq: Int) async throws -> RemoteResult {
         var ops: [SyncOp] = []
         for e in entities {
             if e.deleted {

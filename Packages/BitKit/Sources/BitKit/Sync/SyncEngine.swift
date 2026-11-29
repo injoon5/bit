@@ -28,7 +28,9 @@ public actor SyncEngine {
     private var resendInFlight = true
     private var awaiting: [String: ContinuousClock.Instant] = [:]
     private var caughtUp = false
-    /// What the server accepts beyond M2 (asked at every connect).
+    /// What the server accepts beyond M2, asked before every connect; without
+    /// an answer the engine doesn't connect (it tries again later), so a
+    /// transient failure never strips fields from what it sends (M3-14).
     private var serverFeatures: Set<String> = []
     private var uploadingBlobs = false
     private var lastAckedToServer = 0
@@ -135,7 +137,7 @@ public actor SyncEngine {
                 caughtUp = false
                 awaiting = [:]
                 resendInFlight = true
-                serverFeatures = await transport.features()
+                serverFeatures = try await transport.features()
                 let c = try await transport.connect(since: state.lastSeq)
                 conn = c
                 guard current() else { await c.close(); return }
@@ -206,11 +208,11 @@ public actor SyncEngine {
             log?("acked \(acks.count) ops, last round trip \(String(format: "%.1f", roundTripMs)) ms")
             try await store.acknowledge(acks)
             _ = state.apply(message)
-            try await store.applyRemote([], lastSeq: state.lastSeq)
+            try await store.setLastSeq(state.lastSeq)
             if store.pendingOps(includeInFlight: false, limit: 1).isEmpty == false { await send() }
             await ackToServer()
         case .reset:
-            try await store.applyRemote([], lastSeq: 0)
+            try await store.resetToSnapshot()
             return .reconnect
         case .error:
             break

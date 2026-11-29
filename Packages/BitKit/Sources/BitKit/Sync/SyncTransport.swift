@@ -1,0 +1,77 @@
+import Foundation
+
+/// How the sync engine talks to the Vault. `HTTPSyncTransport` is the real
+/// one; tests use an in-memory vault.
+public protocol SyncTransport: Sendable {
+    /// Opens the WebSocket; the server first sends the backlog after `since`.
+    func connect(since: Int) async throws -> any SyncConnection
+    /// Every entity's latest state and the seq it covers (bootstrap).
+    func snapshot() async throws -> SyncSnapshot
+    /// Throws `SyncError.unauthorized` if the device token is no longer valid
+    /// (a WebSocket can't report the HTTP status, so the engine asks after a drop).
+    func checkToken() async throws
+    /// What the server accepts beyond the M2 protocol (`GET /api/health`).
+    /// Throws when it can't tell (offline, an error page): that is no answer,
+    /// not an M2 server.
+    func features() async throws -> Set<String>
+    /// Attachments (M3): upload once by SHA-256; download on demand.
+    func putBlob(_ sha: String, data: Data, mime: String) async throws
+    func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
+    /// Share links (M4): the rendered page and the blobs it shows; returns the
+    /// blobs the server doesn't have yet. Throws `.conflict` if another page holds the slug.
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String]
+    func deleteShare(_ slug: String) async throws
+}
+
+public protocol SyncConnection: Sendable {
+    /// Server messages until the socket closes. `.unauthorized` comes last if
+    /// the server closed it because the device token is no longer valid.
+    var messages: AsyncStream<ConnectionEvent> { get }
+    func push(_ ops: [SyncOp]) async throws
+    /// "I have applied everything up to `seq`" (lets the server compact its log).
+    func ack(seq: Int) async throws
+    func close() async
+}
+
+public enum ConnectionEvent: Sendable {
+    case message(ServerMessage)
+    case unauthorized
+}
+
+public enum SyncError: Error, Sendable, Equatable, LocalizedError {
+    case unauthorized
+    case server(Int)
+    /// A share link another page already uses (409).
+    case conflict
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized: "Not signed in."
+        case .server(let s): "The server answered \(s)."
+        case .conflict: "That link is already used by another page."
+        }
+    }
+}
+
+/// Fields and entities newer than the M2 server (M3). The engine sends them
+/// only when the server lists the feature, so a client that's ahead of the
+/// deployed Worker never gets its ops rejected (the M2 server rejects a whole
+/// op for one unknown field).
+enum SyncFeatures {
+    static let gatedFields: [String: String] = Dictionary(uniqueKeysWithValues: Page.syncedFields.compactMap { f in f.feature.map { (f.name, $0) } })
+    /// Field prefixes (M4: `props.<key>`, one field per property).
+    static let gatedPrefixes: [String: String] = [Page.propsPrefix: Page.propsFeature]
+    static let gatedEntities: [String: String] = ["revision": "revisions"]
+    static let all: Set<String> = Set(gatedFields.values).union(gatedEntities.values).union(gatedPrefixes.values)
+
+    /// The op as the server may see it, or nil if nothing of it is supported yet.
+    static func filter(_ op: SyncOp, supported: Set<String>) -> SyncOp? {
+        if let f = gatedEntities[op.entity], !supported.contains(f) { return nil }
+        var op = op
+        for (field, feature) in gatedFields where !supported.contains(feature) { op.fields.removeValue(forKey: field) }
+        for (prefix, feature) in gatedPrefixes where !supported.contains(feature) {
+            for key in op.fields.keys where key.hasPrefix(prefix) { op.fields.removeValue(forKey: key) }
+        }
+        return op.fields.isEmpty ? nil : op
+    }
+}

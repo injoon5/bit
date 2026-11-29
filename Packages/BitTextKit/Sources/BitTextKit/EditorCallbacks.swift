@@ -24,6 +24,10 @@ public struct BitTextViewCallbacks {
     public var openPage: ((String) -> Void)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
+    /// An attachment (image, PDF) was clicked or tapped: its source (`blob:<sha>`).
+    public var openAttachment: ((String) -> Void)?
+    /// Pasted or dropped file data: store it and return the markdown line (`![name](blob:<sha>)`).
+    public var storeAttachment: ((_ data: Data, _ mime: String, _ name: String?) async -> String?)?
     /// iPhone: a table was tapped. Show an editor; call `save` with the result.
     public var editTable: ((_ table: PipeTable, _ save: @escaping (PipeTable) -> Void) -> Void)?
     public init() {}

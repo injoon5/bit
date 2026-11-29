@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import BitKit
 import BitTextKit
 
@@ -63,6 +64,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
+        textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
+        textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
         // A selection shows its own count in the corner ("12 of 1,234 characters").
         NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
@@ -235,6 +238,33 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     @objc func setPageWidth(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let width = PageWidth(rawValue: raw) else { return }
         saveSettings(width: width)
+    }
+
+    // MARK: - Quick Look (attachments, M3)
+
+    private var previewURL: URL?
+
+    func quickLook(_ src: String) {
+        guard let url = AttachmentServices.namedFile(src), let panel = QLPreviewPanel.shared() else { return }
+        previewURL = url
+        view.window?.makeFirstResponder(textView)
+        if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+    }
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        MainActor.assumeIsolated { previewURL != nil }
+    }
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.reloadData()
+        }
+    }
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            previewURL = nil
+        }
     }
 
     @objc func exportPDF(_ sender: Any?) {
@@ -432,4 +462,9 @@ final class PageFooterView: NSView {
         let id = String(parts[0])
         Task { try? await App.store.toggleTask(id, line: line) }
     }
+}
+
+extension EditorViewController: @preconcurrency QLPreviewPanelDataSource {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURL as NSURL? }
 }

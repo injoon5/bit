@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import UniformTypeIdentifiers
 import BitKit
 
 /// The Mac editor: a stock `NSTextView` on TextKit 2 with live preview.
@@ -8,7 +9,7 @@ import BitKit
 /// - TextKit 1 fallback is a debug assertion (`willSwitchToNSLayoutManagerNotification`).
 /// - No restyling while marked text (Korean IME) is active; see `EditorEngine.flush`.
 /// - AI is off: Writing Tools, inline predictions, grammar checking.
-public final class BitTextView: NSTextView, NSTextViewDelegate {
+public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecognizerDelegate {
 
     public let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
@@ -52,6 +53,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         configure()
         installFallbackGuard()
         delegate = self
+        installAttachmentClicks()
+    }
+
+    private var attachmentClick: NSClickGestureRecognizer?
+
+    public func gestureRecognizerShouldBegin(_ g: NSGestureRecognizer) -> Bool {
+        guard g === attachmentClick else { return true }
+        return attachment(at: g.location(in: self)) != nil
     }
 
     @available(*, unavailable)
@@ -136,6 +145,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
 
     public func updateColumnInsets() {
         let theme = engine.theme
+        engine.containerWidth = theme.width.columnWidth
+        BitLayoutFragment.bodySize = theme.bodySize
+        BitLayoutFragment.attachmentMaxHeight = engine.attachmentMaxHeight
         // The container is exactly the column. The inset leaves room on the
         // left for heading markers, which hang outside it.
         let column = theme.width.columnWidth
@@ -562,10 +574,90 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
 
     /// Plain text only, with Windows line endings normalized (§16.2).
     override public func paste(_ sender: Any?) {
+        if insertAttachments(from: NSPasteboard.general) { return }
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
         // Line endings normalized, and Unicode NFC (decomposed Hangul from some apps).
         let clean = PageText.nfc(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
         insertText(clean, replacementRange: selectedRange())
+    }
+
+    // MARK: - Attachments (M3)
+
+    /// Images and PDFs from a pasteboard (paste or drop): stored as blobs, one
+    /// line each. False when there are none (then it's text).
+    @discardableResult
+    func insertAttachments(from pb: NSPasteboard, at caret: Int? = nil) -> Bool {
+        guard let store = callbacks.storeAttachment else { return false }
+        var items: [(Data, String, String?)] = []
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        for url in urls {
+            guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) || type.conforms(to: .pdf),
+                  let data = try? Data(contentsOf: url) else { continue }
+            items.append((data, type.preferredMIMEType ?? "application/octet-stream", url.lastPathComponent))
+        }
+        if items.isEmpty, pb.string(forType: .string) == nil {
+            if let png = pb.data(forType: .png) {
+                items.append((png, "image/png", nil))
+            } else if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) {
+                // Photos arrive as TIFF: JPEG keeps them small; PNG keeps transparency.
+                let data = rep.hasAlpha ? rep.representation(using: .png, properties: [:]) : rep.representation(using: .jpeg, properties: [.compressionFactor: 0.88])
+                if let data { items.append((data, rep.hasAlpha ? "image/png" : "image/jpeg", nil)) }
+            } else if let pdf = pb.data(forType: .pdf) {
+                items.append((pdf, "application/pdf", nil))
+            }
+        }
+        guard !items.isEmpty else { return false }
+        let at = caret ?? selectedRange().location
+        Task { @MainActor in
+            var lines: [String] = []
+            for (data, mime, name) in items { if let md = await store(data, mime, name) { lines.append(md) } }
+            guard !lines.isEmpty else { return }
+            let c = min(at, (string as NSString).length)
+            apply(AttachmentInsert.edit(lines: lines, text: string as NSString, document: engine.document, caret: c))
+        }
+        return true
+    }
+
+    /// Inserts attachment lines picked elsewhere (the /image open panel) at the caret.
+    public func insertAttachmentLines(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        apply(AttachmentInsert.edit(lines: lines, text: string as NSString, document: engine.document,
+                                    caret: min(selectedRange().location, (string as NSString).length)))
+    }
+
+    override public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let point = convert(sender.draggingLocation, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        if insertAttachments(from: sender.draggingPasteboard, at: index == NSNotFound ? nil : index) { return true }
+        return super.performDragOperation(sender)
+    }
+
+    /// A click on an image or a file chip opens it (Quick Look). A recognizer
+    /// that begins only over an attachment, not a `mouseDown` override (that
+    /// would put all of NSTextView's 27 selection gestures in compatibility mode).
+    private func installAttachmentClicks() {
+        let click = NSClickGestureRecognizer(target: self, action: #selector(attachmentClicked(_:)))
+        click.delegate = self
+        addGestureRecognizer(click)
+        attachmentClick = click
+    }
+
+    @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) {
+        if let src = attachment(at: g.location(in: self)) { callbacks.openAttachment?(src) }
+    }
+
+    private func attachment(at point: CGPoint) -> String? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return nil }
+        let origin = textContainerOrigin
+        for b in engine.attachmentBlocks {
+            guard textStorage?.attribute(.bitAttachments, at: b.range.lowerBound, effectiveRange: nil) != nil,
+                  let loc = cm.location(cm.documentRange.location, offsetBy: b.range.lowerBound),
+                  let f = tlm.textLayoutFragment(for: loc)?.layoutFragmentFrame else { continue }
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y - f.minY)
+            guard local.y >= 0, local.y <= f.height else { continue }
+            if let src = engine.attachment(atBlockStartingAt: b.range.lowerBound, point: local) { return src }
+        }
+        return nil
     }
 
     // MARK: - Links, dates, checkboxes
@@ -634,7 +726,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         guard r.location != NSNotFound, NSMaxRange(r) <= doc.utf16Count else { return true }
         let line = doc.lines[doc.lineIndex(containing: r.location)]
         switch line.style.block {
-        case .code, .codeFence, .tableDelimiter, .tableAttributes: return false
+        case .code, .codeFence, .tableDelimiter, .tableAttributes, .image: return false
         default: break
         }
         // A table showing as a table view: its text is hidden.

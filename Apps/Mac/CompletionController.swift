@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
@@ -68,6 +69,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             textView.closeCompletion()
             // Synchronous, so `/date` → `@` opens date completion right away.
             if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            if command == .image { pickAttachments(for: textView) }
             return
         }
         let parent = (textView.window?.windowController as? MainWindowController)?.pageId
@@ -83,6 +85,27 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             guard trigger.range.upperBound <= ns.length else { return }
             let caret = trigger.range.lowerBound + (insertion as NSString).length
             textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
+        }
+    }
+
+    /// /image: an open panel for images and PDFs; each becomes a line.
+    private func pickAttachments(for textView: BitTextView) {
+        guard let window = textView.window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image, .pdf]
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK else { return }
+            let urls = panel.urls
+            Task { @MainActor in
+                var lines: [String] = []
+                for url in urls {
+                    guard let data = try? Data(contentsOf: url), let type = UTType(filenameExtension: url.pathExtension) else { continue }
+                    if let md = await AttachmentServices.store(data, mime: type.preferredMIMEType ?? "application/octet-stream",
+                                                               name: url.lastPathComponent) { lines.append(md) }
+                }
+                textView.insertAttachmentLines(lines)
+            }
         }
     }
 

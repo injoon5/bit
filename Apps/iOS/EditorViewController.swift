@@ -1,4 +1,7 @@
 import UIKit
+import PhotosUI
+import QuickLook
+import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
@@ -76,6 +79,15 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
         textView.callbacks.openPage = { [weak self] id in self?.openPage(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
+        textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
+        textView.callbacks.openAttachment = { [weak self] src in
+            guard let self, let url = AttachmentServices.namedFile(src) else { return }
+            let ql = QLPreviewController()
+            let source = PreviewSource(url: url)
+            ql.dataSource = source
+            objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            self.present(ql, animated: true)
+        }
         textView.callbacks.editTable = { [weak self] table, save in
             let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
             nav.sheetPresentationController?.detents = [.medium(), .large()]
@@ -321,6 +333,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         if case .slash(let command) = item.action {
             textView.closeCompletion()
             if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            if command == .image { pickPhotos() }
             return
         }
         let parent = pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
@@ -605,5 +618,52 @@ final class PageFooterView: UIView {
         let row = UIStackView(arrangedSubviews: [label, d, UIView()])
         row.spacing = 8
         return row
+    }
+}
+
+// MARK: - Attachments (M3)
+
+/// Quick Look's data source for one file.
+final class PreviewSource: NSObject, QLPreviewControllerDataSource {
+    nonisolated(unsafe) static var key = 0
+    let url: URL
+    init(url: URL) { self.url = url }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
+}
+
+extension EditorViewController: PHPickerViewControllerDelegate {
+    /// /image: the photo picker; each photo becomes a line.
+    func pickPhotos() {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 10
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !results.isEmpty else { return }
+        Task { @MainActor in
+            var lines: [String] = []
+            for r in results {
+                let p = r.itemProvider
+                let type = [UTType.heic, .jpeg, .png, .image].first { p.hasItemConformingToTypeIdentifier($0.identifier) } ?? .image
+                guard let data = await Self.load(p, type: type) else { continue }
+                // HEIC stays HEIC (small, and both apps read it).
+                let mime = type.preferredMIMEType ?? "image/jpeg"
+                if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
+            }
+            textView.insertAttachmentLines(lines)
+        }
+    }
+
+    private static func load(_ p: NSItemProvider, type: UTType) async -> Data? {
+        await withCheckedContinuation { c in
+            _ = p.loadDataRepresentation(for: type) { data, _ in c.resume(returning: data) }
+        }
     }
 }

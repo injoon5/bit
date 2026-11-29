@@ -299,6 +299,17 @@ public enum TypstRenderer {
                 n += 1
             case .mathFence, .math, .mathLine:
                 n += 1      // handled above, before the switch
+            case .image:
+                // One image, or consecutive ones as a gallery; a PDF prints as its name.
+                var images: [String] = []
+                var k = n
+                while k < lines.count, case .image = lines[k].style.block {
+                    if let img = image(lineText(k).trimmingCharacters(in: .whitespaces), o) { images.append(img) }
+                    k += 1
+                }
+                if images.count == 1 { out += "#bit-image(\(images[0]))\n\n" }
+                else if !images.isEmpty { out += "#bit-gallery(\(images.map { "(\($0))" }.joined(separator: ", ")))\n\n" }
+                n = k
             case .tableRow, .tableDelimiter, .tableAttributes:
                 // Pipes that don't make a table (no delimiter row): plain text.
                 out += escape(raw) + "\n\n"

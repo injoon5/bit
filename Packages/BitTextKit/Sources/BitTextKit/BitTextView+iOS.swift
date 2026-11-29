@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import UniformTypeIdentifiers
 import BitKit
 
 /// The iPhone editor: a stock `UITextView` on TextKit 2 with live preview.
@@ -617,17 +618,73 @@ public final class BitTextView: UITextView {
 
     /// Plain text only, with Windows line endings normalized (§16.2).
     override public func paste(_ sender: Any?) {
+        if insertPastedAttachments() { return }
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         // Line endings normalized, and Unicode NFC (decomposed Hangul from some apps).
         let clean = PageText.nfc(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
         insertText(clean)
     }
 
+    // MARK: - Attachments (M3)
+
+    /// Images (and PDFs) on the pasteboard: stored as blobs, one line each.
+    private func insertPastedAttachments() -> Bool {
+        let pb = UIPasteboard.general
+        guard let store = callbacks.storeAttachment, !pb.hasStrings || pb.hasImages else { return false }
+        var items: [(Data, String, String?)] = []
+        if let pdf = pb.data(forPasteboardType: UTType.pdf.identifier) { items.append((pdf, "application/pdf", nil)) }
+        for image in pb.images ?? [] {
+            // Photos as JPEG, anything with transparency as PNG.
+            let alpha = image.cgImage.map { [.first, .last, .premultipliedFirst, .premultipliedLast].contains($0.alphaInfo) } ?? false
+            if alpha, let png = image.pngData() { items.append((png, "image/png", nil)) }
+            else if let jpg = image.jpegData(compressionQuality: 0.88) { items.append((jpg, "image/jpeg", nil)) }
+        }
+        guard !items.isEmpty else { return false }
+        let at = selectedRange.location
+        Task { @MainActor in
+            var lines: [String] = []
+            for (data, mime, name) in items { if let md = await store(data, mime, name) { lines.append(md) } }
+            guard !lines.isEmpty else { return }
+            apply(AttachmentInsert.edit(lines: lines, text: text as NSString, document: engine.document, caret: min(at, (text as NSString).length)))
+        }
+        return true
+    }
+
+    /// Inserts attachment lines picked elsewhere (the /image picker) at the caret.
+    public func insertAttachmentLines(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        apply(AttachmentInsert.edit(lines: lines, text: text as NSString, document: engine.document, caret: min(selectedRange.location, (text as NSString).length)))
+    }
+
+    override public func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width - textContainerInset.left - textContainerInset.right
+        if w > 0, abs(engine.containerWidth - w) > 0.5 {
+            engine.containerWidth = w
+            BitLayoutFragment.bodySize = engine.theme.bodySize
+            BitLayoutFragment.attachmentMaxHeight = engine.attachmentMaxHeight
+        }
+    }
+
+    private func attachment(at point: CGPoint) -> String? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return nil }
+        for b in engine.attachmentBlocks {
+            guard engine.storage.attribute(.bitAttachments, at: b.range.lowerBound, effectiveRange: nil) != nil,
+                  let loc = cm.location(cm.documentRange.location, offsetBy: b.range.lowerBound),
+                  let f = tlm.textLayoutFragment(for: loc)?.layoutFragmentFrame else { continue }
+            let local = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top - f.minY)
+            guard local.y >= 0, local.y <= f.height else { continue }
+            if let src = engine.attachment(atBlockStartingAt: b.range.lowerBound, point: local) { return src }
+        }
+        return nil
+    }
+
     // MARK: - Taps on links, dates and checkboxes
 
-    fileprivate enum TapTarget { case page(String), date(String), task(line: Int) }
+    fileprivate enum TapTarget { case page(String), date(String), task(line: Int), attachment(String) }
 
     fileprivate func tapTarget(at point: CGPoint) -> TapTarget? {
+        if let src = attachment(at: point) { return .attachment(src) }
         guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }
         let offset = self.offset(from: beginningOfDocument, to: pos)
         let doc = engine.document
@@ -664,6 +721,7 @@ public final class BitTextView: UITextView {
         switch target {
         case .page(let id): callbacks.openPage?(id)
         case .date(let iso): callbacks.openDate?(iso)
+        case .attachment(let src): callbacks.openAttachment?(src)
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: text as NSString, document: engine.document, line: line) else { return }
             let keep = selectedRange

@@ -33,6 +33,7 @@ public final class SpellingMarks {
             if case .codeFence = line.style.block { continue }
             if case .math = line.style.block { continue }
             if case .mathLine = line.style.block { continue }
+            if case .image = line.style.block { continue }
             let s = text.substring(with: NSRange(location: line.start, length: line.length))
             if cache[s] != nil { continue }
             let found = KoreanCheck.check(s, accepted: accepted).filter { issue in

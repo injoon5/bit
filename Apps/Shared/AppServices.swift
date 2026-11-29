@@ -9,17 +9,18 @@ import UIKit
 
 /// The one store per process.
 enum App {
-    static let store: Store = {
-        let options = LaunchOptions.current
-        // A relative scratch path lives in tmp/ (the iOS container has no working directory).
-        let url = options.database.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0)
+    /// Nonisolated: the store is an actor with synchronous WAL reads, safe from any thread.
+    nonisolated static let store: Store = {
+        // `-BitDatabase` (read directly: LaunchOptions is main-actor). A relative
+        // scratch path lives in tmp/ (the iOS container has no working directory).
+        let url = UserDefaults.standard.string(forKey: "BitDatabase").map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0)
                                                            : FileManager.default.temporaryDirectory.appendingPathComponent($0) } ?? Store.defaultURL
         do {
             return try Store(url: url)
         } catch {
             fatalError("bit: can't open the database at \(url.path): \(error)")
         }
-    }()
+    }() as Store
 
     /// Seeds (if asked), purges old trash. Call once at launch.
     static func prepare() async {
@@ -333,7 +334,7 @@ enum Completion {
     }
 
     /// `/image` shows once pasting and picking images exist (M3 images).
-    nonisolated(unsafe) static var supportsImages = false
+    nonisolated(unsafe) static var supportsImages = true
 
     /// The edit a slash command makes, from the text view's current text.
     static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {

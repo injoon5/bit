@@ -95,6 +95,8 @@ public final class MarkdownStyler {
     /// reserves the formula's height (the fragment draws it), the rest collapse.
     public enum MathLineMode: Equatable {
         case first(latex: String, height: CGFloat)
+        /// An attachment block (images, a gallery, file chips): its sources.
+        case attachments(sources: [String], height: CGFloat)
         case collapsed
     }
 
@@ -113,6 +115,10 @@ public final class MarkdownStyler {
                 p.minimumLineHeight = height
                 p.maximumLineHeight = height
                 a[.bitMathBlock] = latex
+            case .attachments(let sources, let height):
+                p.minimumLineHeight = height
+                p.maximumLineHeight = height
+                a[.bitAttachments] = sources
             case .collapsed:
                 p.minimumLineHeight = 0.01
                 p.maximumLineHeight = 0.01
@@ -162,6 +168,8 @@ public final class MarkdownStyler {
         }
         // Raw table lines (the caret is inside): pipes and the delimiter row recede.
         switch style.block {
+        case .image:
+            storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: full)
         case .tableDelimiter, .tableAttributes:
             storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: full)
         case .tableRow:
@@ -402,7 +410,7 @@ public final class MarkdownStyler {
             p.tailIndent = -(m + 12)
             p.paragraphSpacing = 0
 
-        case .blank, .tableRow, .tableDelimiter, .tableAttributes:
+        case .blank, .tableRow, .tableDelimiter, .tableAttributes, .image:
             p.paragraphSpacing = 0
 
         case .paragraph:

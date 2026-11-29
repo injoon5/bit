@@ -33,6 +33,9 @@ public enum BlockKind: Sendable, Hashable {
     case math
     /// Display math on one line: `$$x^2$$`.
     case mathLine
+    /// A line that is only `![name](src)`: an image or a file (M3). Consecutive
+    /// ones are a gallery. The run's payload is the source (`blob:<sha>`, a path or URL).
+    case image
 }
 
 /// Inline styles. A run carries the union of every span that covers it.

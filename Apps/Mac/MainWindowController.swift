@@ -327,6 +327,26 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                     benchLog("spelling menu at \(word): \(titles)")
                 }
             }
+        case "images":
+            // M3 check: one image alone, then three as a gallery, then a PDF chip (files from -BitImages <dir>).
+            Task { @MainActor in
+                guard let dir = UserDefaults.standard.string(forKey: "BitImages"),
+                      let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
+                        .filter({ ["png", "jpg", "pdf"].contains($0.pathExtension) }).sorted(by: { $0.path < $1.path }) else { return }
+                var lines: [String] = []
+                for f in Array(files.filter { $0.pathExtension != "pdf" }.prefix(4)) + files.filter({ $0.pathExtension == "pdf" }).prefix(1) {
+                    let mime = f.pathExtension == "pdf" ? "application/pdf" : "image/\(f.pathExtension == "jpg" ? "jpeg" : "png")"
+                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: mime, name: f.lastPathComponent) { lines.append(md) }
+                }
+                let tv = editor.textView
+                tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location, length: 0))
+                tv.insertAttachmentLines(Array(lines.prefix(1)))
+                tv.insertText("\nA gallery of three:", replacementRange: tv.selectedRange())
+                tv.insertAttachmentLines(Array(lines.dropFirst().prefix(3)))
+                tv.insertText("\nAnd a PDF:", replacementRange: tv.selectedRange())
+                tv.insertAttachmentLines(Array(lines.suffix(1)))
+                window?.makeFirstResponder(nil)
+            }
         case "print": editor.printPage(nil)
         case "export": editor.exportPDF(nil)
         case "tabletest":

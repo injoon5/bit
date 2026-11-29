@@ -66,6 +66,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             drawHangingMarker(text, at: point, in: context)
             drawSpellingMarks(text, at: point, in: context)
             drawMath(text, at: point, in: context)
+            drawAttachments(text, at: point, in: context)
             context.restoreGState()
         }
     }
@@ -162,6 +163,97 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     }
 
     nonisolated(unsafe) static var bodySize: CGFloat = 16
+    nonisolated(unsafe) static var attachmentMaxHeight: CGFloat = 416
+
+    // MARK: - Attachments (M3)
+
+    private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard text.length > 0, let sources = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? [String] else { return }
+        let infos = sources.map { Attachments.describe($0) }
+        let rects = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: Self.attachmentMaxHeight).rects
+        let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: point.y)
+        for (i, src) in sources.enumerated() {
+            let r = rects[i].offsetBy(dx: origin.x, dy: origin.y)
+            let info = infos[i]
+            context.saveGState()
+            let path = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            switch info.kind {
+            case .image:
+                context.addPath(path)
+                context.clip()
+                if let image = Attachments.cachedImage(src, maxPixel: EditorEngine.thumbnailPixels) {
+                    // Aspect fill (a gallery crops to its cells), drawn upright in the flipped context.
+                    let iw = CGFloat(image.width), ih = CGFloat(image.height)
+                    let scale = max(r.width / iw, r.height / ih)
+                    let size = CGSize(width: iw * scale, height: ih * scale)
+                    let dst = CGRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2, width: size.width, height: size.height)
+                    context.translateBy(x: 0, y: dst.minY + dst.maxY)
+                    context.scaleBy(x: 1, y: -1)
+                    context.interpolationQuality = .high
+                    context.draw(image, in: dst)
+                } else {
+                    context.setFillColor(resolve(.bitFill))
+                    context.fill(r)
+                }
+            default:
+                // A file chip: a soft card with a page glyph, the name and the kind.
+                context.addPath(path)
+                context.setFillColor(resolve(.bitFill))
+                context.fillPath()
+                // A page with a folded corner.
+                let icon = CGRect(x: r.minX + 12, y: r.midY - 15, width: 24, height: 30)
+                let fold: CGFloat = 8
+                let page = CGMutablePath()
+                page.move(to: CGPoint(x: icon.minX + 2, y: icon.minY))
+                page.addLine(to: CGPoint(x: icon.maxX - fold, y: icon.minY))
+                page.addLine(to: CGPoint(x: icon.maxX, y: icon.minY + fold))
+                page.addLine(to: CGPoint(x: icon.maxX, y: icon.maxY - 2))
+                page.addQuadCurve(to: CGPoint(x: icon.maxX - 2, y: icon.maxY), control: CGPoint(x: icon.maxX, y: icon.maxY))
+                page.addLine(to: CGPoint(x: icon.minX + 2, y: icon.maxY))
+                page.addQuadCurve(to: CGPoint(x: icon.minX, y: icon.maxY - 2), control: CGPoint(x: icon.minX, y: icon.maxY))
+                page.addLine(to: CGPoint(x: icon.minX, y: icon.minY + 2))
+                page.addQuadCurve(to: CGPoint(x: icon.minX + 2, y: icon.minY), control: CGPoint(x: icon.minX, y: icon.minY))
+                page.closeSubpath()
+                let tint = info.kind == .pdf ? CGColor(red: 0.86, green: 0.27, blue: 0.24, alpha: 1) : resolve(.bitTertiary)
+                context.setFillColor(tint)
+                context.addPath(page)
+                context.fillPath()
+                context.setFillColor(CGColor(gray: 1, alpha: 0.45))
+                context.move(to: CGPoint(x: icon.maxX - fold, y: icon.minY))
+                context.addLine(to: CGPoint(x: icon.maxX - fold, y: icon.minY + fold))
+                context.addLine(to: CGPoint(x: icon.maxX, y: icon.minY + fold))
+                context.closePath()
+                context.fillPath()
+                let kind = info.kind == .pdf ? "PDF" : info.kind == .missing ? "Downloading…" : "File"
+                drawText(info.name.isEmpty ? "Untitled" : info.name, at: CGPoint(x: icon.maxX + 12, y: r.midY - 2), size: 14,
+                         color: resolve(.bitText), maxWidth: r.width - 60, context: context)
+                drawText(kind, at: CGPoint(x: icon.maxX + 12, y: r.midY + 15), size: 11.5, color: resolve(.bitSecondary),
+                         maxWidth: r.width - 60, context: context)
+            }
+            context.restoreGState()
+        }
+    }
+
+    /// One line of text at a baseline (file chips).
+    private func drawText(_ s: String, at baseline: CGPoint, size: CGFloat, color: CGColor, maxWidth: CGFloat, context: CGContext) {
+        let font = CTFontCreateUIFontForLanguage(.system, size, nil)!
+        let attr = NSAttributedString(string: s, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        ])
+        var line = CTLineCreateWithAttributedString(attr)
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > maxWidth,
+           let truncated = CTLineCreateTruncatedLine(line, maxWidth, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [
+               NSAttributedString.Key(kCTFontAttributeName as String): font,
+               NSAttributedString.Key(kCTForegroundColorAttributeName as String): color]))) {
+            line = truncated
+        }
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = baseline
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
 
     private func fill(_ image: MathImages.Image, in rect: CGRect, color: CGColor, context: CGContext) {
         context.saveGState()

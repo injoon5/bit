@@ -1,0 +1,104 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import BitKit
+import BitTextKit
+
+/// The app's side of attachments (M3): what a `blob:<sha>` is, its pixels,
+/// downloads on demand, files with extensions for Quick Look and print.
+enum AttachmentServices {
+
+    static func install() {
+        Attachments.info = { @Sendable src in info(src) }
+        Attachments.load = { @Sendable src, maxPixel in load(src, maxPixel: maxPixel) }
+    }
+
+    nonisolated static func sha(_ src: String) -> String? {
+        guard src.hasPrefix("blob:") else { return nil }
+        let s = String(src.dropFirst(5))
+        return s.count == 64 ? s : nil
+    }
+
+    nonisolated(unsafe) private static var downloading = Set<String>()
+    nonisolated private static let lock = NSLock()
+
+    nonisolated static func info(_ src: String) -> Attachments.Info {
+        guard let sha = sha(src) else { return Attachments.Info(kind: .file, pixels: nil, name: src) }
+        let blob = App.store.blob(sha)
+        guard let url = App.store.localBlob(sha) else {
+            startDownload(sha)
+            return Attachments.Info(kind: .missing, pixels: nil, name: blob?.name ?? "Attachment")
+        }
+        let mime = blob?.mime ?? "application/octet-stream"
+        let name = blob?.name ?? (mime == "application/pdf" ? "Document.pdf" : "Image")
+        if mime == "application/pdf" { return Attachments.Info(kind: .pdf, pixels: nil, name: name) }
+        guard mime.hasPrefix("image/") else { return Attachments.Info(kind: .file, pixels: nil, name: name) }
+        var pixels: CGSize?
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let w = props[kCGImagePropertyPixelWidth] as? CGFloat, let h = props[kCGImagePropertyPixelHeight] as? CGFloat {
+            // EXIF orientations 5–8 are rotated 90°.
+            let o = props[kCGImagePropertyOrientation] as? Int ?? 1
+            pixels = o >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+        }
+        return Attachments.Info(kind: .image, pixels: pixels, name: name)
+    }
+
+    /// An image another device added: fetch it once, then the editor redraws.
+    nonisolated private static func startDownload(_ sha: String) {
+        guard lock.withLock({ downloading.insert(sha).inserted }) else { return }
+        Task { @MainActor in
+            let ok = await SyncController.shared.engine?.fetchBlob(sha) ?? false
+            lock.withLock { _ = downloading.remove(sha) }
+            if ok { NotificationCenter.default.post(name: Attachments.didLoad, object: nil, userInfo: ["src": "blob:\(sha)"]) }
+        }
+    }
+
+    nonisolated static func load(_ src: String, maxPixel: CGFloat) -> CGImage? {
+        guard let sha = sha(src), let url = App.store.localBlob(sha), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ] as CFDictionary)
+    }
+
+    /// Pasted or dropped data → a blob → its markdown line.
+    static func store(_ data: Data, mime: String, name: String?) async -> String? {
+        try? await App.store.addBlob(data, mime: mime, name: name)
+    }
+
+    /// A copy of the file with a real name and extension (Quick Look, sharing).
+    nonisolated static func namedFile(_ src: String) -> URL? {
+        guard let sha = sha(src), let url = App.store.localBlob(sha) else { return nil }
+        let blob = App.store.blob(sha)
+        let ext = blob.flatMap { UTType(mimeType: $0.mime)?.preferredFilenameExtension } ?? "bin"
+        var name = blob?.name ?? "Attachment"
+        if (name as NSString).pathExtension.isEmpty { name += ".\(ext)" }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-open-\(sha.prefix(12))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let out = dir.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: out.path) { try? FileManager.default.copyItem(at: url, to: out) }
+        return out
+    }
+
+    /// Print: a folder with the page's local blobs named `<sha>.<ext>` (Typst
+    /// reads images by extension), and the paths the renderer should use.
+    nonisolated static func printRoot(for markdown: String) -> (root: URL?, path: @Sendable (String) -> String?) {
+        let shas = Set(markdown.matches(of: /blob:([0-9a-f]{64})/).map { String($0.1) })
+        guard !shas.isEmpty else { return (nil, { _ in nil }) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-print-blobs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var names: [String: String] = [:]
+        for sha in shas {
+            guard let url = App.store.localBlob(sha) else { continue }
+            let ext = App.store.blob(sha).flatMap { UTType(mimeType: $0.mime)?.preferredFilenameExtension } ?? "png"
+            let name = "\(sha).\(ext)"
+            let link = dir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: link.path) { try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: url) }
+            names["blob:\(sha)"] = name
+        }
+        let map = names
+        return (dir, { src in map[src] })
+    }
+}

@@ -57,6 +57,7 @@ public final class EditorEngine: NSObject {
         super.init()
         storage.delegate = self
         observeMath()
+        observeAttachments()
     }
 
     public var theme: EditorTheme {
@@ -149,6 +150,12 @@ public final class EditorEngine: NSObject {
         // Display math restyles as a whole; the caret entering or leaving shows or hides its source.
         _ = mathBlocks
         for i in lines { if let n = mathByLine[i] { lines.insert(integersIn: mathCache[n].lines) } }
+        _ = attachmentBlocks
+        for i in lines { if let n = attachmentByLine[i] { lines.insert(integersIn: attachmentCache[n].lines) } }
+        let oldAtt = revealedAttachment(previousSelection), newAtt = revealedAttachment(sel)
+        if oldAtt != newAtt {
+            for n in [oldAtt, newAtt].compactMap({ $0 }) where n < attachmentCache.count { lines.insert(integersIn: attachmentCache[n].lines) }
+        }
         let oldMath = revealedMath(previousSelection), newMath = revealedMath(sel)
         if oldMath != newMath {
             for n in [oldMath, newMath].compactMap({ $0 }) where n < mathCache.count { lines.insert(integersIn: mathCache[n].lines) }
@@ -341,7 +348,82 @@ public final class EditorEngine: NSObject {
         return mathBlocks.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
     }
 
+    // MARK: - Attachments (M3)
+
+    /// The text column's width (set by the view); attachment blocks size to it.
+    public var containerWidth: CGFloat = 680 {
+        didSet { if abs(containerWidth - oldValue) > 0.5, !attachmentBlocks.isEmpty { restyleAttachments() } }
+    }
+
+    private var attachmentVersion = -1
+    private var attachmentCache: [MathBlock] = []
+    private var attachmentByLine: [Int: Int] = [:]
+
+    /// Runs of attachment lines (`latex` unused; `sources` in order).
+    public var attachmentBlocks: [(lines: Range<Int>, range: Range<Int>, sources: [String])] {
+        if attachmentVersion != editVersion {
+            attachmentCache = []
+            var i = 0
+            let lines = document.lines
+            while i < lines.count {
+                guard case .image = lines[i].style.block else { i += 1; continue }
+                var j = i
+                var sources: [String] = []
+                while j < lines.count, case .image = lines[j].style.block {
+                    sources.append(lines[j].style.runs.first?.payload ?? "")
+                    j += 1
+                }
+                attachmentCache.append(MathBlock(lines: i..<j, range: lines[i].start..<lines[j - 1].end, latex: sources.joined(separator: "\u{1}")))
+                i = j
+            }
+            attachmentByLine = [:]
+            for (n, b) in attachmentCache.enumerated() { for l in b.lines { attachmentByLine[l] = n } }
+            attachmentVersion = editVersion
+        }
+        return attachmentCache.map { ($0.lines, $0.range, $0.latex.components(separatedBy: "\u{1}")) }
+    }
+
+    /// The tallest a single image may be.
+    public var attachmentMaxHeight: CGFloat { (theme.bodySize * 26).rounded() }
+
+    private func revealedAttachment(_ selection: Range<Int>?) -> Int? {
+        guard let sel = selection, sel.isEmpty else { return nil }
+        return attachmentBlocks.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+    }
+
+    private func attachmentMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.MathLineMode? {
+        _ = attachmentBlocks
+        guard let n = attachmentByLine[i], n != revealedAttachment(selection) else { return nil }
+        let b = attachmentCache[n]
+        guard i == b.lines.lowerBound else { return .collapsed }
+        let sources = b.latex.components(separatedBy: "\u{1}")
+        let infos = sources.map { Attachments.describe($0) }
+        for (src, info) in zip(sources, infos) where info.kind == .image {
+            Attachments.request(src, maxPixel: Self.thumbnailPixels)
+        }
+        let height = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight).height
+        return .attachments(sources: sources, height: height)
+    }
+
+    /// Thumbnails are decoded at this long side (pixels): sharp on a 3× screen at column width.
+    nonisolated public static let thumbnailPixels: CGFloat = 2400
+
+    private func restyleAttachments() {
+        var lines = IndexSet()
+        for b in attachmentBlocks { lines.insert(integersIn: b.lines) }
+        for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
+    }
+
+    /// The attachment under a point in the first line's fragment coordinates, if any.
+    public func attachment(atBlockStartingAt location: Int, point: CGPoint) -> String? {
+        guard let b = attachmentBlocks.first(where: { $0.range.lowerBound == location }) else { return nil }
+        let infos = b.sources.map { Attachments.describe($0) }
+        let rects = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight).rects
+        return rects.firstIndex { $0.contains(point) }.map { b.sources[$0] }
+    }
+
     private func mathMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.MathLineMode? {
+        if let a = attachmentMode(line: i, selection: selection) { return a }
         _ = mathBlocks
         guard let n = mathByLine[i], n != revealedMath(selection) else { return nil }
         let b = mathCache[n]
@@ -350,6 +432,17 @@ public final class EditorEngine: NSObject {
     }
 
     /// A formula image arrived: restyle the lines that show it.
+    private func observeAttachments() {
+        attachmentObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
+            let src = note.userInfo?["src"] as? String
+            MainActor.assumeIsolated {
+                guard let self, let src, !self.isComposing() else { return }
+                for b in self.attachmentBlocks where b.sources.contains(src) { self.restyle(lines: b.lines, selection: self.styledSelection) }
+            }
+        }
+    }
+    private var attachmentObserver: NSObjectProtocol?
+
     private func observeMath() {
         mathObserver = NotificationCenter.default.addObserver(forName: MathImages.didRender, object: nil, queue: .main) { [weak self] note in
             let latex = note.userInfo?["latex"] as? String

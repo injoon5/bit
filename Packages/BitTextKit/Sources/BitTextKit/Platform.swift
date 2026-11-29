@@ -54,6 +54,8 @@ nonisolated extension NSAttributedString.Key {
     public static let bitMath = NSAttributedString.Key("bit.math")
     /// The first line of a display-math block shown as a formula: the LaTeX.
     public static let bitMathBlock = NSAttributedString.Key("bit.mathBlock")
+    /// The first line of an attachment block shown as images/chips: its sources ([String]).
+    public static let bitAttachments = NSAttributedString.Key("bit.attachments")
     /// On a whole line that belongs to a block with a drawn background or bar (`BlockDecoration.rawValue`).
     public static let bitBlock = NSAttributedString.Key("bit.block")
     /// On a page link's title: the link target (`p:id`).

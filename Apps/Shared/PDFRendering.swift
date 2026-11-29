@@ -61,6 +61,7 @@ enum PDFRendering {
 
     /// Formula images for the editor, from the same Typst and math font as print.
     static func installMathRenderer() {
+        AttachmentServices.install()
         let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
         MathImages.renderer = { @Sendable latex, display, size in
             let math = MathConvert.typst(latex)
@@ -87,9 +88,13 @@ enum PDFRendering {
     }
 
     static func render(markdown: String, options: TypstRenderer.Options) async throws -> Result {
-        let source = TypstRenderer.render(markdown, options: options)
+        // Images: the page's blobs, named with extensions, in a folder Typst may read.
+        let (root, path) = AttachmentServices.printRoot(for: markdown)
+        var o = options
+        o.imagePath = path
+        let source = TypstRenderer.render(markdown, options: o)
         let t0 = CACurrentMediaTime()
-        let pdf = try await Typst.pdf(from: source, fonts: fontURLs)
+        let pdf = try await Typst.pdf(from: source, fonts: fontURLs, root: root)
         return Result(pdf: pdf, typstSource: source, compileMs: (CACurrentMediaTime() - t0) * 1000)
     }
 

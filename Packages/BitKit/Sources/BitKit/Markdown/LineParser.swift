@@ -45,6 +45,13 @@ public enum LineParser {
             }
         }
 
+        // An attachment line (M3): only `![name](src)`.
+        if indent <= 3, line[p] == A.bang, let (alt, src) = imageLine(line, from: p) {
+            var style = LineStyle(block: .image, contentStart: 0)
+            style.runs = [StyleRun(range: alt, style: .embed, payload: String(decoding: line[src], as: UTF16.self))]
+            return (style, .normal)
+        }
+
         // Tables (D8): rows start with `|`; the `{: }` line only right after one.
         if indent <= 3, line[p] == A.pipe {
             if isTableDelimiter(line, from: p) {
@@ -174,6 +181,21 @@ public enum LineParser {
             while i < line.count { if line[i] == A.backtick { return nil }; i += 1 }
         }
         return (c, count)
+    }
+
+    /// `![alt](src)` and nothing else (trailing spaces allowed): the alt and src ranges.
+    static func imageLine(_ line: [UInt16], from p: Int) -> (Range<Int>, Range<Int>)? {
+        guard p + 1 < line.count, line[p + 1] == A.lbracket else { return nil }
+        var i = p + 2
+        while i < line.count, line[i] != A.rbracket { i += 1 }
+        guard i + 1 < line.count, line[i + 1] == A.lparen else { return nil }
+        let alt = (p + 2)..<i
+        var j = i + 2
+        while j < line.count, line[j] != A.rparen, line[j] != A.space { j += 1 }
+        guard j < line.count, line[j] == A.rparen, j > i + 2 else { return nil }
+        var k = j + 1
+        while k < line.count, line[k] == A.space || line[k] == A.tab { k += 1 }
+        return k == line.count ? (alt, (i + 2)..<j) : nil
     }
 
     /// A line that is only `$$` (and spaces).

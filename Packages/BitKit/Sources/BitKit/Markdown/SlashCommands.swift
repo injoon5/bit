@@ -205,4 +205,18 @@ public enum CollectionEmbed {
     public static func markdown(collection id: String, view: String = "table") -> String {
         "```bit-view collection=p:\(id) view=\(view)\n```"
     }
+
+    /// A fence's info string (`bit-view collection=p:<id> view=<kind>`): the
+    /// collection's id, and the view if it names one. Nil without a collection.
+    public static func parse(info: String) -> (collection: String, view: String?)? {
+        guard info.hasPrefix("bit-view") else { return nil }
+        var id: String?, view: String?
+        for part in info.dropFirst(8).split(separator: " ") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
+            if kv[0] == "view" { view = kv[1] }
+        }
+        return id.map { ($0, view) }
+    }
 }

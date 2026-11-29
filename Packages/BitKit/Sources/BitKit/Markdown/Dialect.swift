@@ -3,8 +3,8 @@ import Foundation
 /// The parts of bit's markdown that `LineParser` leaves to its readers:
 /// callouts (a quote's first line), footnotes, dividers, how far a list item
 /// nests, and the links and highlights inside plain text. Print and share
-/// pages read them here, so the two agree.
-enum Dialect {
+/// pages read them here, so the two agree (the editor reads dividers too).
+public enum Dialect {
 
     // MARK: - Blocks
 
@@ -36,10 +36,11 @@ enum Dialect {
     }
 
     /// `---`, `***` or `___` (three or more) alone on a paragraph line: a divider.
-    static func isRule(_ line: String) -> Bool {
+    public static func isRule(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
-        guard t.count >= 3, let c = t.first, c == "-" || c == "*" || c == "_" else { return false }
-        return t.allSatisfy { $0 == c }
+        // The editor asks for every paragraph line it styles: most fail at the first character.
+        guard let c = t.first, c == "-" || c == "*" || c == "_", t.allSatisfy({ $0 == c }) else { return false }
+        return t.count >= 3
     }
 
     /// A list item's nesting level: two columns of indent per level.

@@ -238,7 +238,6 @@ final class MarkdownStyler {
 
     // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
 
-    private static let ruleRegex = try! NSRegularExpression(pattern: #"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
     private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](:?)"#)
 
     /// `---` on its own line is drawn as a hairline (the text shows at the
@@ -256,7 +255,7 @@ final class MarkdownStyler {
             return sel.lowerBound <= NSMaxRange(r) && sel.upperBound >= r.location
         }
         let lineRange = NSRange(location: line.start, length: line.length)
-        if case .paragraph = style.block, Self.ruleRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil {
+        if case .paragraph = style.block, Dialect.isRule(text) {
             if touched(NSRange(location: 0, length: ns.length)) {
                 storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: lineRange)
             } else {

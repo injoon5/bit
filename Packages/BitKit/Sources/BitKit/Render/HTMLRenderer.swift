@@ -379,10 +379,10 @@ public enum HTMLRenderer {
             return "<code class=\"math\">\(esc(latex))</code>"
         }
 
-        /// Text with `$math$`, `[text](url)`, bare URLs, `==highlight==`, `[^note]`.
+        /// Text with `[text](url)`, bare URLs, `==highlight==`, `[^note]`.
         mutating func plain(_ s: String) -> String {
-            guard s.contains(where: { "$[h=".contains($0) }) else { return esc(s) }
-            let pattern = #"\$([^$\s][^$]*?)\$|\[([^\]]+)\]\(((?:https?://|mailto:)[^\s)]+)\)|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
+            guard s.contains(where: { "[h=".contains($0) }) else { return esc(s) }
+            let pattern = #"\[([^\]]+)\]\(((?:https?://|mailto:)[^\s)]+)\)|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
             guard let re = try? NSRegularExpression(pattern: pattern) else { return esc(s) }
             let ns = s as NSString
             var out = ""
@@ -390,15 +390,13 @@ public enum HTMLRenderer {
             for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
                 out += esc(ns.substring(with: NSRange(location: last, length: m.range.location - last)))
                 func g(_ k: Int) -> String? { m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
-                if let math = g(1) {
-                    out += inlineMath(math)
-                } else if let label = g(2), let url = g(3) {
+                if let label = g(1), let url = g(2) {
                     out += "<a href=\"\(esc(url))\" rel=\"noopener noreferrer nofollow\">\(esc(label))</a>"
-                } else if let url = g(4) {
+                } else if let url = g(3) {
                     out += "<a href=\"\(esc(url))\" rel=\"noopener noreferrer nofollow\">\(esc(url))</a>"
-                } else if let mark = g(5) {
+                } else if let mark = g(4) {
                     out += "<mark>\(esc(mark))</mark>"
-                } else if let id = g(6), let def = footnoteDefs[id] {
+                } else if let id = g(5), let def = footnoteDefs[id] {
                     let number: Int
                     if let k = noteIndex[id] { number = k } else {
                         let u = Array(def.utf16)

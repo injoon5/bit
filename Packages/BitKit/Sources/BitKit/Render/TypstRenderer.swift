@@ -404,11 +404,12 @@ public enum TypstRenderer {
         return s
     }
 
-    /// Plain text with the syntax the editor doesn't parse yet: inline math
-    /// `$…$`, `[text](url)` and bare URLs, `==highlight==`, `[^footnote]`.
+    /// Text outside the parser's runs, with the syntax only the renderers
+    /// know: `[text](url)` and bare URLs, `==highlight==`, `[^footnote]`.
+    /// (Inline math is the parser's: "$5 and $10" stays text, M3-15.)
     static func plain(_ s: String, footnotes: [String: String]) -> String {
-        guard s.contains(where: { "$[h=".contains($0) }) else { return escape(s) }
-        let pattern = #"\$([^$\s][^$]*?)\$|\[([^\]]+)\]\((https?://[^\s)]+)\)|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
+        guard s.contains(where: { "[h=".contains($0) }) else { return escape(s) }
+        let pattern = #"\[([^\]]+)\]\((https?://[^\s)]+)\)|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
         guard let re = try? NSRegularExpression(pattern: pattern) else { return escape(s) }
         let ns = s as NSString
         var out = ""
@@ -416,15 +417,13 @@ public enum TypstRenderer {
         for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
             out += escape(ns.substring(with: NSRange(location: last, length: m.range.location - last)))
             func g(_ k: Int) -> String? { m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
-            if let math = g(1) {
-                out += "$" + MathConvert.typst(math) + "$"
-            } else if let label = g(2), let url = g(3) {
+            if let label = g(1), let url = g(2) {
                 out += "#link(\(quoted(url)))[\(escape(label))]"
-            } else if let url = g(4) {
+            } else if let url = g(3) {
                 out += "#link(\(quoted(url)))[\(escape(url))]"
-            } else if let mark = g(5) {
+            } else if let mark = g(4) {
                 out += "#bit-highlight[\(escape(mark))]"
-            } else if let id = g(6) {
+            } else if let id = g(5) {
                 if let note = footnotes[id] {
                     let units = Array(note.utf16)
                     out += "#footnote[\(inline(units, LineParser.inline(units), footnotes: [:]))]"

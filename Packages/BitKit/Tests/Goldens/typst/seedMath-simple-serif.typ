@@ -6,5 +6,5 @@ A circle of radius $r$ has area $A = pi r^2$, and the mean is $overline(x) = fra
 
 $ sum_(i=1)^n i = frac(n(n+1), 2) $
 
-Prices like $5 a n d$10 stay text. 원의 넓이는 $pi r^2$ 이다.
+Prices like \$5 and \$10 stay text. 원의 넓이는 $pi r^2$ 이다.
 

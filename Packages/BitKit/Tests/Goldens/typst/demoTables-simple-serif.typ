@@ -15,5 +15,5 @@ Math renders with the same engine as print. Inline: the area of a circle is $A =
 
 $ sum_(k=1)^n k = frac(n(n+1), 2) $
 
-Prices like $5 a n d$10 stay text.
+Prices like \$5 and \$10 stay text.
 

@@ -1,0 +1,24 @@
+import Foundation
+import Testing
+@testable import BitKit
+
+/// Print and share pages read a line the way the editor's parser does.
+struct RendererTests {
+
+    private func typst(_ md: String) -> String {
+        let out = TypstRenderer.render(md, options: .init(imagePath: { "img/\($0)" }))
+        return String(out[out.range(of: "lang: \"en\", body-font: \"ny\")\n\n")!.upperBound...])
+    }
+
+    private func html(_ md: String) -> String {
+        let out = HTMLRenderer.render(md, options: .init(math: { latex, _ in "<svg>\(latex)</svg>" }, image: { "/b/\($0)" })).html
+        return String(out[out.range(of: "</h1>\n")!.upperBound..<out.range(of: "</article>")!.lowerBound])
+    }
+
+    /// Dollar amounts the parser leaves as text (M3-15) stay text in print and on share pages.
+    @Test func pricesStayText() {
+        let md = "# Prices\nPrices like $5 and $10 stay text, $x$ is math."
+        #expect(typst(md) == "Prices like \\$5 and \\$10 stay text, $x$ is math.\n\n")
+        #expect(html(md) == "<p>Prices like $5 and $10 stay text, <span class=\"math\" role=\"math\" aria-label=\"x\"><svg>x</svg></span> is math.</p>\n")
+    }
+}

@@ -98,6 +98,23 @@ import Testing
         #expect(days[3].pageId == a.id)
     }
 
+    /// M5-8: only days with writing, today and days opened this session show;
+    /// skipped days between two shown days become one gap.
+    @Test func journalStreamFoldsBlankDays() {
+        func day(_ iso: String, blank: Bool = false) -> JournalDay { JournalDay(iso: iso, pageId: "p" + iso, isBlank: blank) }
+        let days = [day("2026-12-02"), day("2026-11-30", blank: true), day("2026-11-29"), day("2026-11-28", blank: true),
+                    day("2026-11-27", blank: true), day("2026-11-26"), day("2026-10-01")]
+        let stream = JournalStream(days: days, today: "2026-11-30", opened: ["2026-11-27"])
+        #expect(stream.items == [.day("2026-12-02"), .gap(newer: "2026-12-02", older: "2026-11-30"), .day("2026-11-30"),
+                                 .day("2026-11-29"), .gap(newer: "2026-11-29", older: "2026-11-27"), .day("2026-11-27"),
+                                 .day("2026-11-26"), .gap(newer: "2026-11-26", older: "2026-10-01"), .day("2026-10-01")])
+        #expect(stream.isFollowedByGap(0) && !stream.isFollowedByGap(2) && !stream.isFollowedByGap(8))
+        #expect(JournalStream.skipped(newer: "2026-12-02", older: "2026-11-30") == ["2026-12-01"])
+        #expect(JournalStream.skipped(newer: "2026-03-02", older: "2026-02-26") == ["2026-03-01", "2026-02-28", "2026-02-27"])
+        #expect(JournalStream.skipped(newer: "2026-11-26", older: "2026-10-01").count == 55)
+        #expect(JournalStream(days: [day("2026-11-30", blank: true)], today: "2026-12-01", opened: []).items.isEmpty)
+    }
+
     /// 3-1 and 3-2: names across the vault (any case, the most used type, the
     /// options in use); a loose page's own order.
     @Test func registryAndPropertyOrder() async throws {

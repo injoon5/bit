@@ -706,50 +706,6 @@ extension Store {
         }, onChange: onChange)
     }
 
-    /// The agenda for a day: tasks due that day anywhere, plus the tasks
-    /// written in that day's own note (the Today ring, the "Due today" mirror).
-    @MainActor
-    public func observeAgenda(_ iso: String, _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, onChange: onChange)
-    }
-
-    /// The agenda (M4 additions): task lines due that day or written in that
-    /// day's note; on today, unchecked tasks from earlier days too (overdue);
-    /// and collection rows whose date property falls on that day (or, on
-    /// today, earlier and not done). Rows come as `TaskItem`s with `line == -1`.
-    static func agenda(_ iso: String, today: String, db: Database) throws -> [TaskItem] {
-        let dailyId = PageID.daily(iso)
-        let isToday = iso == today
-        let rows = try Row.fetchAll(db, sql: """
-            SELECT \(Self.summaryColumns("p")),
-                   t.line, t.text, t.due, t.checked, t.repeats
-            FROM task t JOIN page p ON p.id = t.pageId
-            WHERE p.trashedAt IS NULL AND p.kind != 'template'
-              AND (t.due = ? OR p.id = ? OR (? AND t.due < ? AND t.checked = 0))
-            ORDER BY p.id = ? DESC, t.due < ? DESC, p.updatedAt DESC, t.line
-            """, arguments: [iso, dailyId, isToday, iso, dailyId, iso])
-        var items = try rows.map { row in
-            TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"],
-                     repeats: row["repeats"])
-        }
-        // Collection rows with a date (2-10, your call); overdue only where a row can be marked done (M5).
-        for (item, canBeDone) in try datedRows(db) {
-            guard let d = item.due, d == iso || (isToday && canBeDone && d < iso && !item.checked) else { continue }
-            items.append(item)
-        }
-        return items
-    }
-
-    /// A row is done if a checkbox of it is checked, or a select says Done.
-    static func isDone(_ row: Page, schema: [PropDef]) -> Bool {
-        for def in schema {
-            guard let v = row.props[def.key]?.coerced(to: def.type) else { continue }
-            if def.type == .checkbox, v.bool { return true }
-            if def.type == .select, doneWords.contains(v.display.lowercased()) { return true }
-        }
-        return false
-    }
-
     /// Recently edited pages (not daily notes), with a preview.
     @MainActor
     public func observeRecent(limit: Int = 12, _ onChange: @escaping @MainActor ([RecentPage]) -> Void) -> StoreObservation {

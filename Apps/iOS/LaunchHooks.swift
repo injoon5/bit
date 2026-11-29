@@ -117,6 +117,23 @@ enum LaunchHooks {
         um.undo()
         try? await Task.sleep(for: .milliseconds(400))
         log("moved back \(App.store.page(other.id)?.parentId == parent)")
+        // A named text step: Bold on a word of the sample page.
+        guard let sample = App.page(matching: SampleDocuments.Titles.sample) else { return }
+        let editor = EditorViewController(pageId: sample.id)
+        library.navigationController?.pushViewController(editor, animated: false)
+        try? await Task.sleep(for: .milliseconds(600))
+        let tv = editor.textView
+        tv.becomeFirstResponder()
+        tv.selectedRange = NSRange(location: 22, length: 5)
+        tv.toggleBoldface(nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        log("text undo name “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
+        tv.startTaskAtEnd()
+        try? await Task.sleep(for: .milliseconds(300))
+        log("text undo name “\(tv.undoManager?.undoMenuItemTitle ?? "")”, ends with task \(tv.text.hasSuffix("- [ ] "))")
+        tv.undoManager?.undo()
+        try? await Task.sleep(for: .milliseconds(300))
+        log("after undo ends with task \(tv.text.hasSuffix("- [ ] ")), next undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
     }
 
     /// Benchmarks start once the editor has settled. The app keeps running

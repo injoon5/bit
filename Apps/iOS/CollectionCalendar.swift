@@ -2,22 +2,24 @@ import UIKit
 import BitKit
 
 /// A collection's calendar view on iPhone (2-3, M5-7), in the manner of
-/// Calendar's month view (your note: better alignment and design):
+/// Calendar's month view (your notes: better alignment and design; scroll
+/// sideways between months):
 ///
 /// - One column model for everything: seven equal columns inside the system
 ///   margins, pixel-rounded once. The weekday letters center on their
 ///   columns; the month title starts on the first column's leading edge; the
 ///   chevrons (and Today, off the current month) end on the last column's.
-/// - Always six full weeks (the neighbouring months' days in the tertiary
-///   color), so the grid never changes height between months.
-/// - Hairlines between week rows only. The day number sits at the same spot
-///   in every cell; today is a filled accent circle, the chosen day a quiet fill.
+/// - The months scroll sideways, a page each (the previous, this and the next
+///   month are laid out; after a page turn they're re-centered).
+/// - Always six full weeks (the neighbouring months' days dimmed), so the
+///   grid never changes height. Hairlines between week rows only. Today is a
+///   filled accent circle, the chosen day a quiet fill.
 /// - A day's rows are compact chips under the number (the row's icon color,
 ///   else the accent), two at most, then "+N".
-/// - Swipe or the chevrons for another month (a crossfade, nothing moves).
-final class CalendarMonthCell: UICollectionViewCell {
+final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
     static let id = "calendar"
     var onPick: ((String) -> Void)?
+    /// The month moved by this many (a page turn or a chevron).
     var onMonth: ((Int) -> Void)?
     var onToday: (() -> Void)?
 
@@ -26,10 +28,14 @@ final class CalendarMonthCell: UICollectionViewCell {
     private let nextButton = UIButton(type: .system)
     private let today = UIButton(type: .system)
     private var weekdays: [UILabel] = []
-    private let grid = UIView()
-    private var days: [CalendarDayView] = []
-    private var rules: [UIView] = []
+    private let pager = UIScrollView()
+    /// The previous, this and the next month.
+    private let pages = [CalendarMonthPage(), CalendarMonthPage(), CalendarMonthPage()]
     private let dayTitle = UILabel()
+    private var month: MonthGrid?
+    private var byDay: [String: [CollectionRow]] = [:]
+    private var chosen = ""
+    private var firstWeekday = 2
 
     static let headerHeight: CGFloat = 44
     static let weekdayHeight: CGFloat = 22
@@ -49,7 +55,7 @@ final class CalendarMonthCell: UICollectionViewCell {
             c.contentInsets = .zero
             b.configuration = c
             b.accessibilityLabel = label
-            b.addAction(UIAction { [weak self] _ in self?.onMonth?(delta) }, for: .primaryActionTriggered)
+            b.addAction(UIAction { [weak self] _ in self?.turn(delta) }, for: .primaryActionTriggered)
         }
         nextButton.contentHorizontalAlignment = .trailing
         var t = UIButton.Configuration.plain()
@@ -62,7 +68,19 @@ final class CalendarMonthCell: UICollectionViewCell {
         }
         today.configuration = t
         today.addAction(UIAction { [weak self] _ in self?.onToday?() }, for: .primaryActionTriggered)
-        for v in [title, previousButton, nextButton, today, grid, dayTitle] as [UIView] { contentView.addSubview(v) }
+        pager.isPagingEnabled = true
+        pager.showsHorizontalScrollIndicator = false
+        pager.alwaysBounceVertical = false
+        pager.scrollsToTop = false
+        pager.delegate = self
+        for p in pages {
+            p.onPick = { [weak self] iso in
+                UISelectionFeedbackGenerator().selectionChanged()
+                self?.onPick?(iso)
+            }
+            pager.addSubview(p)
+        }
+        for v in [title, previousButton, nextButton, today, pager, dayTitle] as [UIView] { contentView.addSubview(v) }
         for _ in 0..<7 {
             let l = UILabel()
             l.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -72,36 +90,12 @@ final class CalendarMonthCell: UICollectionViewCell {
             weekdays.append(l)
             contentView.addSubview(l)
         }
-        for _ in 0..<5 {
-            let r = UIView()
-            r.backgroundColor = .separator
-            rules.append(r)
-            grid.addSubview(r)
-        }
-        for _ in 0..<42 {
-            let d = CalendarDayView()
-            d.addAction(UIAction { [weak self, unowned d] _ in
-                guard let iso = d.iso else { return }
-                UISelectionFeedbackGenerator().selectionChanged()
-                self?.onPick?(iso)
-            }, for: .touchUpInside)
-            days.append(d)
-            grid.addSubview(d)
-        }
         dayTitle.font = .preferredFont(forTextStyle: .footnote).withWeight(.semibold)
         dayTitle.textColor = .secondaryLabel
-        for (direction, delta) in [(UISwipeGestureRecognizer.Direction.left, 1), (.right, -1)] {
-            let swipe = UISwipeGestureRecognizer(target: self, action: delta > 0 ? #selector(nextMonth) : #selector(previousMonth))
-            swipe.direction = direction
-            grid.addGestureRecognizer(swipe)
-        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    @objc private func nextMonth() { onMonth?(1) }
-    @objc private func previousMonth() { onMonth?(-1) }
 
     override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority h: UILayoutPriority,
                                           verticalFittingPriority v: UILayoutPriority) -> CGSize {
@@ -114,36 +108,58 @@ final class CalendarMonthCell: UICollectionViewCell {
         return a
     }
 
-    /// `animated`: a month change crossfades the grid.
     func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String, firstWeekday: Int, animated: Bool = false) {
-        let firstISO = String(format: "%04d-%02d-01", month.year, month.month)
-        let first = DailyNotes.date(fromISO: firstISO) ?? Date()
-        title.text = first.formatted(.dateTime.month(.wide).year())
-        today.isHidden = firstISO.hasPrefix(String(DailyNotes.today().prefix(7)))
+        self.month = month
+        self.byDay = byDay
+        self.chosen = selected
+        self.firstWeekday = firstWeekday
         var calendar = Calendar.current
         calendar.firstWeekday = firstWeekday
         let letters = calendar.veryShortStandaloneWeekdaySymbols
         for (i, l) in weekdays.enumerated() { l.text = letters[(i + firstWeekday - 1) % 7] }
-        // Six full weeks from the week holding the 1st.
-        let lead = month.cells.prefix { $0 == nil }.count
-        let start = DailyNotes.adding(days: -lead, to: firstISO)
-        let todayISO = DailyNotes.today()
-        let monthPrefix = String(firstISO.prefix(7))
-        let update = {
-            for (i, d) in self.days.enumerated() {
-                let iso = DailyNotes.adding(days: i, to: start)
-                d.configure(iso: iso, inMonth: iso.hasPrefix(monthPrefix), isToday: iso == todayISO,
-                            isSelected: iso == selected, rows: byDay[iso] ?? [])
-            }
-        }
-        if animated {
-            UIView.transition(with: grid, duration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.22,
-                              options: [.transitionCrossDissolve, .allowUserInteraction], animations: update)
-        } else {
-            update()
+        updateTitle(month)
+        for (i, p) in pages.enumerated() {
+            p.configure(month: month.adding(months: i - 1, firstWeekday: firstWeekday), byDay: byDay, selected: selected, firstWeekday: firstWeekday)
         }
         dayTitle.text = (DailyNotes.date(fromISO: selected)?.formatted(.dateTime.weekday(.wide).month(.wide).day()) ?? selected).uppercased()
+        recenter()
         setNeedsLayout()
+    }
+
+    private func updateTitle(_ month: MonthGrid) {
+        let firstISO = String(format: "%04d-%02d-01", month.year, month.month)
+        title.text = (DailyNotes.date(fromISO: firstISO) ?? Date()).formatted(.dateTime.month(.wide).year())
+        today.isHidden = firstISO.hasPrefix(String(DailyNotes.today().prefix(7)))
+        setNeedsLayout()
+    }
+
+    private func recenter() {
+        guard pager.bounds.width > 0 else { return }
+        pager.contentOffset.x = pager.bounds.width
+    }
+
+    /// A chevron: scroll a page, as a swipe would.
+    private func turn(_ delta: Int) {
+        guard pager.bounds.width > 0, !pager.isDragging else { return }
+        pager.setContentOffset(CGPoint(x: pager.bounds.width * CGFloat(1 + delta), y: 0), animated: !UIAccessibility.isReduceMotionEnabled)
+        if UIAccessibility.isReduceMotionEnabled { settle() }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // The title follows the page more than half in view.
+        guard let month, pager.bounds.width > 0 else { return }
+        let page = Int((pager.contentOffset.x / pager.bounds.width).rounded())
+        updateTitle(month.adding(months: page - 1, firstWeekday: firstWeekday))
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { settle() }
+
+    /// After a page turn: the owner moves the month (and calls `configure`, which re-centers).
+    private func settle() {
+        guard pager.bounds.width > 0 else { return }
+        let page = Int((pager.contentOffset.x / pager.bounds.width).rounded())
+        if page != 1 { onMonth?(page - 1) } else { recenter() }
     }
 
     override func layoutSubviews() {
@@ -151,35 +167,93 @@ final class CalendarMonthCell: UICollectionViewCell {
         let b = contentView.bounds
         let scale = max(1, traitCollection.displayScale)
         let left = contentView.layoutMargins.left, right = b.width - contentView.layoutMargins.right
-        let width = right - left
-        // The one column model: edges pixel-rounded once, every piece uses them.
-        let edges = (0...7).map { (CGFloat($0) * width / 7 * scale).rounded() / scale + left }
-        func column(_ i: Int) -> (x: CGFloat, w: CGFloat) { (edges[i], edges[i + 1] - edges[i]) }
+        let edges = CalendarMonthPage.columnEdges(left: left, right: right, scale: scale)
 
-        let y0: CGFloat = 0
         let chevron: CGFloat = 44
-        nextButton.frame = CGRect(x: right - chevron, y: y0, width: chevron, height: Self.headerHeight)
-        previousButton.frame = CGRect(x: nextButton.frame.minX - chevron, y: y0, width: chevron, height: Self.headerHeight)
+        nextButton.frame = CGRect(x: right - chevron, y: 0, width: chevron, height: Self.headerHeight)
+        previousButton.frame = CGRect(x: nextButton.frame.minX - chevron, y: 0, width: chevron, height: Self.headerHeight)
         let tw = ceil(today.intrinsicContentSize.width)
-        today.frame = CGRect(x: previousButton.frame.minX - tw - 4, y: y0, width: tw, height: Self.headerHeight)
-        title.frame = CGRect(x: left, y: y0, width: (today.isHidden ? previousButton.frame.minX : today.frame.minX) - left - 8, height: Self.headerHeight)
-        var y = y0 + Self.headerHeight
+        today.frame = CGRect(x: previousButton.frame.minX - tw - 4, y: 0, width: tw, height: Self.headerHeight)
+        title.frame = CGRect(x: left, y: 0, width: (today.isHidden ? previousButton.frame.minX : today.frame.minX) - left - 8, height: Self.headerHeight)
+        var y = Self.headerHeight
         for (i, l) in weekdays.enumerated() {
-            let c = column(i)
-            l.frame = CGRect(x: c.x, y: y, width: c.w, height: Self.weekdayHeight)
+            l.frame = CGRect(x: edges[i], y: y, width: edges[i + 1] - edges[i], height: Self.weekdayHeight)
         }
         y += Self.weekdayHeight
-        grid.frame = CGRect(x: 0, y: y, width: b.width, height: 6 * Self.rowHeight)
+        let gridHeight = 6 * Self.rowHeight
+        let oldWidth = pager.bounds.width
+        pager.frame = CGRect(x: 0, y: y, width: b.width, height: gridHeight)
+        pager.contentSize = CGSize(width: b.width * 3, height: gridHeight)
+        for (i, p) in pages.enumerated() {
+            p.margins = (left, b.width - right)
+            p.frame = CGRect(x: b.width * CGFloat(i), y: 0, width: b.width, height: gridHeight)
+        }
+        if oldWidth != b.width || (!pager.isDragging && !pager.isDecelerating && pager.contentOffset.x == 0) { recenter() }
+        y += gridHeight
+        dayTitle.frame = CGRect(x: left, y: y + 14, width: right - left, height: Self.dayTitleHeight - 14)
+    }
+}
+
+/// One month of six full weeks, on the cell's column model.
+final class CalendarMonthPage: UIView {
+    var onPick: ((String) -> Void)?
+    var margins: (left: CGFloat, right: CGFloat) = (16, 16) { didSet { setNeedsLayout() } }
+    private var days: [CalendarDayView] = []
+    private var rules: [UIView] = []
+
+    static func columnEdges(left: CGFloat, right: CGFloat, scale: CGFloat) -> [CGFloat] {
+        let width = right - left
+        return (0...7).map { (CGFloat($0) * width / 7 * scale).rounded() / scale + left }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        for _ in 0..<5 {
+            let r = UIView()
+            r.backgroundColor = .separator
+            rules.append(r)
+            addSubview(r)
+        }
+        for _ in 0..<42 {
+            let d = CalendarDayView()
+            d.addAction(UIAction { [weak self, unowned d] _ in
+                guard let iso = d.iso else { return }
+                self?.onPick?(iso)
+            }, for: .touchUpInside)
+            days.append(d)
+            addSubview(d)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String, firstWeekday: Int) {
+        let firstISO = String(format: "%04d-%02d-01", month.year, month.month)
+        let lead = month.cells.prefix { $0 == nil }.count
+        let start = DailyNotes.adding(days: -lead, to: firstISO)
+        let todayISO = DailyNotes.today()
+        let prefix = String(firstISO.prefix(7))
+        for (i, d) in days.enumerated() {
+            let iso = DailyNotes.adding(days: i, to: start)
+            d.configure(iso: iso, inMonth: iso.hasPrefix(prefix), isToday: iso == todayISO, isSelected: iso == selected, rows: byDay[iso] ?? [])
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = max(1, traitCollection.displayScale)
+        let left = margins.left, right = bounds.width - margins.right
+        let edges = Self.columnEdges(left: left, right: right, scale: scale)
+        let row = CalendarMonthCell.rowHeight
         let hair = 1 / scale
         for (i, r) in rules.enumerated() {
-            r.frame = CGRect(x: left, y: CGFloat(i + 1) * Self.rowHeight, width: width, height: hair)
+            r.frame = CGRect(x: left, y: CGFloat(i + 1) * row, width: right - left, height: hair)
         }
         for (i, d) in days.enumerated() {
-            let c = column(i % 7)
-            d.frame = CGRect(x: c.x, y: CGFloat(i / 7) * Self.rowHeight + hair, width: c.w, height: Self.rowHeight - hair)
+            let c = i % 7
+            d.frame = CGRect(x: edges[c], y: CGFloat(i / 7) * row + hair, width: edges[c + 1] - edges[c], height: row - hair)
         }
-        y += 6 * Self.rowHeight
-        dayTitle.frame = CGRect(x: left, y: y + 14, width: width, height: Self.dayTitleHeight - 14)
     }
 }
 

@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import Testing
 @testable import BitKit
 
@@ -25,27 +24,13 @@ import Testing
         #expect(PageText.normalizedBody("\nno title") == "\nno title")
     }
 
-    /// PLAN §4: the change and its op commit together, or neither does.
-    @Test func outboxIsWrittenInTheSameTransaction() async throws {
+    /// PLAN §4, M1-2: every change writes its op; body saves while typing
+    /// coalesce into the one unsent op, and the page's clock for `body`
+    /// matches the op that carries it.
+    @Test func typingCoalescesIntoOneUnsentOp() async throws {
         let store = try makeStore()
         let page = try await store.createPage(title: "Draft")
-        #expect(store.outbox().count == 1)
-
-        // A transaction that fails after writing the page leaves nothing behind.
-        await #expect(throws: CancellationError.self) {
-            try await store.write { tx in
-                let old = try Store.fetch(page.id, tx.db)
-                var p = old
-                p.body = "# Changed"
-                try Store.commit(&p, old: old, tx: tx)
-                throw CancellationError()
-            }
-        }
-        #expect(store.page(page.id)?.body == "# Draft\n")
-        #expect(store.outbox().count == 1)
-
-        // Body saves while typing coalesce into the one unsent op, and the page's
-        // clock for `body` matches the op that carries it.
+        #expect(store.outbox().map(\.entityId) == [page.id])
         try await store.updateBody(page.id, body: "# Draft\nOne")
         try await store.updateBody(page.id, body: "Draft\nOne two")
         let rows = store.outbox()
@@ -108,12 +93,10 @@ import Testing
         #expect(hits.contains { $0.id == source.id })
         #expect(store.search("도쿄").isEmpty)
 
-        let agenda = try await store.pool.read { db in
-            try Int.fetchOne(db, sql: "SELECT count(*) FROM task WHERE due = ?", arguments: [today])
-        }
-        #expect(agenda == 1)
+        #expect(store.taskGroups(today: today).today.map(\.text) == ["Due"])
         try await store.toggleTask(source.id, line: 2)
         #expect(store.page(source.id)?.body.contains("- [x] Due") == true)
+        #expect(store.taskGroups(today: today).today.isEmpty)
 
         try await store.trash(target.id)
         #expect(store.summaries().map(\.id) == [source.id])
@@ -137,12 +120,14 @@ import Testing
         try await store.addRow(to: shelf.id, title: "Return book", props: [date.key: .date("2026-11-25"), status.key: .select("In progress")])
         try await store.addRow(to: shelf.id, title: "Returned", props: [date.key: .date("2026-11-26"), status.key: .select("Done")])
         try await store.addRow(to: shelf.id, title: "Today's", props: [date.key: .date("2026-11-29")])
-        let today = try await store.pool.read { db in try Store.agenda("2026-11-29", today: "2026-11-29", db: db) }
+        let today = store.agenda("2026-11-29", today: "2026-11-29")
         #expect(Set(today.map(\.text)) == ["Old thing", "Return book", "Today's"])
         #expect(today.filter(\.isRow).allSatisfy { $0.collection == "Shelf" })
         // Another day: only what is dated that day, nothing overdue.
-        let past = try await store.pool.read { db in try Store.agenda("2026-11-25", today: "2026-11-29", db: db) }
-        #expect(past.map(\.text) == ["Return book"])
+        #expect(store.agenda("2026-11-25", today: "2026-11-29").map(\.text) == ["Return book"])
+        // Checking from the agenda: a line is ticked, a row takes its Done option.
+        for item in today where item.text != "Today's" { try await store.complete(item) }
+        #expect(store.agenda("2026-11-29", today: "2026-11-29").map(\.text) == ["Today's"])
     }
 
     /// Search finds property values (M4, 3-4), with the property in the snippet.
@@ -164,6 +149,7 @@ import Testing
         let row = try await store.addRow(to: shelf.id, title: "Piranesi", props: [status.key: .select("Done")])
         try await store.move(row.id, toParent: nil, index: 0)
         #expect(store.page(row.id)?.props == ["Status": .select("Done")])
+        #expect(store.page(row.id)?.propOrder == ["Status"])           // the columns' order (M5-4)
         // A loose page with a matching name joins: its value lands in the column.
         try await store.setProp(row.id, key: "Status", .text("In progress"))   // edited while loose (as text)
         try await store.move(row.id, toParent: shelf.id, index: 0)

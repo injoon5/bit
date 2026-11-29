@@ -106,6 +106,10 @@ extension Store {
         observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, onChange: onChange)
     }
 
+    nonisolated func agenda(_ iso: String, today: String) -> [TaskItem] {
+        (try? pool.read { db in try Self.agenda(iso, today: today, db: db) }) ?? []
+    }
+
     /// The agenda (M4 additions): task lines due that day or written in that
     /// day's note; on today, unchecked tasks from earlier days too (overdue);
     /// and collection rows whose date property falls on that day (or, on

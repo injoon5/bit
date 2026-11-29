@@ -5,7 +5,7 @@
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
-> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-30 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
+> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
 
@@ -398,6 +398,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M2-28 | Access application "bit sign-in" covers only `bit.ij5.dev/api/auth`, ij5.dev login only (instant auth), your reusable "hl owner (no puzzle sign-in)" policy; the Worker runs only on the custom domain (`workers_dev: false`) | Defense in depth; one login path |
 | M2-29 | iPhone search: closing doesn't rebuild the results list during the dismiss animation | The hitch you saw on ✕ |
 | M2-30 | A caret on an empty line is a full body line tall (iPhone: `caretRect(for:)`; Mac: the `NSTextInsertionIndicator` frame); blank lines keep their compact 60% height | Your note: the caret looked tiny on empty lines. Blank lines are short by our design (M1), not Apple's, and the caret inherited it |
+| M2-31 | Korean writing, small fixes: all stored, pasted and exported text is Unicode NFC; counts lead with characters on mostly-Korean pages ("1,234 characters", in English), with "N of …" for a selection on the Mac and "with/without spaces" in Aa; reading time by characters (~500/min); Korean print uses `lang: "ko"` without hyphenation | Your note. NFD Hangul broke search, counts and merges silently; Korean counts 글자 수, not words |
 
 ## 16. M1 plan (done)
 
@@ -450,6 +451,11 @@ Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enab
 - [ ] iPhone: closing search (✕) still hitched on device. The results list no longer rebuilds during the dismiss animation; confirm on the phone, and profile if it persists.
 - [x] Revision restore UI: File ▸ Revert To / ⋯ ▸ Revert To (M2-9).
 - [ ] **Later (your note):** redesign how you go back and forth between daily notes (today ‹ › day stepping on both platforms).
+- [ ] **Korean writing, the bigger items (your note; small ones done, M2-31):**
+  - On-device spellcheck additions: a bundled list of commonly misspelled words (국립국어원's frequent misspellings: 며칠, 금세, 웬만하면, 되/돼, 안/않…) and a few safe spacing rules (할 수 있다, 것, 데, 만큼), shown as ordinary spelling underlines with fixes in the menu. The system checker (already on) only catches non-words.
+  - Search that ignores spacing for Hangul (`할수있다` finds `할 수 있다`), and 초성 search in bodies, not just titles.
+  - 원고지 매수 (200-character pages) in the Aa sheet, if wanted.
+  - An online checker (부산대) only ever as an explicit command on a selection; it sends text to a third party.
 - [x] Per-keystroke work: Latin was already at M0's level when measured side by side; skipping the caret check while composing saves ~0.5 ms on Korean (M2-8).
 - [ ] Print: synthetic oblique for Hangul italics in Typst (screen has it, the SF print doesn't) — with M3 print themes.
 - [ ] Try 3-Set (세벌식) once it's enabled.

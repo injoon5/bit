@@ -84,7 +84,8 @@ public enum MarkdownExporter {
 
     public static func fileName(_ title: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.newlines).union(.controlCharacters)
-        var s = title.unicodeScalars.map { bad.contains($0) ? "-" : String($0) }.joined()
+        // NFC: macOS file names can come back decomposed, which Windows shows as loose jamo.
+        var s = PageText.nfc(title).unicodeScalars.map { bad.contains($0) ? "-" : String($0) }.joined()
         s = s.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
         if s.isEmpty { s = "Untitled" }
         return String(s.prefix(120))

@@ -64,6 +64,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
+        // A selection shows its own count in the corner ("12 of 1,234 characters").
+        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleWordCount() }
+        }
         NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.layoutContents() }
         }
@@ -170,14 +174,24 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private func scheduleWordCount() {
         wordCountTimer?.invalidate()
-        wordCountTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+        wordCountTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateWordCount() }
         }
     }
 
-    private func updateWordCount() {
-        let n = PageText.wordCount(textView.string)
-        wordCount.stringValue = n == 1 ? "1 word" : "\(n.formatted()) words"
+    /// "1,234 characters" on a mostly Korean page, "153 words" otherwise; with
+    /// a selection, "12 of 1,234 characters" (Korean counts 글자 수).
+    func updateWordCount() {
+        let all = PageText.stats(textView.string)
+        let sel = textView.selectedRange()
+        guard sel.length > 0 else {
+            wordCount.stringValue = all.short
+            return
+        }
+        let part = PageText.stats((textView.string as NSString).substring(with: sel))
+        wordCount.stringValue = all.isMostlyKorean
+            ? "\(part.characters.formatted()) of \(all.short)"
+            : "\(part.words.formatted()) of \(all.short)"
     }
 
     // MARK: - Settings ("Aa")

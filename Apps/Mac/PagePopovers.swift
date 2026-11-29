@@ -83,9 +83,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let words = PageText.wordCount(text)
-        let minutes = max(1, Int((Double(words) / 230).rounded()))
-        let stats = NSTextField(labelWithString: "\(words == 1 ? "1 word" : "\(words.formatted()) words") · \(text.count.formatted()) characters · \(minutes) min read")
+        let stats = NSTextField(labelWithString: PageText.stats(text).detail)
         stats.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         stats.textColor = .secondaryLabelColor
 

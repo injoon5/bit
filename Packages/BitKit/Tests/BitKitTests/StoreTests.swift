@@ -133,4 +133,19 @@ import Testing
         #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .remote)
             == .init(text: "a\nx\ny\nb", conflicts: 0))
     }
+
+    /// Decomposed Hangul (NFD) is stored composed (NFC), and Korean pages
+    /// count characters with and without spaces; markup doesn't count.
+    @Test func koreanNormalizationAndCounts() {
+        let nfd = "# \u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}\n"   // "# 한글" decomposed
+        #expect(PageText.normalizedBody(nfd) == "# 한글\n")
+        #expect(PageText.normalizedBody(nfd).utf16.count == 5)
+
+        let s = PageText.stats("# 제목\n**좋은** 도구는 조용하다.\n")
+        #expect(s.isMostlyKorean)
+        #expect(s.charactersWithoutSpaces == 2 + 10)           // 제목 + 좋은도구는조용하다.
+        #expect(s.characters == 2 + 12)                        // 제목 + 좋은 도구는 조용하다. (line breaks don't count)
+        #expect(s.short == "14 characters")
+        #expect(!PageText.stats("# Notes\nquiet tools, 한 word").isMostlyKorean)
+    }
 }

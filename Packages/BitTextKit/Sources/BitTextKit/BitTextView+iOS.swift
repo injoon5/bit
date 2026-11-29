@@ -372,7 +372,8 @@ public final class BitTextView: UITextView {
     /// Plain text only, with Windows line endings normalized (§16.2).
     override public func paste(_ sender: Any?) {
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
-        let clean = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        // Line endings normalized, and Unicode NFC (decomposed Hangul from some apps).
+        let clean = PageText.nfc(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
         insertText(clean)
     }
 

@@ -602,10 +602,9 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             Task { try? await App.store.setSettings(pageId, font: font, width: PageWidth.allCases[c.selectedSegmentIndex].rawValue) }
         }, for: .valueChanged)
 
-        let words = PageText.wordCount(text)
-        let minutes = max(1, Int((Double(words) / 230).rounded()))
         let stats = UILabel()
-        stats.text = "\(words == 1 ? "1 word" : "\(words.formatted()) words") · \(text.count.formatted()) characters · \(minutes) min read"
+        stats.text = PageText.stats(text).detail
+        stats.numberOfLines = 0
         stats.font = .preferredFont(forTextStyle: .footnote)
         stats.textColor = .secondaryLabel
         stats.textAlignment = .center

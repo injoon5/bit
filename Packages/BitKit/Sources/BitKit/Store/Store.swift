@@ -467,7 +467,7 @@ public actor Store {
     /// characters, a plain LIKE for shorter ones (trigram can't index them;
     /// 2-syllable Korean words are common). Title hits first, then recent.
     public nonisolated func search(_ query: String, limit: Int = 50) -> [SearchResult] {
-        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
+        let terms = PageText.nfc(query).split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
         guard !terms.isEmpty else { return [] }
         let long = terms.filter { $0.count >= 3 }
         let short = terms.filter { $0.count < 3 }

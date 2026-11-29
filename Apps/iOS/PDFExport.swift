@@ -156,7 +156,7 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         fontControl.alpha = t.hasFontChoice ? 1 : 0.4
         guard let pdf = pdfs[key(t)] else { preview.image = nil; return }
         preview.image = PDFRendering.thumbnail(pdf, width: 600)
-        detail.text = "\(t.title) · \(t.summary)\n\(PDFRendering.pageCount(pdf))"
+        detail.text = "\(t.title) — \(t.summary)\n\(PDFRendering.pageCount(pdf))"
         preview.accessibilityLabel = "Preview, \(t.title)"
     }
 

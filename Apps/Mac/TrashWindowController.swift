@@ -159,7 +159,7 @@ final class TrashWindowController: NSWindowController, NSTableViewDataSource, NS
         let path = PageTree.locationLabel(kind: item.summary.kind, ancestors: App.store.ancestors(of: item.id))
         let when = item.trashedAt.formatted(.relative(presentation: .named))
         cell.configure(CompletionItem(title: item.summary.displayTitle,
-                                      subtitle: path.isEmpty ? "Trashed \(when)" : "\(path) · trashed \(when)",
+                                      subtitle: path.isEmpty ? "Trashed \(when)" : "\(path), trashed \(when)",
                                       symbol: item.summary.symbol, tint: item.summary.tint,
                                       action: .page(id: item.id, title: item.summary.displayTitle)))
         return cell

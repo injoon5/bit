@@ -69,7 +69,7 @@ Page
   kind          note | daily | collection
   body          String           (first line = "# Title")
   title         derived from body, cached for lists/search
-  icon          emoji | SF Symbol name | nil         (Q27)
+  icon          SF Symbol name | nil   (nil = default for the kind; Q27, Q-P)
   props         [key: Value]     (typed: text, number, date, select, multi-select, checkbox, url)
   settings      { font: sf|ny, width: narrow|standard|wide, share: off|snapshot|live }
   pinned        Bool              (Q24)
@@ -174,7 +174,7 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
   - On iPhone there is no room for a margin, so heading markers sit inline and collapse.
   - Markers reveal per span when the selection touches the span (both ends inclusive), and only while the view is first responder. They don't reveal during a drag selection (it would reflow under the mouse).
   - Typing attributes never come from a hidden marker, so Korean marked text is always visible.
-- Date chips show the ISO date (`2026-11-29`) in M0. The mockup's "Today" / "Dec 3" labels need display text that differs from storage; see the open question in §15.
+- Date chips show the ISO date as typed (`2026-11-29`), always (Q-N). No friendly labels: what you see is what is stored.
 - **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items).
 
 **Fonts (Q46):** SF Pro or New York per page. Code: SF Mono.
@@ -303,16 +303,20 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M0-6 | Synthetic oblique for Hangul italics | Otherwise `*강조*` is invisible |
 | M0-7 | iPhone heading markers inline (collapse), Mac ones hang | No margin on a phone |
 | M0-8 | Strip Writing Tools from the Mac Edit menu | `.none` doesn't remove it there |
-| M0-9 | Mac sidebar: stock `.sidebar` item and source-list outline view on the system glass, like Finder; SF Symbols until page icons land | User decision after M0: stock wins. The opaque fill (research option A) hid the glass with hard-coded colors that ignored Increase Contrast and Reduce Transparency |
+| M0-9 | Mac sidebar: stock `.sidebar` item and source-list outline view on the system glass, like Finder; page icons are SF Symbols (Q-P) | User decision after M0: stock wins. The opaque fill (research option A) hid the glass with hard-coded colors that ignored Increase Contrast and Reduce Transparency |
 | M0-10 | "Aa" is a stock menu toolbar item (Mac) / pull-down `UIMenu` (iPhone) in M0 | Popover/sheet (as designed) comes in M1 with the real settings |
 | M0-11 | Window title + subtitle instead of the mockup's toolbar breadcrumb | Stock unified toolbar title; looks native on 27 |
 | M0-12 | Op log protocol: `push`/`ack`/`ops`, `seq` assigned by the DO, dedupe by `opId`, HLC as a sortable string `wallMs-counter-node` | Simple, idempotent; LWW compares strings anywhere |
 | M0-13 | Bundle id `dev.ij5.bit` on both platforms | Same app for Handoff later |
 | M0-14 | iOS "go to top" uses `setContentOffset`, not `scrollRangeToVisible` | The latter doesn't scroll back to the start on a TextKit 2 `UITextView` (27.3) |
 
-**Open questions for you**
-- **Q-N. Date chips:** show the ISO date as typed (`2026-11-29`, what M0 does), or friendly labels like the mockup ("Today", "Fri", "Dec 3")? Friendly labels mean the chip draws text that isn't in the storage, which costs some custom drawing and a rule for the caret inside the chip. Recommendation: friendly labels, with the ISO date revealed when the caret enters, like other markers.
-- **Q-O. Signing:** to run on your iPhone I need your Apple Developer Team ID (or I keep using the Simulator until M1 ends).
+**Answers after M0**
+
+| Q | Answer |
+|---|---|
+| Q-N Date chips | **ISO dates** as typed (`2026-11-29`). The chip is styled text only; no display text that differs from storage |
+| Q-O Signing | Real devices soon. Team ID goes in `Config/Local.xcconfig` (gitignored, read by `Config/Signing.xcconfig`); no team id in the repo |
+| Q-P Page icons | **SF Symbols only** (no emoji). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Notes (`doc.text`), pages with children (`folder`) and collections (`square.grid.2x2`) get a default and can be changed per page from a curated symbol picker. A picker is needed because neither SDK has one: a stock `NSCollectionView` grid in an `NSPopover` on the Mac, a `UICollectionView` grid in a sheet on iPhone, each with a search field. Monochrome, in the sidebar's own tint; no per-icon colors for now |
 
 ## 16. M1 plan (proposed)
 
@@ -341,12 +345,16 @@ Goal: both apps usable every day for local notes. No sync yet, but every write a
    - Real tree in the `NSOutlineView` (drag reorder, new page, rename, trash).
    - ⌘K quick open panel.
    - "Aa" `NSPopover` (font, width).
+   - Page icon picker (Q-P), from the row's context menu.
    - Backlinks at the end of the page, word count, multiple windows and restoration.
 5. **iPhone shell.**
    - Library: Today row, Pinned, Recent cards, Pages tree.
    - Toolbar-integrated search that doubles as quick open.
    - Editor with the formatting bar and the "Aa" sheet; context menus and swipe actions on rows.
+   - Page icon picker sheet (Q-P).
 6. **Daily notes.** UUIDv5 ids, the editable template, a "Due today" mirror of dated tasks.
 7. **Export.** `.md` + front matter, one folder per page tree, zipped.
+
+On real devices (once `Config/Local.xcconfig` has the team): rerun the iPhone bench (scroll, caret, IME) with real Korean typing, real taps deep in the long note, and the Typst export (system fonts are read from `/System/Library/Fonts`; confirm that is readable on a device, not only the Simulator).
 
 Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enable it) typing through the input method, real clicks deep in the long note, vsync frame pacing, and window-chrome screenshots.

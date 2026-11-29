@@ -1,0 +1,6 @@
+// Signing for device builds. Put your team in Config/Local.xcconfig (not committed):
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//
+// Without it, the Mac app is ad-hoc signed and the iOS app only builds for the Simulator.
+#include? "Local.xcconfig"

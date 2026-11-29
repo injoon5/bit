@@ -27,6 +27,9 @@ targets:
   BitMac:
     type: application
     platform: macOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     sources:
       - Apps/Mac
       - Apps/Shared
@@ -55,6 +58,9 @@ targets:
   BitiOS:
     type: application
     platform: iOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     sources:
       - Apps/iOS
       - Apps/Shared

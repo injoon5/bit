@@ -9,3 +9,4 @@ node_modules/
 target/
 .dev.vars
 Packages/TypstKit/BitTypstFFI.xcframework/
+Config/Local.xcconfig

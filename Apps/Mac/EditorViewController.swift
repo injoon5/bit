@@ -360,8 +360,6 @@ final class EditorDocumentView: NSView {
     weak var footer: PageFooterView?
     /// A collection page's rows, between the text and the footer (M4).
     weak var collection: MacCollectionPane?
-    /// Space above the text when the page runs under the toolbar.
-    var topOffset: CGFloat = 0
 
     override var isFlipped: Bool { true }
 
@@ -369,7 +367,7 @@ final class EditorDocumentView: NSView {
         guard let textView, let footer, let clip = enclosingScrollView?.contentView else { return }
         let width = clip.bounds.width
         if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
-        if textView.frame.minY != topOffset { textView.setFrameOrigin(NSPoint(x: 0, y: topOffset)) }
+        if textView.frame.minY != 0 { textView.setFrameOrigin(.zero) }
         let column = textView.engine.theme.width.columnWidth
         let x = textView.textContainerInset.width
         var y = textView.frame.maxY

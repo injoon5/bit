@@ -22,7 +22,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private weak var dateItem: NSToolbarItem?
     private weak var historyItem: NSToolbarItemGroup?
     private weak var settingsItem: NSToolbarItem?
-    private(set) weak var searchAccessory: SidebarSearchController?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -46,9 +45,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.allowsFullHeightLayout = true
         // Search sits at the top of the sidebar (a stock accessory, like System
         // Settings); clicking it opens the Open Quickly panel over it.
-        let searchAccessory = SidebarSearchController()
-        sidebarItem.addTopAlignedAccessoryViewController(searchAccessory)
-        self.searchAccessory = searchAccessory
+        sidebarItem.addTopAlignedAccessoryViewController(SidebarSearchController())
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
         sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
@@ -319,7 +316,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     var isFocusMode: Bool { focusMode }
-    var isSidebarVisible: Bool { !sidebarItem.isCollapsed }
 
     @objc func showPageSettings(_ sender: Any?) {
         guard let pageId else { return }
@@ -360,7 +356,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let historyItemID = NSToolbarItem.Identifier("bit.history")
     private static let dayItemID = NSToolbarItem.Identifier("bit.day")
     private static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
-    private static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
@@ -418,14 +413,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.target = self
             item.action = #selector(showPageSettings(_:))
             settingsItem = item
-            return item
-        case Self.searchItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Open Quickly"
-            item.toolTip = "Open Quickly (⌘O)"
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
-            item.target = AppDelegate.shared
-            item.action = #selector(AppDelegate.openQuickly(_:))
             return item
         default:
             return nil

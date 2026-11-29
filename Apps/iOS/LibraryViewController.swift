@@ -127,9 +127,9 @@ final class LibraryViewController: UICollectionViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
     }
 
-    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
     private var templateObserver: NSObjectProtocol?
 
+    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
     func showSettings() {
         // Settings ▸ Journal ▸ Edit Daily Template: close Settings, open the template.
         if templateObserver == nil {
@@ -581,12 +581,6 @@ final class RecentCardCell: UICollectionViewCell {
         date.text = r.updatedAt.formatted(.relative(presentation: .named))
         accessibilityLabel = "\(r.summary.displayTitle), edited \(date.text ?? "")"
         isAccessibilityElement = true
-    }
-}
-
-extension UIFont {
-    func withWeight(_ weight: UIFont.Weight) -> UIFont {
-        UIFont(descriptor: fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]]), size: 0)
     }
 }
 

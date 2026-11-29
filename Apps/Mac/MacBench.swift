@@ -511,8 +511,8 @@ final class MacBench {
         await frames(2)
         // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
-        // 3-Set typing "한글": final consonants come from their own keys; same protocol, different marked strings.
-        let threeSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
+        // 3-Set typing "한글": final consonants come from their own keys, but the marked strings are the same.
+        let threeSet = twoSet
         // Backspace during composition: 한 → 하 → ㅎ → cancelled, then retype.
         let backspace: [Step] = [.mark("ㄷ"), .mark("다"), .mark("닫"), .mark("다"), .mark("ㄷ"), .mark(""), .mark("ㅇ"), .mark("어"), .commit("어")]
 

@@ -264,8 +264,11 @@ final class LibraryViewController: UICollectionViewController {
     }
 
     private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Section, Item>) {
+        // This runs inside the data source's own apply: re-applying here
+        // aborts ("applying snapshots reentrantly"). Put the list back on the
+        // next turn instead (crash found on your phone).
         guard let pages = transaction.sectionTransactions.first(where: { $0.sectionIdentifier == .pages }) else {
-            applySnapshot()
+            DispatchQueue.main.async { [weak self] in self?.applySnapshot() }
             return
         }
         let final = pages.finalSnapshot
@@ -278,7 +281,10 @@ final class LibraryViewController: UICollectionViewController {
             if case .page(let p)? = parent { parentId = p }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Task { @MainActor [weak self] in
-                do { try await App.store.move(id, toParent: parentId, index: index) } catch { self?.applySnapshot() }
+                do { try await App.store.move(id, toParent: parentId, index: index) } catch {
+                    // An invalid move (into its own subpage): put the list back.
+                    self?.applySnapshot()
+                }
             }
         }
     }
@@ -288,7 +294,16 @@ final class LibraryViewController: UICollectionViewController {
         UserDefaults.standard.set(Array(expanded), forKey: "BitLibraryExpanded")
     }
 
+    /// Set while a page is being dragged: a store change (a sync, a save)
+    /// then waits until the drop is over instead of rebuilding under the drag.
+    private var pendingSnapshot = false
+
     private func applySnapshot() {
+        if collectionView.hasActiveDrag || collectionView.hasActiveDrop {
+            pendingSnapshot = true
+            return
+        }
+        pendingSnapshot = false
         var sections: [Section] = [.today]
         if !tree.pinned.isEmpty { sections.append(.pinned) }
         if !recent.isEmpty { sections.append(.recent) }
@@ -603,5 +618,18 @@ extension LibraryViewController: UICollectionViewDragDelegate, UICollectionViewD
 
     func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
         // Reordering is done by the diffable data source (reorderingHandlers → didReorder).
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: UIDropSession) {
+        flushPendingSnapshot()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: UIDragSession) {
+        flushPendingSnapshot()
+    }
+
+    private func flushPendingSnapshot() {
+        guard pendingSnapshot else { return }
+        DispatchQueue.main.async { [weak self] in self?.applySnapshot() }
     }
 }

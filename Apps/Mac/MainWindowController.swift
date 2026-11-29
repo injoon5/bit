@@ -327,6 +327,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                     benchLog("spelling menu at \(word): \(titles)")
                 }
             }
+        case "print": editor.printPage(nil)
+        case "export": editor.exportPDF(nil)
         case "tabletest":
             Task { @MainActor in await editor.textView.runTableSelfTest { benchLog($0) } }
         case "completion":

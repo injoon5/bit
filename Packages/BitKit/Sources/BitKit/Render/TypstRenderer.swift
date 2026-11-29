@@ -22,7 +22,7 @@ public enum PrintTemplate: String, Sendable, CaseIterable, Codable {
     public var summary: String {
         switch self {
         case .minimal: "Pretendard, quiet and modern"
-        case .report: "Computer Modern and Noto Serif, numbered sections"
+        case .report: "Numbered sections, Computer Modern"
         case .speech: "A large script, then your notecards"
         case .essay: "New York and Nanum Myeongjo"
         case .letter: "A dated letter on one page"

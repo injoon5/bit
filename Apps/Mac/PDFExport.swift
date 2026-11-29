@@ -100,6 +100,8 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         stack.spacing = 16
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         buttons.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.widthAnchor.constraint(equalToConstant: 20 + 250 + 20 + 300 + 20).isActive = true
         NSLayoutConstraint.activate([
             paper.widthAnchor.constraint(equalToConstant: 300),
             paper.heightAnchor.constraint(equalToConstant: (300 * 297 / 210).rounded()),

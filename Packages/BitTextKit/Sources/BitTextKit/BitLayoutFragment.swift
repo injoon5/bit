@@ -181,21 +181,17 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             let path = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
             switch info.kind {
             case .image:
-                context.addPath(path)
-                context.clip()
-                if let image = Attachments.cachedImage(src, maxPixel: EditorEngine.thumbnailPixels) {
-                    // Aspect fill (a gallery crops to its cells), drawn upright in the flipped context.
-                    let iw = CGFloat(image.width), ih = CGFloat(image.height)
-                    let scale = max(r.width / iw, r.height / ih)
-                    let size = CGSize(width: iw * scale, height: ih * scale)
-                    let dst = CGRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2, width: size.width, height: size.height)
-                    context.translateBy(x: 0, y: dst.minY + dst.maxY)
+                let scale = max(1, context.ctm.a.magnitude)
+                if let image = Attachments.prepared(src, size: r.size, scale: scale, radius: 6) {
+                    // Cropped, scaled and rounded once (Attachments.prepared): a plain copy here.
+                    context.translateBy(x: 0, y: r.minY + r.maxY)
                     context.scaleBy(x: 1, y: -1)
-                    context.interpolationQuality = .high
-                    context.draw(image, in: dst)
+                    context.interpolationQuality = .none
+                    context.draw(image, in: r)
                 } else {
+                    context.addPath(path)
                     context.setFillColor(resolve(.bitFill))
-                    context.fill(r)
+                    context.fillPath()
                 }
             default:
                 // A file chip: a soft card with a page glyph, the name and the kind.

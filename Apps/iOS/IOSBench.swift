@@ -16,6 +16,7 @@ final class IOSBench {
         report.set("platform", "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) \(UIDevice.current.model)")
         report.set("font", tv.engine.theme.font.rawValue)
         if which.contains("ime") { await imeProtocol() }
+        if which.contains("pagescroll") { await pageScroll() }
         if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
         if which.contains("scroll") { await scrollSweep(); await jumps(); await fullLayoutVariant() }
         if which.contains("caret") { await caretAccuracy() }
@@ -49,6 +50,32 @@ final class IOSBench {
             report.set("fullLayoutIdle", ["workMs": r1(done.totalMs), "chunks": done.chunks, "wallMs": r1(done.wallMs),
                                           "heightAfter": r1(tv.contentSize.height)])
         }
+    }
+
+    /// The page opened with `-BitPage`, swept down and up three times: each
+    /// step's main-thread work (scroll, layout, and the drawing Core Animation
+    /// commits), the way a frame pays for it. For pages with photos.
+    private func pageScroll() async {
+        try? await Task.sleep(for: .seconds(2))          // images decoded and laid out first
+        var stats = FrameStats()
+        stats.expected = 1.0 / 120
+        let maxY = max(0, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom)
+        let top = -tv.adjustedContentInset.top
+        for _ in 0..<3 {
+            for down in [true, false] {
+                var y = down ? top : maxY
+                while down ? y < maxY : y > top {
+                    y = down ? min(maxY, y + 24) : max(top, y - 24)
+                    let t0 = CACurrentMediaTime()
+                    tv.contentOffset = CGPoint(x: 0, y: y)
+                    tv.layoutIfNeeded()
+                    CATransaction.flush()
+                    stats.intervals.append(CACurrentMediaTime() - t0)
+                    await Task.yield()
+                }
+            }
+        }
+        report.set("pageScroll", stats.summary.merging(["contentHeight": Int(tv.contentSize.height)]) { a, _ in a })
     }
 
     private func scrollSweep(key: String = "scrollSweep") async {

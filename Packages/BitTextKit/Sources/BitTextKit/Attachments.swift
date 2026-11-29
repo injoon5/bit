@@ -36,8 +36,55 @@ public enum Attachments {
     nonisolated private static let lock = NSLock()
     private static var pending: Set<Key> = []
 
+    /// What a source is, cached: drawing asks for every image on every
+    /// redraw, and the app's answer reads the database and the file header
+    /// (that made scrolling a photo page stutter on iPhone). A missing blob
+    /// isn't cached, so it's seen as soon as its download lands.
     nonisolated public static func describe(_ src: String) -> Info {
-        info?(src) ?? Info(kind: .missing, pixels: nil, name: src)
+        if let hit = lock.withLock({ infos[src] }) { return hit }
+        let i = info?(src) ?? Info(kind: .missing, pixels: nil, name: src)
+        if i.kind != .missing { lock.withLock { infos[src] = i } }
+        return i
+    }
+    nonisolated(unsafe) private static var infos: [String: Info] = [:]
+
+    /// The image already cropped (aspect fill), scaled to `size` × `scale`
+    /// pixels and rounded at the corners, made once per size: a redraw while
+    /// scrolling is then a plain copy, not a resample and a clip.
+    nonisolated public static func prepared(_ src: String, size: CGSize, scale: CGFloat, radius: CGFloat) -> CGImage? {
+        let key = PreparedKey(src: src, w: Int(size.width * scale), h: Int(size.height * scale))
+        if let hit = lock.withLock({ preparedCache[key] }) { return hit }
+        guard key.w > 0, key.h > 0, let image = cachedImage(src, maxPixel: pixels(forPoints: max(size.width, size.height))),
+              let ctx = CGContext(data: nil, width: key.w, height: key.h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+        let w = CGFloat(key.w), h = CGFloat(key.h)
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: radius * scale, cornerHeight: radius * scale, transform: nil))
+        ctx.clip()
+        let iw = CGFloat(image.width), ih = CGFloat(image.height)
+        let fill = max(w / iw, h / ih)
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: (w - iw * fill) / 2, y: (h - ih * fill) / 2, width: iw * fill, height: ih * fill))
+        guard let out = ctx.makeImage() else { return nil }
+        lock.withLock {
+            if preparedCache.count > 120 { preparedCache.removeAll() }
+            preparedCache[key] = out
+        }
+        return out
+    }
+    nonisolated struct PreparedKey: Hashable, Sendable { let src: String; let w: Int; let h: Int }
+    nonisolated(unsafe) private static var preparedCache: [PreparedKey: CGImage] = [:]
+
+    /// The decode size for an image drawn `points` long on its long side:
+    /// its real pixel size, rounded up to 64 px, so drawing is close to a
+    /// plain copy (a gallery cell never decodes a full photo; no resampling
+    /// of thousands of pixels on every redraw while scrolling).
+    nonisolated public static func pixels(forPoints points: CGFloat) -> CGFloat {
+        #if os(macOS)
+        let scale: CGFloat = 2
+        #else
+        let scale: CGFloat = 3
+        #endif
+        return max(128, ((points * scale) / 64).rounded(.up) * 64)
     }
 
     /// The cached thumbnail (drawing calls this off the main actor).

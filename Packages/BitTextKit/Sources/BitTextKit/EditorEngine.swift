@@ -477,10 +477,13 @@ public final class EditorEngine: NSObject {
         guard i == b.lines.lowerBound else { return .collapsed }
         let sources = b.latex.components(separatedBy: "\u{1}")
         let infos = sources.map { Attachments.describe($0) }
-        for (src, info) in zip(sources, infos) where info.kind == .image {
-            Attachments.request(src, maxPixel: Self.thumbnailPixels)
+        let layout = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight)
+        // Each image decoded for the size it's drawn at (a gallery cell is small).
+        for (k, (src, info)) in zip(sources, infos).enumerated() where info.kind == .image {
+            let r = layout.rects[k]
+            Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
         }
-        let height = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight).height
+        let height = layout.height
         return .attachments(sources: sources, height: height)
     }
 

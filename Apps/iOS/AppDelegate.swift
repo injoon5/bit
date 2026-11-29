@@ -64,7 +64,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Task { @MainActor in
             await App.prepare()
             if options.bench.isEmpty { SyncController.shared.launch(); ShareService.shared.start() }
-            if !options.bench.isEmpty || options.exportPDF != nil {
+            // `pagescroll` measures the page `-BitPage` names; the other benchmarks use the detached sample.
+            if (!options.bench.isEmpty && !options.bench.contains("pagescroll")) || options.exportPDF != nil {
                 library.openDetachedForBench()
                 return
             }

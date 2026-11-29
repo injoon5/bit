@@ -177,3 +177,31 @@ public enum MarkdownExporter {
         return path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))) ?? path
     }
 }
+
+/// A collection as CSV (M4, 13-2): Name, then the columns in schema order,
+/// rows in the view's sort and filter. RFC 4180 quoting; multi-select values
+/// joined with "; "; checkboxes as TRUE/FALSE; a UTF-8 BOM so spreadsheets
+/// read Korean correctly.
+public enum CollectionCSV {
+    public static func csv(_ snap: CollectionSnapshot, view: CollectionView? = nil) -> String {
+        let schema = snap.schema
+        let rows = view.map { CollectionQuery.apply($0, schema: schema, rows: snap.rows) } ?? snap.rows.sorted { ($0.sortKey, $0.id) < ($1.sortKey, $1.id) }
+        func field(_ s: String) -> String {
+            s.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
+        }
+        func cell(_ v: PropValue?, _ def: PropDef) -> String {
+            guard let v else { return def.type == .checkbox ? "FALSE" : "" }
+            switch def.type {
+            case .checkbox: return v.bool ? "TRUE" : "FALSE"
+            case .multiSelect: return v.strings.joined(separator: "; ")
+            case .number: return v.number.map(PropValue.format) ?? ""
+            default: return v.display
+            }
+        }
+        var lines = [(["Name"] + schema.map(\.name)).map(field).joined(separator: ",")]
+        for r in rows {
+            lines.append(([r.displayTitle] + schema.map { cell(r.value($0), $0) }).map(field).joined(separator: ","))
+        }
+        return "\u{FEFF}" + lines.joined(separator: "\r\n") + "\r\n"
+    }
+}

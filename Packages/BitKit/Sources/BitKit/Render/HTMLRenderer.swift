@@ -26,6 +26,10 @@ public enum HTMLRenderer {
         public var collection: @Sendable (_ id: String) -> CollectionSnapshot?
         /// Shown at the foot of the page (e.g. "Updated 2026-11-29").
         public var footer: String?
+        /// A linked page's public URL when it is shared too (links between shares navigate).
+        public var pageURL: @Sendable (_ pageId: String) -> String? = { _ in nil }
+        /// An absolute image URL for link previews (the page's first image), or nil.
+        public var ogImage: String? = nil
 
         public init(serif: Bool = false, lang: String? = nil, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
@@ -71,6 +75,9 @@ public enum HTMLRenderer {
         }
         if let footer = o.footer { body += "<footer>\(esc(footer))</footer>\n" }
         let lang = o.lang ?? (korean ? "ko" : "en")
+        // Link previews (Messages, KakaoTalk): the start of the text. The image and a
+        // favicon come with bit's branding (PLAN §21).
+        let description = String(PageText.preview(text, maxLength: 180))
         let html = """
             <!doctype html>
             <html lang="\(lang)">
@@ -81,6 +88,10 @@ public enum HTMLRenderer {
             <meta name="color-scheme" content="light dark">
             <meta name="generator" content="bit">
             <title>\(esc(title.isEmpty ? "Untitled" : title))</title>
+            <meta property="og:type" content="article">
+            <meta property="og:title" content="\(esc(title.isEmpty ? "Untitled" : title))">
+            <meta name="description" content="\(esc(description))">
+            <meta property="og:description" content="\(esc(description))">\(o.ogImage.map { "\n<meta property=\"og:image\" content=\"\(esc($0))\">" } ?? "")
             <style>\(css)</style>
             </head>
             <body class="\(o.serif ? "serif" : "sans")">
@@ -347,8 +358,14 @@ public enum HTMLRenderer {
             var s = plain(text)
             if style.contains(.emphasis) { s = "<em>\(s)</em>" }
             if style.contains(.strong) { s = "<strong>\(s)</strong>" }
-            // Page links: the other page isn't shared, so the title shows as a link-styled span.
-            if style.contains(.link) { s = "<span class=\"pagelink\">\(s)</span>" }
+            // Page links: a real link when that page is shared too; otherwise a quiet span.
+            if style.contains(.link) {
+                if let id = run.payload.flatMap({ $0.hasPrefix("p:") ? String($0.dropFirst(2)) : nil }), let url = options.pageURL(id) {
+                    s = "<a class=\"pagelink\" href=\"\(esc(url))\">\(s)</a>"
+                } else {
+                    s = "<span class=\"pagelink\">\(s)</span>"
+                }
+            }
             return s
         }
 

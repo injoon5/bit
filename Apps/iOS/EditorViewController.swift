@@ -83,6 +83,8 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             }
         }
         textView.completionDelegate = self
+        // Find in page (the stock find bar; ⌘F on a hardware keyboard).
+        textView.isFindInteractionEnabled = true
         // Properties (Q-E): a grid in the space after the title.
         properties.host = self
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
@@ -257,7 +259,10 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                         self?.navigationController?.pushViewController(editor, animated: true)
                     }
                 }, onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-                   extra: [CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
+                   extra: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                               self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
+                           },
+                           CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
                            UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                                guard let self else { return }
                                let id = page.id
@@ -615,10 +620,13 @@ final class PageFooterView: UIView {
             stack.addArrangedSubview(header("Due today", detail: "\(agenda.filter(\.checked).count) of \(agenda.count)"))
             for task in agenda {
                 var config = UIButton.Configuration.plain()
-                config.image = UIImage(systemName: task.checked ? "checkmark.circle.fill" : "circle")
+                // A collection row (dated): its page icon, a tap opens it. An overdue task says its date.
+                let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
+                config.image = UIImage(systemName: task.isRow ? (task.page.icon ?? "doc.text") : task.checked ? "checkmark.circle.fill" : "circle")
                 config.imagePadding = 10
                 config.title = task.text
-                config.subtitle = task.page.displayTitle
+                config.subtitle = [task.isRow ? task.collection ?? "" : task.page.displayTitle, overdue ? "due \(task.due!)" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: ", ")
                 config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
                 config.baseForegroundColor = task.checked ? .secondaryLabel : .label
                 config.titleAlignment = .leading
@@ -628,11 +636,12 @@ final class PageFooterView: UIView {
                     a.font = .preferredFont(forTextStyle: .footnote)
                     return a
                 }
-                let b = UIButton(configuration: config, primaryAction: UIAction { _ in
+                let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                    if task.isRow { self?.onOpenPage?(task.page.id); return }
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     Task { try? await App.store.toggleTask(task.page.id, line: task.line) }
                 })
-                b.configuration?.imageColorTransformer = .init { _ in task.checked ? .tintColor : .tertiaryLabel }
+                b.configuration?.imageColorTransformer = .init { _ in task.isRow ? .secondaryLabel : task.checked ? .tintColor : overdue ? .systemRed : .tertiaryLabel }
                 b.contentHorizontalAlignment = .leading
                 stack.addArrangedSubview(b)
             }

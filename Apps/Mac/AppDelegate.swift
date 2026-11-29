@@ -268,6 +268,7 @@ enum MainMenu {
         file.addItem(.separator())
         file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Export Collection as CSV…", action: #selector(EditorViewController.exportCSV(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as PDF…", action: #selector(EditorViewController.exportPDF(_:)), keyEquivalent: "p")
             .keyEquivalentModifierMask = [.command, .shift]
         file.addItem(.separator())

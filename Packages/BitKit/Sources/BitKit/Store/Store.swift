@@ -533,8 +533,28 @@ public actor Store {
         let rows: [(String, String, String)] = (try? pool.read { db in
             try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { ($0["id"], $0["body"], $0["title"]) }
         }) ?? []
+        // Property values match too (M4, 3-4): every term somewhere in the page's properties.
+        let propRows: [(String, String, String, String)] = (try? pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, body, title, props FROM page WHERE trashedAt IS NULL AND kind != 'template' AND props != '{}'
+                  AND \(terms.map { _ in "lower(props) LIKE ? ESCAPE '\\'" }.joined(separator: " AND "))
+                ORDER BY updatedAt DESC LIMIT 100
+                """, arguments: StatementArguments(terms.map(like))).map { ($0["id"], $0["body"], $0["title"], $0["props"]) }
+        }) ?? []
         let summaries = Dictionary(summaries().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var results: [SearchResult] = []
+        var seen = Set(rows.map(\.0))
+        for (id, _, title, json) in propRows where !seen.contains(id) {
+            guard let s = summaries[id] else { continue }
+            seen.insert(id)
+            // The snippet names the matching property: "Author: 한강".
+            let props = (try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8))) ?? [:]
+            let schema = self.schema(forRow: id)
+            let hit = props.first { _, v in terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
+            let name = hit.map { k, _ in schema?.first { $0.key == k }?.name ?? k }
+            let snippet = hit.map { "\(name!): \($0.value.display)" } ?? ""
+            results.append(SearchResult(summary: s, snippet: snippet, titleMatch: terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))
+        }
         for (id, body, title) in rows {
             guard let s = summaries[id] else { continue }
             let titleMatch = terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }
@@ -601,20 +621,57 @@ extension Store {
     /// written in that day's own note (the Today ring, the "Due today" mirror).
     @MainActor
     public func observeAgenda(_ iso: String, _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
+        observe({ db in try Store.agenda(iso, today: DailyNotes.today(), db: db) }, onChange: onChange)
+    }
+
+    /// The agenda (M4 additions): task lines due that day or written in that
+    /// day's note; on today, unchecked tasks from earlier days too (overdue);
+    /// and collection rows whose date property falls on that day (or, on
+    /// today, earlier and not done). Rows come as `TaskItem`s with `line == -1`.
+    static func agenda(_ iso: String, today: String, db: Database) throws -> [TaskItem] {
         let dailyId = PageID.daily(iso)
-        return observe({ db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
-                       t.line, t.text, t.due, t.checked
-                FROM task t JOIN page p ON p.id = t.pageId
-                WHERE p.trashedAt IS NULL AND p.kind != 'template' AND (t.due = ? OR p.id = ?)
-                ORDER BY p.id = ? DESC, p.updatedAt DESC, t.line
-                """, arguments: [iso, dailyId, dailyId])
-            return try rows.map { row in
-                TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"],
-                         due: row["due"], checked: row["checked"])
+        let isToday = iso == today
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
+                   t.line, t.text, t.due, t.checked
+            FROM task t JOIN page p ON p.id = t.pageId
+            WHERE p.trashedAt IS NULL AND p.kind != 'template'
+              AND (t.due = ? OR p.id = ? OR (? AND t.due < ? AND t.checked = 0))
+            ORDER BY p.id = ? DESC, t.due < ? DESC, p.updatedAt DESC, t.line
+            """, arguments: [iso, dailyId, isToday, iso, dailyId, iso])
+        var items = try rows.map { row in
+            TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"])
+        }
+        // Collection rows with a date (2-10, your call).
+        let collections = try Page.fetchAll(db, sql: "SELECT * FROM page WHERE kind = 'collection' AND trashedAt IS NULL AND schema IS NOT NULL")
+        for c in collections {
+            let schema = c.schema ?? []
+            let dates = schema.filter { $0.type == .date }
+            guard !dates.isEmpty else { continue }
+            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL", arguments: [c.id]) {
+                let done = isDone(row, schema: schema)
+                for def in dates {
+                    guard let d = row.props[def.key]?.coerced(to: .date).string, d.count == 10 else { continue }
+                    guard d == iso || (isToday && d < iso && !done) else { continue }
+                    let summary = PageSummary(id: row.id, parentId: row.parentId, sortKey: row.sortKey, kind: row.kind, title: row.title,
+                                              icon: row.icon, iconColor: row.iconColor, pinned: row.pinned, dailyDate: row.dailyDate)
+                    items.append(TaskItem(page: summary, line: -1, text: row.displayTitle, due: d, checked: done, collection: c.displayTitle))
+                    break
+                }
             }
-        }, onChange: onChange)
+        }
+        return items
+    }
+
+    /// A row is done if a checkbox of it is checked, or a select says Done.
+    static func isDone(_ row: Page, schema: [PropDef]) -> Bool {
+        let doneWords: Set<String> = ["done", "completed", "complete", "finished", "완료", "끝"]
+        for def in schema {
+            guard let v = row.props[def.key]?.coerced(to: def.type) else { continue }
+            if def.type == .checkbox, v.bool { return true }
+            if def.type == .select, doneWords.contains(v.display.lowercased()) { return true }
+        }
+        return false
     }
 
     /// Recently edited pages (not daily notes), with a preview.

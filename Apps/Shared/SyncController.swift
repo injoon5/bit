@@ -35,8 +35,10 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     static let defaultServer = URL(string: "https://bit.ij5.dev")!
 
     /// `-BitServer http://127.0.0.1:8787` (or the `BitServer` default) for `wrangler dev`.
-    var server: URL {
-        UserDefaults.standard.string(forKey: "BitServer").flatMap(URL.init(string:)) ?? Self.defaultServer
+    var server: URL { Self.serverURL }
+
+    nonisolated static var serverURL: URL {
+        UserDefaults.standard.string(forKey: "BitServer").flatMap(URL.init(string:)) ?? URL(string: "https://bit.ij5.dev")!
     }
 
     private(set) var credentials: Credentials?

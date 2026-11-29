@@ -127,6 +127,9 @@ public struct TaskItem: Sendable, Hashable, Identifiable {
     public var text: String
     public var due: String?
     public var checked: Bool
+    /// For a collection row (`line == -1`): its collection's title.
+    public var collection: String? = nil
+    public var isRow: Bool { line < 0 }
     public var id: String { "\(page.id):\(line)" }
 }
 

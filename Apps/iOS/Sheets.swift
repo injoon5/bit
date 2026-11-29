@@ -636,7 +636,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             UIPasteboard.general.url = ShareService.shared.url(slug)
             self.copied()
         })
-        copy.configuration?.image = UIImage(systemName: "doc.on.doc")
+        copy.configuration?.image = UIImage(systemName: "square.on.square")   // doc.on.doc's folded corner read as a dent
         // Same size as the pop-up's chevron column, on the card's 16 pt edge.
         copy.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .regular)
         copy.configuration?.baseForegroundColor = .tintColor
@@ -771,7 +771,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
     private func copied() {
         copyButton?.configuration?.image = UIImage(systemName: "checkmark")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.copyButton?.configuration?.image = UIImage(systemName: "doc.on.doc")
+            self?.copyButton?.configuration?.image = UIImage(systemName: "square.on.square")
         }
     }
 

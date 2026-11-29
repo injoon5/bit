@@ -87,6 +87,34 @@ import Testing
         #expect(daily.title == "Sunday, November 29")
     }
 
+    /// Today's agenda (M4, your call on 2-10): overdue unchecked tasks, and
+    /// collection rows dated today or overdue and not done.
+    @Test func agendaHasOverdueTasksAndDatedRows() async throws {
+        let store = try makeStore()
+        _ = try await store.createPage(body: "# Errands\n- [ ] Old thing @2026-11-20\n- [x] Done thing @2026-11-21\n- [ ] Later @2026-12-24\n")
+        let shelf = try await store.createCollection(title: "Shelf")
+        let status = try #require(shelf.schema?.first { $0.type == .select }), date = try #require(shelf.schema?.first { $0.type == .date })
+        try await store.addRow(to: shelf.id, title: "Return book", props: [date.key: .date("2026-11-25"), status.key: .select("In progress")])
+        try await store.addRow(to: shelf.id, title: "Returned", props: [date.key: .date("2026-11-26"), status.key: .select("Done")])
+        try await store.addRow(to: shelf.id, title: "Today's", props: [date.key: .date("2026-11-29")])
+        let today = try await store.pool.read { db in try Store.agenda("2026-11-29", today: "2026-11-29", db: db) }
+        #expect(Set(today.map(\.text)) == ["Old thing", "Return book", "Today's"])
+        #expect(today.filter(\.isRow).allSatisfy { $0.collection == "Shelf" })
+        // Another day: only what is dated that day, nothing overdue.
+        let past = try await store.pool.read { db in try Store.agenda("2026-11-25", today: "2026-11-29", db: db) }
+        #expect(past.map(\.text) == ["Return book"])
+    }
+
+    /// Search finds property values (M4, 3-4), with the property in the snippet.
+    @Test func searchFindsPropertyValues() async throws {
+        let store = try makeStore()
+        let p = try await store.createPage(body: "# Trip\nNothing about the hotel here.\n")
+        try await store.setProp(p.id, key: "Hotel", .text("Shinjuku Granbell"))
+        let hits = store.search("granbell")
+        #expect(hits.map(\.summary.id) == [p.id])
+        #expect(hits.first?.snippet == "Hotel: Shinjuku Granbell")
+    }
+
     @Test func fractionalIndexOrdersAndMovesStayBetween() async throws {
         var keys = FractionalIndex.sequence(after: nil, count: 50)
         #expect(keys == keys.sorted())

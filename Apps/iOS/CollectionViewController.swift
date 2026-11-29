@@ -221,6 +221,7 @@ final class CollectionViewController: UICollectionViewController {
             }),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.showSettings() },
+                UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
                 UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in
                     guard let self else { return }
                     let id = self.collectionId
@@ -250,6 +251,16 @@ final class CollectionViewController: UICollectionViewController {
     private func showSettings() {
         let sheet = PageSettingsSheet(pageId: collectionId, text: snap?.page.body ?? "")
         presentFitting(sheet)
+    }
+
+    /// ⋯ ▸ Export as CSV (13-2): the current view's rows, through the share sheet.
+    private func exportCSV() {
+        guard let snap else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(MarkdownExporter.fileName(snap.page.displayTitle) + ".csv")
+        try? Data(CollectionCSV.csv(snap, view: current).utf8).write(to: url, options: .atomic)
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.first
+        present(vc, animated: true)
     }
 
     private func editText() {

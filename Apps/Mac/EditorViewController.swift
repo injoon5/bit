@@ -203,6 +203,20 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         menu.popUp(positioning: nil, at: point, in: view)
     }
 
+    /// File ▸ Export Collection as CSV… (13-2): the current view's rows.
+    @objc func exportCSV(_ sender: Any?) {
+        guard let page = session?.page, page.kind == .collection, let window = view.window else { return }
+        let snap = CollectionSnapshot(page: page, rows: App.store.collectionRows(page.id))
+        let csv = CollectionCSV.csv(snap, view: CollectionSupport.currentView(snap))
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = MarkdownExporter.fileName(page.displayTitle) + ".csv"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            try? Data(csv.utf8).write(to: url, options: .atomic)
+        }
+    }
+
     @objc func toggleCollection(_ sender: Any?) {
         guard let page = session?.page else { return }
         let on = page.kind != .collection
@@ -359,6 +373,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             item.title = kind == .collection ? "Turn into Page" : "Turn into Collection"
             return kind == .note || kind == .collection
         case #selector(addProperty(_:)): return session?.page != nil
+        case #selector(exportCSV(_:)): return session?.page?.kind == .collection
         default: break
         }
         return true
@@ -475,12 +490,31 @@ final class PageFooterView: NSView {
             let done = agenda.filter(\.checked).count
             stack.addArrangedSubview(header("Due today", detail: "\(done) of \(agenda.count)"))
             for task in agenda {
-                let box = NSButton(checkboxWithTitle: task.text, target: self, action: #selector(toggle(_:)))
-                box.state = task.checked ? .on : .off
-                box.identifier = NSUserInterfaceItemIdentifier("\(task.page.id)\n\(task.line)")
-                box.lineBreakMode = .byTruncatingTail
-                let source = linkButton(task.page.displayTitle, id: task.page.id, small: true)
-                let row = NSStackView(views: [box, source])
+                let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
+                let lead: NSView
+                if task.isRow {
+                    // A dated collection row: its icon and title, a click opens it.
+                    let b = linkButton(task.text, id: task.page.id, small: false)
+                    b.image = NSImage(systemSymbolName: task.page.icon ?? "doc.text", accessibilityDescription: nil)
+                    b.imagePosition = .imageLeading
+                    b.contentTintColor = .secondaryLabelColor
+                    lead = b
+                } else {
+                    let box = NSButton(checkboxWithTitle: task.text, target: self, action: #selector(toggle(_:)))
+                    box.state = task.checked ? .on : .off
+                    box.identifier = NSUserInterfaceItemIdentifier("\(task.page.id)\n\(task.line)")
+                    box.lineBreakMode = .byTruncatingTail
+                    lead = box
+                }
+                let source = linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true)
+                var views: [NSView] = [lead, source]
+                if overdue {
+                    let due = NSTextField(labelWithString: "due \(task.due!)")
+                    due.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                    due.textColor = .systemRed
+                    views.append(due)
+                }
+                let row = NSStackView(views: views)
                 row.spacing = 8
                 stack.addArrangedSubview(row)
             }

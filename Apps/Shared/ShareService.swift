@@ -91,13 +91,21 @@ final class ShareService {
         var body = page.body
         // A collection page shows its rows under its text.
         if page.kind == .collection { body += "\n" + CollectionEmbed.markdown(collection: page.id, view: "table") + "\n" }
-        let options = HTMLRenderer.Options(
+        var options = HTMLRenderer.Options(
             serif: page.font == PageFont.newYork.rawValue,
             properties: properties,
             math: { latex, display in mathSVG(latex, display: display) },
             image: { src in AttachmentServices.sha(src).map { "/s/\(slug)/b/\($0)" } },
             collection: collection,
-            footer: "Shared from bit · \(DailyNotes.isoDate(page.updatedAt))")
+            footer: "Shared from bit, \(DailyNotes.isoDate(page.updatedAt))")
+        let server = SyncController.serverURL
+        // Links to pages that are shared too go to their share (10-1).
+        options.pageURL = { id in
+            App.store.page(id).flatMap { ShareSetting($0.share) }.map { server.appendingPathComponent("s/\($0.slug)").absoluteString }
+        }
+        // Link previews: the page's first image (it is copied into the share).
+        options.ogImage = PageText.firstImage(page.body).flatMap(AttachmentServices.sha)
+            .map { server.appendingPathComponent("s/\(slug)/b/\($0)").absoluteString }
         return HTMLRenderer.render(body, options: options)
     }
 

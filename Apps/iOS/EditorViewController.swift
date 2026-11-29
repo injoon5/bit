@@ -282,19 +282,19 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 
     private func showSettings() {
         guard let pageId else { return }
-        let sheet = PageSettingsSheet(pageId: pageId, text: textView.text)
-        let nav = UINavigationController(rootViewController: sheet)
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        present(nav, animated: true)
+        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text))
     }
 
     // MARK: - Completion (the bar becomes a suggestion strip)
 
     func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
         self.trigger = trigger
-        completionItems = trigger.map { Completion.items(for: $0, excluding: pageId) } ?? []
-        bar.show(suggestions: completionItems)
+        let all = trigger.map { Completion.items(for: $0, excluding: pageId) } ?? []
+        // The create row lives in its own pinned button at the end of the row.
+        let suggestions = all.filter { if case .create = $0.action { return false }; return true }
+        let create = trigger.flatMap(Completion.createItem(for:))
+        completionItems = suggestions + (create.map { [$0] } ?? [])
+        bar.show(suggestions: suggestions, create: create)
     }
 
     func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
@@ -336,27 +336,37 @@ final class FormattingBar: UIView {
     private let tools = UIStackView()
     private let strip = UIScrollView()
     private let stack = UIStackView()
+    /// "New page" / "Create “…”", pinned at the trailing end while completing a link.
+    private let create = UIButton(configuration: .glass())
+    private var createItem: CompletionItem?
     private var items: [CompletionItem] = []
 
     init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 54))
+        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: Self.height))
         backgroundColor = .clear
         autoresizingMask = .flexibleWidth
+        // Every tool is the same 46 pt glass circle with its glyph centered, so
+        // symbols with uneven optical weight ([[, the checklist) still line up.
         func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
             var config = UIButton.Configuration.glass()
             config.cornerStyle = .capsule
             if let title {
                 config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
-                    .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)]))
+                    .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .semibold)]))
             }
             if let symbol {
                 config.image = UIImage(systemName: symbol)
                 config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .medium)
             }
-            config.contentInsets = .init(top: 10, leading: 14, bottom: 10, trailing: 14)
+            config.contentInsets = .zero
             let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
             b.accessibilityLabel = label
-            b.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+            b.contentHorizontalAlignment = .center
+            b.contentVerticalAlignment = .center
+            NSLayoutConstraint.activate([
+                b.widthAnchor.constraint(equalToConstant: 46),
+                b.heightAnchor.constraint(equalToConstant: 46),
+            ])
             return b
         }
         let indent = button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) }
@@ -368,6 +378,7 @@ final class FormattingBar: UIView {
         indent.accessibilityHint = "Touch and hold to outdent"
         let left = [
             button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
+            button(title: "#", label: "Heading") { [weak self] in self?.textView?.formatHeading() },
             button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
             button(symbol: "bold", label: "Bold") { [weak self] in self?.textView?.toggleBoldface(nil) },
             indent,
@@ -384,28 +395,47 @@ final class FormattingBar: UIView {
 
         stack.axis = .horizontal
         stack.spacing = 8
-        stack.alignment = .center
+        // Pills of one and two lines line up at the top (your note).
+        stack.alignment = .top
         stack.translatesAutoresizingMaskIntoConstraints = false
         strip.showsHorizontalScrollIndicator = false
         strip.alwaysBounceHorizontal = true
-        strip.clipsToBounds = false
+        strip.clipsToBounds = true
         strip.translatesAutoresizingMaskIntoConstraints = false
         strip.addSubview(stack)
         addSubview(strip)
+
+        create.configuration?.image = UIImage(systemName: "plus")
+        create.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
+        create.configuration?.imagePadding = 6
+        create.configuration?.cornerStyle = .capsule
+        create.configuration?.titleLineBreakMode = .byTruncatingTail
+        create.addAction(UIAction { [weak self] _ in
+            if let item = self?.createItem { self?.onPick?(item) }
+        }, for: .primaryActionTriggered)
+        create.translatesAutoresizingMaskIntoConstraints = false
+        create.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(create)
+
         NSLayoutConstraint.activate([
             tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             tools.centerYAnchor.constraint(equalTo: centerYAnchor),
             strip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            strip.trailingAnchor.constraint(equalTo: create.leadingAnchor, constant: -4),
             strip.topAnchor.constraint(equalTo: topAnchor),
             strip.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -12),
-            stack.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            stack.heightAnchor.constraint(equalToConstant: 44),
+            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor, constant: 4),
+            stack.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor, constant: -8),
+            create.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            create.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            create.heightAnchor.constraint(equalToConstant: 46),
+            create.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
         ])
         strip.isHidden = true
+        create.isHidden = true
     }
 
     /// Touches between the buttons fall through to the page under the bar.
@@ -419,10 +449,11 @@ final class FormattingBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 54) }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
 
-    func show(suggestions: [CompletionItem]) {
+    func show(suggestions: [CompletionItem], create createItem: CompletionItem?) {
         items = suggestions
+        self.createItem = createItem
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, item) in suggestions.enumerated() {
             var config = i == 0 ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
@@ -447,9 +478,12 @@ final class FormattingBar: UIView {
             let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
             if let tint = item.tint, i != 0 { button.configuration?.imageColorTransformer = .init { _ in tint } }
             button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
             stack.addArrangedSubview(button)
         }
-        let showing = !suggestions.isEmpty
+        create.configuration?.title = createItem?.title
+        create.isHidden = createItem == nil
+        let showing = !suggestions.isEmpty || createItem != nil
         strip.isHidden = !showing
         tools.isHidden = showing
         strip.contentOffset = .zero

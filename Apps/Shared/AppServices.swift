@@ -281,6 +281,15 @@ struct CompletionItem: Hashable {
 
 enum Completion {
 
+    /// The "new page" row for a link trigger: always offered (the iPhone pins it
+    /// at the end of the suggestion row; the Mac lists it last).
+    static func createItem(for trigger: CompletionTrigger) -> CompletionItem? {
+        guard case .link(_, let query) = trigger else { return nil }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return CompletionItem(title: q.isEmpty ? "New Page" : "Create “\(q)”", subtitle: "New page", symbol: "plus",
+                              action: .create(title: q))
+    }
+
     /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
     static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
         switch trigger {
@@ -325,7 +334,7 @@ enum Completion {
             return link(id: id, title: title)
         case .create(let title):
             guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
-            return link(id: page.id, title: title)
+            return link(id: page.id, title: title.isEmpty ? "Untitled" : title)
         }
     }
 

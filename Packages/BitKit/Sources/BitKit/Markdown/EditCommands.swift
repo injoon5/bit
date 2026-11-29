@@ -287,6 +287,22 @@ public enum EditCommands {
         }
     }
 
+    /// The keyboard bar's `#`: a paragraph becomes `## `, `##` becomes `###`,
+    /// `###` (or deeper) goes back to a paragraph. The title line is left alone.
+    public static func cycleHeading(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        guard !doc.lines.isEmpty else { return nil }
+        let line = doc.lines[doc.lineIndex(containing: selection.lowerBound)]
+        if line.style.isTitle { return nil }
+        let s = lineText(text, line)
+        let hashes = s.utf16.prefix { $0 == 0x23 }.count
+        let hasMarker = hashes > 0 && s.utf16.count > hashes && Array(s.utf16)[hashes] == 0x20
+        let old = hasMarker ? hashes + 1 : 0
+        let replacement = !hasMarker ? "## " : (hashes == 2 ? "### " : "")
+        let delta = (replacement as NSString).length - old
+        let caret = max(line.start + (replacement as NSString).length, selection.lowerBound + delta)
+        return TextEdit(range: line.start..<(line.start + old), replacement: replacement, selection: caret..<caret)
+    }
+
     // MARK: - Caret over hidden markers
 
     /// Where a caret should really go after moving from `old` to `new`, so it

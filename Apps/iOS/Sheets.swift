@@ -221,13 +221,15 @@ final class MovePageSheet: UITableViewController {
 // MARK: - Journal
 
 /// The calendar button (M0-16): a stock `UICalendarView`; days with a note are marked.
-final class JournalSheet: UIViewController, UICalendarSelectionSingleDateDelegate, UICalendarViewDelegate {
-    private let days: Set<String>
+final class JournalSheet: UIViewController, FittingSheet {
     private let onPick: (String) -> Void
+    private let month: MonthGridView
+    /// The sheet is exactly as tall as the month it shows.
+    private(set) var fittingHeight: CGFloat = 380
 
     init(days: Set<String>, onPick: @escaping (String) -> Void) {
-        self.days = days
         self.onPick = onPick
+        month = MonthGridView(days: days)
         super.init(nibName: nil, bundle: nil)
         title = "Journal"
     }
@@ -237,38 +239,187 @@ final class JournalSheet: UIViewController, UICalendarSelectionSingleDateDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = .systemBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Today", primaryAction: UIAction { [weak self] _ in
             self?.pick(DailyNotes.today())
         })
-        let calendar = UICalendarView()
-        calendar.calendar = .current
-        calendar.delegate = self
-        calendar.selectionBehavior = UICalendarSelectionSingleDate(delegate: self)
-        calendar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(calendar)
+        month.onPick = { [weak self] iso in self?.pick(iso) }
+        month.onResize = { [weak self] in self?.view.setNeedsLayout() }
+        month.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(month)
         NSLayoutConstraint.activate([
-            calendar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: -8),
-            calendar.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            calendar.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            month.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            month.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            month.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
         ])
     }
 
-    func calendarView(_ calendarView: UICalendarView, decorationFor dateComponents: DateComponents) -> UICalendarView.Decoration? {
-        guard let y = dateComponents.year, let m = dateComponents.month, let d = dateComponents.day else { return nil }
-        return days.contains(String(format: "%04d-%02d-%02d", y, m, d)) ? .default() : nil
-    }
-
-    func dateSelection(_ selection: UICalendarSelectionSingleDate, didSelectDate dateComponents: DateComponents?) {
-        guard let c = dateComponents, let y = c.year, let m = c.month, let d = c.day else { return }
-        pick(String(format: "%04d-%02d-%02d", y, m, d))
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let height = month.frame.maxY + 8
+        if abs(height - fittingHeight) > 1 {
+            fittingHeight = height
+            refit()
+        }
     }
 
     private func pick(_ iso: String) {
         dismiss(animated: true) { [onPick] in onPick(iso) }
+    }
+}
+
+/// A compact month calendar for the Journal sheet (M2-23). UIKit has no
+/// stock calendar with shorter rows: `UICalendarView`'s ~67 pt rows can't be
+/// squeezed, and the inline date picker can't mark days. This copies
+/// `UICalendarView`'s look (month title with chevrons, weekday symbols, today
+/// in the accent color, a dot under days that have a note) with 40 pt rows.
+/// Swipe left or right for the next or previous month.
+final class MonthGridView: UIView {
+    var onPick: ((String) -> Void)?
+    var onResize: (() -> Void)?
+    private let days: Set<String>
+    private var calendar = Calendar.current
+    private var shown: Date
+    private let title = UILabel()
+    private let grid = UIStackView()
+    private static let row: CGFloat = 40
+
+    init(days: Set<String>) {
+        self.days = days
+        let c = Calendar.current
+        shown = c.date(from: c.dateComponents([.year, .month], from: Date())) ?? Date()
+        super.init(frame: .zero)
+
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.accessibilityTraits = .header
+        func chevron(_ name: String, _ label: String, _ delta: Int) -> UIButton {
+            var config = UIButton.Configuration.plain()
+            config.image = UIImage(systemName: name)
+            config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .semibold)
+            let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.move(delta) })
+            b.accessibilityLabel = label
+            return b
+        }
+        let header = UIStackView(arrangedSubviews: [title, UIView(), chevron("chevron.left", "Previous month", -1),
+                                                    chevron("chevron.right", "Next month", 1)])
+        header.alignment = .center
+        header.spacing = 4
+
+        let symbols = UIStackView()
+        symbols.distribution = .fillEqually
+        let short = calendar.shortStandaloneWeekdaySymbols
+        for i in 0..<7 {
+            let l = UILabel()
+            l.text = short[(i + calendar.firstWeekday - 1) % 7].uppercased()
+            l.font = .systemFont(ofSize: 13, weight: .semibold)
+            l.textColor = .tertiaryLabel
+            l.textAlignment = .center
+            l.isAccessibilityElement = false
+            symbols.addArrangedSubview(l)
+        }
+
+        grid.axis = .vertical
+        grid.distribution = .fillEqually
+
+        let stack = UIStackView(arrangedSubviews: [header, symbols, grid])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.setCustomSpacing(6, after: symbols)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        for (direction, delta) in [(UISwipeGestureRecognizer.Direction.left, 1), (.right, -1)] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: delta > 0 ? #selector(nextMonth) : #selector(previousMonth))
+            swipe.direction = direction
+            addGestureRecognizer(swipe)
+        }
+        reload()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func nextMonth() { move(1) }
+    @objc private func previousMonth() { move(-1) }
+
+    private func move(_ delta: Int) {
+        guard let d = calendar.date(byAdding: .month, value: delta, to: shown) else { return }
+        shown = d
+        UIView.transition(with: grid, duration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2, options: .transitionCrossDissolve) {
+            self.reload()
+        }
+        onResize?()
+    }
+
+    private func reload() {
+        title.text = shown.formatted(.dateTime.month(.wide).year())
+        grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let count = calendar.range(of: .day, in: .month, for: shown)?.count ?? 30
+        let weekday = calendar.component(.weekday, from: shown)
+        let lead = (weekday - calendar.firstWeekday + 7) % 7
+        let weeks = Int(ceil(Double(lead + count) / 7))
+        let today = DailyNotes.today()
+        let ym = calendar.dateComponents([.year, .month], from: shown)
+        for w in 0..<weeks {
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            row.heightAnchor.constraint(equalToConstant: Self.row).isActive = true
+            for d in 0..<7 {
+                let day = w * 7 + d - lead + 1
+                guard day >= 1, day <= count else { row.addArrangedSubview(UIView()); continue }
+                let iso = String(format: "%04d-%02d-%02d", ym.year ?? 0, ym.month ?? 0, day)
+                row.addArrangedSubview(dayButton(day, iso: iso, isToday: iso == today, hasNote: days.contains(iso)))
+            }
+            grid.addArrangedSubview(row)
+        }
+    }
+
+    private func dayButton(_ day: Int, iso: String, isToday: Bool, hasNote: Bool) -> UIView {
+        var config = UIButton.Configuration.plain()
+        config.attributedTitle = AttributedString("\(day)", attributes: AttributeContainer([
+            .font: UIFont.systemFont(ofSize: 20, weight: isToday ? .semibold : .regular)]))
+        config.baseForegroundColor = isToday ? .tintColor : .label
+        config.contentInsets = .zero
+        if isToday {
+            config.background.backgroundColor = .tintColor.withAlphaComponent(0.15)
+            config.background.cornerRadius = 18
+        }
+        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(iso) })
+        b.translatesAutoresizingMaskIntoConstraints = false
+        let cell = UIView()
+        cell.addSubview(b)
+        NSLayoutConstraint.activate([
+            b.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+            b.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: -2),
+            b.widthAnchor.constraint(equalToConstant: 36),
+            b.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        if hasNote {
+            let dot = UIView()
+            dot.backgroundColor = .tertiaryLabel
+            dot.layer.cornerRadius = 2
+            dot.isUserInteractionEnabled = false
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                dot.topAnchor.constraint(equalTo: b.bottomAnchor, constant: -3),
+                dot.widthAnchor.constraint(equalToConstant: 4),
+                dot.heightAnchor.constraint(equalToConstant: 4),
+            ])
+        }
+        let date = DailyNotes.date(fromISO: iso).map { $0.formatted(date: .complete, time: .omitted) } ?? iso
+        b.accessibilityLabel = isToday ? "Today, \(date)" : date
+        b.accessibilityValue = hasNote ? "Has a note" : nil
+        return cell
     }
 }
 
@@ -336,14 +487,47 @@ final class TrashViewController: UITableViewController {
 
 /// The page's "Aa" sheet (design 03): font, width, counts. Stock inset-grouped
 /// list with segmented controls.
-final class PageSettingsSheet: UITableViewController {
+/// A sheet whose medium-ish detent is exactly its content's height.
+protocol FittingSheet: UIViewController {
+    var fittingHeight: CGFloat { get }
+}
+
+extension FittingSheet {
+    /// Re-reads `fittingHeight` (the detent resolver asks the sheet for it).
+    func refit() {
+        guard let sheet = navigationController?.sheetPresentationController ?? sheetPresentationController else { return }
+        sheet.animateChanges { sheet.invalidateDetents() }
+    }
+}
+
+extension UIViewController {
+    /// Presents `root` in a sheet that fits its content (and can grow to large).
+    func presentFitting(_ root: some FittingSheet) {
+        let nav = UINavigationController(rootViewController: root)
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.custom(identifier: .init("fit")) { [weak root] ctx in
+                min(ctx.maximumDetentValue, root?.fittingHeight ?? 400)
+            }, .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
+    }
+}
+
+/// The page's "Aa" sheet (PLAN §1), redesigned in M2 (your note): two font
+/// tiles that preview themselves (like Books' themes), the width as a
+/// segmented control, the counts as a footnote, and a sheet exactly that tall.
+final class PageSettingsSheet: UIViewController, FittingSheet {
     private let pageId: String
     private let text: String
+    private var fontTiles: [UIButton] = []
+    private let content = UIStackView()
+    private(set) var fittingHeight: CGFloat = 300
 
     init(pageId: String, text: String) {
         self.pageId = pageId
         self.text = text
-        super.init(style: .insetGrouped)
+        super.init(nibName: nil, bundle: nil)
         title = "Page"
     }
 
@@ -352,56 +536,97 @@ final class PageSettingsSheet: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .systemBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
-    }
+        let page = App.store.page(pageId)
+        let current = page?.font == PageFont.newYork.rawValue ? PageFont.newYork : .sfPro
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
+        let tiles = UIStackView()
+        tiles.axis = .horizontal
+        tiles.spacing = 12
+        tiles.distribution = .fillEqually
+        for font in [PageFont.sfPro, .newYork] {
+            let base = UIFont.systemFont(ofSize: 34, weight: .regular)
+            let face = font == .newYork ? (base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 34) } ?? base) : base
+            var config = UIButton.Configuration.gray()
+            config.attributedTitle = AttributedString("Aa", attributes: AttributeContainer([.font: face]))
+            config.attributedSubtitle = AttributedString(font == .newYork ? "New York" : "SF Pro",
+                                                         attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .footnote)]))
+            config.titleAlignment = .center
+            config.titlePadding = 2
+            config.cornerStyle = .large
+            config.contentInsets = .init(top: 12, leading: 8, bottom: 10, trailing: 8)
+            let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.pick(font) })
+            b.configurationUpdateHandler = { [weak self] button in
+                guard let self else { return }
+                let selected = button.tag == 1
+                var c = button.configuration
+                c?.background.strokeColor = selected ? .tintColor : .clear
+                c?.background.strokeWidth = selected ? 2 : 0
+                c?.baseForegroundColor = .label
+                button.configuration = c
+                _ = self
+            }
+            b.tag = font == current ? 1 : 0
+            b.accessibilityLabel = font == .newYork ? "New York" : "SF Pro"
+            b.accessibilityTraits = font == current ? [.button, .selected] : .button
+            fontTiles.append(b)
+            tiles.addArrangedSubview(b)
+        }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "Font" : "Width"
-    }
+        let width = UISegmentedControl(items: PageWidth.allCases.map { w in
+            switch w { case .narrow: "Narrow"; case .standard: "Standard"; case .wide: "Wide" }
+        })
+        width.selectedSegmentIndex = PageWidth.allCases.firstIndex { $0.rawValue == (page?.width ?? PageWidth.standard.rawValue) } ?? 1
+        width.addAction(UIAction { [pageId] action in
+            let c = action.sender as! UISegmentedControl
+            let font = App.store.page(pageId)?.font
+            Task { try? await App.store.setSettings(pageId, font: font, width: PageWidth.allCases[c.selectedSegmentIndex].rawValue) }
+        }, for: .valueChanged)
 
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard section == 1 else { return nil }
         let words = PageText.wordCount(text)
         let minutes = max(1, Int((Double(words) / 230).rounded()))
-        return "\(words.formatted()) words · \(text.count.formatted()) characters · \(minutes) min read"
+        let stats = UILabel()
+        stats.text = "\(words == 1 ? "1 word" : "\(words.formatted()) words") · \(text.count.formatted()) characters · \(minutes) min read"
+        stats.font = .preferredFont(forTextStyle: .footnote)
+        stats.textColor = .secondaryLabel
+        stats.textAlignment = .center
+
+        content.axis = .vertical
+        content.spacing = 16
+        content.addArrangedSubview(tiles)
+        content.addArrangedSubview(width)
+        content.addArrangedSubview(stats)
+        content.setCustomSpacing(14, after: width)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            content.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            width.heightAnchor.constraint(equalToConstant: 36),
+        ])
     }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell()
-        cell.selectionStyle = .none
-        let page = App.store.page(pageId)
-        let control: UISegmentedControl
-        if indexPath.section == 0 {
-            control = UISegmentedControl(items: ["SF Pro", "New York"])
-            control.selectedSegmentIndex = page?.font == PageFont.newYork.rawValue ? 1 : 0
-            control.addAction(UIAction { [pageId] action in
-                let c = action.sender as! UISegmentedControl
-                let width = App.store.page(pageId)?.width
-                Task { try? await App.store.setSettings(pageId, font: c.selectedSegmentIndex == 1 ? PageFont.newYork.rawValue : PageFont.sfPro.rawValue, width: width) }
-            }, for: .valueChanged)
-        } else {
-            control = UISegmentedControl(items: ["Narrow", "Standard", "Wide"])
-            control.selectedSegmentIndex = PageWidth.allCases.firstIndex { $0.rawValue == (page?.width ?? PageWidth.standard.rawValue) } ?? 1
-            control.addAction(UIAction { [pageId] action in
-                let c = action.sender as! UISegmentedControl
-                let font = App.store.page(pageId)?.font
-                Task { try? await App.store.setSettings(pageId, font: font, width: PageWidth.allCases[c.selectedSegmentIndex].rawValue) }
-            }, for: .valueChanged)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let height = content.frame.maxY + 12
+        if abs(height - fittingHeight) > 1 {
+            fittingHeight = height
+            refit()
         }
-        control.translatesAutoresizingMaskIntoConstraints = false
-        cell.contentView.addSubview(control)
-        NSLayoutConstraint.activate([
-            control.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
-            control.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
-            control.topAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.topAnchor),
-            control.bottomAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.bottomAnchor),
-        ])
-        return cell
+    }
+
+    private func pick(_ font: PageFont) {
+        for b in fontTiles {
+            b.tag = b.accessibilityLabel == (font == .newYork ? "New York" : "SF Pro") ? 1 : 0
+            b.accessibilityTraits = b.tag == 1 ? [.button, .selected] : .button
+            b.setNeedsUpdateConfiguration()
+        }
+        let width = App.store.page(pageId)?.width
+        Task { try? await App.store.setSettings(pageId, font: font.rawValue, width: width) }
     }
 }
 

@@ -40,6 +40,9 @@ final class LibraryViewController: UICollectionViewController {
         collectionView.backgroundColor = .systemGroupedBackground
         configureDataSource()
         configureBars()
+        collectionView.dragInteractionEnabled = true
+        collectionView.dragDelegate = self
+        collectionView.dropDelegate = self
         observations.append(App.store.observeSummaries { [weak self] s in
             self?.tree = PageTree(s)
             self?.applySnapshot()
@@ -225,6 +228,12 @@ final class LibraryViewController: UICollectionViewController {
             guard let self, let section = dataSource.sectionIdentifier(for: ip.section) else { return }
             var content = UIListContentConfiguration.prominentInsetGroupedHeader()
             content.text = switch section { case .pinned: "Pinned"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
+            // The card row isn't a list section, so its header lacks the list's
+            // own inset: give it the same leading as Pinned and Pages (your note).
+            if section == .recent {
+                content.directionalLayoutMargins.leading = 20
+                content.directionalLayoutMargins.trailing = 20
+            }
             view.contentConfiguration = content
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
@@ -237,11 +246,40 @@ final class LibraryViewController: UICollectionViewController {
         dataSource.supplementaryViewProvider = { cv, kind, ip in
             cv.dequeueConfiguredReusableSupplementary(using: header, for: ip)
         }
+        // Drag a page to reorder or nest it, like the Mac sidebar (your note).
+        // Touch and hold lifts it (the context menu turns into a drag once you move).
+        dataSource.reorderingHandlers.canReorderItem = { item in
+            if case .page = item { return true }
+            return false
+        }
+        dataSource.reorderingHandlers.didReorder = { [weak self] transaction in
+            self?.didReorder(transaction)
+        }
         dataSource.sectionSnapshotHandlers.willExpandItem = { [weak self] item in
             if case .page(let id) = item { self?.setExpanded(id, true) }
         }
         dataSource.sectionSnapshotHandlers.willCollapseItem = { [weak self] item in
             if case .page(let id) = item { self?.setExpanded(id, false) }
+        }
+    }
+
+    private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Section, Item>) {
+        guard let pages = transaction.sectionTransactions.first(where: { $0.sectionIdentifier == .pages }) else {
+            applySnapshot()
+            return
+        }
+        let final = pages.finalSnapshot
+        for change in pages.difference.insertions {
+            guard case .insert(_, let item, _) = change, case .page(let id) = item else { continue }
+            let parent = final.parent(of: item)
+            let siblings = parent.map { final.snapshot(of: $0, includingParent: false).rootItems } ?? final.rootItems
+            guard let index = siblings.firstIndex(of: item) else { continue }
+            var parentId: String?
+            if case .page(let p)? = parent { parentId = p }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Task { @MainActor [weak self] in
+                do { try await App.store.move(id, toParent: parentId, index: index) } catch { self?.applySnapshot() }
+            }
         }
     }
 
@@ -324,13 +362,8 @@ final class LibraryViewController: UICollectionViewController {
                 if let p = try? await App.store.dailyPage(iso) { self?.open(p.id, animated: true) }
             }
         }
-        let nav = UINavigationController(rootViewController: sheet)
-        // A short sheet that fits the month (the detents belong to the presented controller).
-        if let sheetController = nav.sheetPresentationController {
-            sheetController.detents = [.custom(identifier: .init("calendar")) { ctx in min(ctx.maximumDetentValue, 486) }, .large()]
-            sheetController.prefersGrabberVisible = true
-        }
-        present(nav, animated: true)
+        // A sheet exactly as tall as the month (your note: tighter).
+        presentFitting(sheet)
     }
 
     /// `-BitShow search|journal|context|icon` for screenshots.
@@ -426,7 +459,7 @@ final class RecentCardCell: UICollectionViewCell {
         super.init(frame: frame)
         var bg = UIBackgroundConfiguration.listCell()
         bg.backgroundColor = .secondarySystemGroupedBackground
-        bg.cornerRadius = 18
+        bg.cornerRadius = 26   // the same rounding as the inset-grouped lists around it
         backgroundConfiguration = bg
         icon.preferredSymbolConfiguration = .init(textStyle: .title3)
         icon.contentMode = .left
@@ -546,5 +579,29 @@ final class RingView: UIView {
     private func updateColors() {
         track.strokeColor = UIColor.tertiarySystemFill.resolvedColor(with: traitCollection).cgColor
         progress.strokeColor = tintColor.resolvedColor(with: traitCollection).cgColor
+    }
+}
+
+// MARK: - Drag to move (pages only)
+
+extension LibraryViewController: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
+    func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
+        guard case .page(let id)? = dataSource.itemIdentifier(for: indexPath) else { return [] }
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        item.localObject = id
+        return [item]
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession,
+                        withDestinationIndexPath destinationIndexPath: IndexPath?) -> UICollectionViewDropProposal {
+        guard session.localDragSession != nil, let ip = destinationIndexPath,
+              dataSource.sectionIdentifier(for: ip.section) == .pages else {
+            return UICollectionViewDropProposal(operation: .forbidden)
+        }
+        return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        // Reordering is done by the diffable data source (reorderingHandlers → didReorder).
     }
 }

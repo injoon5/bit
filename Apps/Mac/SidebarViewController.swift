@@ -474,7 +474,8 @@ final class SidebarCell: NSTableCellView {
         iv.imageScaling = .scaleNone
         iv.translatesAutoresizingMaskIntoConstraints = false
         count.textColor = .secondaryLabelColor
-        count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        // The row's own size (your note): a count reads with the title, only quieter.
+        count.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         count.translatesAutoresizingMaskIntoConstraints = false
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(iv)

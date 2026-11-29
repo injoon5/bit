@@ -324,6 +324,13 @@ public final class BitTextView: UITextView {
         }
     }
 
+    /// The keyboard bar's `#` (none → H2 → H3 → none).
+    @objc public func formatHeading() {
+        if let edit = EditCommands.cycleHeading(text: text as NSString, document: engine.document, selection: selection) {
+            apply(edit)
+        }
+    }
+
     override public var keyCommands: [UIKeyCommand]? {
         var commands = [
             UIKeyCommand(title: "Link", action: #selector(insertPageLink), input: "k", modifierFlags: .command),

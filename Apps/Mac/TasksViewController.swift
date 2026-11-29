@@ -250,7 +250,7 @@ final class TaskCell: NSTableCellView {
                                         : item.page.displayTitle
         repeats.isHidden = item.repeats == nil
         repeats.toolTip = item.repeats.map { $0.prefix(1).capitalized + $0.dropFirst() }
-        date.stringValue = item.due.map(TaskDates.label) ?? ""
+        date.stringValue = item.due.map { DailyNotes.dueWords($0) } ?? ""
         date.textColor = overdue && !item.checked ? .systemRed : .secondaryLabelColor
     }
 
@@ -277,25 +277,3 @@ enum TaskColumn {
     }
 }
 
-/// "Today", "Tomorrow", "Yesterday", a weekday within a week, else "Dec 24".
-enum TaskDates {
-    static func label(_ iso: String) -> String {
-        let today = DailyNotes.today()
-        switch iso {
-        case today: return "Today"
-        case DailyNotes.adding(days: 1, to: today): return "Tomorrow"
-        case DailyNotes.adding(days: -1, to: today): return "Yesterday"
-        default: break
-        }
-        guard let d = DailyNotes.date(fromISO: iso) else { return iso }
-        let f = DateFormatter()
-        if iso > today, iso < DailyNotes.adding(days: 7, to: today) {
-            f.setLocalizedDateFormatFromTemplate("EEEE")
-        } else if iso.prefix(4) == today.prefix(4) {
-            f.setLocalizedDateFormatFromTemplate("MMMd")
-        } else {
-            f.setLocalizedDateFormatFromTemplate("yMMMd")
-        }
-        return f.string(from: d)
-    }
-}

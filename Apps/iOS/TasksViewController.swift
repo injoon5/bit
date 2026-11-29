@@ -90,7 +90,7 @@ final class TasksViewController: UICollectionViewController {
         if let due = task.due {
             if !source.isEmpty { detail.append(NSAttributedString(string: ", ", attributes: [.foregroundColor: UIColor.secondaryLabel])) }
             let late = due < today && !checked
-            detail.append(NSAttributedString(string: BitLook.dueWords(due, today: today),
+            detail.append(NSAttributedString(string: DailyNotes.dueWords(due, today: today),
                                              attributes: [.foregroundColor: late ? UIColor.systemRed : .secondaryLabel]))
         }
         c.secondaryAttributedText = detail

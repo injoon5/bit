@@ -58,10 +58,13 @@ public enum DailyNotes {
 
     /// A task's date in words: Today, Tomorrow, Yesterday, else a short date
     /// (the weekday within the coming week, the year when it isn't this one).
-    public static func dueWords(_ iso: String, today: String = DailyNotes.today(), locale: Locale = .current) -> String {
-        if iso == today { return "Today" }
-        if iso == adding(days: 1, to: today) { return "Tomorrow" }
-        if iso == adding(days: -1, to: today) { return "Yesterday" }
+    /// `midSentence`: after other words ("due yesterday"), the relative ones
+    /// in lower case.
+    public static func dueWords(_ iso: String, today: String = DailyNotes.today(), locale: Locale = .current,
+                                midSentence: Bool = false) -> String {
+        if iso == today { return midSentence ? "today" : "Today" }
+        if iso == adding(days: 1, to: today) { return midSentence ? "tomorrow" : "Tomorrow" }
+        if iso == adding(days: -1, to: today) { return midSentence ? "yesterday" : "Yesterday" }
         if iso > today, iso <= adding(days: 6, to: today) { return format(iso, locale, .current) { $0.weekday(.wide) } }
         if iso.prefix(4) == today.prefix(4) { return format(iso, locale, .current) { $0.month(.abbreviated).day() } }
         return format(iso, locale, .current) { $0.month(.abbreviated).day().year() }

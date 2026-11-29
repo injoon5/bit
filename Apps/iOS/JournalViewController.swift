@@ -612,30 +612,18 @@ final class JournalGapCell: UICollectionViewCell {
         self.skipped = skipped
         onPick = pick
         onPickDate = pickDate
-        label.text = skipped.count == 1 ? Self.shortName(skipped[0]) : "\(skipped.count) days"
+        label.text = DailyNotes.gapLabel(skipped)
         button.accessibilityLabel = skipped.count == 1 ? "Write on \(label.text ?? "")" : "\(skipped.count) days without notes"
         if skipped.count <= 31 {
             button.showsMenuAsPrimaryAction = true
             button.menu = UIMenu(title: skipped.count == 1 ? "" : "Write on", children: skipped.map { iso in
-                UIAction(title: Self.longName(iso), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.onPick?(iso) }
+                UIAction(title: DailyNotes.title(for: iso), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.onPick?(iso) }
             })
         } else {
             button.showsMenuAsPrimaryAction = false
             button.menu = nil
         }
         setNeedsLayout()
-    }
-
-    static func shortName(_ iso: String) -> String {
-        guard let d = DailyNotes.date(fromISO: iso) else { return iso }
-        let sameYear = iso.prefix(4) == DailyNotes.today().prefix(4)
-        return sameYear ? d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-            : d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
-    }
-
-    static func longName(_ iso: String) -> String {
-        guard let d = DailyNotes.date(fromISO: iso) else { return iso }
-        return d.formatted(.dateTime.weekday(.wide).month(.wide).day())
     }
 
     override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority h: UILayoutPriority,

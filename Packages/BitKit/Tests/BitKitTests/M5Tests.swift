@@ -123,6 +123,9 @@ import Testing
         #expect(due("2026-12-07") == "Dec 7")
         #expect(due("2026-11-27") == "Nov 27")
         #expect(due("2027-01-02") == "Jan 2, 2027")
+        // After "due ": the relative words in lower case, dates as they are.
+        #expect(DailyNotes.dueWords("2026-11-29", today: today, locale: en, midSentence: true) == "yesterday")
+        #expect(DailyNotes.dueWords("2026-11-03", today: today, locale: en, midSentence: true) == "Nov 3")
         #expect(DailyNotes.gapLabel(["2026-11-28"], today: today, locale: en) == "Sat, Nov 28")
         #expect(DailyNotes.gapLabel(["2025-12-24"], today: today, locale: en) == "Wed, Dec 24, 2025")
         #expect(DailyNotes.gapLabel(["2026-11-28", "2026-11-27", "2026-11-26"], today: today, locale: en) == "3 days")

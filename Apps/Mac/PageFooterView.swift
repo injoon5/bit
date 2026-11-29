@@ -75,7 +75,7 @@ final class PageFooterView: NSView {
                 }
                 views.append(linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true))
                 if overdue {
-                    let due = NSTextField(labelWithString: "due \(task.due!)")
+                    let due = NSTextField(labelWithString: "due \(DailyNotes.dueWords(task.due!, midSentence: true))")
                     due.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
                     due.textColor = .systemRed
                     views.append(due)

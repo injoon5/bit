@@ -270,7 +270,7 @@ final class JournalGapCell: NSTableCellView {
     func configure(_ days: [String], onPick: @escaping (String) -> Void) {
         self.days = days
         self.onPick = onPick
-        let title = days.count == 1 ? DailyNotes.shortLabel(for: days[0]) : "\(days.count) days"
+        let title = DailyNotes.gapLabel(days)
         button.attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: NSColor.tertiaryLabelColor, .font: button.font!,
         ])

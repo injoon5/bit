@@ -88,10 +88,12 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         self.widths = widths
         let contentWidth = widths.reduce(0, +)
         let wasAtStart = scroll.contentOffset.x <= -scroll.contentInset.left + 0.5
-        scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: h * CGFloat(table.rows.count + 1) + 1)
+        // The sideways indicator runs under the bottom rule, in the margin (not over the last row).
+        scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: h * CGFloat(table.rows.count + 1) + 1 + m)
+        scroll.horizontalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: margins.left + 2, bottom: 2, right: margins.right + 2)
         scroll.contentInset = UIEdgeInsets(top: 0, left: margins.left, bottom: 0, right: margins.right)
-        content.frame = CGRect(x: 0, y: 0, width: contentWidth, height: scroll.frame.height)
-        scroll.contentSize = content.frame.size
+        content.frame = CGRect(x: 0, y: 0, width: contentWidth, height: scroll.frame.height - m)
+        scroll.contentSize = CGSize(width: contentWidth, height: scroll.frame.height)
         if wasAtStart { scroll.contentOffset.x = -margins.left }
         content.configure(table: table, theme: theme, widths: widths, rowHeight: h, padding: padding)
         if let e = editing, let r = cellRect(row: e.row, column: e.column) { field.frame = r.insetBy(dx: 2, dy: 2) }

@@ -62,6 +62,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
+        scroll.horizontalScroller?.controlSize = .mini
         scroll.verticalScrollElasticity = .none
         scroll.horizontalScrollElasticity = .automatic
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -150,8 +151,10 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let h = theme.tableRowHeight
         tableView.headerView?.frame.size.height = h
         let tableHeight = h * CGFloat(table.rows.count + 1)
-        scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: tableHeight + 1)
-        rules.frame = scroll.frame
+        // The sideways scroller sits under the bottom rule, in the table's
+        // margin, small: it never covers the last row (your note).
+        scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: tableHeight + 1 + m)
+        rules.frame = CGRect(x: 0, y: m, width: bounds.width, height: tableHeight + 1)
         rules.rowHeight = h
         rules.rows = table.rows.count
         rules.contentWidth = min(bounds.width, tableView.tableColumns.reduce(0) { $0 + $1.width })

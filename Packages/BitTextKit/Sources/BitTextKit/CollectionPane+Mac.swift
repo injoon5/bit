@@ -161,6 +161,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         tableScroll.hasVerticalScroller = false
         tableScroll.autohidesScrollers = true
         tableScroll.scrollerStyle = .overlay
+        tableScroll.horizontalScroller?.controlSize = .mini
         tableScroll.verticalScrollElasticity = .none
         addSubview(tableScroll)
         addSubview(rules)
@@ -327,16 +328,17 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let h = theme.tableRowHeight
             let tableHeight = h * CGFloat(n + 1)
             table.headerView?.frame.size.height = h
-            tableScroll.frame = CGRect(x: 0, y: top + theme.tableMargin, width: w, height: tableHeight + 1)
+            // The sideways scroller sits in the margin under the bottom rule (small, never over a row).
+            tableScroll.frame = CGRect(x: 0, y: top + theme.tableMargin, width: w, height: tableHeight + 1 + theme.tableMargin)
             let contentWidth = table.tableColumns.reduce(0) { $0 + $1.width }
-            rules.frame = tableScroll.frame
+            rules.frame = CGRect(x: 0, y: top + theme.tableMargin, width: w, height: tableHeight + 1)
             rules.rowHeight = h
             rules.rows = n
             rules.contentWidth = min(w, contentWidth)
             rules.needsDisplay = true
             let s = addProperty.fittingSize
             addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: top + theme.tableMargin + (h - s.height) / 2, width: s.width, height: s.height)
-            contentBottom = tableScroll.frame.maxY + theme.tableMargin
+            contentBottom = rules.frame.maxY + theme.tableMargin
         case .list:
             listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
             contentBottom = listScroll.frame.maxY

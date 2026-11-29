@@ -97,6 +97,14 @@ enum Schema {
                 END;
                 """)
         }
+        m.registerMigration("v2-sync") { db in
+            // Pages deleted for good (a `deleted: true` op). A late op for one of
+            // these ids is ignored, so a deleted page never comes back half-made.
+            try db.execute(sql: """
+                CREATE TABLE tombstone (id TEXT PRIMARY KEY NOT NULL, hlc TEXT NOT NULL);
+                CREATE INDEX outbox_sent ON outbox(sentAt, seq);
+                """)
+        }
         return m
     }
 }

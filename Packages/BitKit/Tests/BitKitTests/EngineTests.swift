@@ -1,0 +1,282 @@
+import Foundation
+import Testing
+@testable import BitKit
+
+/// Two (or three) stores syncing through an in-memory Vault with the same
+/// rules as the Durable Object: seq per new opId, dedupe, ack to the sender,
+/// broadcast to the others, backlog on connect, per-field LWW snapshot.
+actor FakeVault: SyncTransport {
+    private(set) var log: [SyncOp] = []
+    private var seqByOpId: [String: Int] = [:]
+    private var connections: [FakeConnection] = []
+    /// Drop the next push's ack and close that connection (a lost ack).
+    var dropNextAck = false
+
+    func setDropNextAck() { dropNextAck = true }
+
+    nonisolated func connect(since: Int) async throws -> any SyncConnection {
+        await open(since: since)
+    }
+
+    private func open(since: Int) -> FakeConnection {
+        let c = FakeConnection(vault: self)
+        connections.append(c)
+        c.deliver(.ops(log.filter { ($0.seq ?? 0) > since }, head: log.count))
+        return c
+    }
+
+    nonisolated func snapshot() async throws -> SyncSnapshot { await makeSnapshot() }
+    nonisolated func checkToken() async throws {}
+
+    private func makeSnapshot() -> SyncSnapshot {
+        var entities: [String: Store.SnapshotEntity] = [:]
+        for op in log {
+            var e = entities[op.id] ?? Store.SnapshotEntity(entity: op.entity, id: op.id, fields: [:], clocks: [:], deleted: false)
+            if e.deleted { continue }
+            if op.fields["deleted"] == .bool(true) {
+                e = Store.SnapshotEntity(entity: op.entity, id: op.id, fields: [:], clocks: ["deleted": op.hlc], deleted: true)
+            } else {
+                for (k, v) in op.fields where e.clocks[k].map({ op.hlc > $0 }) ?? true {
+                    e.fields[k] = v
+                    e.clocks[k] = op.hlc
+                }
+            }
+            entities[op.id] = e
+        }
+        return SyncSnapshot(entities: Array(entities.values), seq: log.count)
+    }
+
+    func push(_ ops: [SyncOp], from sender: FakeConnection) {
+        var acks: [SyncAck] = []
+        var fresh: [SyncOp] = []
+        for var op in ops {
+            if let seq = seqByOpId[op.opId] {
+                acks.append(SyncAck(opId: op.opId, seq: seq))
+                continue
+            }
+            op.seq = log.count + 1
+            log.append(op)
+            seqByOpId[op.opId] = op.seq
+            acks.append(SyncAck(opId: op.opId, seq: op.seq))
+            fresh.append(op)
+        }
+        if dropNextAck {
+            dropNextAck = false
+            sender.finish()
+        } else {
+            sender.deliver(.ack(acks))
+        }
+        for c in connections where c !== sender && !c.isClosed {
+            c.deliver(.ops(fresh, head: log.count))
+        }
+    }
+
+    func remove(_ c: FakeConnection) { connections.removeAll { $0 === c } }
+}
+
+final class FakeConnection: SyncConnection, @unchecked Sendable {
+    let messages: AsyncStream<ConnectionEvent>
+    private let continuation: AsyncStream<ConnectionEvent>.Continuation
+    private weak var vault: FakeVault?
+    private let lock = NSLock()
+    private var closed = false
+
+    init(vault: FakeVault) {
+        self.vault = vault
+        (messages, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
+    }
+
+    var isClosed: Bool { lock.withLock { closed } }
+
+    func deliver(_ m: ServerMessage) {
+        guard !isClosed else { return }
+        continuation.yield(.message(m))
+    }
+
+    func finish() {
+        lock.withLock { closed = true }
+        continuation.finish()
+    }
+
+    func push(_ ops: [SyncOp]) async throws {
+        guard !isClosed, let vault else { throw SyncError.server(0) }
+        await vault.push(ops, from: self)
+    }
+
+    func ack(seq: Int) async throws {}
+
+    func close() async {
+        finish()
+        await vault?.remove(self)
+    }
+}
+
+@Suite(.serialized) struct EngineTests {
+
+    struct Device {
+        let store: Store
+        let engine: SyncEngine
+    }
+
+    private func device(_ vault: FakeVault) throws -> Device {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-sync-\(UUID().uuidString)")
+        let store = try Store(url: dir.appendingPathComponent("bit.sqlite"))
+        return Device(store: store, engine: SyncEngine(store: store, transport: vault, sendDelay: .milliseconds(10), initialBackoff: 0.05))
+    }
+
+    /// Brings every device online until nothing is left to send anywhere
+    /// (merges create new ops, which travel again).
+    private func settle(_ devices: [Device]) async {
+        for _ in 0..<4 {
+            for d in devices { await d.engine.start() }
+            for d in devices { _ = await d.engine.waitUntilIdle(timeout: .seconds(5)) }
+            try? await Task.sleep(for: .milliseconds(80))
+            if devices.allSatisfy({ $0.store.outboxCount == 0 }) { break }
+        }
+        for d in devices { _ = await d.engine.waitUntilIdle(timeout: .seconds(5)) }
+    }
+
+    private func offline(_ devices: [Device]) async {
+        for d in devices { await d.engine.stop() }
+    }
+
+    /// Per-field LWW: the newest write of each field wins on both devices,
+    /// and an older pending value never overwrites a newer remote one.
+    @Test func lastWriterWinsPerField() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(title: "Shared")
+        await settle([a, b])
+        #expect(b.store.page(page.id)?.title == "Shared")
+
+        await offline([a, b])
+        try await a.store.setIcon(page.id, symbol: "star", color: "red")      // older
+        try await Task.sleep(for: .milliseconds(5))
+        try await b.store.setIcon(page.id, symbol: "flag", color: "blue")     // newer
+        try await a.store.setPinned(page.id, true)                            // only A touched it
+        try await b.store.updateBody(page.id, body: "# Shared\nfrom B")      // only B touched it
+        await settle([a, b])
+
+        for d in [a, b] {
+            let p = try #require(d.store.page(page.id))
+            #expect(p.icon == "flag" && p.iconColor == "blue")
+            #expect(p.pinned)
+            #expect(p.body == "# Shared\nfrom B")
+        }
+        #expect(a.store.outboxCount == 0 && b.store.outboxCount == 0)
+    }
+
+    /// A lost ack: the op stays in flight, goes again on reconnect, and the
+    /// server keeps it once. Nothing is applied twice.
+    @Test func sendAckResendIsIdempotent() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        await settle([a, b])
+        await vault.setDropNextAck()
+        let page = try await a.store.createPage(title: "Once")
+        try await a.store.updateBody(page.id, body: "# Once\nline")
+        await settle([a, b])
+
+        let log = await vault.log
+        #expect(Set(log.map(\.opId)).count == log.count)        // no duplicate seqs
+        #expect(a.store.outboxCount == 0)
+        #expect(b.store.page(page.id)?.body == "# Once\nline")
+        #expect(b.store.summaries().filter { $0.id == page.id }.count == 1)
+        #expect(a.store.page(page.id)?.syncedBody == "# Once\nline")
+    }
+
+    /// Offline edits to different paragraphs both survive; edits to the same
+    /// paragraph: the newer one wins on both devices and the other is kept
+    /// as a revision.
+    @Test func concurrentBodyEditsMergeAndKeepTheLoser() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(body: "# Plan\none\ntwo\nthree\n")
+        await settle([a, b])
+
+        await offline([a, b])
+        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo\nthree\n")
+        try await b.store.updateBody(page.id, body: "# Plan\none\ntwo\nTHREE (phone)\n")
+        await settle([a, b])
+        for d in [a, b] {
+            #expect(d.store.page(page.id)?.body == "# Plan\nONE (mac)\ntwo\nTHREE (phone)\n")
+        }
+
+        await offline([a, b])
+        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the mac\nTHREE (phone)\n")
+        try await Task.sleep(for: .milliseconds(5))
+        try await b.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n")   // newer
+        await settle([a, b])
+        let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
+        #expect(a.store.page(page.id)?.body == final)
+        #expect(b.store.page(page.id)?.body == final)
+        let kept = (a.store.revisions(page.id) + b.store.revisions(page.id)).filter { $0.reason == "sync" }
+        #expect(kept.contains { $0.body.contains("two, said the mac") })
+    }
+
+    /// A page deleted for good on one device while the other edited it
+    /// offline: the delete is final, and the late edit survives as a new page.
+    @Test func tombstoneBeatsALateEditButKeepsItsText() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(body: "# Doomed\nold text\n")
+        await settle([a, b])
+
+        await offline([a, b])
+        try await a.store.trash(page.id)
+        try await a.store.deleteForever(page.id)
+        try await b.store.updateBody(page.id, body: "# Doomed\nold text\nwritten offline\n")
+        await settle([a])
+        await settle([a, b])
+
+        #expect(a.store.page(page.id) == nil && b.store.page(page.id) == nil)
+        for d in [a, b] {
+            let rescued = d.store.summaries().filter { $0.title == "Doomed" }
+            #expect(rescued.count == 1)
+            #expect(rescued.first.flatMap { d.store.page($0.id) }?.body.contains("written offline") == true)
+        }
+        // A late op for the deleted id doesn't bring it back.
+        await offline([a, b])
+        try await a.store.applyRemote([SyncOp(entity: "page", id: page.id, fields: ["pinned": .bool(true)],
+                                              hlc: HLC(wallMs: UInt64(Date().timeIntervalSince1970 * 1000) + 1000, counter: 0, node: "zz"),
+                                              device: "zz")], lastSeq: nil)
+        #expect(a.store.page(page.id) == nil)
+    }
+
+    /// Both devices make today's note offline (same id, both from the
+    /// template) and write in it: one page, both lines, no conflict.
+    @Test func dailyNoteCreatedOnTwoDevices() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let iso = "2026-11-29"
+        let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+        let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+        #expect(da.id == db.id)
+        try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
+        try await b.store.updateBody(db.id, body: db.body + "From the phone\n")
+        await settle([a, b])
+
+        for d in [a, b] {
+            let body = try #require(d.store.page(da.id)?.body)
+            #expect(body.contains("From the Mac") && body.contains("From the phone"))
+            #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
+            #expect(d.store.revisions(da.id).filter { $0.reason == "sync" }.isEmpty)
+        }
+        #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
+    }
+
+    /// A third device starts from the snapshot and ends up with the same pages.
+    @Test func newDeviceBootstrapsFromTheSnapshot() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        let p = try await a.store.createPage(body: "# Hello\nworld\n")
+        try await a.store.setIcon(p.id, symbol: "star", color: "red")
+        await settle([a])
+        let c = try device(vault)
+        await settle([c])
+        #expect(c.store.page(p.id)?.body == "# Hello\nworld\n")
+        #expect(c.store.page(p.id)?.icon == "star")
+        #expect(c.store.lastSeq == (await vault.log.count))
+        #expect(c.store.outboxCount == 0)
+    }
+}

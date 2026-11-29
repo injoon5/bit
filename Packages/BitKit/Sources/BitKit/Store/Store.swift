@@ -20,7 +20,10 @@ public actor Store {
     public nonisolated let pool: DatabasePool
     /// This device's node id in HLCs and ops.
     public nonisolated let deviceId: String
-    private nonisolated let clock: Mutex<HybridClock>
+    nonisolated let clock: Mutex<HybridClock>
+    /// Yields after every local write (the sync engine sends the outbox).
+    public nonisolated let localChanges: AsyncStream<Void>
+    nonisolated let localChangesContinuation: AsyncStream<Void>.Continuation
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -43,6 +46,7 @@ public actor Store {
         // A clock that went backwards (or a restore) must not reorder our own edits.
         if let last, let hlc = HLC(last) { c.receive(hlc) }
         clock = Mutex(c)
+        (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
     /// `~/Library/Application Support/bit/bit.sqlite` (the app's container on iOS).
@@ -63,12 +67,14 @@ public actor Store {
     }
 
     func write<T: Sendable>(_ body: @escaping @Sendable (Tx) throws -> T) async throws -> T {
-        try await pool.write { [self] db in
+        let result = try await pool.write { [self] db in
             let hlc = self.clock.withLock { $0.tick() }
             try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('hlc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                            arguments: [hlc.description])
             return try body(Tx(db: db, hlc: hlc, device: self.deviceId, now: Date()))
         }
+        localChangesContinuation.yield()
+        return result
     }
 
     /// Saves `page` (new or changed from `old`), stamps the changed fields'
@@ -339,6 +345,8 @@ public actor Store {
                 try tx.db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [pid])
                 try tx.db.execute(sql: "DELETE FROM revision WHERE pageId = ?", arguments: [pid])
                 try Self.enqueue(entity: "page", id: pid, fields: ["deleted": .bool(true)], tx: tx)
+                try tx.db.execute(sql: "INSERT INTO tombstone(id, hlc) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET hlc = excluded.hlc",
+                                  arguments: [pid, tx.hlc.description])
             }
         }
     }
@@ -371,6 +379,8 @@ public actor Store {
                 try Self.commit(&page, old: existing, tx: tx)
                 return page
             }
+            // Opened again after being deleted for good: a newer full create brings the id back.
+            try tx.db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [id])
             let template = try String.fetchOne(tx.db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
             let body = DailyNotes.body(for: iso, template: template ?? DailyNotes.defaultTemplate, locale: locale)
             var page = Page(id: id, parentId: nil, sortKey: iso, kind: .daily, body: body,

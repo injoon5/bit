@@ -57,6 +57,12 @@ public enum ParagraphMerge {
                 let theirs = apply(group.filter { $0.side == .remote }, base: b, lo: lo, hi: hi)
                 if mine == theirs {
                     out.append(contentsOf: mine)
+                } else if group.allSatisfy({ $0.range.isEmpty }) {
+                    // Both only added lines at the same spot (two devices each
+                    // appending to today's note): keep both, the older side's
+                    // first. Both devices agree which side is newer (HLC), so
+                    // they produce the same text.
+                    out.append(contentsOf: winner == .local ? theirs + mine : mine + theirs)
                 } else {
                     conflicts += 1
                     out.append(contentsOf: winner == .local ? mine : theirs)

@@ -1,20 +1,140 @@
 import Foundation
 
-/// A WebSocket connection to the Vault Durable Object (`/api/sync?since=`).
-/// M0 transport only: no reconnect policy or auth yet (M2).
-public actor SyncSocket {
+/// How the sync engine talks to the Vault. `HTTPSyncTransport` is the real
+/// one; tests use an in-memory vault.
+public protocol SyncTransport: Sendable {
+    /// Opens the WebSocket; the server first sends the backlog after `since`.
+    func connect(since: Int) async throws -> any SyncConnection
+    /// Every entity's latest state and the seq it covers (bootstrap).
+    func snapshot() async throws -> SyncSnapshot
+    /// Throws `SyncError.unauthorized` if the device token is no longer valid
+    /// (a WebSocket can't report the HTTP status, so the engine asks after a drop).
+    func checkToken() async throws
+}
 
-    public nonisolated let messages: AsyncStream<ServerMessage>
-    private let continuation: AsyncStream<ServerMessage>.Continuation
+public protocol SyncConnection: Sendable {
+    /// Server messages until the socket closes. `.unauthorized` comes last if
+    /// the server closed it because the device token is no longer valid.
+    var messages: AsyncStream<ConnectionEvent> { get }
+    func push(_ ops: [SyncOp]) async throws
+    /// "I have applied everything up to `seq`" (lets the server compact its log).
+    func ack(seq: Int) async throws
+    func close() async
+}
+
+public enum ConnectionEvent: Sendable {
+    case message(ServerMessage)
+    case unauthorized
+}
+
+public struct SyncSnapshot: Codable, Sendable {
+    public var entities: [Store.SnapshotEntity]
+    public var seq: Int
+}
+
+public enum SyncError: Error, Sendable, Equatable {
+    case unauthorized
+    case server(Int)
+}
+
+/// The Worker at `base` (e.g. `https://bit.ij5.dev` or `http://127.0.0.1:8787`),
+/// authenticated with a device token (PLAN §6).
+public struct HTTPSyncTransport: SyncTransport {
+    public let base: URL
+    public let token: String
+    let session: URLSession
+
+    public init(base: URL, token: String, session: URLSession = .shared) {
+        self.base = base
+        self.token = token
+        self.session = session
+    }
+
+    func request(_ path: String, query: [URLQueryItem] = [], websocket: Bool = false) -> URLRequest {
+        var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if websocket { c.scheme = c.scheme == "https" ? "wss" : "ws" }
+        if !query.isEmpty { c.queryItems = query }
+        var r = URLRequest(url: c.url!)
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.timeoutInterval = 30
+        return r
+    }
+
+    func get<T: Decodable>(_ path: String, as: T.Type) async throws -> T {
+        let (data, response) = try await session.data(for: request(path))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SyncError.unauthorized }
+        guard status == 200 else { throw SyncError.server(status) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    public func connect(since: Int) async throws -> any SyncConnection {
+        let socket = SyncSocket(request: request("api/sync", query: [URLQueryItem(name: "since", value: String(since))], websocket: true),
+                                session: session)
+        await socket.connect()
+        return socket
+    }
+
+    public func snapshot() async throws -> SyncSnapshot {
+        try await get("api/snapshot", as: SyncSnapshot.self)
+    }
+
+    public func checkToken() async throws {
+        _ = try await devices()
+    }
+
+    // MARK: Devices (Settings ▸ Devices)
+
+    public struct Device: Codable, Sendable, Hashable, Identifiable {
+        public var id: String
+        public var name: String
+        public var createdAt: Double
+        public var lastSeen: Double
+    }
+
+    public struct DeviceList: Codable, Sendable {
+        public var devices: [Device]
+        public var current: String
+    }
+
+    public func devices() async throws -> DeviceList {
+        try await get("api/devices", as: DeviceList.self)
+    }
+
+    public func revoke(_ id: String) async throws {
+        var r = request("api/devices/\(id)")
+        r.httpMethod = "DELETE"
+        let (_, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SyncError.unauthorized }
+        guard status == 204 || status == 404 else { throw SyncError.server(status) }
+    }
+
+    /// Development only (`wrangler dev` with `DEV_AUTH=1`): a device token without Access.
+    public static func devSignIn(base: URL, name: String, session: URLSession = .shared) async throws -> (token: String, device: String) {
+        var c = URLComponents(url: base.appendingPathComponent("api/auth/device"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "format", value: "json")]
+        let (data, response) = try await session.data(from: c.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncError.server((response as? HTTPURLResponse)?.statusCode ?? 0) }
+        struct R: Decodable { let token: String; let device: String }
+        let r = try JSONDecoder().decode(R.self, from: data)
+        return (r.token, r.device)
+    }
+}
+
+/// A WebSocket to the Vault (`/api/sync?since=`), with the device token in the
+/// upgrade request.
+public actor SyncSocket: SyncConnection {
+
+    public nonisolated let messages: AsyncStream<ConnectionEvent>
+    private let continuation: AsyncStream<ConnectionEvent>.Continuation
     private let task: URLSessionWebSocketTask
     private var pingTask: Task<Void, Never>?
 
-    /// - Parameter base: e.g. `ws://127.0.0.1:8787`
-    public init(base: URL, since: Int, session: URLSession = .shared) {
-        var components = URLComponents(url: base.appendingPathComponent("api/sync"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "since", value: String(since))]
-        task = session.webSocketTask(with: components.url!)
-        (messages, continuation) = AsyncStream.makeStream(of: ServerMessage.self)
+    public init(request: URLRequest, session: URLSession = .shared) {
+        task = session.webSocketTask(with: request)
+        task.maximumMessageSize = 8 * 1024 * 1024
+        (messages, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
     }
 
     public func connect() {
@@ -24,15 +144,19 @@ public actor SyncSocket {
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(25))
-                try? await self?.sendRaw("ping")
+                guard !Task.isCancelled else { return }
+                try? await self?.send(text: "ping")
             }
         }
     }
 
     public func push(_ ops: [SyncOp]) async throws {
         struct Push: Encodable { let type = "push"; let ops: [SyncOp] }
-        let data = try JSONEncoder().encode(Push(ops: ops))
-        try await task.send(.string(String(decoding: data, as: UTF8.self)))
+        try await send(text: String(decoding: try JSONEncoder().encode(Push(ops: ops)), as: UTF8.self))
+    }
+
+    public func ack(seq: Int) async throws {
+        try await send(text: #"{"type":"ack","seq":\#(seq)}"#)
     }
 
     public func close() {
@@ -41,7 +165,7 @@ public actor SyncSocket {
         continuation.finish()
     }
 
-    private func sendRaw(_ text: String) async throws {
+    private func send(text: String) async throws {
         try await task.send(.string(text))
     }
 
@@ -62,10 +186,12 @@ public actor SyncSocket {
             @unknown default: data = Data()
             }
             if data != Data("pong".utf8), let decoded = try? JSONDecoder().decode(ServerMessage.self, from: data) {
-                continuation.yield(decoded)
+                continuation.yield(.message(decoded))
             }
             receive()
         case .failure:
+            if task.closeCode.rawValue == 4001 { continuation.yield(.unauthorized) }
+            pingTask?.cancel()
             continuation.finish()
         }
     }

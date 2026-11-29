@@ -1,49 +1,81 @@
 import { DurableObject } from "cloudflare:workers";
+import { verifyAccessJWT } from "./access";
+import { invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
 
 /**
- * bit sync server (PLAN §4–5).
+ * bit sync server (PLAN §4–6).
  *
  * The Vault Durable Object is the op log: it assigns a monotonically increasing
  * `seq` to every op it has not seen (dedupe by `opId`), stores it in SQLite,
- * and broadcasts it to every connected device. It never merges; clients do.
+ * keeps a per-entity latest-state snapshot (per-field LWW by HLC) for new
+ * devices, and broadcasts ops to every other connected device. It never
+ * merges bodies; clients do.
  *
- * Protocol (JSON over WebSocket at /api/sync?since=<seq>):
+ * Routes:
+ *   GET    /api/health
+ *   GET    /api/auth/device?name=&redirect=bit://auth   behind Cloudflare Access; mints a device token
+ *   GET    /api/sync?since=<seq>     WebSocket (Bearer token)
+ *   GET    /api/ops?since=<seq>      catch-up (Bearer token)
+ *   GET    /api/snapshot             bootstrap: every entity's latest fields + clocks, and the seq it covers
+ *   GET    /api/devices              list
+ *   DELETE /api/devices/<id>         revoke (closes its sockets)
+ *
+ * WebSocket protocol (JSON):
  *   client → server  {type: "push", ops: Op[]}
- *   server → client  {type: "ack",  acks: {opId, seq}[]}        (to the sender)
- *   server → client  {type: "ops",  ops: SeqOp[], head}          (backlog on connect, then broadcasts)
- *   "ping" → "pong"  (answered without waking the object)
- * Plus GET /api/ops?since=<seq> for launch/foreground catch-up.
- *
- * M0 has no auth. M2 puts Cloudflare Access + device tokens in front (PLAN §6).
+ *                    {type: "ack", seq}                    "I have applied everything up to seq" (compaction)
+ *   server → client  {type: "ack", acks: {opId, seq?, error?}[]}   to the sender (error = rejected, drop it)
+ *                    {type: "ops", ops: SeqOp[], head}     backlog on connect (in pages), then broadcasts
+ *                    {type: "reset", floor}                the requested `since` was compacted away: bootstrap
+ *   "ping" → "pong"  answered without waking the object
+ * Close code 4001 = the device token is not valid (revoked).
  */
 
 export interface Env {
   VAULT: DurableObjectNamespace<Vault>;
-}
-
-/** A client op: per-field last-writer-wins, ordered by its hybrid logical clock. */
-interface Op {
-  opId: string;
-  entity: string;
-  id: string;
-  fields: Record<string, unknown>;
-  hlc: string;
-  device: string;
+  /** https://<team>.cloudflareaccess.com */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The Access application's audience tag. */
+  ACCESS_AUD?: string;
+  /** "1" only in `.dev.vars` for `wrangler dev`: sign-in without Access. Never set in production. */
+  DEV_AUTH?: string;
 }
 
 interface SeqOp extends Op {
   seq: number;
 }
 
-type ClientMessage = { type: "push"; ops: Op[] };
+interface Device {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeen: number;
+  ackedSeq: number;
+}
 
-const MAX_BACKLOG = 5000;
+type ClientMessage = { type: "push"; ops: unknown[] } | { type: "ack"; seq: number };
+
+const PAGE_SIZE = 1000;
+/** A device unseen this long no longer holds back compaction (it re-bootstraps from the snapshot). */
+const STALE_DEVICE_MS = 90 * 86_400_000;
+
+async function sha256(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 
 export class Vault extends DurableObject<Env> {
+  private sql: SqlStorage;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.sql = ctx.storage.sql;
     ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(`
+      this.sql.exec(`
         CREATE TABLE IF NOT EXISTS ops (
           seq     INTEGER PRIMARY KEY AUTOINCREMENT,
           op_id   TEXT NOT NULL UNIQUE,
@@ -53,32 +85,122 @@ export class Vault extends DurableObject<Env> {
           hlc     TEXT NOT NULL,
           device  TEXT NOT NULL,
           at      INTEGER NOT NULL
-        )`);
+        );
+        CREATE TABLE IF NOT EXISTS entities (
+          entity  TEXT NOT NULL,
+          id      TEXT NOT NULL,
+          fields  TEXT NOT NULL,
+          clocks  TEXT NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0,
+          seq     INTEGER NOT NULL,
+          PRIMARY KEY (entity, id)
+        );
+        CREATE TABLE IF NOT EXISTS devices (
+          id          TEXT PRIMARY KEY,
+          name        TEXT NOT NULL,
+          token_hash  TEXT NOT NULL UNIQUE,
+          email       TEXT NOT NULL,
+          created_at  INTEGER NOT NULL,
+          last_seen   INTEGER NOT NULL,
+          revoked_at  INTEGER,
+          acked_seq   INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `);
     });
     // Keep-alives never wake a hibernating object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
+  // MARK: - Devices (RPC from the Worker)
+
+  async mintDevice(name: string, email: string): Promise<{ id: string; token: string }> {
+    const token = randomToken();
+    const id = crypto.randomUUID().toLowerCase();
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT INTO devices (id, name, token_hash, email, created_at, last_seen, acked_seq) VALUES (?, ?, ?, ?, ?, ?, 0)",
+      id, name.slice(0, 80) || "Device", await sha256(token), email, now, now,
+    );
+    return { id, token };
+  }
+
+  /** The device id for a token, or null if unknown or revoked. */
+  async authenticate(token: string): Promise<string | null> {
+    if (!token || token.length > 200) return null;
+    const rows = this.sql
+      .exec<{ id: string; last_seen: number }>("SELECT id, last_seen FROM devices WHERE token_hash = ? AND revoked_at IS NULL",
+        await sha256(token))
+      .toArray();
+    if (rows.length === 0) return null;
+    const now = Date.now();
+    if (now - rows[0].last_seen > 60_000) this.sql.exec("UPDATE devices SET last_seen = ? WHERE id = ?", now, rows[0].id);
+    return rows[0].id;
+  }
+
+  listDevices(): Device[] {
+    return this.sql
+      .exec<{ id: string; name: string; created_at: number; last_seen: number; acked_seq: number }>(
+        "SELECT id, name, created_at, last_seen, acked_seq FROM devices WHERE revoked_at IS NULL ORDER BY created_at")
+      .toArray()
+      .map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen, ackedSeq: r.acked_seq }));
+  }
+
+  revokeDevice(id: string): boolean {
+    const changed = this.sql.exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten;
+    for (const ws of this.ctx.getWebSockets(id)) {
+      try { ws.close(4001, "revoked"); } catch { /* already closing */ }
+    }
+    return changed > 0;
+  }
+
+  // MARK: - HTTP and WebSocket (the Worker forwards authenticated requests)
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const since = Number(url.searchParams.get("since") ?? "0") || 0;
+    const device = request.headers.get("X-Bit-Device") ?? "";
+    const since = Math.max(0, Number(url.searchParams.get("since") ?? "0") || 0);
 
     if (request.headers.get("Upgrade") === "websocket") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      // Hibernation API: the runtime holds the socket; the object can be evicted between messages.
-      this.ctx.acceptWebSocket(server);
-      server.send(JSON.stringify({ type: "ops", ops: this.opsSince(since), head: this.head() }));
+      // Hibernation API, tagged with the device so a revoke can close it.
+      this.ctx.acceptWebSocket(server, [device]);
+      this.sendBacklog(server, since);
       return new Response(null, { status: 101, webSocket: client });
     }
 
     if (url.pathname === "/api/ops") {
-      return Response.json({ ops: this.opsSince(since), head: this.head() });
+      const floor = this.floor();
+      if (since < floor) return Response.json({ reset: true, floor });
+      this.noteAck(device, since);
+      return Response.json({ ops: this.opsSince(since, PAGE_SIZE), head: this.head() });
+    }
+    if (url.pathname === "/api/snapshot") {
+      return Response.json(this.snapshot());
     }
     return new Response("not found", { status: 404 });
   }
 
+  private sendBacklog(ws: WebSocket, since: number) {
+    const floor = this.floor();
+    if (since < floor) {
+      ws.send(JSON.stringify({ type: "reset", floor }));
+      return;
+    }
+    const head = this.head();
+    let from = since;
+    // Always send at least one message, so the client knows the head.
+    do {
+      const ops = this.opsSince(from, PAGE_SIZE);
+      ws.send(JSON.stringify({ type: "ops", ops, head }));
+      if (ops.length === 0) break;
+      from = ops[ops.length - 1].seq;
+    } while (from < head);
+  }
+
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const device = this.ctx.getTags(ws)[0] ?? "";
     let msg: ClientMessage;
     try {
       msg = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message));
@@ -86,12 +208,16 @@ export class Vault extends DurableObject<Env> {
       ws.send(JSON.stringify({ type: "error", error: "bad json" }));
       return;
     }
-    if (msg.type !== "push" || !Array.isArray(msg.ops)) {
+    if (msg.type === "ack" && typeof msg.seq === "number") {
+      this.noteAck(device, msg.seq);
+      return;
+    }
+    if (msg.type !== "push" || !Array.isArray(msg.ops) || msg.ops.length > MAX_OPS_PER_PUSH) {
       ws.send(JSON.stringify({ type: "error", error: "unknown message" }));
       return;
     }
 
-    const { acks, fresh } = this.append(msg.ops);
+    const { acks, fresh } = this.append(msg.ops, device);
     ws.send(JSON.stringify({ type: "ack", acks }));
     if (fresh.length > 0) {
       const payload = JSON.stringify({ type: "ops", ops: fresh, head: this.head() });
@@ -104,29 +230,42 @@ export class Vault extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    ws.close(code, reason);
+    try { ws.close(code, reason); } catch { /* already closed */ }
   }
 
-  /** Appends unseen ops in one transaction. Re-sent ops (same opId) are acked with their original seq. */
-  private append(ops: Op[]): { acks: { opId: string; seq: number }[]; fresh: SeqOp[] } {
-    const acks: { opId: string; seq: number }[] = [];
+  // MARK: - Log
+
+  /**
+   * Appends unseen, valid ops in one transaction and folds them into the
+   * snapshot. Re-sent ops (same opId) are acked with their original seq.
+   * Invalid ops are acked with an error (the client drops them; resending
+   * would never succeed).
+   */
+  private append(ops: unknown[], device: string): { acks: { opId: string; seq?: number; error?: string }[]; fresh: SeqOp[] } {
+    const acks: { opId: string; seq?: number; error?: string }[] = [];
     const fresh: SeqOp[] = [];
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
-      for (const op of ops) {
-        const existing = this.ctx.storage.sql
-          .exec<{ seq: number }>("SELECT seq FROM ops WHERE op_id = ?", op.opId)
-          .toArray();
+      for (const raw of ops) {
+        const error = invalid(raw);
+        const opId = typeof (raw as Op)?.opId === "string" ? (raw as Op).opId : "";
+        if (error) {
+          acks.push({ opId, error });
+          continue;
+        }
+        const op = raw as Op;
+        const existing = this.sql.exec<{ seq: number }>("SELECT seq FROM ops WHERE op_id = ?", op.opId).toArray();
         if (existing.length > 0) {
           acks.push({ opId: op.opId, seq: existing[0].seq });
           continue;
         }
-        const row = this.ctx.storage.sql
+        const row = this.sql
           .exec<{ seq: number }>(
             "INSERT INTO ops (op_id, entity, id, fields, hlc, device, at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
-            op.opId, op.entity, op.id, JSON.stringify(op.fields ?? {}), op.hlc, op.device ?? "", now,
+            op.opId, op.entity, op.id, JSON.stringify(op.fields), op.hlc, op.device || device, now,
           )
           .one();
+        this.fold(op, row.seq);
         acks.push({ opId: op.opId, seq: row.seq });
         fresh.push({ ...op, seq: row.seq });
       }
@@ -134,29 +273,179 @@ export class Vault extends DurableObject<Env> {
     return { acks, fresh };
   }
 
-  private opsSince(since: number): SeqOp[] {
-    return this.ctx.storage.sql
+  /** Per-field last-writer-wins into the entity snapshot. A tombstone is final. */
+  private fold(op: Op, seq: number) {
+    const rows = this.sql
+      .exec<{ fields: string; clocks: string; deleted: number }>("SELECT fields, clocks, deleted FROM entities WHERE entity = ? AND id = ?",
+        op.entity, op.id)
+      .toArray();
+    let fields: Record<string, unknown> = rows.length ? JSON.parse(rows[0].fields) : {};
+    let clocks: Record<string, string> = rows.length ? JSON.parse(rows[0].clocks) : {};
+    let deleted = rows.length ? rows[0].deleted : 0;
+    if (deleted) {
+      // Final, except for a newer full create (a daily note opened again: same id).
+      const isCreate = "kind" in op.fields && "createdAt" in op.fields;
+      if (!isCreate || !(op.hlc > (clocks.deleted ?? ""))) return;
+      fields = {};
+      clocks = {};
+      deleted = 0;
+    }
+    if (op.fields.deleted === true) {
+      deleted = 1;
+      for (const k of Object.keys(fields)) delete fields[k];
+      clocks.deleted = op.hlc;
+    } else {
+      for (const [k, v] of Object.entries(op.fields)) {
+        if (!clocks[k] || op.hlc > clocks[k]) {
+          fields[k] = v;
+          clocks[k] = op.hlc;
+        }
+      }
+    }
+    this.sql.exec(
+      `INSERT INTO entities (entity, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(entity, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks,
+         deleted = excluded.deleted, seq = excluded.seq`,
+      op.entity, op.id, JSON.stringify(fields), JSON.stringify(clocks), deleted, seq,
+    );
+  }
+
+  private snapshot() {
+    const head = this.head();
+    const entities = this.sql
+      .exec<{ entity: string; id: string; fields: string; clocks: string; deleted: number }>(
+        "SELECT entity, id, fields, clocks, deleted FROM entities ORDER BY seq")
+      .toArray()
+      .map((r) => ({ entity: r.entity, id: r.id, fields: JSON.parse(r.fields), clocks: JSON.parse(r.clocks), deleted: r.deleted === 1 }));
+    return { entities, seq: head };
+  }
+
+  private opsSince(since: number, limit: number): SeqOp[] {
+    return this.sql
       .exec<{ seq: number; op_id: string; entity: string; id: string; fields: string; hlc: string; device: string }>(
         "SELECT seq, op_id, entity, id, fields, hlc, device FROM ops WHERE seq > ? ORDER BY seq LIMIT ?",
-        since, MAX_BACKLOG,
+        since, limit,
       )
       .toArray()
       .map((r) => ({ seq: r.seq, opId: r.op_id, entity: r.entity, id: r.id, fields: JSON.parse(r.fields), hlc: r.hlc, device: r.device }));
   }
 
+  /** The highest seq ever assigned (survives compaction: AUTOINCREMENT never reuses). */
   private head(): number {
-    return this.ctx.storage.sql.exec<{ head: number }>("SELECT COALESCE(MAX(seq), 0) AS head FROM ops").one().head;
+    const row = this.sql.exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'ops'").toArray();
+    return row.length ? row[0].seq : 0;
   }
+
+  private floor(): number {
+    const row = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'floor'").toArray();
+    return row.length ? Number(row[0].value) : 0;
+  }
+
+  // MARK: - Compaction
+
+  private noteAck(device: string, seq: number) {
+    if (!device || !Number.isFinite(seq)) return;
+    this.sql.exec("UPDATE devices SET acked_seq = MAX(acked_seq, ?), last_seen = ? WHERE id = ?", Math.min(seq, this.head()), Date.now(), device);
+    this.scheduleCompaction();
+  }
+
+  private async scheduleCompaction() {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 60 * 60_000);
+  }
+
+  async alarm(): Promise<void> {
+    this.compact();
+  }
+
+  /**
+   * Deletes ops every active device has applied. The snapshot already holds
+   * their effect, so a device that fell further behind (or a new one)
+   * bootstraps from it. Returns the new floor.
+   */
+  compact(): number {
+    const now = Date.now();
+    const row = this.sql
+      .exec<{ m: number | null }>("SELECT MIN(acked_seq) AS m FROM devices WHERE revoked_at IS NULL AND last_seen > ?", now - STALE_DEVICE_MS)
+      .one();
+    const target = row.m ?? 0;
+    if (target <= this.floor()) return this.floor();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM ops WHERE seq <= ?", target);
+      this.sql.exec("INSERT INTO meta (key, value) VALUES ('floor', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(target));
+    });
+    return target;
+  }
+}
+
+// MARK: - Worker
+
+function vault(env: Env) {
+  // One person, one vault.
+  return env.VAULT.getByName("vault");
+}
+
+function bearer(request: Request): string {
+  const h = request.headers.get("Authorization") ?? "";
+  return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+}
+
+async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
+  let email: string | null = null;
+  if (env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
+    const jwt = request.headers.get("Cf-Access-Jwt-Assertion") ?? "";
+    const identity = jwt ? await verifyAccessJWT(jwt, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD) : null;
+    email = identity?.email ?? null;
+  } else if (env.DEV_AUTH === "1") {
+    email = "dev@localhost";
+  }
+  if (!email) return new Response("forbidden", { status: 403 });
+
+  const name = (url.searchParams.get("name") ?? "Device").slice(0, 80);
+  const { id, token } = await vault(env).mintDevice(name, email);
+  if (env.DEV_AUTH === "1" && url.searchParams.get("format") === "json") {
+    return Response.json({ device: id, token });
+  }
+  // Only ever hand the token to the app's own URL scheme: never an open redirect.
+  const redirect = new URL(url.searchParams.get("redirect") ?? "bit://auth");
+  if (redirect.protocol !== "bit:") return new Response("bad redirect", { status: 400 });
+  redirect.searchParams.set("token", token);
+  redirect.searchParams.set("device", id);
+  return new Response(null, { status: 302, headers: { Location: redirect.toString(), "Cache-Control": "no-store" } });
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/api/sync" || url.pathname === "/api/ops") {
-      // One person, one vault. M2 derives the name from the authenticated identity.
-      return env.VAULT.getByName("vault").fetch(request);
-    }
     if (url.pathname === "/api/health") return Response.json({ ok: true });
+    if (url.pathname === "/api/auth/device" && request.method === "GET") return signIn(request, env, url);
+
+    if (!url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
+    const stub = vault(env);
+    const device = await stub.authenticate(bearer(request));
+    if (!device) {
+      // A WebSocket client only sees the close code, so accept and close with 4001.
+      if (request.headers.get("Upgrade") === "websocket") {
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+        server.accept();
+        server.close(4001, "unauthorized");
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      return new Response("unauthorized", { status: 401 });
+    }
+
+    if (url.pathname === "/api/devices" && request.method === "GET") {
+      return Response.json({ devices: await stub.listDevices(), current: device });
+    }
+    const revoke = url.pathname.match(/^\/api\/devices\/([0-9a-f-]{36})$/);
+    if (revoke && request.method === "DELETE") {
+      return (await stub.revokeDevice(revoke[1])) ? new Response(null, { status: 204 }) : new Response("not found", { status: 404 });
+    }
+    if (url.pathname === "/api/sync" || url.pathname === "/api/ops" || url.pathname === "/api/snapshot") {
+      const headers = new Headers(request.headers);
+      headers.set("X-Bit-Device", device);
+      return stub.fetch(new Request(request, { headers }));
+    }
     return new Response("not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

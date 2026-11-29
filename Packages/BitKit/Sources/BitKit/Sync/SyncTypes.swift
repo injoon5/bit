@@ -105,22 +105,33 @@ public struct SyncOp: Codable, Sendable, Hashable {
 
 public struct SyncAck: Codable, Sendable, Hashable {
     public var opId: String
-    public var seq: Int
+    /// nil when the server rejected the op (`error`): it will never be accepted, so drop it.
+    public var seq: Int?
+    public var error: String?
+
+    public init(opId: String, seq: Int?, error: String? = nil) {
+        self.opId = opId
+        self.seq = seq
+        self.error = error
+    }
 }
 
 /// Messages from the Vault Durable Object.
 public enum ServerMessage: Sendable, Decodable {
     case ack([SyncAck])
     case ops([SyncOp], head: Int)
+    /// The `since` we asked for was compacted away: bootstrap from the snapshot.
+    case reset(floor: Int)
     case error(String)
 
-    private enum Keys: String, CodingKey { case type, acks, ops, head, error }
+    private enum Keys: String, CodingKey { case type, acks, ops, head, error, floor }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "ack": self = .ack(try c.decode([SyncAck].self, forKey: .acks))
         case "ops": self = .ops(try c.decode([SyncOp].self, forKey: .ops), head: try c.decode(Int.self, forKey: .head))
+        case "reset": self = .reset(floor: try c.decode(Int.self, forKey: .floor))
         default: self = .error((try? c.decode(String.self, forKey: .error)) ?? "unknown")
         }
     }
@@ -139,6 +150,12 @@ public struct SyncState: Sendable {
 
     public init(lastSeq: Int = 0) { self.lastSeq = lastSeq }
 
+    /// Starts over at `seq` (after a snapshot bootstrap).
+    public mutating func reset(to seq: Int) {
+        lastSeq = seq
+        ahead.removeAll()
+    }
+
     public var hasGap: Bool { !ahead.isEmpty }
 
     public mutating func enqueue(_ op: SyncOp) { pending.append(op) }
@@ -150,7 +167,7 @@ public struct SyncState: Sendable {
         case .ack(let acks):
             let acked = Set(acks.map(\.opId))
             pending.removeAll { acked.contains($0.opId) }
-            acks.forEach { observe($0.seq) }
+            acks.forEach { if let seq = $0.seq { observe(seq) } }
             return []
         case .ops(let ops, _):
             var fresh: [SyncOp] = []
@@ -160,7 +177,7 @@ public struct SyncState: Sendable {
                 fresh.append(op)
             }
             return fresh
-        case .error:
+        case .error, .reset:
             return []
         }
     }

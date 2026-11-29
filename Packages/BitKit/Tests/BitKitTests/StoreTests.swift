@@ -127,8 +127,10 @@ import Testing
             == .init(text: local, conflicts: 1))
         // Identical edits on both sides are not a conflict.
         #expect(ParagraphMerge.merge(base: base, local: local, remote: local).conflicts == 0)
-        // Insertions at the same spot that differ do conflict.
-        let r = ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .local)
-        #expect(r == .init(text: "a\nx\nb", conflicts: 1))
+        // Lines both sides only added at the same spot are all kept, the winner's last (M2-12).
+        #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .local)
+            == .init(text: "a\ny\nx\nb", conflicts: 0))
+        #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .remote)
+            == .init(text: "a\nx\ny\nb", conflicts: 0))
     }
 }

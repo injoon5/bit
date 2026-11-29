@@ -295,7 +295,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         }
         current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
         rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
-        columns = CollectionSupport.columns(snap.schema, view: current)
+        columns = current.columns(snap.schema)
         collectionTitle = snap.page.title.isEmpty ? PageText.untitled : snap.page.title
         titleLabel.title = collectionTitle
         titleLabel.toolTip = "Open \(collectionTitle)"

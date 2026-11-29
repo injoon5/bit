@@ -134,9 +134,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// The page on top comes back after the system ends the app.
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
         guard let nav = window?.rootViewController as? UINavigationController,
-              let editor = nav.topViewController as? EditorViewController, let id = editor.pageId else { return nil }
+              let editor = nav.topViewController as? EditorViewController else { return nil }
         let activity = NSUserActivity(activityType: Self.pageActivity)
-        activity.userInfo = ["page": id]
+        activity.userInfo = ["page": editor.pageId]
         return activity
     }
 

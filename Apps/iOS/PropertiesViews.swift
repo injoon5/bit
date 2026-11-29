@@ -300,7 +300,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
         let v = CollectionView.resolve(view, in: s.views)
         kind = v.kind
         rows = Array(CollectionQuery.apply(v, schema: s.schema, rows: s.rows).prefix(Self.maxRows))
-        columns = CollectionSupport.columns(s.schema, view: v)
+        columns = v.columns(s.schema)
         // A calendar block (2-3): the coming dated rows (today on), as a short list, date first.
         if v.kind == .calendar, let date = CollectionQuery.calendarDate(v, schema: s.schema) {
             rows = CollectionQuery.datedList(v, schema: s.schema, rows: s.rows, from: DailyNotes.today(), limit: Self.maxRows).map(\.row)

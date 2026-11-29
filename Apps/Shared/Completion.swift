@@ -110,7 +110,7 @@ enum Completion {
         textView.closeCompletion()
         if case .slash(let command) = item.action {
             // Synchronous, so `/date` → `@` opens date completion right away.
-            if let edit = slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            textView.runSlash(command, trigger: trigger.range)
             switch command {
             case .image: return .pickImage
             case .collection: return .pickCollection
@@ -127,12 +127,6 @@ enum Completion {
             textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
         }
         return nil
-    }
-
-    private static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
-        let text = textView.markdown as NSString
-        guard trigger.range.upperBound <= text.length else { return nil }
-        return EditCommands.slash(command, text: text, document: textView.engine.document, trigger: trigger.range)
     }
 
     /// The text that replaces the trigger when `item` is picked. Creating a page writes it first.

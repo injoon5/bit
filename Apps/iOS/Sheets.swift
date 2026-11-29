@@ -153,11 +153,7 @@ final class PagePreviewController: UIViewController {
         tv.isEditable = false
         tv.isSelectable = false
         tv.load(App.store.page(pageId)?.body ?? "")
-        if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) {
-            var theme = tv.engine.theme
-            theme.font = font
-            tv.engine.theme = theme
-        }
+        if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) { tv.setPage(font: font) }
         view = tv
     }
 }

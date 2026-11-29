@@ -17,7 +17,7 @@ final class MacBench {
     static let menuSet: Set<String> = ["open", "scroll", "caret", "ime", "typing"]
 
     func run(_ which: Set<String>) async {
-        report.set("font", tv.engine.theme.font.rawValue)
+        report.set("font", tv.theme.font.rawValue)
         benchLog("start \(which.sorted())")
         await frames(10)
         benchLog("frames ok")
@@ -49,10 +49,10 @@ final class MacBench {
         report.set("open", [
             "words": SampleDocuments.wordCount(text),
             "utf16": (text as NSString).length,
-            "lines": tv.engine.document.lines.count,
+            "lines": tv.document.lines.count,
             "loadMs": round1(loadMs),
-            "fullParseMs": round1(tv.engine.stats.lastParseMs),
-            "fullStyleMs": round1(tv.engine.stats.lastFullStyleMs),
+            "fullParseMs": round1(tv.stats.lastParseMs),
+            "fullStyleMs": round1(tv.stats.lastFullStyleMs),
             "toFirstFrameMs": round1(firstFrameMs),
             "estimatedHeightAtOpen": round1(tv.frame.height),
         ])
@@ -421,9 +421,9 @@ final class MacBench {
         let ns = tv.string as NSString
         // A plain paragraph line about 90% in.
         let target = Int(Double(ns.length) * 0.9)
-        let lineIdx = tv.engine.document.lineIndex(containing: target)
-        let line = tv.engine.document.lines[(lineIdx..<tv.engine.document.lines.count).first {
-            if case .paragraph = tv.engine.document.lines[$0].style.block { return tv.engine.document.lines[$0].length > 40 }
+        let lineIdx = tv.document.lineIndex(containing: target)
+        let line = tv.document.lines[(lineIdx..<tv.document.lines.count).first {
+            if case .paragraph = tv.document.lines[$0].style.block { return tv.document.lines[$0].length > 40 }
             return false
         } ?? lineIdx]
         tv.window?.makeFirstResponder(tv)
@@ -462,7 +462,7 @@ final class MacBench {
         }
         report.set("typingAt90pct", ["latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean),
                                      "structuralEditMs": stats(structural), "budgetMs": 8.33,
-                                     "lastParseMs": round1(tv.engine.stats.lastParseMs)])
+                                     "lastParseMs": round1(tv.stats.lastParseMs)])
     }
 
     // MARK: - Writing Tools menus
@@ -543,7 +543,7 @@ final class MacBench {
     private func runIME(name: String, at location: Int, steps: [Step], expected: String) async -> [String: Any] {
         tv.setSelectedRange(NSRange(location: location, length: 0))
         await frames(1)
-        let before = tv.engine.stats
+        let before = tv.stats
         var invisibleMarked = 0
         var markedSamples = 0
         for step in steps {
@@ -566,7 +566,7 @@ final class MacBench {
             }
             await frames(1)
         }
-        let after = tv.engine.stats
+        let after = tv.stats
         let text = tv.string as NSString
         let inserted = text.substring(with: NSRange(location: location, length: min((expected as NSString).length, text.length - location)))
         // After commit the inserted text must be visible and styled.
@@ -615,7 +615,7 @@ final class MacBench {
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(NSRange(location: location, length: 0))
             await frames(2)
-            let before = tv.engine.stats
+            let before = tv.stats
             var sawMarked = false
             for (code, chars) in keys {
                 send(key: code, chars: chars)
@@ -623,7 +623,7 @@ final class MacBench {
                 if tv.hasMarkedText() { sawMarked = true }
             }
             try? await Task.sleep(for: .milliseconds(150))
-            let after = tv.engine.stats
+            let after = tv.stats
             let text = tv.string as NSString
             let got = text.substring(with: NSRange(location: location, length: min(3, text.length - location)))
             results.append([

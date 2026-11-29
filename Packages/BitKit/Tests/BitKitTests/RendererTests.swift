@@ -35,4 +35,35 @@ struct RendererTests {
         #expect(typst(md) == "!\\[x\\](a b)\n\n!\\[y\\]()\n\n    !\\[z\\](img.png)\n\n#bit-image(\"img/ok.png\", alt: \"w\")\n\n")
         #expect(html(md) == "<p>![x](a b)</p>\n<p>![y]()</p>\n<p>    ![z](img.png)</p>\n<figure><img src=\"/b/ok.png\" alt=\"w\" loading=\"lazy\"></figure>\n")
     }
+
+    static func collection(_ schema: [PropDef]) -> CollectionSnapshot {
+        var page = Page(id: "c1", parentId: nil, sortKey: "a", kind: .collection, body: "# Shelf\n", title: "Shelf", icon: nil, iconColor: nil,
+                        font: nil, width: nil, printTemplate: nil, pinned: false, createdAt: Date(timeIntervalSince1970: 0),
+                        updatedAt: Date(timeIntervalSince1970: 0), trashedAt: nil, dailyDate: nil, clocks: [:], syncedBody: nil)
+        page.schema = schema
+        return CollectionSnapshot(page: page, rows: [])
+    }
+
+    /// A share page shows a view's columns in schema order, as the apps do, even after Hide then Show put a key last in `visible`.
+    @Test func shareColumnsFollowSchemaOrder() {
+        let schema = ["A", "B", "C"].map { PropDef(key: "k" + $0, name: $0, type: .text) }
+        let view = CollectionView(id: "v", kind: .table, visible: ["kC", "kA"])
+        let out = HTMLRenderer.collectionHTML(Self.collection(schema), view: view)
+        #expect(out.contains("<th>Name</th><th>A</th><th>C</th></tr>"))
+    }
+
+    /// A share page shows a collection only where the editor does: exactly three backticks, closed within 3 lines.
+    @Test func shareEmbedsFollowTheEditorsFence() {
+        let snap = Self.collection([])
+        func html(_ fence: String) -> String {
+            let out = HTMLRenderer.render("# Embeds\n" + fence, options: .init(collection: { $0 == "c1" ? snap : nil })).html
+            return String(out[out.range(of: "</h1>\n")!.upperBound..<out.range(of: "</article>")!.lowerBound])
+        }
+        #expect(html("```bit-view collection=p:c1\n```").hasPrefix("<div class=\"collection"))
+        #expect(html("  ```bit-view collection=p:c1\na\nb\n```").hasPrefix("<div class=\"collection"))
+        #expect(html("~~~bit-view collection=p:c1\n~~~").hasPrefix("<pre><code"))
+        #expect(html("````bit-view collection=p:c1\n````").hasPrefix("<pre><code"))
+        #expect(html("```bit-view collection=p:c1\na\nb\nc\n```").hasPrefix("<pre><code"))
+        #expect(html("```bit-view\n```") == "<pre><code class=\"language-bit-view\"></code></pre>\n")
+    }
 }

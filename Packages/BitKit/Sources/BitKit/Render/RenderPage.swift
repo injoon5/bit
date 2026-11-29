@@ -35,8 +35,9 @@ struct RenderPage {
         /// A quote whose first line is `[!kind] Title`, and the lines under it.
         case callout(kind: String, title: [UInt16], lines: Range<Int>)
         /// A fenced block: its info string (`swift`, `bit-view …`) and lines;
-        /// `closed` is false when the page ends inside it.
-        case code(info: String, lines: Range<Int>, closed: Bool)
+        /// `closed` is false when the page ends inside it. `embed`: the
+        /// collection it shows, when the editor reads it as an embed.
+        case code(info: String, lines: Range<Int>, closed: Bool, embed: (collection: String, view: String?)?)
         /// `$$` … `$$` (lines joined by spaces) or `$$x$$`.
         case math(latex: String, closed: Bool)
         /// Consecutive attachment lines: one image, or a gallery.
@@ -67,7 +68,8 @@ struct RenderPage {
                 let info = text(of: n).trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "`~ "))
                 var k = n + 1
                 while k < lines.count, lines[k].style.block != .codeFence { k += 1 }
-                out.append(.code(info: info, lines: (n + 1)..<k, closed: k < lines.count))
+                let embed = CollectionEmbed.parse(doc, fenceAt: n, in: units).map { ($0.collection, $0.view) }
+                out.append(.code(info: info, lines: (n + 1)..<k, closed: k < lines.count, embed: embed))
                 n = k + 1
             case .mathFence:
                 var k = n + 1

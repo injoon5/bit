@@ -150,7 +150,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     // MARK: - Properties and collections (M4)
 
     private func updateProperties(_ page: Page?) {
-        guard let page else { textView.engine.titleAccessoryHeight = 0; return }
+        guard let page else { textView.titleAccessoryHeight = 0; return }
         // A row follows its collection's schema: watch the parent too.
         if page.parentId != parentPage?.id || parentObservation == nil {
             parentPage = page.parentId.flatMap { App.store.page($0) }
@@ -163,13 +163,13 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
                 }
             }
         }
-        properties.theme = textView.engine.theme
+        properties.theme = textView.theme
         properties.update(page: page, collection: parentPage?.kind == .collection ? parentPage : nil)
         updatePropertiesHeight()
     }
 
     private func updatePropertiesHeight() {
-        textView.engine.titleAccessoryHeight = properties.fittingHeight
+        textView.titleAccessoryHeight = properties.fittingHeight
     }
 
     private func updateCollection(_ page: Page?) {
@@ -182,14 +182,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         if collectionPane?.collectionId != page.id {
             collectionPane?.removeFromSuperview()
-            let pane = MacCollectionPane(collectionId: page.id, theme: textView.engine.theme)
+            let pane = MacCollectionPane(collectionId: page.id, theme: textView.theme)
             pane.onOpen = { [weak self] id in self?.onOpenPage?(id) }
             pane.onHeightChange = { [weak self] in self?.document.layoutContents() }
             document.addSubview(pane)
             collectionPane = pane
             document.collection = pane
         }
-        collectionPane?.theme = textView.engine.theme
+        collectionPane?.theme = textView.theme
         document.layoutContents()
     }
 
@@ -281,7 +281,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     func setFont(_ font: PageFont) {
         defaultTheme.font = font
-        textView.setPage(font: font, width: textView.engine.theme.width)
+        textView.setPage(font: font)
     }
 
     private func saveFont(_ font: PageFont) {
@@ -326,17 +326,17 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     @objc func exportPDF(_ sender: Any?) {
         session?.save()
-        PDFExport.run(.export, pageId: session?.pageId, markdown: textView.string, font: textView.engine.theme.font, from: view.window)
+        PDFExport.run(.export, pageId: session?.pageId, markdown: textView.string, font: textView.theme.font, from: view.window)
     }
 
     /// ⌘P: the same template sheet, then the print panel.
     @objc func printPage(_ sender: Any?) {
         session?.save()
-        PDFExport.run(.print, pageId: session?.pageId, markdown: textView.string, font: textView.engine.theme.font, from: view.window)
+        PDFExport.run(.print, pageId: session?.pageId, markdown: textView.string, font: textView.theme.font, from: view.window)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let theme = textView.engine.theme
+        let theme = textView.theme
         switch item.action {
         case #selector(useSFPro(_:)): item.state = theme.font == .sfPro ? .on : .off
         case #selector(useNewYork(_:)): item.state = theme.font == .newYork ? .on : .off
@@ -368,7 +368,7 @@ final class EditorDocumentView: NSView {
         let width = clip.bounds.width
         if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
         if textView.frame.minY != 0 { textView.setFrameOrigin(.zero) }
-        let column = textView.engine.theme.width.columnWidth
+        let column = textView.theme.width.columnWidth
         let x = textView.textContainerInset.width
         var y = textView.frame.maxY
         if let collection {

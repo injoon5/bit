@@ -16,24 +16,36 @@ enum LaunchHooks {
         guard !started else { return false }
         started = true
         let o = options
+        if o.startsSync, let arg = o.sharePage { LaunchShare.run(arg) }
         // `journal` measures the journal stream (5-1).
         if o.bench.contains("journal") {
             await JournalBench(library: library).run()
             return true
         }
+        // `collection` measures the "Big collection" screen (M4).
+        if o.bench.contains("collection") {
+            await CollectionBench(library: library).run()
+            return true
+        }
         // `pagescroll` measures the page `-BitPage` names (after the usual
         // launch, see `afterLaunch`); the other benchmarks and the export use the
-        // sample text in an editor with no page behind it.
-        guard (!o.bench.isEmpty && !o.bench.contains("pagescroll")) || o.exportPDF != nil else { return false }
-        let editor = EditorViewController(pageId: nil)
+        // sample text, detached from today's page as on the Mac.
+        guard (!o.bench.isEmpty && !o.bench.contains("pagescroll")) || o.exportPDF != nil,
+              let today = try? await App.store.dailyPage(DailyNotes.today()) else { return false }
+        let editor = EditorViewController(pageId: today.id)
         library.navigationController?.pushViewController(editor, animated: false)
-        editor.loadViewIfNeeded()
-        editor.textView.load(SampleDocuments.editorSample)
+        editor.loadDetached(SampleDocuments.editorSample)
         if let path = o.exportPDF {
             Task { await SamplePDFs.export(to: path, template: o.template, font: o.font ?? .newYork) }
         }
         if !o.bench.isEmpty { runBench(on: editor) }
         return true
+    }
+
+    /// Every editor, once its page is loaded: `-BitFont` until the page's own
+    /// settings change.
+    static func configure(_ editor: EditorViewController) {
+        if let font = options.font { editor.setFont(font) }
     }
 
     /// After the usual first screen opened: `-BitBench pagescroll` on that

@@ -210,7 +210,7 @@ public enum TypstRenderer {
                 } else {
                     out += callout
                 }
-            case .code(let info, let lines, let closed):
+            case .code(let info, let lines, let closed, _):
                 out += "```\(info.split(separator: " ").first.map(String.init) ?? "")\n"
                 // Raw blocks only end at a matching fence, so content stays verbatim.
                 for n in lines { out += page.text(of: n).replacingOccurrences(of: "```", with: "`\u{200B}``") + "\n" }

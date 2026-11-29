@@ -316,11 +316,6 @@ public enum CollectionSupport {
         }
     }
 
-    public static func columns(_ schema: [PropDef], view: CollectionView) -> [PropDef] {
-        guard let visible = view.visible else { return schema }
-        return schema.filter { visible.contains($0.key) }
-    }
-
     /// "2 Filters", for the filter button's title.
     public static func filterTitle(_ view: CollectionView) -> String {
         view.filters.isEmpty ? "Filter" : view.filters.count == 1 ? "1 Filter" : "\(view.filters.count) Filters"

@@ -67,12 +67,16 @@ extension BitTextView {
         set { ownUndo = newValue ? UndoManager() : nil }
     }
 
-    /// The page's font and width (the Aa settings). False when they didn't change.
+    /// The look the text is styled with (fixed sizes from `init(theme:)`, the page's font and width).
+    public var theme: EditorTheme { engine.theme }
+
+    /// The page's font and width (the Aa settings); a nil width keeps the
+    /// current one. False when they didn't change.
     @discardableResult
-    public func setPage(font: PageFont, width: PageWidth) -> Bool {
+    public func setPage(font: PageFont, width: PageWidth? = nil) -> Bool {
         var theme = engine.theme
         theme.font = font
-        theme.width = width
+        theme.width = width ?? theme.width
         guard theme != engine.theme else { return false }
         engine.theme = theme
         #if os(macOS)
@@ -81,6 +85,20 @@ extension BitTextView {
         let sel = textSelection
         if sel.length == 0, !isComposing { typingAttributes = engine.typingAttributes(at: sel.location) }
         return true
+    }
+
+    /// The height of the `titleAccessory` (0 = none): the room the title's
+    /// paragraph spacing makes for it.
+    public var titleAccessoryHeight: CGFloat {
+        get { engine.titleAccessoryHeight }
+        set { engine.titleAccessoryHeight = newValue }
+    }
+
+    /// Runs a slash command picked in completion over its `trigger` text.
+    public func runSlash(_ command: SlashCommand, trigger: Range<Int>) {
+        runCommand { text, document, _ in
+            trigger.upperBound <= text.length ? EditCommands.slash(command, text: text, document: document, trigger: trigger) : nil
+        }
     }
 
     /// Focuses the text with the caret at the end of the title (the first line).
@@ -105,6 +123,13 @@ extension BitTextView {
         apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
                                     caret: min(textSelection.location, engine.storage.length)))
     }
+
+    // MARK: - For benchmarks and self-checks
+
+    @_spi(Checks) public var document: MarkdownDocument { engine.document }
+    @_spi(Checks) public var stats: EditorEngine.Stats { engine.stats }
+    @_spi(Checks) public var tables: [TableBlock] { engine.tables }
+    @_spi(Checks) public func emptyLineCaretHeight(at caret: Int) -> CGFloat? { engine.emptyLineCaretHeight(at: caret) }
 
     // MARK: - Width
 

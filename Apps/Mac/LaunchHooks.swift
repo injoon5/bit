@@ -57,6 +57,7 @@ enum LaunchHooks {
 
     /// After launch, with the first window up.
     static func run(_ wc: MainWindowController) {
+        if options.startsSync, let arg = options.sharePage { LaunchShare.run(arg) }
         // Real-input tests: this editor's own input source (e.g. 2-Set Korean),
         // without touching the system's.
         if let source = options.inputSource {
@@ -168,7 +169,7 @@ enum LaunchHooks {
                         return nil
                     }
                     let ind = tv.window?.contentView.flatMap(find)
-                    benchLog("emptycaret \(label): key \(tv.window?.isKeyWindow ?? false) indicator \(ind.map { "\($0.frame) in \(type(of: $0.superview!)) (tv? \($0.superview === tv))" } ?? "none") sel \(tv.selectedRange().location) emptyH \(tv.engine.emptyLineCaretHeight(at: tv.selectedRange().location) ?? -1)")
+                    benchLog("emptycaret \(label): key \(tv.window?.isKeyWindow ?? false) indicator \(ind.map { "\($0.frame) in \(type(of: $0.superview!)) (tv? \($0.superview === tv))" } ?? "none") sel \(tv.selectedRange().location) emptyH \(tv.emptyLineCaretHeight(at: tv.selectedRange().location) ?? -1)")
                 }
                 // The blank line after the first paragraph.
                 tv.moveRight(nil)

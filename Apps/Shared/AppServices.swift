@@ -61,8 +61,12 @@ enum App {
         if name == "today" { return (try? await store.dailyPage(DailyNotes.today()).id).map(Place.page) }
         if name == "journal" { return .journal }
         if name == "tasks" { return .tasks }
-        let title = aliases[name] ?? name
-        return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }.map { .page($0.id) }
+        return page(matching: aliases[name] ?? name).map { .page($0.id) }
+    }
+
+    /// The first page whose title contains `text` (the `-BitPage` and `-BitSharePage` flags).
+    static func page(matching text: String) -> PageSummary? {
+        store.summaries().first { $0.title.localizedCaseInsensitiveContains(text) }
     }
 }
 

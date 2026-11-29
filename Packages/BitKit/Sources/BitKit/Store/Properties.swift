@@ -311,6 +311,12 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
             ?? .init(id: Kind.table.rawValue, kind: .table)
     }
 
+    /// The columns this view shows, in schema order (the share page and the apps alike).
+    public func columns(_ schema: [PropDef]) -> [PropDef] {
+        guard let visible else { return schema }
+        return schema.filter { visible.contains($0.key) }
+    }
+
     /// Sorts by `key`; the key it already sorts by again flips the direction.
     public mutating func toggleSort(_ key: String) {
         sort = .init(key: key, descending: sort.map { $0.key == key && !$0.descending } ?? false)

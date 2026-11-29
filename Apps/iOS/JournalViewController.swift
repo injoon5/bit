@@ -316,7 +316,12 @@ final class JournalCollectionView: UICollectionView {
 /// scroll (the stream does), sized to its text. The title line is a button
 /// to the full page, with a quiet chevron after the title.
 final class JournalDayCell: UICollectionViewCell {
-    let textView = BitTextView(theme: .iPhone)
+    let textView: BitTextView = {
+        // A day's title is a header in the stream, not a page title (your note: too big).
+        var theme = EditorTheme.iPhone
+        theme.titleScale = 22.0 / 17
+        return BitTextView(theme: theme)
+    }()
     private(set) var session: PageSession?
     private(set) var iso: String?
     weak var owner: JournalViewController? {
@@ -334,10 +339,6 @@ final class JournalDayCell: UICollectionViewCell {
         textView.automaticFullLayout = false
         textView.ownsUndo = true
         textView.isScrollEnabled = false
-        // A day's title is a header in the stream, not a page title (your note: too big).
-        var theme = textView.engine.theme
-        theme.titleScale = 22.0 / 17
-        textView.engine.theme = theme
         textView.textContainerInset = UIEdgeInsets(top: 14, left: BitLook.textMargin, bottom: 18, right: BitLook.textMargin)
         textView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(textView)
@@ -398,9 +399,7 @@ final class JournalDayCell: UICollectionViewCell {
         let key = page?.font ?? ""
         guard key != fontKey else { return }
         fontKey = key
-        var theme = textView.engine.theme
-        theme.font = page?.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro
-        if theme != textView.engine.theme { textView.engine.theme = theme }
+        textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro)
     }
 
     func focusAtEnd() {

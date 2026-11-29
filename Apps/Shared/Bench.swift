@@ -169,3 +169,16 @@ enum SamplePDFs {
             .write(to: base.deletingPathExtension().appendingPathExtension("json"))
     }
 }
+
+/// `-BitSharePage "<title>[:snapshot|live|off]"` (both apps' launch hooks, once
+/// sync has started): shares a page on a scratch vault without clicks and
+/// prints `BITSHARE <title> <link|off>`.
+enum LaunchShare {
+    static func run(_ arg: String) {
+        let parts = arg.split(separator: ":").map(String.init)
+        guard let title = parts.first, let page = App.page(matching: title) else { return }
+        let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
+        let s = ShareService.shared.setMode(mode, for: page.id)
+        print("BITSHARE \(page.title) \(s.map { ShareService.shared.url($0.slug).absoluteString } ?? "off")")
+    }
+}

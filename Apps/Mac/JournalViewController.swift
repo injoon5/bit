@@ -406,7 +406,7 @@ final class JournalDayCell: NSTableCellView {
             text.frame = NSRect(x: 0, y: 0, width: w, height: text.frame.height)
         }
         let x = text.textContainerOrigin.x
-        let column = min(text.engine.theme.width.columnWidth, w - 2 * x)
+        let column = min(text.theme.width.columnWidth, w - 2 * x)
         rule.frame = NSRect(x: x, y: bounds.height - 1, width: max(0, column), height: 1)
         openButton.frame = NSRect(x: x + column - 22, y: text.textContainerInset.height + 8, width: 22, height: 22)
     }

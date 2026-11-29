@@ -22,7 +22,7 @@ public protocol EmbedView: AnyObject {
 /// `textLayoutManager` is still there after every edit.
 public final class BitTextView: UITextView {
 
-    public let engine: EditorEngine
+    let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
     public var callbacks = BitTextViewCallbacks()
     var ownUndo: UndoManager?
@@ -222,7 +222,7 @@ public final class BitTextView: UITextView {
     }
 
     /// A view laid over the space after the title (the properties grid, M4).
-    /// Set `engine.titleAccessoryHeight` to its height to make the room.
+    /// Set `titleAccessoryHeight` to its height to make the room.
     public var titleAccessory: UIView? {
         didSet {
             oldValue?.removeFromSuperview()

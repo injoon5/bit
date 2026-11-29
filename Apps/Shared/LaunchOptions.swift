@@ -128,8 +128,4 @@ nonisolated struct LaunchOptions: Sendable {
     /// Sync and share links stay off for benchmarks and exports at launch
     /// (clean numbers, and a run that quits soon after).
     var startsSync: Bool { bench.isEmpty && exportPDF == nil && exportMarkdown == nil }
-
-    /// The iPhone collection screen logs its open and relayout times on a
-    /// benchmark store (`-BitSeedCollection N`).
-    var logsCollectionTimings: Bool { seedCollection > 0 }
 }

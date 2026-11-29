@@ -53,7 +53,6 @@ final class CollectionViewController: UICollectionViewController {
     private var keyboardOverlap: CGFloat = 0
     /// The row count under the switcher.
     private static let countHeight: CGFloat = 26
-    private static let benchmarking = LaunchOptions.current.logsCollectionTimings
     /// Section 0: the text, the switcher's place and the count; the rows follow.
     var headerHeight: CGFloat { textHeight + Self.tabBarHeight + Self.countHeight }
 
@@ -110,8 +109,6 @@ final class CollectionViewController: UICollectionViewController {
         }
     }
 
-    private let created = CACurrentMediaTime()
-
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(false, animated: animated)
@@ -167,9 +164,7 @@ final class CollectionViewController: UICollectionViewController {
         guard let page else { return }
         guard (page.font, page.width) != lastSettings else { return }
         lastSettings = (page.font, page.width)
-        var theme = textView.engine.theme
-        theme.font = page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro
-        if theme != textView.engine.theme { textView.engine.theme = theme }
+        textView.setPage(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro)
         textHeightMayHaveChanged()
     }
 
@@ -184,15 +179,9 @@ final class CollectionViewController: UICollectionViewController {
         let h = measureText()
         guard abs(h - textHeight) > 0.5 else { return }
         textHeight = h
-        let t0 = CACurrentMediaTime()
         placeTabBar()
         collectionView.collectionViewLayout.invalidateLayout()
         if current.kind == .table { tableLayout.invalidateLayout() }
-        if Self.benchmarking {
-            collectionView.layoutIfNeeded()
-            let line = "collection text height change, \(rows.count) rows, \(current.kind.rawValue): relayout \(String(format: "%.1f", (CACurrentMediaTime() - t0) * 1000)) ms"
-            benchLog(line)
-        }
     }
 
     private func keyboardMoved(_ end: CGRect) {
@@ -231,9 +220,6 @@ final class CollectionViewController: UICollectionViewController {
             let end = (textView.text as NSString).range(of: "\n").location
             textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
         }
-        if Self.benchmarking {
-            benchLog("collection \(rows.count) rows, \(current.kind.rawValue): open to appeared \(Int((CACurrentMediaTime() - created) * 1000)) ms")
-        }
     }
 
     // MARK: - Data
@@ -248,7 +234,7 @@ final class CollectionViewController: UICollectionViewController {
         let index = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
         if tabs.selectedSegmentIndex != index { tabs.selectedSegmentIndex = index }
         rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
-        columns = CollectionSupport.columns(new.schema, view: current)
+        columns = current.columns(new.schema)
         dateDef = current.kind == .calendar ? CollectionQuery.calendarDate(current, schema: new.schema) : nil
         byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
         navigationItem.backButtonTitle = new.page.displayTitle

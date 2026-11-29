@@ -166,12 +166,12 @@ public enum HTMLRenderer {
                     let heading = inline(title, LineParser.inline(title))
                     let label = heading.isEmpty ? esc(calloutLabel(kind, korean: korean)) : heading
                     out += "<aside class=\"callout \(esc(kind))\"><p class=\"callout-title\">\(label)</p>\(paragraphs(lines))</aside>\n"
-                case .code(let info, let lines, let closed):
+                case .code(let info, let lines, let closed, let embed):
                     let code = esc(lines.map(page.text(of:)).joined(separator: "\n"))
-                    if !closed {
+                    if let embed {
+                        out += collectionView(embed.collection, view: embed.view)
+                    } else if !closed {
                         out += "<pre><code>\(code)</code></pre>\n"
-                    } else if info.hasPrefix("bit-view") {
-                        out += collectionView(info)
                     } else {
                         out += "<pre><code\(info.isEmpty ? "" : " class=\"language-\(esc(info))\"")>\(code)</code></pre>\n"
                     }
@@ -238,9 +238,9 @@ public enum HTMLRenderer {
 
         /// A `bit-view collection=p:<id> view=<kind>` block: the collection's
         /// rows as a table (or a list / cards), read-only.
-        mutating func collectionView(_ info: String) -> String {
-            guard let embed = CollectionEmbed.parse(info: info), let snap = options.collection(embed.collection) else { return "" }
-            let view = CollectionView.resolve(embed.view, in: snap.views)
+        mutating func collectionView(_ collection: String, view name: String?) -> String {
+            guard let snap = options.collection(collection) else { return "" }
+            let view = CollectionView.resolve(name, in: snap.views)
             var images: [String] = []
             let html = HTMLRenderer.collectionHTML(snap, view: view) { src in
                 guard let url = options.image(src) else { return nil }
@@ -324,7 +324,7 @@ public enum HTMLRenderer {
     /// A collection's rows under a view (sort and filter applied), read-only.
     public static func collectionHTML(_ snap: CollectionSnapshot, view: CollectionView, image: (String) -> String? = { _ in nil }) -> String {
         let rows = CollectionQuery.apply(view, schema: snap.schema, rows: snap.rows)
-        let columns = view.visible.map { keys in keys.compactMap { k in snap.schema.first { $0.key == k } } } ?? snap.schema
+        let columns = view.columns(snap.schema)
         var out = "<div class=\"collection cv-\(view.kind.rawValue)\"><p class=\"collection-title\">\(esc(snap.page.title))</p>"
         switch view.kind {
         case .table:

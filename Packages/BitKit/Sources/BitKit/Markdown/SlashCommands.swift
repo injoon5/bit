@@ -229,4 +229,15 @@ public enum CollectionEmbed {
         }
         return id.map { ($0, view) }
     }
+
+    /// The embed a fence opens at line `i`, by the one rule the editor and share pages share: an opening line of
+    /// exactly three backticks and `bit-view` naming a collection, closed by a fence within 3 lines (an embed has
+    /// no body). Any other fence is a code block.
+    public static func parse(_ doc: MarkdownDocument, fenceAt i: Int, in text: some UTF16Text) -> (close: Int, collection: String, view: String?)? {
+        let open = String(decoding: text.utf16Units(in: doc.lines[i].range), as: UTF16.self).trimmingCharacters(in: .whitespaces)
+        guard open.hasPrefix("```bit-view"),
+              let close = (i + 1..<min(doc.lines.count, i + 4)).first(where: { doc.lines[$0].style.block == .codeFence }),
+              let embed = parse(info: String(open.dropFirst(3))) else { return nil }
+        return (close, embed.collection, embed.view)
+    }
 }

@@ -48,7 +48,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 |---|---|
 | `-BitSeed YES` | The sample pages |
 | `-BitSeedExtra N` | N extra empty pages |
-| `-BitSeedCollection N` | A "Big collection" with N rows (M4 benchmark); the iPhone collection screen then logs its open and relayout times |
+| `-BitSeedCollection N` | A "Big collection" with N rows (the M4 `collection` benchmark) |
 | `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
 | `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
 
@@ -88,7 +88,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 
 | Flag | What it does |
 |---|---|
-| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal` (`pagescroll` sweeps the `-BitPage` page). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
+| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal,collection` (`pagescroll` sweeps the `-BitPage` page; `journal` and `collection` each run alone). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
 | `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
 | `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
 | `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |

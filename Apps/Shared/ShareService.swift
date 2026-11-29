@@ -44,15 +44,6 @@ final class ShareService {
         accountObserver = NotificationCenter.default.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconcile() }
         }
-        // Tests on a scratch store: `-BitSharePage "<title>[:snapshot|live|off]"`.
-        if let arg = LaunchOptions.current.sharePage {
-            let parts = arg.split(separator: ":").map(String.init)
-            if let page = App.store.summaries().first(where: { $0.title.localizedCaseInsensitiveContains(parts[0]) }) {
-                let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
-                let s = setMode(mode, for: page.id)
-                print("BITSHARE \(page.title) \(s.map { url($0.slug).absoluteString } ?? "off")")
-            }
-        }
     }
 
     private var accountObserver: NSObjectProtocol?

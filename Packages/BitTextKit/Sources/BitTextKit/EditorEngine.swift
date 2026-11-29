@@ -16,11 +16,11 @@ import UIKit
 ///   (Korean composition); the dirty range is kept and styled after commit.
 /// - Markers that a caret move reveals fade in over 120 ms (§16.2). Typing
 ///   never fades (it would flicker), and nothing fades with Reduce Motion.
-public final class EditorEngine: NSObject {
+@_spi(Checks) public final class EditorEngine: NSObject {
 
     let storage: NSTextStorage
     let styler: MarkdownStyler
-    public private(set) var document: MarkdownDocument
+    private(set) var document: MarkdownDocument
 
     /// Asked before every restyle. The view answers whether IME composition is active.
     var isComposing: () -> Bool = { false }
@@ -41,7 +41,7 @@ public final class EditorEngine: NSObject {
         public var lastParseMs: Double = 0
         public var fades = 0
     }
-    @_spi(Checks) public private(set) var stats = Stats()
+    private(set) var stats = Stats()
 
     private var dirty: Range<Int>? = nil
     private var styledSelection: Range<Int>? = nil
@@ -64,7 +64,7 @@ public final class EditorEngine: NSObject {
         observeAttachments()
     }
 
-    public var theme: EditorTheme {
+    var theme: EditorTheme {
         get { styler.theme }
         set {
             guard newValue != styler.theme else { return }
@@ -162,7 +162,7 @@ public final class EditorEngine: NSObject {
     /// of a line, so blank lines don't open big gaps). The caret there should
     /// still be a full body line tall: this is that height, or nil when the
     /// caret's line has text (M2-30).
-    public func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
+    func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
         guard !document.lines.isEmpty, caret <= storage.length else { return nil }
         let line = document.lines[document.lineIndex(containing: caret)]
         guard case .blank = line.style.block else { return nil }
@@ -178,7 +178,7 @@ public final class EditorEngine: NSObject {
 
     /// The height of the properties grid under the title (0 = none). The
     /// title's paragraph spacing makes the room; the view lays the grid over it.
-    public var titleAccessoryHeight: CGFloat {
+    var titleAccessoryHeight: CGFloat {
         get { styler.titleGap }
         set {
             guard abs(newValue - styler.titleGap) > 0.5 else { return }
@@ -239,15 +239,11 @@ public final class EditorEngine: NSObject {
             while i < lines.count {
                 switch lines[i].style.block {
                 case .codeFence:
-                    // A `bit-view` fence closes within a few lines (it has no body).
-                    let open = text.substring(with: NSRange(location: lines[i].start, length: lines[i].length)).trimmingCharacters(in: .whitespaces)
-                    guard open.hasPrefix("```bit-view"),
-                          let close = (i + 1..<min(lines.count, i + 4)).first(where: { if case .codeFence = lines[$0].style.block { return true }; return false }),
-                          let embed = CollectionEmbed.parse(info: String(open.dropFirst(3))) else { i += 1; continue }
-                    add(.embed(embeds.count), lines: i..<(close + 1))
-                    embeds.append(EmbedBlock(lines: i..<(close + 1), range: lines[i].start..<lines[close].end,
+                    guard let embed = CollectionEmbed.parse(document, fenceAt: i, in: text) else { i += 1; continue }
+                    add(.embed(embeds.count), lines: i..<(embed.close + 1))
+                    embeds.append(EmbedBlock(lines: i..<(embed.close + 1), range: lines[i].start..<lines[embed.close].end,
                                              collectionId: embed.collection, view: embed.view))
-                    i = close + 1
+                    i = embed.close + 1
                 case .mathLine:
                     add(.math(math.count), lines: i..<(i + 1))
                     math.append(MathBlock(lines: i..<(i + 1), range: lines[i].range, latex: lines[i].style.runs.first?.payload ?? ""))
@@ -320,7 +316,7 @@ public final class EditorEngine: NSObject {
 
     /// Every table in the document. A table never shows its pipes (M3-9): it
     /// is always a table view, edited through the table UI.
-    public var tables: [TableBlock] { blocks.tables }
+    var tables: [TableBlock] { blocks.tables }
     var embeds: [EmbedBlock] { blocks.embeds }
 
     /// The view's height for a block (set by the text view, which owns the views).

@@ -12,7 +12,7 @@ import BitKit
 /// - AI is off: Writing Tools, inline predictions, grammar checking.
 public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecognizerDelegate {
 
-    public let engine: EditorEngine
+    let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
     public var callbacks = BitTextViewCallbacks()
     var ownUndo: UndoManager?
@@ -204,7 +204,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     /// A view laid over the space after the title (the properties grid, M4).
-    /// Set `engine.titleAccessoryHeight` to its height to make the room.
+    /// Set `titleAccessoryHeight` to its height to make the room.
     public var titleAccessory: NSView? {
         didSet {
             oldValue?.removeFromSuperview()

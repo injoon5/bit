@@ -102,7 +102,7 @@ enum TableSelfTest {
     static func run(in text: BitTextView, log: @escaping (String) -> Void) async {
         let window = text.window
         func tableText() -> String {
-            text.engine.tables.first.map { (text.string as NSString).substring(with: NSRange(location: $0.range.lowerBound, length: $0.range.count)) } ?? "(no table)"
+            text.tables.first.map { (text.string as NSString).substring(with: NSRange(location: $0.range.lowerBound, length: $0.range.count)) } ?? "(no table)"
         }
         func editing(_ view: any CheckableTable) -> String {
             view.editingPosition.map { "row \($0.row) col \($0.column)" } ?? "nothing"
@@ -173,7 +173,7 @@ enum TableSelfTest {
         window?.makeFirstResponder(text)
 
         // 7. The caret never stops inside the table: arrowing into it lands past it.
-        if let t = text.engine.tables.first {
+        if let t = text.tables.first {
             text.setSelectedRange(NSRange(location: t.range.lowerBound - 1, length: 0))
             text.setSelectedRange(NSRange(location: t.range.lowerBound + 4, length: 0))
             await pause()

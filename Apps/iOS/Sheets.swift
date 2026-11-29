@@ -602,16 +602,11 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             Task { try? await App.store.setSettings(pageId, font: font, width: PageWidth.allCases[c.selectedSegmentIndex].rawValue) }
         }, for: .valueChanged)
 
-        let stats = UILabel()
-        stats.text = PageText.stats(text).detail
-        stats.numberOfLines = 0
-        stats.font = .preferredFont(forTextStyle: .footnote)
-        stats.textColor = .secondaryLabel
-        stats.textAlignment = .center
-
-        // Share (D12, M4): Off / Snapshot / Live, then the link and what to do with it.
-        // A stock pop-up button (the up/down chevron control; your note).
+        // Share (D12, M4), as one inset card: the mode (a stock pop-up), the
+        // link with Copy, then Share / Edit Link / Update. A caption says what
+        // the mode means.
         let setting = ShareSetting(page?.share)
+        let signedIn = SyncController.shared.isSignedIn
         let shareIndex = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
         let share = UIButton(configuration: .plain())
         share.showsMenuAsPrimaryAction = true
@@ -622,67 +617,155 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
                 self.showLink(ShareService.shared.setMode(i == 0 ? nil : i == 1 ? .snapshot : .live, for: self.pageId))
             }
         })
-        share.isEnabled = SyncController.shared.isSignedIn
+        share.isEnabled = signedIn
         share.accessibilityLabel = "Share link"
         share.setContentHuggingPriority(.required, for: .horizontal)
         let shareLabel = UILabel()
-        shareLabel.text = SyncController.shared.isSignedIn ? "Share Link" : "Share Link (sign in to sync)"
+        shareLabel.text = "Share Link"
         shareLabel.font = .preferredFont(forTextStyle: .body)
-        let shareRow = UIStackView(arrangedSubviews: [shareLabel, share])
-        shareRow.alignment = .center
-        linkLabel.font = .preferredFont(forTextStyle: .footnote)
+        let modeRow = row([shareLabel, UIView(), share])
+
+        linkLabel.font = .preferredFont(forTextStyle: .callout)
         linkLabel.textColor = .secondaryLabel
         linkLabel.lineBreakMode = .byTruncatingMiddle
-        func small(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> UIButton {
-            var c = UIButton.Configuration.gray()
-            c.title = title
-            c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12))
-            c.imagePadding = 4
-            c.cornerStyle = .capsule
-            c.buttonSize = .small
-            return UIButton(configuration: c, primaryAction: UIAction { _ in action() })
-        }
-        let copy = small("Copy", "doc.on.doc") { [weak self] in
+        let copy = UIButton(configuration: .plain(), primaryAction: UIAction { [weak self] _ in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
             UIPasteboard.general.url = ShareService.shared.url(slug)
+            self.copied()
+        })
+        copy.configuration?.image = UIImage(systemName: "doc.on.doc")
+        copy.configuration?.preferredSymbolConfigurationForImage = .init(textStyle: .body)
+        copy.configuration?.baseForegroundColor = .tintColor
+        copy.configuration?.contentInsets = .zero
+        copy.accessibilityLabel = "Copy Link"
+        copy.setContentHuggingPriority(.required, for: .horizontal)
+        copyButton = copy
+        let linkLine = row([linkLabel, copy])
+
+        func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> UIButton {
+            var c = UIButton.Configuration.plain()
+            c.title = title
+            c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline))
+            c.imagePadding = 6
+            c.contentInsets = .zero
+            c.titleTextAttributesTransformer = .init { var a = $0; a.font = .preferredFont(forTextStyle: .subheadline); return a }
+            return UIButton(configuration: c, primaryAction: UIAction { _ in run() })
         }
-        let send = small("Share", "square.and.arrow.up") { [weak self] in
+        let send = action("Share", "square.and.arrow.up") { [weak self] in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
             let vc = UIActivityViewController(activityItems: [ShareService.shared.url(slug)], applicationActivities: nil)
-            vc.popoverPresentationController?.sourceView = self.linkRow
+            vc.popoverPresentationController?.sourceView = self.linkSection
             self.present(vc, animated: true)
         }
-        let edit = small("Edit", "pencil") { [weak self] in self?.editLink() }
-        updateButton = small("Update", "arrow.clockwise") { [weak self] in
+        let edit = action("Edit Link", "pencil") { [weak self] in self?.editLink() }
+        let update = action("Update", "arrow.clockwise") { [weak self] in
             guard let self else { return }
             let id = self.pageId
             Task { try? await ShareService.shared.publish(id) }
         }
-        let buttons = UIStackView(arrangedSubviews: [copy, send, edit, updateButton!, UIView()])
-        buttons.spacing = 8
-        linkRow.axis = .vertical
-        linkRow.spacing = 8
-        linkRow.addArrangedSubview(linkLabel)
-        linkRow.addArrangedSubview(buttons)
+        updateButton = update
+        let actions = UIStackView(arrangedSubviews: [send, edit, update])
+        actions.distribution = .fillEqually
+        let actionLine = row([actions])
+
+        linkSection.axis = .vertical
+        linkSection.addArrangedSubview(separator())
+        linkSection.addArrangedSubview(linkLine)
+        linkSection.addArrangedSubview(separator())
+        linkSection.addArrangedSubview(actionLine)
+        let card = UIStackView(arrangedSubviews: [modeRow, linkSection])
+        card.axis = .vertical
+        card.backgroundColor = .secondarySystemBackground
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        caption.font = .preferredFont(forTextStyle: .footnote)
+        caption.textColor = .secondaryLabel
+        caption.numberOfLines = 0
+        let shareGroup = UIStackView(arrangedSubviews: [card, captionWrap])
+        shareGroup.axis = .vertical
+        shareGroup.spacing = 6
+        captionWrap.addSubview(caption)
+        caption.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            caption.topAnchor.constraint(equalTo: captionWrap.topAnchor),
+            caption.bottomAnchor.constraint(equalTo: captionWrap.bottomAnchor),
+            caption.leadingAnchor.constraint(equalTo: captionWrap.leadingAnchor, constant: 16),
+            caption.trailingAnchor.constraint(equalTo: captionWrap.trailingAnchor, constant: -16),
+        ])
         showLink(setting)
 
+        // Counts: characters and words (your note), as two figures.
+        let counts = PageText.stats(text)
+        func figure(_ n: Int, _ noun: String) -> UIView {
+            let number = UILabel()
+            number.text = n.formatted()
+            number.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .semibold)
+            let label = UILabel()
+            label.text = n == 1 ? noun : noun + "s"
+            label.font = .preferredFont(forTextStyle: .footnote)
+            label.textColor = .secondaryLabel
+            let v = UIStackView(arrangedSubviews: [number, label])
+            v.axis = .vertical
+            v.alignment = .center
+            v.spacing = 1
+            return v
+        }
+        let stats = UIStackView(arrangedSubviews: [figure(counts.characters, "character"), figure(counts.words, "word")])
+        stats.spacing = 44
+        let statsLine = UIStackView(arrangedSubviews: [UIView(), stats, UIView()])
+        statsLine.distribution = .equalCentering
+
         content.axis = .vertical
-        content.spacing = 16
+        content.spacing = 20
         content.addArrangedSubview(tiles)
         content.addArrangedSubview(width)
-        content.addArrangedSubview(shareRow)
-        content.addArrangedSubview(linkRow)
-        content.setCustomSpacing(6, after: shareRow)
-        content.addArrangedSubview(stats)
-        content.setCustomSpacing(14, after: width)
+        content.addArrangedSubview(shareGroup)
+        content.addArrangedSubview(statsLine)
+        content.setCustomSpacing(12, after: tiles)
+        content.setCustomSpacing(24, after: shareGroup)
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
             content.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            width.heightAnchor.constraint(equalToConstant: 36),
         ])
+    }
+
+    /// A 44 pt row inside the share card (16 pt insets).
+    private func row(_ views: [UIView]) -> UIStackView {
+        let r = UIStackView(arrangedSubviews: views)
+        r.alignment = .center
+        r.spacing = 8
+        r.isLayoutMarginsRelativeArrangement = true
+        r.directionalLayoutMargins = .init(top: 0, leading: 16, bottom: 0, trailing: 16)
+        r.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return r
+    }
+
+    /// A hairline inset like a list's.
+    private func separator() -> UIView {
+        let wrap = UIView()
+        let line = UIView()
+        line.backgroundColor = .separator
+        line.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(line)
+        NSLayoutConstraint.activate([
+            wrap.heightAnchor.constraint(equalToConstant: 1 / 3),
+            line.topAnchor.constraint(equalTo: wrap.topAnchor),
+            line.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            line.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
+            line.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+        ])
+        return wrap
+    }
+
+    /// Copy: the icon turns into a check for a moment.
+    private func copied() {
+        copyButton?.configuration?.image = UIImage(systemName: "checkmark")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.copyButton?.configuration?.image = UIImage(systemName: "doc.on.doc")
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -697,13 +780,25 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
     // MARK: - Share
 
     private let linkLabel = UILabel()
-    private let linkRow = UIStackView()
+    private let linkSection = UIStackView()
+    private let caption = UILabel()
+    private let captionWrap = UIView()
     private var updateButton: UIButton?
+    private var copyButton: UIButton?
 
     private func showLink(_ setting: ShareSetting?) {
-        linkRow.isHidden = setting == nil
+        linkSection.isHidden = setting == nil
         updateButton?.isHidden = setting?.mode != .snapshot
-        if let setting { linkLabel.text = ShareService.shared.url(setting.slug).absoluteString.replacingOccurrences(of: "https://", with: "") }
+        if let setting {
+            let url = ShareService.shared.url(setting.slug)
+            linkLabel.text = (url.host() ?? "") + (url.port.map { ":\($0)" } ?? "") + url.path()
+        }
+        let meaning: String = switch setting?.mode {
+        case nil: "Only you can see this page."
+        case .snapshot: "Anyone with the link sees the page as it was when you shared it. Update publishes your changes."
+        case .live: "Anyone with the link sees the page as it is now. It follows your edits within a few seconds."
+        }
+        caption.text = SyncController.shared.isSignedIn ? meaning : "Sign in to sync in Settings to share pages."
         view.setNeedsLayout()
     }
 

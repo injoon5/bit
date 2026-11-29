@@ -83,10 +83,21 @@ final class PageSettingsViewController: FittingPopoverViewController {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stats = NSTextField(labelWithString: PageText.stats(text).detail)
-        stats.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        stats.textColor = .secondaryLabelColor
-        stats.maximumNumberOfLines = 0
+        // Counts: characters and words (your note), no separators.
+        let counts = PageText.stats(text)
+        func figure(_ n: Int, _ noun: String) -> NSView {
+            let number = NSTextField(labelWithString: n.formatted())
+            number.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+            let label = NSTextField(labelWithString: n == 1 ? noun : noun + "s")
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = .secondaryLabelColor
+            let v = NSStackView(views: [number, label])
+            v.orientation = .vertical
+            v.spacing = 1
+            return v
+        }
+        let stats = NSStackView(views: [figure(counts.characters, "character"), figure(counts.words, "word")])
+        stats.spacing = 36
 
         let focusLabel = NSTextField(labelWithString: "Focus Mode")
         let focusHint = NSTextField(labelWithString: "Dims everything but the text in this window.")

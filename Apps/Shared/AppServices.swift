@@ -48,7 +48,7 @@ enum App {
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
         if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
-            _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
+            _ = try? await store.seedCollection(title: "Big collection", rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
         let journal = UserDefaults.standard.integer(forKey: "BitSeedJournal")
@@ -330,7 +330,7 @@ enum Completion {
     static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
-            return SlashCommand.matches(query, includeImage: supportsImages).prefix(12).map {
+            return SlashCommand.matches(query).prefix(12).map {
                 CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
             }
         case .date(_, let query):
@@ -375,9 +375,6 @@ enum Completion {
         }
     }
 
-    /// `/image` shows once pasting and picking images exist (M3 images).
-    nonisolated(unsafe) static var supportsImages = true
-
     /// The edit a slash command makes, from the text view's current text.
     static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
         #if os(macOS)
@@ -397,17 +394,11 @@ enum Completion {
         case .date(let iso):
             return "@\(iso)"
         case .page(let id, let title):
-            return link(id: id, title: title)
+            return PageLink.markdown(id: id, title: title)
         case .create(let title):
             guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
-            return link(id: page.id, title: title.isEmpty ? "Untitled" : title)
+            return PageLink.markdown(id: page.id, title: title.isEmpty ? PageText.untitled : title)
         }
-    }
-
-    static func link(id: String, title: String) -> String {
-        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
-            .replacingOccurrences(of: "[[", with: "[ [")
-        return "[[\(clean)|p:\(id)]]"
     }
 }
 

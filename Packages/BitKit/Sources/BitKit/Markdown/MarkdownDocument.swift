@@ -126,14 +126,7 @@ public struct MarkdownDocument: Sendable {
         return result
     }
 
-    /// Absolute-coordinate helpers for consumers that don't want to add `start` themselves.
-    public func absoluteRuns(ofLine i: Int) -> [StyleRun] {
-        let s = lines[i].start
-        return lines[i].style.runs.map {
-            StyleRun(range: ($0.range.lowerBound + s)..<($0.range.upperBound + s), style: $0.style, payload: $0.payload)
-        }
-    }
-
+    /// A line's markers in document coordinates.
     public func absoluteMarkers(ofLine i: Int) -> [HiddenMarker] {
         let s = lines[i].start
         return lines[i].style.markers.map {

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="generator" content="bit">
+<title>Kitchen sink &amp; &lt;escapes&gt; &quot;quoted&quot; &#39;single&#39; #notatag</title>
+<meta property="og:type" content="article">
+<meta property="og:title" content="Kitchen sink &amp; &lt;escapes&gt; &quot;quoted&quot; &#39;single&#39; #notatag">
+<meta name="description" content="Plain text with bold, italic, both, code with $ and *, and under. Links: Some page, Shared page, an embed Embedded, and No target. External: [the site](https://example.com/a?b=c&amp;d=…">
+<meta property="og:description" content="Plain text with bold, italic, both, code with $ and *, and under. Links: Some page, Shared page, an embed Embedded, and No target. External: [the site](https://example.com/a?b=c&amp;d=…">
+<meta property="og:site_name" content="bit">
+<meta property="og:locale" content="en_US">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:url" content="https://bit.ij5.dev/s/slug">
+<meta property="og:image" content="https://bit.ij5.dev/s/slug/b/og">
+<style>/* css */</style>
+</head>
+<body class="sans">
+<article>
+<h1 class="title">Kitchen sink &amp; &lt;escapes&gt; &quot;quoted&quot; &#39;single&#39; <span class="tag">#notatag</span></h1>
+<dl class="props">
+<div><dt>Status</dt><dd><span class="pill">Draft</span></dd></div>
+<div><dt>Tags</dt><dd><span class="pill">a &amp; b</span> <span class="pill">c</span></dd></div>
+<div><dt>Due</dt><dd><time>2026-12-03</time></dd></div>
+<div><dt>Budget</dt><dd>1,800,000</dd></div>
+<div><dt>Packed</dt><dd><span class="check"></span></dd></div>
+<div><dt>Done</dt><dd><span class="check on">✓</span></dd></div>
+<div><dt>Site</dt><dd><a href="https://bit.ij5.dev" rel="noopener noreferrer nofollow">https://bit.ij5.dev</a></dd></div>
+<div><dt>Note</dt><dd>&lt;plain&gt; &quot;text&quot;</dd></div>
+</dl>
+<p>Plain text with <strong>bold</strong>, <em>italic</em>, <strong><em>both</em></strong>, <code>code with $ and *</code>, and <em>under</em>.</p>
+<p>Links: <span class="pagelink">Some page</span>, <a class="pagelink" href="https://bit.ij5.dev/s/other">Shared page</a>, an embed <span class="pagelink">Embedded</span>, and <span class="pagelink">No target</span>.</p>
+<p>External: <a href="https://example.com/a?b=c&amp;d=e" rel="noopener noreferrer nofollow">the site</a>, <a href="mailto:a@b.co" rel="noopener noreferrer nofollow">mail me</a>, bare <a href="https://bit.ij5.dev/path" rel="noopener noreferrer nofollow">https://bit.ij5.dev/path</a>, and (<a href="https://example.com/x" rel="noopener noreferrer nofollow">https://example.com/x</a>).</p>
+<p>Dates <time datetime="2026-11-29">2026-11-29</time> and tags <span class="tag">#tag/sub</span> <span class="tag">#한글태그</span>, <mark>highlighted</mark> text, a note<sup class="fnref" id="ref-1"><a href="#fn-1">1</a></sup> and again<sup class="fnref" id="ref-1"><a href="#fn-1">1</a></sup>, a second<sup class="fnref" id="ref-2"><a href="#fn-2">2</a></sup>, and a missing one[^zz].</p>
+<p>Math inline <span class="math" role="math" aria-label="x^2 + y_1"><svg data-latex="I">9</svg></span> and <span class="math" role="math" aria-label="\frac{1}{2}"><svg data-latex="I">11</svg></span>, escaped \$5 and \*stars\*.</p>
+<p>Typst specials: # * _ ` $ &lt; &gt; @ [ ] = - + / ~ \ and HTML: &lt; &gt; &amp; &quot; &#39;</p>
+<h2>Heading two</h2>
+<h3>Heading three</h3>
+<h4>Heading four</h4>
+<h5>Heading five</h5>
+<h6>Heading six</h6>
+<ul>
+<li>Bullet one</li>
+<li>Bullet two with <strong>bold</strong><ul>
+<li>Nested bullet<ul>
+<li>Deeper bullet</li>
+</ul>
+</li>
+<li>Back to nested</li>
+</ul>
+</li>
+<li>Bullet three</li>
+<li>Star bullet</li>
+<li>Plus bullet</li>
+</ul>
+<ol>
+<li>First</li>
+<li>Second<ol>
+<li>Nested ordered</li>
+</ol>
+</li>
+<li>Third</li>
+</ol>
+<ol start="5">
+<li>Starts at five</li>
+<li>Six</li>
+</ol>
+<ul class="tasks">
+<li class="task"><span class="box" aria-hidden="true"></span><span>Open task <time datetime="2026-12-01">2026-12-01</time></span></li>
+<li class="task done"><span class="box" aria-hidden="true">✓</span><span>Done task</span><ul class="tasks">
+<li class="task"><span class="box" aria-hidden="true"></span><span>Nested task</span></li>
+</ul>
+</li>
+<li class="task"><span class="box" aria-hidden="true"></span><span>Task with a <span class="pagelink">link</span></span></li>
+</ul>
+<ol>
+<li>Ordered right after tasks</li>
+</ol>
+<ul>
+<li>bullet after ordered</li>
+</ul>
+<p>A paragraph right after a list.</p>
+<ul class="tasks">
+<li class="task done"><span class="box" aria-hidden="true">✓</span><span>Capital X</span></li>
+</ul>
+<blockquote><p>A plain quote with <em>emphasis</em>.</p><p>Second line of the quote.</p></blockquote>
+<aside class="callout note"><p class="callout-title">Note</p><p>A note without a title.</p></aside>
+<aside class="callout tip"><p class="callout-title">A tip title with <strong>bold</strong></p><p>Tip body.</p><p>Second tip line.</p></aside>
+<aside class="callout warning"><p class="callout-title">Folded warning</p><p>Careful.</p></aside>
+<aside class="callout abstract"><p class="callout-title">Summary first</p><p>The abstract body.</p></aside>
+<aside class="callout success"><p class="callout-title">Success</p><p>Done well.</p></aside>
+<aside class="callout custom"><p class="callout-title">Custom kind</p><p>Unknown kinds fall back.</p></aside>
+<aside class="callout summary"><p class="callout-title">Summary</p><p>A second summary-like callout.</p><p></p><p>[!note] Not a callout header on a later line.</p></aside>
+<pre><code class="language-swift">let x = &quot;&lt;tag&gt; &amp; \&quot;quotes\&quot;&quot;
+print(x) // done</code></pre>
+<pre><code>tilde fence with ``` inside</code></pre>
+<pre><code>no language</code></pre>
+<pre><code class="language-md extra words">nested ``` fence</code></pre>
+<div class="table"><table>
+<thead><tr><th>Name</th><th class="c">Count</th><th class="r">Date</th></tr></thead>
+<tbody>
+<tr><td>Beta [[p</td><td class="c">p:abc123]]</td><td class="r">10</td></tr>
+<tr><td><strong>Alpha</strong></td><td class="c">3</td><td class="r"><time datetime="2026-01-02">2026-01-02</time></td></tr>
+<tr><td>Gamma <span class="math" role="math" aria-label="x"><svg data-latex="I">1</svg></span></td><td class="c">2</td><td class="r"><time datetime="2025-12-31">2025-12-31</time></td></tr>
+</tbody></table></div>
+<p>| Just | pipes |</p>
+<p>| no delimiter |</p>
+<div class="table"><table>
+<thead><tr><th>A</th><th>B</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>2 | 3</td></tr>
+</tbody></table></div>
+<p>Text between tables.</p>
+<hr>
+<hr>
+<hr>
+<ul>
+<li>- -</li>
+</ul>
+<p>Paragraph after rules.</p>
+<div class="math display" role="math" aria-label="\sum_{i=1}^{n} i = \frac{n(n+1)}{2}"><svg data-latex="D">35</svg></div>
+<div class="math display" role="math" aria-label="E = mc^2"><svg data-latex="D">8</svg></div>
+<div class="math display" role="math" aria-label="a+b"><svg data-latex="D">3</svg></div>
+<div class="math display" role="math" aria-label=""><svg data-latex="D">0</svg></div>
+<div class="gallery"><figure><img src="/s/slug/b/aaaaaaaa" alt="photo" loading="lazy"></figure><figure><img src="/s/slug/b/bbbbbbbb" alt="second photo" loading="lazy"></figure><figure><span class="file">report.pdf</span></figure></div>
+<div class="gallery"><figure><span class="file">single</span></figure><figure><img src="/s/slug/b/dddddddd" alt="indented two" loading="lazy"></figure></div>
+<figure><img src="/s/slug/b/dddddddd" alt="" loading="lazy"></figure>
+<p>Paragraph after image.</p>
+<p>— Ada Lovelace</p>
+<p>-- Charles Babbage</p>
+<p>– En dash name</p>
+<div class="collection cv-table"><p class="collection-title">Bookshelf &amp; &lt;co&gt;</p><div class="table"><table><thead><tr><th>Name</th><th>Status</th><th class="r">Pages</th><th>Finished</th><th>Tags</th><th>Owned</th><th>Link</th></tr></thead><tbody>
+<tr><td>&lt;b&gt;Middlemarch&lt;/b&gt;</td><td><span class="pill">To read</span></td><td class="r">880</td><td></td><td></td><td></td><td>not a url</td></tr>
+<tr><td>Piranesi</td><td><span class="pill">Reading</span></td><td class="r">272</td><td></td><td><span class="pill">novel</span></td><td><span class="check on">✓</span></td><td><a href="https://en.wikipedia.org/wiki/Piranesi_(novel)" rel="noopener noreferrer nofollow">https://en.wikipedia.org/wiki/Piranesi_(novel)</a></td></tr>
+<tr><td>소년이 온다</td><td><span class="pill">Done</span></td><td class="r">216</td><td><time>2026-11-14</time></td><td><span class="pill">novel</span> <span class="pill">classic</span></td><td><span class="check"></span></td><td></td></tr>
+<tr><td>Untitled</td><td></td><td class="r"></td><td><time>2026-10-02</time></td><td></td><td></td><td></td></tr>
+</tbody></table></div></div>
+<div class="collection cv-list"><p class="collection-title">Bookshelf &amp; &lt;co&gt;</p><ul class="rows"><li><span class="row-title">Piranesi</span> <span class="meta">272, <span class="pill">Reading</span></span></li><li><span class="row-title">&lt;b&gt;Middlemarch&lt;/b&gt;</span> <span class="meta">880, <span class="pill">To read</span></span></li><li><span class="row-title">소년이 온다</span> <span class="meta">216, <span class="pill">Done</span></span></li><li><span class="row-title">Untitled</span></li></ul></div>
+<div class="collection cv-calendar"><p class="collection-title">Bookshelf &amp; &lt;co&gt;</p><ul class="rows"><li><time>2026-10-02</time> <span class="row-title">Untitled</span></li><li><time>2026-11-14</time> <span class="row-title">소년이 온다</span></li></ul></div>
+<div class="collection cv-table"><p class="collection-title">Bookshelf &amp; &lt;co&gt;</p><div class="table"><table><thead><tr><th>Name</th><th>Status</th><th class="r">Pages</th><th>Finished</th><th>Tags</th><th>Owned</th><th>Link</th></tr></thead><tbody>
+<tr><td>&lt;b&gt;Middlemarch&lt;/b&gt;</td><td><span class="pill">To read</span></td><td class="r">880</td><td></td><td></td><td></td><td>not a url</td></tr>
+<tr><td>Piranesi</td><td><span class="pill">Reading</span></td><td class="r">272</td><td></td><td><span class="pill">novel</span></td><td><span class="check on">✓</span></td><td><a href="https://en.wikipedia.org/wiki/Piranesi_(novel)" rel="noopener noreferrer nofollow">https://en.wikipedia.org/wiki/Piranesi_(novel)</a></td></tr>
+<tr><td>소년이 온다</td><td><span class="pill">Done</span></td><td class="r">216</td><td><time>2026-11-14</time></td><td><span class="pill">novel</span> <span class="pill">classic</span></td><td><span class="check"></span></td><td></td></tr>
+<tr><td>Untitled</td><td></td><td class="r"></td><td><time>2026-10-02</time></td><td></td><td></td><td></td></tr>
+</tbody></table></div></div>
+<p>Last line.</p>
+<section class="footnotes"><hr><ol>
+<li id="fn-1">Footnote <strong>a</strong> with a <a href="https://example.com" rel="noopener noreferrer nofollow">link</a> and <span class="math" role="math" aria-label="y"><svg data-latex="I">1</svg></span> and <span class="pagelink">x</span>. <a href="#ref-1" class="back">↩</a></li>
+<li id="fn-2">Footnote b, <mark>marked</mark>. <a href="#ref-2" class="back">↩</a></li>
+</ol></section>
+<footer>Updated 2026-11-29</footer>
+</article>
+</body>
+</html>
+
+<!-- blobs: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd -->

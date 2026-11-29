@@ -94,11 +94,10 @@ public enum SlashCommand: String, Sendable, CaseIterable {
     }
 
     /// Commands matching `query`, best first (all of them for an empty query).
-    public static func matches(_ query: String, includeImage: Bool) -> [SlashCommand] {
-        let all = allCases.filter { includeImage || $0 != .image }
+    public static func matches(_ query: String) -> [SlashCommand] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return all }
-        let scored: [(SlashCommand, Int)] = all.compactMap { c in
+        guard !q.isEmpty else { return allCases }
+        let scored: [(SlashCommand, Int)] = allCases.compactMap { c in
             let best = ([c.title, c.rawValue] + c.aliases).compactMap { FuzzyMatch.score(q, $0) }.max()
             return best.map { (c, $0) }
         }
@@ -201,9 +200,33 @@ extension EditCommands {
     }
 }
 
+/// `[[Title|p:<id>]]`: a link to a page.
+public enum PageLink {
+    /// The title can't end the link early or start another one: `|` → `-`, `]]` → `] ]`, `[[` → `[ [`.
+    public static func markdown(id: String, title: String) -> String {
+        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
+            .replacingOccurrences(of: "[[", with: "[ [")
+        return "[[\(clean)|p:\(id)]]"
+    }
+}
+
 /// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).
 public enum CollectionEmbed {
     public static func markdown(collection id: String, view: String = "table") -> String {
         "```bit-view collection=p:\(id) view=\(view)\n```"
+    }
+
+    /// A fence's info string (`bit-view collection=p:<id> view=<kind>`): the
+    /// collection's id, and the view if it names one. Nil without a collection.
+    public static func parse(info: String) -> (collection: String, view: String?)? {
+        guard info.hasPrefix("bit-view") else { return nil }
+        var id: String?, view: String?
+        for part in info.dropFirst(8).split(separator: " ") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
+            if kv[0] == "view" { view = kv[1] }
+        }
+        return id.map { ($0, view) }
     }
 }

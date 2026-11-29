@@ -3,7 +3,7 @@ import Foundation
 /// Renders a page to one self-contained HTML document for share links
 /// (M4, D12; PLAN §5: rendered on the device, the Worker only stores it).
 ///
-/// It walks the same `MarkdownDocument` as the editor and `TypstRenderer`, so
+/// It walks the editor's parse like `TypstRenderer` does (`RenderPage`), so
 /// a shared page has the structure of its print: the title, then each line
 /// as its own paragraph (M0-1), headings, lists, tasks, quotes and callouts,
 /// code, booktabs tables, galleries, footnotes, highlights. Math comes as SVG
@@ -15,7 +15,6 @@ public enum HTMLRenderer {
     public struct Options: Sendable {
         /// `sf` → the system sans (Pretendard-like), `ny` → New York / Nanum Myeongjo.
         public var serif: Bool
-        public var lang: String?
         /// The page's properties grid (Q-E), already in order.
         public var properties: [(name: String, value: PropValue)]
         /// LaTeX → an `<svg>` (display or inline), or nil to show the source.
@@ -33,13 +32,12 @@ public enum HTMLRenderer {
         /// The share's own address, for `og:url` (link previews group by it).
         public var url: String? = nil
 
-        public init(serif: Bool = false, lang: String? = nil, properties: [(name: String, value: PropValue)] = [],
+        public init(serif: Bool = false, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
                     image: @escaping @Sendable (String) -> String? = { _ in nil },
                     collection: @escaping @Sendable (String) -> CollectionSnapshot? = { _ in nil },
                     footer: String? = nil) {
             self.serif = serif
-            self.lang = lang
             self.properties = properties
             self.math = math
             self.image = image
@@ -50,16 +48,14 @@ public enum HTMLRenderer {
 
     /// The page as HTML, plus every `blob:` source it shows (to copy into the share).
     public static func render(_ markdown: String, options o: Options = Options()) -> (html: String, blobs: [String]) {
-        let text = PageText.nfc(markdown)
-        let units = Array(text.utf16)
-        let doc = MarkdownDocument(text: units)
-        let korean = PageText.stats(text).isMostlyKorean
-        var ctx = Context(options: o, footnoteDefs: TypstRenderer.footnotes(doc, units))
-        ctx.korean = o.lang.map { $0 == "ko" } ?? korean
-        let titleLine = doc.lines.first
-        let title = titleLine.map { PageText.plain(Array(units[$0.start..<$0.end]), $0.style).trimmingCharacters(in: .whitespaces) } ?? ""
+        let page = RenderPage(markdown)
+        let korean = PageText.stats(page.text).isMostlyKorean
+        var ctx = Context(options: o, footnoteDefs: page.footnotes)
+        ctx.korean = korean
+        let hasTitle = !page.doc.lines.isEmpty
+        let title = hasTitle ? PageText.plain(page.units(of: 0), page.style(of: 0)).trimmingCharacters(in: .whitespaces) : ""
         var body = ""
-        body += "<h1 class=\"title\">\(titleLine.map { ctx.inline(Array(units[$0.start..<$0.end]), $0.style) } ?? "")</h1>\n"
+        body += "<h1 class=\"title\">\(hasTitle ? ctx.inline(page.units(of: 0), page.style(of: 0)) : "")</h1>\n"
         if !o.properties.isEmpty {
             body += "<dl class=\"props\">\n"
             for (name, value) in o.properties {
@@ -67,7 +63,7 @@ public enum HTMLRenderer {
             }
             body += "</dl>\n"
         }
-        body += ctx.blocks(doc, units)
+        body += ctx.blocks(page)
         if !ctx.notes.isEmpty {
             body += "<section class=\"footnotes\"><hr><ol>\n"
             for (i, note) in ctx.notes.enumerated() {
@@ -76,10 +72,10 @@ public enum HTMLRenderer {
             body += "</ol></section>\n"
         }
         if let footer = o.footer { body += "<footer>\(esc(footer))</footer>\n" }
-        let lang = o.lang ?? (korean ? "ko" : "en")
+        let lang = korean ? "ko" : "en"
         // Link previews (Messages, KakaoTalk): the start of the text. The image and a
         // favicon come with bit's branding (PLAN §21).
-        let description = String(PageText.preview(text, maxLength: 180))
+        let description = String(PageText.preview(page.text, maxLength: 180))
         let html = """
             <!doctype html>
             <html lang="\(lang)">
@@ -89,9 +85,9 @@ public enum HTMLRenderer {
             <meta name="robots" content="noindex, nofollow">
             <meta name="color-scheme" content="light dark">
             <meta name="generator" content="bit">
-            <title>\(esc(title.isEmpty ? "Untitled" : title))</title>
+            <title>\(esc(title.isEmpty ? PageText.untitled : title))</title>
             <meta property="og:type" content="article">
-            <meta property="og:title" content="\(esc(title.isEmpty ? "Untitled" : title))">
+            <meta property="og:title" content="\(esc(title.isEmpty ? PageText.untitled : title))">
             <meta name="description" content="\(esc(description))">
             <meta property="og:description" content="\(esc(description))">
             <meta property="og:site_name" content="bit">
@@ -126,139 +122,76 @@ public enum HTMLRenderer {
             self.footnoteDefs = footnoteDefs
         }
 
-        mutating func blocks(_ doc: MarkdownDocument, _ units: [UInt16]) -> String {
+        mutating func blocks(_ page: RenderPage) -> String {
             var out = ""
-            let tables = Dictionary(doc.tableBlocks(in: units).map { ($0.lines.lowerBound, $0) }, uniquingKeysWith: { a, _ in a })
-            let lines = doc.lines
-            var n = 1
-            var codeLines: [String]? = nil
-            var codeLang = ""
-            var mathLines: [String]? = nil
             var list: [String] = []          // open list tags, innermost last
-            func text(_ i: Int) -> String { String(decoding: units[lines[i].start..<lines[i].end], as: UTF16.self) }
-            func content(_ i: Int) -> (units: [UInt16], style: LineStyle) {
-                (Array(units[lines[i].start..<lines[i].end]), lines[i].style)
-            }
             // Items stay open, so a nested list sits inside its parent item (valid HTML).
             func closeLists(_ out: inout String, to depth: Int = 0) {
                 while list.count > depth { out += "</li>\n</\(list.removeLast())>\n" }
             }
+            func paragraphs(_ lines: Range<Int>) -> String {
+                lines.map { "<p>\(inline(page.units(of: $0), page.style(of: $0)))</p>" }.joined()
+            }
 
-            while n < lines.count {
-                let line = lines[n]
-                let raw = text(n)
-                let trimmed = raw.trimmingCharacters(in: .whitespaces)
-                if var code = codeLines {
-                    if case .codeFence = line.style.block {
-                        if codeLang.hasPrefix("bit-view") {
-                            out += collectionView(codeLang)
-                        } else {
-                            out += "<pre><code\(codeLang.isEmpty ? "" : " class=\"language-\(esc(codeLang))\"")>\(esc(code.joined(separator: "\n")))</code></pre>\n"
-                        }
-                        codeLines = nil
-                    } else {
-                        code.append(raw)
-                        codeLines = code
-                    }
-                    n += 1; continue
-                }
-                if var math = mathLines {
-                    if trimmed == "$$" {
-                        out += displayMath(math.joined(separator: " "))
-                        mathLines = nil
-                    } else { math.append(raw); mathLines = math }
-                    n += 1; continue
-                }
-                let isList: Bool = { switch line.style.block { case .bullet, .ordered, .task: true; default: false } }()
-                if !isList { closeLists(&out) }
-                if trimmed == "$$" { mathLines = []; n += 1; continue }
-                if trimmed.count > 4, trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$") {
-                    out += displayMath(String(trimmed.dropFirst(2).dropLast(2))); n += 1; continue
-                }
-                if let block = tables[n] {
-                    out += table(block.table)
-                    n = block.lines.upperBound; continue
-                }
-                switch line.style.block {
-                case .codeFence:
-                    codeLang = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "`~ "))
-                    codeLines = []
-                    n += 1
-                case .code, .math, .mathFence, .mathLine, .blank:
-                    n += 1
-                case .heading(let level):
+            for block in page.blocks() {
+                if case .item = block {} else { closeLists(&out) }
+                switch block {
+                case .heading(let level, let n):
                     let h = min(6, max(2, level))
-                    let (u, s) = content(n)
-                    out += "<h\(h)>\(inline(u, s))</h\(h)>\n"
-                    n += 1
-                case .quote:
-                    var parts: [String] = []
-                    var kind: String?
-                    var calloutTitle = ""
-                    var k = n
-                    while k < lines.count, case .quote = lines[k].style.block {
-                        let c = String(decoding: units[(lines[k].start + lines[k].style.contentStart)..<lines[k].end], as: UTF16.self)
-                        if k == n, let m = c.range(of: #"^\[!([A-Za-z]+)\][+-]?\s*"#, options: .regularExpression) {
-                            kind = String(c[m].dropFirst(2).prefix { $0 != "]" }).lowercased()
-                            let rest = Array(String(c[m.upperBound...]).utf16)
-                            calloutTitle = inline(rest, LineParser.inline(rest))
-                        } else {
-                            let (u, s) = content(k)
-                            parts.append("<p>\(inline(u, s))</p>")
-                        }
-                        k += 1
-                    }
-                    if let kind {
-                        let label = calloutTitle.isEmpty ? esc(calloutLabel(kind, korean: korean)) : calloutTitle
-                        out += "<aside class=\"callout \(esc(kind))\"><p class=\"callout-title\">\(label)</p>\(parts.joined())</aside>\n"
-                    } else {
-                        out += "<blockquote>\(parts.joined())</blockquote>\n"
-                    }
-                    n = k
-                case .bullet(let indent), .ordered(let indent, _), .task(let indent, _):
-                    let depth = indent / 2 + 1
-                    let tag: String = { if case .ordered = line.style.block { return "ol" }; return "ul" }()
+                    out += "<h\(h)>\(inline(page.units(of: n), page.style(of: n)))</h\(h)>\n"
+                case .paragraph(let n):
+                    out += "<p>\(inline(page.units(of: n), page.style(of: n)))</p>\n"
+                case .item(let n, let level, _):
+                    let style = page.style(of: n)
+                    let depth = level + 1
+                    let tag: String = { if case .ordered = style.block { return "ol" }; return "ul" }()
                     if list.count > depth { closeLists(&out, to: depth) }
                     if list.count == depth, list.last != tag { closeLists(&out, to: depth - 1) }
                     if list.count == depth { out += "</li>\n" }      // the previous item at this depth
                     while list.count < depth {
                         var open = "<\(tag)"
-                        if case .ordered(_, let number) = line.style.block, number != 1, list.count == depth - 1 { open += " start=\"\(number)\"" }
-                        if case .task = line.style.block { open += " class=\"tasks\"" }
+                        if case .ordered(_, let number) = style.block, number != 1, list.count == depth - 1 { open += " start=\"\(number)\"" }
+                        if case .task = style.block { open += " class=\"tasks\"" }
                         out += open + ">\n"
                         list.append(tag)
                     }
-                    let (u, s) = content(n)
-                    if case .task(_, let checked) = line.style.block {
-                        out += "<li class=\"task\(checked ? " done" : "")\"><span class=\"box\" aria-hidden=\"true\">\(checked ? "✓" : "")</span><span>\(inline(u, s))</span>"
+                    if case .task(_, let checked) = style.block {
+                        out += "<li class=\"task\(checked ? " done" : "")\"><span class=\"box\" aria-hidden=\"true\">\(checked ? "✓" : "")</span><span>\(inline(page.units(of: n), style))</span>"
                     } else {
-                        out += "<li>\(inline(u, s))"
+                        out += "<li>\(inline(page.units(of: n), style))"
                     }
-                    n += 1
-                case .image:
-                    var items: [String] = []
-                    var k = n
-                    while k < lines.count, case .image = lines[k].style.block {
-                        if let item = attachment(text(k).trimmingCharacters(in: .whitespaces)) { items.append(item) }
-                        k += 1
+                case .quote(let lines):
+                    out += "<blockquote>\(paragraphs(lines))</blockquote>\n"
+                case .callout(let kind, let title, let lines):
+                    let heading = inline(title, LineParser.inline(title))
+                    let label = heading.isEmpty ? esc(calloutLabel(kind, korean: korean)) : heading
+                    out += "<aside class=\"callout \(esc(kind))\"><p class=\"callout-title\">\(label)</p>\(paragraphs(lines))</aside>\n"
+                case .code(let info, let lines, let closed):
+                    let code = esc(lines.map(page.text(of:)).joined(separator: "\n"))
+                    if !closed {
+                        out += "<pre><code>\(code)</code></pre>\n"
+                    } else if info.hasPrefix("bit-view") {
+                        out += collectionView(info)
+                    } else {
+                        out += "<pre><code\(info.isEmpty ? "" : " class=\"language-\(esc(info))\"")>\(code)</code></pre>\n"
                     }
-                    if items.count == 1 { out += "<figure>\(items[0])</figure>\n" }
-                    else if !items.isEmpty { out += "<div class=\"gallery\">\(items.map { "<figure>\($0)</figure>" }.joined())</div>\n" }
-                    n = k
-                case .tableRow, .tableDelimiter, .tableAttributes:
-                    out += "<p>\(esc(raw))</p>\n"
-                    n += 1
-                case .paragraph:
-                    if raw.range(of: #"^\[\^[^\]\s]+\]:"#, options: .regularExpression) != nil { n += 1; continue }
-                    if trimmed.range(of: #"^(-{3,}|\*{3,}|_{3,})$"#, options: .regularExpression) != nil { out += "<hr>\n"; n += 1; continue }
-                    let (u, s) = content(n)
-                    out += "<p>\(inline(u, s))</p>\n"
-                    n += 1
+                case .math(let latex, _):
+                    out += displayMath(latex)
+                case .attachments(let items):
+                    let figures = items.map { attachment($0.alt, $0.src) }
+                    if figures.count == 1 { out += "<figure>\(figures[0])</figure>\n" }
+                    else if !figures.isEmpty { out += "<div class=\"gallery\">\(figures.map { "<figure>\($0)</figure>" }.joined())</div>\n" }
+                case .table(let t):
+                    out += table(t)
+                case .pipes(let n):
+                    out += "<p>\(esc(page.text(of: n)))</p>\n"
+                case .rule:
+                    out += "<hr>\n"
+                case .gap:
+                    break
                 }
             }
             closeLists(&out)
-            if let code = codeLines { out += "<pre><code>\(esc(code.joined(separator: "\n")))</code></pre>\n" }
-            if let math = mathLines { out += displayMath(math.joined(separator: " ")) }
             return out
         }
 
@@ -268,12 +201,9 @@ public enum HTMLRenderer {
         }
 
         /// `![name](src)` → an image, or a file name for PDFs and other files.
-        mutating func attachment(_ line: String) -> String? {
-            guard line.hasPrefix("!["), let close = line.range(of: "]("), line.hasSuffix(")") else { return nil }
-            let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
-            let src = String(line[close.upperBound..<line.index(before: line.endIndex)])
-            let ext = (alt as NSString).pathExtension.lowercased()
-            let isFile = ["pdf", "zip", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "txt", "csv"].contains(ext)
+        mutating func attachment(_ alt: String, _ src: String) -> String {
+            // Share pages have always shown `.md` and `.json` attachments as images.
+            let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {
                 if src.hasPrefix("blob:") { blobs.append(String(src.dropFirst(5))) }
                 return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\" loading=\"lazy\">"
@@ -309,14 +239,8 @@ public enum HTMLRenderer {
         /// A `bit-view collection=p:<id> view=<kind>` block: the collection's
         /// rows as a table (or a list / cards), read-only.
         mutating func collectionView(_ info: String) -> String {
-            var id: String?, kind = "table"
-            for part in info.split(separator: " ") {
-                let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
-                guard kv.count == 2 else { continue }
-                if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
-                if kv[0] == "view" { kind = kv[1] }
-            }
-            guard let id, let snap = options.collection(id) else { return "" }
+            guard let embed = CollectionEmbed.parse(info: info), let snap = options.collection(embed.collection) else { return "" }
+            let kind = embed.view ?? "table"
             let view = snap.views.first { $0.id == kind || $0.kind.rawValue == kind } ?? CollectionView(kind: .table)
             var images: [String] = []
             let html = HTMLRenderer.collectionHTML(snap, view: view) { src in
@@ -331,26 +255,11 @@ public enum HTMLRenderer {
         // MARK: Inline
 
         mutating func inline(_ line: [UInt16], _ style: LineStyle) -> String {
-            var hidden = [Bool](repeating: false, count: line.count)
-            for i in 0..<min(style.contentStart, line.count) { hidden[i] = true }
-            for m in style.markers { for i in m.range where i < line.count { hidden[i] = true } }
             var out = ""
-            var i = 0
-            var runIndex = 0
-            let runs = style.runs
-            while i < line.count {
-                if hidden[i] { i += 1; continue }
-                while runIndex < runs.count, runs[runIndex].range.upperBound <= i { runIndex += 1 }
-                if runIndex < runs.count, runs[runIndex].range.contains(i) {
-                    let run = runs[runIndex]
-                    let visible = run.range.filter { $0 >= i && !hidden[$0] }.map { line[$0] }
-                    out += wrap(String(decoding: visible, as: UTF16.self), run)
-                    i = run.range.upperBound
-                } else {
-                    var j = i
-                    while j < line.count, !hidden[j], !(runIndex < runs.count && runs[runIndex].range.contains(j)) { j += 1 }
-                    out += plain(String(decoding: line[i..<j], as: UTF16.self))
-                    i = j
+            for piece in RenderPage.pieces(line, style) {
+                switch piece {
+                case .text(let s): out += plain(s)
+                case .run(let s, let run): out += wrap(s, run)
                 }
             }
             return out
@@ -381,42 +290,32 @@ public enum HTMLRenderer {
             return "<code class=\"math\">\(esc(latex))</code>"
         }
 
-        /// Text with `$math$`, `[text](url)`, bare URLs, `==highlight==`, `[^note]`.
+        /// Text outside the parser's runs: links (http(s) and mailto), highlights, footnote refs (`Dialect.spans`).
         mutating func plain(_ s: String) -> String {
-            guard s.contains(where: { "$[h=".contains($0) }) else { return esc(s) }
-            let pattern = #"\$([^$\s][^$]*?)\$|\[([^\]]+)\]\(((?:https?://|mailto:)[^\s)]+)\)|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
-            guard let re = try? NSRegularExpression(pattern: pattern) else { return esc(s) }
-            let ns = s as NSString
             var out = ""
-            var last = 0
-            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-                out += esc(ns.substring(with: NSRange(location: last, length: m.range.location - last)))
-                func g(_ k: Int) -> String? { m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
-                if let math = g(1) {
-                    out += inlineMath(math)
-                } else if let label = g(2), let url = g(3) {
+            for span in Dialect.spans(s, mailto: true) {
+                switch span {
+                case .text(let t):
+                    out += esc(t)
+                case .link(let label, let url):
                     out += "<a href=\"\(esc(url))\" rel=\"noopener noreferrer nofollow\">\(esc(label))</a>"
-                } else if let url = g(4) {
+                case .url(let url):
                     out += "<a href=\"\(esc(url))\" rel=\"noopener noreferrer nofollow\">\(esc(url))</a>"
-                } else if let mark = g(5) {
+                case .mark(let mark):
                     out += "<mark>\(esc(mark))</mark>"
-                } else if let id = g(6), let def = footnoteDefs[id] {
+                case .footnote(let id, let raw):
+                    guard let def = footnoteDefs[id] else { out += esc(raw); continue }
                     let number: Int
                     if let k = noteIndex[id] { number = k } else {
                         let u = Array(def.utf16)
                         var nested = Context(options: options, footnoteDefs: [:])
                         notes.append(nested.inline(u, LineParser.inline(u)))
-                        blobs += nested.blobs
                         number = notes.count
                         noteIndex[id] = number
                     }
                     out += "<sup class=\"fnref\" id=\"ref-\(number)\"><a href=\"#fn-\(number)\">\(number)</a></sup>"
-                } else {
-                    out += esc(ns.substring(with: m.range))
                 }
-                last = m.range.location + m.range.length
             }
-            out += esc(ns.substring(from: last))
             return out
         }
     }

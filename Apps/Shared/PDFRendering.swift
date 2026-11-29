@@ -44,7 +44,7 @@ enum PDFRendering {
 
     /// What a page prints with: its own choice, or the default.
     static func choice(for page: Page?) -> PrintChoice {
-        PrintChoice(stored: page?.printTemplate, kind: page?.kind ?? .note)
+        PrintChoice(stored: page?.printTemplate)
     }
 
     /// The print font: the explicit choice, else the page's Aa font (SF Pro → Pretendard).
@@ -54,7 +54,7 @@ enum PDFRendering {
 
     static func options(for page: Page?, choice: PrintChoice, pageFont: PageFont) -> TypstRenderer.Options {
         let iso: String? = page.map { p in p.dailyDate ?? DailyNotes.isoDate(p.updatedAt) }
-        return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont) == .serif ? .newYork : .sfPro, date: iso)
+        return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont), date: iso)
     }
 
     // MARK: - Math on screen (M3)
@@ -120,11 +120,11 @@ enum PDFRendering {
         var timings: [String: Double] = [:]
         for t in templates {
             for (name, md) in pages where name != "speech" || t == .speech {
-              for face in (t.hasFontChoice ? [TypstRenderer.BodyFont.sfPro, .newYork] : [.newYork]) where which == "all" || face == (font == .newYork ? .newYork : .sfPro) {
+              for face in (t.hasFontChoice ? [PrintFont.sans, .serif] : [.serif]) where which == "all" || face == (font == .newYork ? .serif : .sans) {
                 do {
                     let o = TypstRenderer.Options(template: t, bodyFont: face, date: "2026-11-29")
                     let r = try await render(markdown: md, options: o)
-                    let suffix = t.hasFontChoice ? (face == .sfPro ? "-sans" : "-serif") : ""
+                    let suffix = t.hasFontChoice ? (face == .sans ? "-sans" : "-serif") : ""
                     let url = which == "all"
                         ? base.deletingLastPathComponent().appendingPathComponent("\(t.rawValue)\(suffix)-\(name).pdf") : base
                     try r.pdf.write(to: url)

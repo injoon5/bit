@@ -348,16 +348,9 @@ public final class EditorEngine: NSObject {
                 guard case .codeFence = lines[i].style.block else { continue }
                 let open = text.substring(with: NSRange(location: lines[i].start, length: lines[i].end - lines[i].start)).trimmingCharacters(in: .whitespaces)
                 guard open.hasPrefix("```bit-view") else { continue }
-                guard let close = (i + 1..<min(lines.count, i + 4)).first(where: { if case .codeFence = lines[$0].style.block { return true }; return false }) else { continue }
-                var id: String?, view: String?
-                for part in open.dropFirst(11).split(separator: " ") {
-                    let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
-                    guard kv.count == 2 else { continue }
-                    if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
-                    if kv[0] == "view" { view = kv[1] }
-                }
-                guard let id else { continue }
-                let block = EmbedBlock(lines: i..<(close + 1), range: lines[i].start..<lines[close].end, collectionId: id, view: view)
+                guard let close = (i + 1..<min(lines.count, i + 4)).first(where: { if case .codeFence = lines[$0].style.block { return true }; return false }),
+                      let embed = CollectionEmbed.parse(info: String(open.dropFirst(3))) else { continue }
+                let block = EmbedBlock(lines: i..<(close + 1), range: lines[i].start..<lines[close].end, collectionId: embed.collection, view: embed.view)
                 for l in block.lines { embedByLine[l] = embedCache.count }
                 embedCache.append(block)
                 i = close

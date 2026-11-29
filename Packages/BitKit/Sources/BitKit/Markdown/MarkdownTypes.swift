@@ -38,6 +38,16 @@ public enum BlockKind: Sendable, Hashable {
     case image
 }
 
+extension BlockKind {
+    /// A list item's indent (bullets, numbers and tasks); nil for any other line.
+    var listIndent: Int? {
+        switch self {
+        case .bullet(let indent), .ordered(let indent, _), .task(let indent, _): indent
+        default: nil
+        }
+    }
+}
+
 /// Inline styles. A run carries the union of every span that covers it.
 public struct InlineStyle: OptionSet, Sendable, Hashable {
     public let rawValue: UInt16
@@ -115,6 +125,14 @@ public struct LineStyle: Sendable, Hashable {
         self.contentStart = contentStart
         self.runs = runs
         self.markers = markers
+    }
+}
+
+extension LineStyle {
+    /// An `.image` line's name and source: `![name](src)`.
+    func attachment(_ line: [UInt16]) -> (alt: String, src: String)? {
+        guard case .image = block, let run = runs.first, let src = run.payload, run.range.upperBound <= line.count else { return nil }
+        return (String(decoding: line[run.range], as: UTF16.self), src)
     }
 }
 

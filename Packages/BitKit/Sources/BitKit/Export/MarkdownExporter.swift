@@ -88,7 +88,7 @@ public enum MarkdownExporter {
         // NFC: macOS file names can come back decomposed, which Windows shows as loose jamo.
         var s = PageText.nfc(title).unicodeScalars.map { bad.contains($0) ? "-" : String($0) }.joined()
         s = s.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
-        if s.isEmpty { s = "Untitled" }
+        if s.isEmpty { s = PageText.untitled }
         return String(s.prefix(120))
     }
 
@@ -123,7 +123,7 @@ public enum MarkdownExporter {
         switch v.type {
         case .number: return v.number.map(PropValue.format) ?? "null"
         case .checkbox: return v.bool ? "true" : "false"
-        case .date: return (v.string?.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil) ? v.string! : yamlString(v.display)
+        case .date: return v.string.map(LineParser.isISODate) == true ? v.string! : yamlString(v.display)
         case .multiSelect: return "[" + v.strings.map(yamlString).joined(separator: ", ") + "]"
         default: return yamlString(v.display)
         }

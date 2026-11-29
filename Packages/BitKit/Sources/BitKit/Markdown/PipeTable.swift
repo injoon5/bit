@@ -187,7 +187,7 @@ public struct PipeTable: Sendable, Equatable {
         let values = rows.map { $0[column] }.filter { !$0.isEmpty }
         guard !values.isEmpty else { return .text }
         if values.allSatisfy({ Self.number($0) != nil }) { return .number }
-        if values.allSatisfy({ $0.range(of: #"^@?\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }) { return .date }
+        if values.allSatisfy({ LineParser.isISODate($0.hasPrefix("@") ? $0.dropFirst() : $0[...]) }) { return .date }
         return .text
     }
 
@@ -210,34 +210,6 @@ public struct TableBlock: Sendable, Equatable {
 extension MarkdownDocument {
     public func tableBlocks(in text: some UTF16Text) -> [TableBlock] {
         Self.blocks(self, 0..<lines.count, text)
-    }
-
-    /// The table that line `index` belongs to, if any.
-    public func tableBlock(containingLine index: Int, in text: some UTF16Text) -> TableBlock? {
-        guard index < lines.count else { return nil }
-        switch lines[index].style.block {
-        case .tableRow, .tableDelimiter, .tableAttributes: break
-        default: return nil
-        }
-        var start = index
-        while start > 0 {
-            switch lines[start - 1].style.block {
-            case .tableRow, .tableDelimiter: start -= 1
-            default: return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-            }
-        }
-        return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-    }
-
-    private func tableBlocksFrom(_ start: Int, _ text: some UTF16Text) -> [TableBlock] {
-        var end = start
-        while end < lines.count {
-            switch lines[end].style.block {
-            case .tableRow, .tableDelimiter, .tableAttributes: end += 1
-            default: return Self.blocks(self, start..<end, text)
-            }
-        }
-        return Self.blocks(self, start..<end, text)
     }
 
     private static func blocks(_ doc: MarkdownDocument, _ r: Range<Int>, _ text: some UTF16Text) -> [TableBlock] {

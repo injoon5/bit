@@ -39,6 +39,23 @@ public enum BlockKind: Sendable, Hashable {
 }
 
 extension BlockKind {
+    /// A fence line or a line inside a fenced block.
+    public var isCode: Bool {
+        switch self {
+        case .codeFence, .code: true
+        default: false
+        }
+    }
+
+    /// Whether the line is written to be read (spelling, mentions, previews):
+    /// not code, math, an attachment line or a table's rule lines.
+    public var isProse: Bool {
+        switch self {
+        case .code, .codeFence, .math, .mathFence, .mathLine, .image, .tableDelimiter, .tableAttributes: false
+        default: true
+        }
+    }
+
     /// A list item's indent (bullets, numbers and tasks); nil for any other line.
     var listIndent: Int? {
         switch self {
@@ -62,6 +79,9 @@ public struct InlineStyle: OptionSet, Sendable, Hashable {
     public static let embed = InlineStyle(rawValue: 1 << 6)
     /// `$…$`: the run is the LaTeX between the dollars (payload: the LaTeX).
     public static let math = InlineStyle(rawValue: 1 << 7)
+
+    /// Runs whose text isn't prose: code, math, a date, a page link.
+    public static let notProse: InlineStyle = [.code, .math, .date, .link]
 }
 
 /// A styled run inside a line. Runs never overlap and are sorted.

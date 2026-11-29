@@ -100,7 +100,7 @@ extension Store {
         // The first image: by the blob's type when this device knows it, else by its name.
         var image: String?
         for a in PageText.attachments(p.body) {
-            if let info = try BlobInfo.fetchOne(db, key: String(a.source.dropFirst(5))) {
+            if let sha = BlobRef.sha(of: a.source), let info = try BlobInfo.fetchOne(db, key: sha) {
                 if info.isImage { image = a.source; break } else { continue }
             }
             if PageText.isImage(name: a.name) { image = a.source; break }

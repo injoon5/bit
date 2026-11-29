@@ -205,7 +205,7 @@ public enum HTMLRenderer {
             // Share pages have always shown `.md` and `.json` attachments as images.
             let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {
-                if src.hasPrefix("blob:") { blobs.append(String(src.dropFirst(5))) }
+                if let sha = BlobRef.sha(of: src) { blobs.append(sha) }
                 return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\" loading=\"lazy\">"
             }
             return "<span class=\"file\">\(esc(alt.isEmpty ? "File" : alt))</span>"
@@ -244,7 +244,7 @@ public enum HTMLRenderer {
             var images: [String] = []
             let html = HTMLRenderer.collectionHTML(snap, view: view) { src in
                 guard let url = options.image(src) else { return nil }
-                if src.hasPrefix("blob:") { images.append(String(src.dropFirst(5))) }
+                if let sha = BlobRef.sha(of: src) { images.append(sha) }
                 return url
             }
             blobs += images

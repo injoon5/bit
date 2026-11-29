@@ -493,13 +493,10 @@ import UIKit
 
     // MARK: - Prose (spelling, M3-1)
 
-    /// Whether line `i` can hold prose at all: not code, math, an attachment
-    /// line, or a table or embed (their text never shows).
+    /// Whether line `i` can hold prose at all: a prose line that no table or
+    /// embed covers (their text never shows).
     func isProseLine(_ i: Int) -> Bool {
-        switch document.lines[i].style.block {
-        case .code, .codeFence, .math, .mathFence, .mathLine, .image, .tableDelimiter, .tableAttributes: return false
-        default: return !blocks.isOverlay(line: i)
-        }
+        document.lines[i].style.block.isProse && !blocks.isOverlay(line: i)
     }
 
     /// Whether `range` (line-relative, on line `i`) is prose the user reads:
@@ -507,9 +504,7 @@ import UIKit
     func isProse(line i: Int, _ range: Range<Int>) -> Bool {
         let style = document.lines[i].style
         if style.markers.contains(where: { $0.range.overlaps(range) }) { return false }
-        return !style.runs.contains {
-            ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.link) || $0.style.contains(.math)) && $0.range.overlaps(range)
-        }
+        return !style.runs.contains { !$0.style.isDisjoint(with: .notProse) && $0.range.overlaps(range) }
     }
 
     /// The same for a range in the text (a system spelling result).

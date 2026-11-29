@@ -71,8 +71,7 @@ public enum PageText {
     /// a letter or digit, so Korean (spaced by word) counts like English.
     public static func wordCount(_ body: String) -> Int {
         var count = 0
-        for (text, block) in plainLines(body) {
-            if case .codeFence = block { continue }
+        for (text, block) in plainLines(body) where !block.isCode {
             var inWord = false
             for scalar in text.unicodeScalars {
                 if scalar.properties.isWhitespace {
@@ -129,7 +128,7 @@ public enum PageText {
 
     public static func stats(_ body: String) -> Stats {
         var s = Stats()
-        let lines = plainLines(body).filter { if case .codeFence = $0.1 { return false }; return true }
+        let lines = plainLines(body).filter { !$0.block.isCode }
         // Line breaks aren't characters (as in Word and Korean 글자 수 counters).
         for (text, _) in lines {
             if !text.isEmpty { s.manuscriptRows += (text.count + 1 + 19) / 20 }
@@ -168,12 +167,8 @@ public enum PageText {
         var parts: [String] = []
         var length = 0
         for (i, (text, block)) in plainLines(body).enumerated() where i > 0 {
-            // Words only: no fences, code, image lines (`![…](blob:…)`), table rules or `$$`.
-            switch block {
-            case .codeFence, .code, .image, .tableDelimiter, .tableAttributes, .mathFence: continue
-            default: break
-            }
-            if text.isEmpty { continue }
+            // Prose, plus the LaTeX of display math (previews have always shown it).
+            if text.isEmpty || !(block.isProse || block == .math || block == .mathLine) { continue }
             parts.append(text)
             length += text.count + 1
             if length >= maxLength { break }
@@ -184,8 +179,10 @@ public enum PageText {
 
     /// Every attachment in a body, in order: (label, `blob:<sha>`).
     public static func attachments(_ body: String) -> [(name: String, source: String)] {
-        let re = /!\[([^\]\n]*)\]\((blob:[0-9a-f]{64})\)/
-        return body.matches(of: re).map { (String($0.output.1), String($0.output.2)) }
+        body.matches(of: /!\[([^\]\n]*)\]\((blob:[^)\s]*)\)/).compactMap { m in
+            let source = String(m.output.2)
+            return BlobRef.sha(of: source) == nil ? nil : (String(m.output.1), source)
+        }
     }
 
     /// The first attachment that looks like an image (gallery cards).
@@ -236,7 +233,7 @@ public enum PageText {
     /// every space removed (so 할수있다 finds 할 수 있다), and the same with
     /// each Hangul syllable replaced by its initial (so ㄷㅋ finds 도쿄 in a body).
     public static func searchForms(_ body: String) -> (noSpace: String, choseong: String) {
-        let plain = plainLines(body).filter { if case .codeFence = $0.block { return false }; return true }.map(\.text).joined(separator: " ")
+        let plain = plainLines(body).filter { !$0.block.isCode }.map(\.text).joined(separator: " ")
         let compact = String(nfc(plain).filter { !$0.isWhitespace }).lowercased()
         return (compact, String(compact.map(choseong)))
     }

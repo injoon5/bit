@@ -212,8 +212,9 @@ enum LaunchHooks {
                         .filter({ ["png", "jpg", "pdf"].contains($0.pathExtension) }).sorted(by: { $0.path < $1.path }) else { return }
                 var lines: [String] = []
                 for f in Array(files.filter { $0.pathExtension != "pdf" }.prefix(4)) + files.filter({ $0.pathExtension == "pdf" }).prefix(1) {
-                    let mime = f.pathExtension == "pdf" ? "application/pdf" : "image/\(f.pathExtension == "jpg" ? "jpeg" : "png")"
-                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: mime, name: f.lastPathComponent) { lines.append(md) }
+                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: AttachmentServices.mime(for: f), name: f.lastPathComponent) {
+                        lines.append(md)
+                    }
                 }
                 let tv = editor.textView
                 tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location, length: 0))

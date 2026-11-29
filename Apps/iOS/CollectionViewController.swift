@@ -13,7 +13,7 @@ import BitTextKit
 /// - **List:** a stock inset-grouped list (title, three properties).
 /// - **Gallery:** a compositional grid of cards (first image or first lines).
 /// - **Calendar:** a month (`CalendarMonthCell`), then the chosen day's rows.
-final class CollectionViewController: UICollectionViewController, BitTextViewCompletionDelegate {
+final class CollectionViewController: UICollectionViewController {
 
     let collectionId: String
     private var snap: CollectionSnapshot?
@@ -47,11 +47,11 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
     private var textHeight: CGFloat = 0
     private var lastSettings: (String?, String?) = ("", "")
     var startEditingTitle = false
-    private lazy var bar = FormattingBar()
-    private var barReady = false
+    /// The text's formatting bar; a page made from `[[` goes to the top level.
+    private lazy var barHost = FormattingBarHost(screen: self, showsAttach: false) { [collectionId] _ in
+        Completion.Context(pageId: collectionId, parentId: nil)
+    }
     private var keyboardOverlap: CGFloat = 0
-    private var completionItems: [CompletionItem] = []
-    private var trigger: CompletionTrigger?
     /// The row count under the switcher.
     private static let countHeight: CGFloat = 26
     private static let benchmarking = LaunchOptions.current.logsCollectionTimings
@@ -134,32 +134,20 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
         textView.automaticFullLayout = false
         textView.isScrollEnabled = false
         textView.backgroundColor = .clear
-        textView.completionDelegate = self
+        barHost.textView = textView
+        textView.completionDelegate = barHost
         textView.layer.zPosition = 10
         collectionView.addSubview(textView)
         textView.callbacks.textChanged = { [weak self] in
             self?.session?.textChanged()
             self?.textHeightMayHaveChanged()
         }
-        textView.callbacks.openPage = { [weak self] id in self?.open(id) }
-        textView.callbacks.openDate = { [weak self] iso in
+        PageHost.wire(textView, in: self, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
             Task { @MainActor in
                 guard let page = try? await App.store.dailyPage(iso) else { return }
                 self?.open(page.id)
             }
-        }
-        textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
-        textView.callbacks.editTable = { [weak self] table, save in
-            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
-            nav.sheetPresentationController?.detents = [.medium(), .large()]
-            nav.sheetPresentationController?.prefersGrabberVisible = true
-            self?.present(nav, animated: true)
-        }
-        textView.makeEmbed = { [weak self] id, view in
-            let v = EmbeddedCollectionView(collectionId: id, view: view)
-            v.onOpen = { id in self?.open(id) }
-            return v
-        }
+        })
         let session = PageSession(pageId: collectionId, textView: textView)
         session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
         self.session = session
@@ -227,20 +215,13 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
     }
 
     private func setBarVisible(_ show: Bool) {
-        if show && !barReady {
-            barReady = true
-            bar.textView = textView
-            bar.showsAttach = false
-            bar.onPick = { [weak self] item in self?.accept(item) }
-            bar.layer.zPosition = 30
-            collectionView.addSubview(bar)
+        if show && !barHost.isMade {
+            barHost.bar.layer.zPosition = 30
+            collectionView.addSubview(barHost.bar)
         }
-        guard barReady else { return }
-        if show { bar.isHidden = false }
+        guard barHost.isMade else { return }
         placeTabBar()
-        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
-            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
-        }
+        barHost.fade(show)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -440,44 +421,6 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
         navigationItem.rightBarButtonItems = [more, aa]
     }
 
-    // MARK: - Completion (the bar becomes a suggestion strip, as in the editor)
-
-    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
-        self.trigger = trigger
-        let all = trigger.map { Completion.items(for: $0, excluding: collectionId) } ?? []
-        let suggestions = all.filter { if case .create = $0.action { return false }; return true }
-        let create = trigger.flatMap(Completion.createItem(for:))
-        completionItems = suggestions + (create.map { [$0] } ?? [])
-        if barReady { bar.show(suggestions: suggestions, create: create) }
-    }
-
-    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
-        guard trigger != nil, !completionItems.isEmpty else { return false }
-        switch command {
-        case .accept: accept(completionItems[0])
-        case .cancel: textView.closeCompletion()
-        case .up, .down: return false
-        }
-        return true
-    }
-
-    private func accept(_ item: CompletionItem) {
-        guard let trigger else { return }
-        if case .slash(let command) = item.action {
-            textView.closeCompletion()
-            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
-            return
-        }
-        textView.closeCompletion()
-        let tv = textView
-        Task { @MainActor in
-            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: nil),
-                  trigger.range.upperBound <= (tv.text as NSString).length else { return }
-            let caret = trigger.range.lowerBound + (insertion as NSString).length
-            tv.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
-        }
-    }
-
     /// A view tab: that kind's view becomes the one this device shows.
     private func switchTo(_ kind: CollectionView.Kind) {
         guard let snap else { return }
@@ -624,10 +567,10 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
         // Past the text, the bar shows the title the text scrolled away with.
         let title = pinned ? snap?.page.displayTitle : nil
         if navigationItem.title != title { navigationItem.title = title }
-        if barReady {
+        if barHost.isMade {
             let bottom = cv.contentOffset.y + cv.bounds.height - max(keyboardOverlap, cv.safeAreaInsets.bottom)
-            bar.frame = CGRect(x: cv.contentOffset.x + cv.safeAreaInsets.left, y: bottom - FormattingBar.height - 4,
-                               width: cv.bounds.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right, height: FormattingBar.height)
+            barHost.bar.frame = CGRect(x: cv.contentOffset.x + cv.safeAreaInsets.left, y: bottom - FormattingBar.height - 4,
+                                       width: cv.bounds.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right, height: FormattingBar.height)
         }
     }
 

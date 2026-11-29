@@ -34,8 +34,7 @@ enum App {
             let files = (dir.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? [])
                 .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
             let photos = files.compactMap { url in
-                (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg",
-                                                                  name: url.lastPathComponent) }
+                (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) }
             }
             let pdf = options.demoPDF.flatMap { path in
                 (try? Data(contentsOf: URL(fileURLWithPath: path))).map { Store.DemoFile(data: $0, mime: "application/pdf", name: (path as NSString).lastPathComponent) }
@@ -141,8 +140,15 @@ struct PageTree {
         return result
     }
 
-    func path(of id: String) -> String {
-        ancestors(of: id).map(\.displayTitle).joined(separator: " › ")
+    /// Where a page lives, as lists show it under its title.
+    func locationLabel(of s: PageSummary) -> String {
+        Self.locationLabel(kind: s.kind, ancestors: ancestors(of: s.id))
+    }
+
+    /// "Journal" for a daily note, else the path of its parents. (Trashed
+    /// pages aren't in a tree: their ancestors come from the store.)
+    static func locationLabel(kind: PageKind, ancestors: @autoclosure () -> [PageSummary]) -> String {
+        kind == .daily ? "Journal" : ancestors().map(\.displayTitle).joined(separator: " › ")
     }
 
     func node(_ id: String) -> Node? { nodes[id] }
@@ -281,106 +287,6 @@ final class PageSession {
         lastSaved = page.body
         textView.applyExternalText(merged.text)
         if PageText.normalizedBody(merged.text) != page.body { textChanged() }
-    }
-}
-
-// MARK: - Completion items
-
-/// One row of `[[` / `@` completion.
-struct CompletionItem: Hashable {
-    enum Action: Hashable {
-        case page(id: String, title: String)
-        case create(title: String)
-        case date(iso: String)
-        case slash(SlashCommand)
-    }
-    var title: String
-    var subtitle: String
-    var symbol: String
-    var tint: PlatformColor?
-    var action: Action
-}
-
-enum Completion {
-
-    /// The "new page" row for a link trigger: always offered (the iPhone pins it
-    /// at the end of the suggestion row; the Mac lists it last).
-    static func createItem(for trigger: CompletionTrigger) -> CompletionItem? {
-        guard case .link(_, let query) = trigger else { return nil }
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return CompletionItem(title: q.isEmpty ? "New Page" : "Create “\(q)”", subtitle: "New page", symbol: "plus",
-                              action: .create(title: q))
-    }
-
-    /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
-    static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
-        switch trigger {
-        case .slash(_, let query):
-            return SlashCommand.matches(query).prefix(12).map {
-                CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
-            }
-        case .date(_, let query):
-            return DateQuery.suggestions(for: query).prefix(8).map {
-                CompletionItem(title: $0.label, subtitle: $0.iso == $0.label ? "" : $0.detail, symbol: "calendar",
-                               action: .date(iso: $0.iso))
-            }
-        case .link(_, let query):
-            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template }
-            let tree = PageTree(summaries)
-            let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-            let q = query.trimmingCharacters(in: .whitespaces)
-            let aliases = q.isEmpty ? [:] : App.store.aliases()
-            var scored: [(PageSummary, Int)] = []
-            var viaAlias: [String: String] = [:]
-            for s in summaries {
-                let recency = recentRank[s.id].map { 30 - min(30, $0) } ?? 0
-                if q.isEmpty {
-                    if recentRank[s.id] != nil { scored.append((s, recency)) }
-                } else if let score = FuzzyMatch.score(q, s.displayTitle) {
-                    scored.append((s, score * 2 + recency))
-                } else if let (alias, score) = (aliases[s.id] ?? []).compactMap({ a in FuzzyMatch.score(q, a).map { (a, $0) } }).max(by: { $0.1 < $1.1 }) {
-                    // Found by an alias (4-3): the link shows the alias, like Obsidian.
-                    viaAlias[s.id] = alias
-                    scored.append((s, score * 2 + recency))
-                }
-            }
-            scored.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.displayTitle < $1.0.displayTitle }
-            var rows = scored.prefix(q.isEmpty ? 8 : 12).map { s, _ in
-                if let alias = viaAlias[s.id] {
-                    return CompletionItem(title: alias, subtitle: "\(s.displayTitle), alias", symbol: s.symbol, tint: s.tint,
-                                          action: .page(id: s.id, title: alias))
-                }
-                return CompletionItem(title: s.displayTitle, subtitle: s.kind == .daily ? "Journal" : tree.path(of: s.id),
-                                      symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
-            }
-            if !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
-                rows.append(CompletionItem(title: "Create page “\(q)”", subtitle: "New page", symbol: "plus",
-                                           action: .create(title: q)))
-            }
-            return Array(rows)
-        }
-    }
-
-    /// The edit a slash command makes, from the text view's current text.
-    static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
-        let text = textView.markdown as NSString
-        guard trigger.range.upperBound <= text.length else { return nil }
-        return EditCommands.slash(command, text: text, document: textView.engine.document, trigger: trigger.range)
-    }
-
-    /// The text that replaces the trigger when `item` is picked. Creating a page writes it first.
-    static func insertion(for item: CompletionItem, trigger: CompletionTrigger, parentId: String?) async -> String? {
-        switch item.action {
-        case .slash:
-            return nil   // handled by `slashEdit`
-        case .date(let iso):
-            return "@\(iso)"
-        case .page(let id, let title):
-            return PageLink.markdown(id: id, title: title)
-        case .create(let title):
-            guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
-            return PageLink.markdown(id: page.id, title: title.isEmpty ? PageText.untitled : title)
-        }
     }
 }
 

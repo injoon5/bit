@@ -67,6 +67,11 @@ enum AttachmentServices {
         ] as CFDictionary)
     }
 
+    /// A picked file's type, from its extension.
+    nonisolated static func mime(for url: URL) -> String {
+        UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+
     /// Pasted or dropped data → a blob → its markdown line.
     static func store(_ data: Data, mime: String, name: String?) async -> String? {
         try? await App.store.addBlob(data, mime: mime, name: name)

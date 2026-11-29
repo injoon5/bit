@@ -91,14 +91,7 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard let row = interaction.view as? OutlineRowView, let id = row.pageId, let s = tree.all[id], let host else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { _ in
-            PageActions.menu(for: s, from: host, sourceView: row, onNewSubpage: { [weak host] in
-                Task { @MainActor in
-                    guard let page = try? await App.store.createPage(parentId: id) else { return }
-                    let editor = EditorViewController(pageId: page.id)
-                    editor.startEditingTitle = true
-                    host?.navigationController?.pushViewController(editor, animated: true)
-                }
-            }, onDeleted: {})
+            PageActions.menu(for: s, from: host, sourceView: row, onDeleted: {})
         }
     }
 

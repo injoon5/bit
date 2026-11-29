@@ -16,7 +16,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
     private let wordCount = NSTextField(labelWithString: "")
-    private lazy var completion = CompletionController(textView: textView)
+    private lazy var completion = CompletionController(textView: textView) { [weak self] in .page(self?.session?.pageId) }
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
     private var wordCountTimer: Timer?

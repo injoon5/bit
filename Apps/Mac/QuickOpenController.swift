@@ -229,7 +229,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         let cell = tableView.makeView(withIdentifier: .init("spot"), owner: self) as? CompletionCell ?? CompletionCell(style: .spotlight)
         cell.identifier = .init("spot")
         let r = results[row]
-        let path = r.summary.kind == .daily ? "Journal" : tree.path(of: r.id)
+        let path = tree.locationLabel(of: r.summary)
         let subtitle = r.snippet.isEmpty ? path : (path.isEmpty ? r.snippet : "\(path) — \(r.snippet)")
         cell.configure(CompletionItem(title: r.summary.displayTitle, subtitle: subtitle, symbol: r.summary.symbol,
                                       tint: r.summary.tint, action: .page(id: r.id, title: r.summary.displayTitle)))
@@ -398,8 +398,8 @@ final class TrashWindowController: NSWindowController, NSTableViewDataSource, NS
         }
         let cell = tableView.makeView(withIdentifier: .init("trash"), owner: self) as? CompletionCell ?? CompletionCell(style: .spotlight)
         cell.identifier = .init("trash")
-        // Trashed pages aren't in the live tree; ancestors() reads them anyway.
-        let path = item.summary.kind == .daily ? "Journal" : App.store.ancestors(of: item.id).map(\.displayTitle).joined(separator: " › ")
+        // Trashed pages aren't in the live tree; the store's ancestors() reads them anyway.
+        let path = PageTree.locationLabel(kind: item.summary.kind, ancestors: App.store.ancestors(of: item.id))
         let when = item.trashedAt.formatted(.relative(presentation: .named))
         cell.configure(CompletionItem(title: item.summary.displayTitle,
                                       subtitle: path.isEmpty ? "Trashed \(when)" : "\(path) · trashed \(when)",

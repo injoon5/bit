@@ -336,7 +336,10 @@ final class JournalDayCell: NSTableCellView {
     private(set) var session: PageSession?
     var showsRule = true { didSet { rule.isHidden = !showsRule } }
     let text = BitTextView(theme: .mac)
-    private lazy var completion = CompletionController(textView: text)
+    /// A day leaves itself out of `[[`; a page made from it goes to the top level (as on iPhone).
+    private lazy var completion = CompletionController(textView: text) { [weak self] in
+        Completion.Context(pageId: self?.session?.pageId, parentId: nil)
+    }
     private let rule = NSBox()
     private let openButton = NSButton()
     private var tracking: NSTrackingArea?

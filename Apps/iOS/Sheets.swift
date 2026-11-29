@@ -31,8 +31,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
             content.text = r.summary.displayTitle
             content.image = UIImage(systemName: r.summary.symbol)
             content.imageProperties.tintColor = r.summary.tint
-            let path = r.summary.kind == .daily ? "Journal" : tree.path(of: r.id)
-            content.secondaryText = r.snippet.isEmpty ? path : r.snippet
+            content.secondaryText = r.snippet.isEmpty ? tree.locationLabel(of: r.summary) : r.snippet
             content.secondaryTextProperties.color = .secondaryLabel
             content.secondaryTextProperties.numberOfLines = 2
             cell.contentConfiguration = content
@@ -108,15 +107,16 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
 
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
-                     onNewSubpage: @escaping () -> Void, onDeleted: @escaping () -> Void,
-                     extra: [UIMenuElement] = []) -> UIMenu {
+                     onDeleted: @escaping () -> Void, extra: [UIMenuElement] = []) -> UIMenu {
         var top: [UIMenuElement] = [
             UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
                 Task { try? await App.store.setPinned(s.id, !s.pinned) }
             },
         ]
         if s.kind != .daily && s.kind != .template {
-            top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { _ in onNewSubpage() })
+            top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { [weak vc] _ in
+                if let vc { PageHost.newPage(parent: s.id, from: vc) }
+            })
             top.append(UIAction(title: "Move…", image: UIImage(systemName: "folder")) { _ in
                 vc.present(UINavigationController(rootViewController: MovePageSheet(pageId: s.id)), animated: true)
             })

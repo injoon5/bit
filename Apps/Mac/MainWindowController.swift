@@ -188,8 +188,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return
         }
         window.title = page.kind == .template ? "Daily Template" : page.displayTitle
-        let path = App.store.ancestors(of: page.id).map(\.displayTitle).joined(separator: " › ")
-        window.subtitle = page.kind == .daily ? "Journal" : path
+        window.subtitle = PageTree.locationLabel(kind: page.kind, ancestors: App.store.ancestors(of: page.id))
         if page.trashedAt != nil { window.subtitle = "In the Trash" }
         updateToolbar()
     }

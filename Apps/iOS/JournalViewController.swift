@@ -1,5 +1,4 @@
 import UIKit
-import QuickLook
 import BitKit
 import BitTextKit
 
@@ -16,7 +15,7 @@ import BitTextKit
 ///   and the day picked is made, appears in place and gets the caret.
 /// - The formatting bar floats above the keyboard, as in the editor, and the
 ///   caret line stays in view while you type.
-final class JournalViewController: UIViewController, UICollectionViewDelegate, BitTextViewCompletionDelegate {
+final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
     private typealias Item = JournalStream.Item
 
@@ -31,13 +30,17 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     private var madeToday: String?
     /// Blank days opened in this visit: they stay until you leave.
     private var opened = Set<String>()
-    /// Made on the first edit: its glass buttons cost ~230 ms the first time
-    /// (Simulator, Release), which opening the stream shouldn't pay.
-    private lazy var bar = FormattingBar()
-    private var barReady = false
+    /// The bar is made on the first edit (its glass buttons cost ~230 ms the
+    /// first time, Simulator, Release), which opening the stream shouldn't pay.
+    /// A day leaves itself out of `[[`; a page made from it goes to the top level.
+    private lazy var barHost: FormattingBarHost = {
+        let host = FormattingBarHost(screen: self, showsAttach: false) { [weak self] tv in
+            Completion.Context(pageId: self?.cells.allObjects.first { $0.textView === tv }?.session?.pageId, parentId: nil)
+        }
+        host.onComplete = { [weak self] tv in self?.activate(tv) }
+        return host
+    }()
     private weak var active: BitTextView?
-    private var completionItems: [CompletionItem] = []
-    private var trigger: CompletionTrigger?
     private let cells = NSHashTable<JournalDayCell>.weakObjects()
     private var scrolledToToday = false
     /// The day to scroll to (and unfold) once it is in the stream.
@@ -94,9 +97,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             let id = (note.object as AnyObject?).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self, let id, let tv = self.cells.allObjects.first(where: { ObjectIdentifier($0.textView) == id })?.textView else { return }
-                self.active = tv
-                if !self.barReady { self.configureBar() }
-                self.bar.textView = tv
+                self.activate(tv)
                 self.revealCaret(animated: true)
             }
         }
@@ -267,113 +268,24 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         collectionView.revealRect(rect, animated: animated)
     }
 
-    // MARK: - Formatting bar (as in the editor)
+    // MARK: - Formatting bar and text view callbacks (as in the editor)
 
-    private func configureBar() {
-        barReady = true
-        bar.onPick = { [weak self] item in self?.accept(item) }
-        bar.showsAttach = false
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.alpha = 0
-        bar.isHidden = true
-        view.addSubview(bar)
-        NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -4),
-            bar.heightAnchor.constraint(equalToConstant: FormattingBar.height),
-        ])
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = collectionView
-        edge.edge = .bottom
-        bar.addInteraction(edge)
-        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setBarVisible(showing) }
+    /// A day's text became the one being edited: the bar (made now if needed) follows it.
+    private func activate(_ tv: BitTextView) {
+        active = tv
+        if !barHost.isMade {
+            barHost.pinAboveKeyboard(in: view, scrollView: collectionView)
+            NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revealCaret(animated: true) }
             }
         }
-        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.revealCaret(animated: true) }
-        }
+        barHost.textView = tv
     }
-
-    private func setBarVisible(_ visible: Bool) {
-        let show = visible && active?.isFirstResponder == true && view.window != nil
-        guard show != !bar.isHidden || bar.alpha != (show ? 1 : 0) else { return }
-        if show { bar.isHidden = false }
-        let inset = show ? FormattingBar.height + 4 : 0
-        collectionView.contentInset.bottom = inset
-        collectionView.verticalScrollIndicatorInsets.bottom = inset
-        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
-            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
-        }
-    }
-
-    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
-        active = textView
-        if !barReady { configureBar() }
-        bar.textView = textView
-        self.trigger = trigger
-        let pageId = (cells.allObjects.first { $0.textView === textView })?.session?.pageId
-        let all = trigger.map { Completion.items(for: $0, excluding: pageId) } ?? []
-        let suggestions = all.filter { if case .create = $0.action { return false }; return true }
-        let create = trigger.flatMap(Completion.createItem(for:))
-        completionItems = suggestions + (create.map { [$0] } ?? [])
-        bar.show(suggestions: suggestions, create: create)
-    }
-
-    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
-        guard trigger != nil, !completionItems.isEmpty else { return false }
-        switch command {
-        case .accept: accept(completionItems[0])
-        case .cancel: textView.closeCompletion()
-        case .up, .down: return false
-        }
-        return true
-    }
-
-    private func accept(_ item: CompletionItem) {
-        guard let trigger, let textView = active else { return }
-        if case .slash(let command) = item.action {
-            textView.closeCompletion()
-            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
-            return
-        }
-        textView.closeCompletion()
-        Task { @MainActor in
-            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: nil),
-                  trigger.range.upperBound <= (textView.text as NSString).length else { return }
-            let caret = trigger.range.lowerBound + (insertion as NSString).length
-            textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
-        }
-    }
-
-    // MARK: - Text view callbacks (as in the editor)
 
     func wire(_ tv: BitTextView) {
-        tv.completionDelegate = self
-        tv.callbacks.openPage = { [weak self] id in self?.openPage(id) }
-        tv.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
-        tv.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
-        tv.callbacks.openAttachment = { [weak self] src in
-            guard let self, let url = AttachmentServices.namedFile(src) else { return }
-            let ql = QLPreviewController()
-            let source = PreviewSource(url: url)
-            ql.dataSource = source
-            objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            self.present(ql, animated: true)
-        }
-        tv.callbacks.editTable = { [weak self] table, save in
-            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
-            nav.sheetPresentationController?.detents = [.medium(), .large()]
-            nav.sheetPresentationController?.prefersGrabberVisible = true
-            self?.present(nav, animated: true)
-        }
-        tv.makeEmbed = { [weak self] id, view in
-            let v = EmbeddedCollectionView(collectionId: id, view: view)
-            v.onOpen = { id in self?.openPage(id) }
-            return v
-        }
+        tv.completionDelegate = barHost
+        PageHost.wire(tv, in: self, openPage: { [weak self] id in self?.openPage(id) },
+                      openDate: { [weak self] iso in self?.openDay(iso) })
     }
 }
 

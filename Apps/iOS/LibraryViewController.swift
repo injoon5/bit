@@ -442,12 +442,7 @@ final class LibraryViewController: UICollectionViewController {
     }
 
     func newPage(parent: String?) {
-        Task { @MainActor in
-            guard let page = try? await App.store.createPage(parentId: parent) else { return }
-            let editor = EditorViewController(pageId: page.id)
-            editor.startEditingTitle = true
-            navigationController?.pushViewController(editor, animated: true)
-        }
+        PageHost.newPage(parent: parent, from: self)
     }
 
     // MARK: - Context menus and swipe actions
@@ -487,9 +482,7 @@ final class LibraryViewController: UICollectionViewController {
             PagePreviewController(pageId: id)
         }) { [weak self] _ in
             guard let self else { return nil }
-            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip), onNewSubpage: { [weak self] in
-                self?.newPage(parent: id)
-            }, onDeleted: {})
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip), onDeleted: {})
         }
     }
 

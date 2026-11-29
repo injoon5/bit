@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
@@ -10,14 +9,17 @@ import BitTextKit
 final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTableViewDataSource, NSTableViewDelegate {
 
     private weak var textView: BitTextView?
+    /// The owner's page (an editor's, a journal day's): left out of `[[`, and where "Create" puts a page.
+    private let context: () -> Completion.Context
     private var panel: NSPanel?
     private let table = NSTableView()
     private var items: [CompletionItem] = []
     private var trigger: CompletionTrigger?
     private var accepting = false
 
-    init(textView: BitTextView) {
+    init(textView: BitTextView, context: @escaping () -> Completion.Context) {
         self.textView = textView
+        self.context = context
         super.init()
     }
 
@@ -32,11 +34,10 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         guard !accepting else { return }
         self.trigger = trigger
         guard let trigger else { close(); return }
-        let current = (textView.window?.windowController as? MainWindowController)?.pageId
-        items = Completion.items(for: trigger, excluding: current)
+        items = Completion.items(for: trigger, excluding: context().pageId)
         guard !items.isEmpty else { close(); return }
         table.reloadData()
-        show(at: trigger.range.lowerBound, in: textView)
+        show(in: textView)
         table.selectRowIndexes([0], byExtendingSelection: false)
         table.scrollRowToVisible(0)
     }
@@ -63,51 +64,34 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
 
     private func accept(row: Int) {
         guard let trigger, let textView, items.indices.contains(row) else { return }
-        let item = items[row]
-        if case .slash(let command) = item.action {
-            close()
-            textView.closeCompletion()
-            // Synchronous, so `/date` → `@` opens date completion right away.
-            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
-            if command == .image { pickAttachments(for: textView) }
-            if command == .collection { pickCollection(for: textView) }
-            return
-        }
-        let parent = (textView.window?.windowController as? MainWindowController)?.pageId
-            .flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
         close()
-        textView.closeCompletion()
-        accepting = true
-        Task { @MainActor in
-            defer { accepting = false }
-            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: parent) else { return }
-            // The trigger text must still be there (nothing typed meanwhile).
-            let ns = textView.string as NSString
-            guard trigger.range.upperBound <= ns.length else { return }
-            let caret = trigger.range.lowerBound + (insertion as NSString).length
-            textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
+        let followUp = Completion.accept(items[row], trigger: trigger, in: textView, context: context()) { [weak self] busy in
+            self?.accepting = busy
+        }
+        switch followUp {
+        case .pickImage: pickAttachments(for: textView)
+        case .pickCollection: pickCollection(for: textView)
+        case nil: break
         }
     }
 
     /// /collection: a stock menu of collections at the caret; the choice
     /// becomes a ` ```bit-view ``` ` block on its own lines (M4).
     private func pickCollection(for textView: BitTextView) {
-        let collections = App.store.summaries().filter { $0.kind == .collection }
+        let choices = Completion.collectionChoices()
         let menu = NSMenu()
-        if collections.isEmpty {
+        if choices.isEmpty {
             let none = NSMenuItem(title: "No collections yet (File ▸ New Collection)", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
-        for c in collections {
-            for kind in CollectionView.Kind.allCases {
-                let item = MenuClosure.item("\(c.displayTitle) — \(kind.title)") { [weak textView] in
-                    textView?.insertAttachmentLines([CollectionEmbed.markdown(collection: c.id, view: kind.rawValue)])
-                }
-                item.image = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)
-                if kind != .table { item.indentationLevel = 1 }
-                menu.addItem(item)
+        for choice in choices {
+            let item = MenuClosure.item(choice.title) { [weak textView] in
+                textView?.insertAttachmentLines([choice.markdown])
             }
+            item.image = NSImage(systemSymbolName: choice.kind.symbol, accessibilityDescription: nil)
+            if choice.kind != .table { item.indentationLevel = 1 }
+            menu.addItem(item)
         }
         let caret = textView.firstRect(forCharacterRange: textView.selectedRange(), actualRange: nil)
         guard let window = textView.window else { return }
@@ -127,9 +111,10 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             Task { @MainActor in
                 var lines: [String] = []
                 for url in urls {
-                    guard let data = try? Data(contentsOf: url), let type = UTType(filenameExtension: url.pathExtension) else { continue }
-                    if let md = await AttachmentServices.store(data, mime: type.preferredMIMEType ?? "application/octet-stream",
-                                                               name: url.lastPathComponent) { lines.append(md) }
+                    guard let data = try? Data(contentsOf: url) else { continue }
+                    if let md = await AttachmentServices.store(data, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) {
+                        lines.append(md)
+                    }
                 }
                 textView.insertAttachmentLines(lines)
             }
@@ -148,7 +133,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     /// - it stays inside that area horizontally;
     /// - it follows scrolling, window moves and resizes, and hides while the
     ///   trigger is scrolled out of view.
-    private func show(at location: Int, in textView: BitTextView) {
+    private func show(in textView: BitTextView) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         observe(textView)
@@ -248,6 +233,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     }
 
     private static let inset: CGFloat = 5
+    private static let radius: CGFloat = 12
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -262,7 +248,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         effect.state = .active
         effect.blendingMode = .behindWindow
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 12
+        effect.layer?.cornerRadius = Self.radius
         effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = 0.5
@@ -312,7 +298,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: 12 - Self.inset) }   // concentric with the panel
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: Self.radius - Self.inset) }   // concentric with the panel
 }
 
 /// The selected row the way menus and Spotlight draw it: an accent-colored
@@ -347,6 +333,12 @@ final class CompletionCell: NSTableCellView {
     static let menuRowHeight: CGFloat = 24
     static let spotlightRowHeight: CGFloat = 40
 
+    /// A `.menu` row's leading pad (also the space after the icon) and icon slot.
+    private static let menuPad: CGFloat = 6
+    private static let menuIcon: CGFloat = 18
+    /// Where a `.menu` row's title starts.
+    static let menuTextOffset: CGFloat = menuPad + menuIcon + menuPad
+
     private let style: Style
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
@@ -368,9 +360,9 @@ final class CompletionCell: NSTableCellView {
             subtitle.font = .menuFont(ofSize: 0)
             icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
             row = NSStackView(views: [icon, title, subtitle])
-            row.spacing = 6
+            row.spacing = Self.menuPad
             row.setCustomSpacing(8, after: title)
-            icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            icon.widthAnchor.constraint(equalToConstant: Self.menuIcon).isActive = true
         case .spotlight:
             title.font = .systemFont(ofSize: 14)
             subtitle.font = .systemFont(ofSize: 11)
@@ -387,7 +379,7 @@ final class CompletionCell: NSTableCellView {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: style == .menu ? 6 : 8),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: style == .menu ? Self.menuPad : 8),
             row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -419,13 +411,10 @@ final class CompletionCell: NSTableCellView {
     }
 
     /// The width a `.menu` row needs for its full title and path.
-    /// Where a `.menu` row's title starts (leading pad + icon + spacing).
-    static let menuTextOffset: CGFloat = 6 + 18 + 6
-
     static func menuWidth(for item: CompletionItem) -> CGFloat {
         let font = NSFont.menuFont(ofSize: 0)
         let t = (item.title as NSString).size(withAttributes: [.font: font]).width
         let s = item.subtitle.isEmpty ? 0 : (item.subtitle as NSString).size(withAttributes: [.font: font]).width + 8
-        return 6 + 18 + 6 + t + s + 8
+        return menuTextOffset + t + s + 8
     }
 }

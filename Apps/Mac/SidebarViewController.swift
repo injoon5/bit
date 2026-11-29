@@ -1,7 +1,7 @@
 import AppKit
 
-/// Stock NSOutlineView source list on an opaque background (research §2, option A:
-/// keep the `.sidebar` split item, cover the glass with an opaque view).
+/// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
+/// system glass, like Finder (PLAN §15 M0-9).
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
 
     var onSelect: ((SidebarPage) -> Void)?
@@ -24,7 +24,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     override func loadView() {
-        let root = OpaqueBackgroundView()
+        let root = NSView()
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -146,16 +146,4 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         ])
         return cell
     }
-}
-
-/// An opaque fill behind the sidebar so it reads as a flat panel (design D18),
-/// while the split item keeps its standard sidebar behavior.
-final class OpaqueBackgroundView: NSView {
-    static let color = NSColor(name: "bitSidebar") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.122, green: 0.122, blue: 0.129, alpha: 1)
-            : NSColor(srgbRed: 0.961, green: 0.961, blue: 0.965, alpha: 1)
-    }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = Self.color.cgColor }
 }

@@ -42,7 +42,7 @@
 | D15 | Nearby | Handoff + Network.framework P2P sync + presence signals (Q41) **(default)**; scheduled late |
 | D16 | Build tool | XcodeGen (simple YAML, easy for me to edit headless) |
 | D17 | Daily notes | One page per day; **editable** daily template (Q21); tasks with a date show up in that day's note (Q20 b) |
-| D18 | Visual direction | **Mac: A · Quiet with B's flush sidebar** ([mac.html](Design/mac.html)). **iPhone: A · Library + Recent cards** ([iphone-home.html](Design/iphone-home.html)). System accent. Page icons only in sidebar and lists |
+| D18 | Visual direction | **Mac: A · Quiet, with the stock glass sidebar (like Finder)** ([mac.html](Design/mac.html)). B's opaque flush sidebar was dropped after M0: on macOS 27 the stock sidebar is already flush and full height, and stock wins. **iPhone: A · Library + Recent cards** ([iphone-home.html](Design/iphone-home.html)). System accent. Page icons only in sidebar and lists |
 | D19 | Aliases (Q23) | **No.** One parent per page |
 
 > Mockups are **directions, not specs**. Where the SDK's native component behaves or looks a bit different, the native one wins, unless it breaks something important (then we discuss).
@@ -211,7 +211,7 @@ Typst, A4, themes first: **Essay** and **Report**. Content only (Q44).
 - "A little whimsy, Apple-style" (Q48): spring physics on checkboxes and disclosure, a satisfying task tick, a soft "today" transition. Nothing bouncy in the editor.
 - iPhone: standard toolbar buttons, no Magic Plus (Q47). Share extension only (Q54).
 - Mac: no global hotkey or menu bar extra (Q53). Full menus and shortcuts, ⌘K quick open, multiple windows, window restoration.
-- Mac sidebar: macOS 27 sidebars are already edge to edge and full height (Tahoe's floating inset is gone). For B's opaque look, keep the stock `.sidebar` split item and place an opaque background view inside it. No private defaults.
+- Mac sidebar: macOS 27 sidebars are already edge to edge and full height (Tahoe's floating inset is gone). Use the stock `.sidebar` split item with its system glass, as Finder does. No opaque fill, no private defaults.
 - iPhone: the toolbar search field also works as quick open. Scene-based lifecycle (required by the iOS 27 SDK).
 - References: Notion (calm), Linear (precision), Craft typography without the whimsy (Q51).
 
@@ -262,7 +262,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | Q | Answer |
 |---|---|
 | Q-A iPhone home | A · Library + Recent cards under Pinned. Settings: "Open to: Library / Today" |
-| Q-B Mac | A · Quiet + B's flush sidebar (if native AppKit allows it, see research) |
+| Q-B Mac | A · Quiet + stock glass sidebar (changed after M0, see M0-9) |
 | Q-C Accent | System accent color |
 | Q-D Page icon | Sidebar and lists only |
 | Q-H Daily title | System language, overridable in Settings |
@@ -303,7 +303,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M0-6 | Synthetic oblique for Hangul italics | Otherwise `*강조*` is invisible |
 | M0-7 | iPhone heading markers inline (collapse), Mac ones hang | No margin on a phone |
 | M0-8 | Strip Writing Tools from the Mac Edit menu | `.none` doesn't remove it there |
-| M0-9 | Mac sidebar: stock `.sidebar` item + opaque background view (research option A); SF Symbols until page icons land | As researched; the stock outline view wins over the mockup's custom rows |
+| M0-9 | Mac sidebar: stock `.sidebar` item and source-list outline view on the system glass, like Finder; SF Symbols until page icons land | User decision after M0: stock wins. The opaque fill (research option A) hid the glass with hard-coded colors that ignored Increase Contrast and Reduce Transparency |
 | M0-10 | "Aa" is a stock menu toolbar item (Mac) / pull-down `UIMenu` (iPhone) in M0 | Popover/sheet (as designed) comes in M1 with the real settings |
 | M0-11 | Window title + subtitle instead of the mockup's toolbar breadcrumb | Stock unified toolbar title; looks native on 27 |
 | M0-12 | Op log protocol: `push`/`ack`/`ops`, `seq` assigned by the DO, dedupe by `opId`, HLC as a sortable string `wallMs-counter-node` | Simple, idempotent; LWW compares strings anywhere |

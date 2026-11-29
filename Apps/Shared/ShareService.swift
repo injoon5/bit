@@ -110,6 +110,7 @@ final class ShareService {
         options.pageURL = { id in
             App.store.page(id).flatMap { ShareSetting($0.share) }.map { server.appendingPathComponent("s/\($0.slug)").absoluteString }
         }
+        options.url = server.appendingPathComponent("s/\(slug)").absoluteString
         // Link previews: the page's first image (it is copied into the share).
         options.ogImage = PageText.firstImage(page.body).flatMap(AttachmentServices.sha)
             .map { server.appendingPathComponent("s/\(slug)/b/\($0)").absoluteString }

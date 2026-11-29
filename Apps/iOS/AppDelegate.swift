@@ -61,6 +61,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
 
         let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
+        Self.installQuickActions()
+        let launchAction = connectionOptions.shortcutItem
         Task { @MainActor in
             await App.prepare()
             if options.bench.isEmpty { SyncController.shared.launch(); ShareService.shared.start() }
@@ -69,7 +71,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 library.openDetachedForBench()
                 return
             }
-            if let id = await App.launchPage() {
+            if let launchAction {
+                self.perform(launchAction)
+            } else if let id = await App.launchPage() {
                 library.open(id, animated: false)
             } else if let restored, App.store.page(restored)?.trashedAt == nil, App.store.page(restored) != nil {
                 library.open(restored, animated: false)
@@ -81,6 +85,44 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 library.showForScreenshot(what)
             }
         }
+    }
+
+    // MARK: - Home Screen quick actions (best-in-class p1337)
+
+    /// Touch and hold the icon: Today, New Page, Search.
+    static func installQuickActions() {
+        UIApplication.shared.shortcutItems = [
+            UIApplicationShortcutItem(type: "today", localizedTitle: "Today", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "sun.max"), userInfo: nil),
+            UIApplicationShortcutItem(type: "new", localizedTitle: "New Page", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "square.and.pencil"), userInfo: nil),
+            UIApplicationShortcutItem(type: "search", localizedTitle: "Search", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "magnifyingglass"), userInfo: nil),
+        ]
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(perform(shortcutItem))
+    }
+
+    @discardableResult
+    private func perform(_ item: UIApplicationShortcutItem) -> Bool {
+        guard let library, let nav = window?.rootViewController as? UINavigationController else { return false }
+        nav.dismiss(animated: false)
+        switch item.type {
+        case "today":
+            library.openToday()
+        case "new":
+            nav.popToRootViewController(animated: false)
+            library.newPage(parent: nil)
+        case "search":
+            nav.popToRootViewController(animated: false)
+            DispatchQueue.main.async { library.navigationItem.searchController?.isActive = true }
+        default:
+            return false
+        }
+        return true
     }
 
     /// The page on top comes back after the system ends the app.

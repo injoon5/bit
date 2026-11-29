@@ -49,7 +49,8 @@ public enum OverlayChecks {
         for (n, pane) in all(MacCollectionPane.self, in: root).enumerated() {
             for probe in pane.hitProbes() {
                 let hit = OverlayCursor.hitView(in: window, at: probe.view.convert(probe.point, to: nil))
-                let did = await pane.recording { await click(probe.view, at: probe.point, count: probe.clicks) }
+                var did = await pane.recording { await click(probe.view, at: probe.point, count: probe.clicks, direct: false) }
+                if did.isEmpty { did = await pane.recording { await click(probe.view, at: probe.point, count: probe.clicks, direct: true) } }
                 out.append("pane\(n)\(pane.fixedViewId == nil ? "" : "[embed]").\(probe.name) → \(did.isEmpty ? "nothing" : did.joined(separator: ", ")) (hit \(hit.map { "\(type(of: $0))" } ?? "none"))")
             }
         }
@@ -64,7 +65,7 @@ public enum OverlayChecks {
 
     /// An in-process click (down then up) at a point in `view`.
     @MainActor
-    static func click(_ view: NSView, at p: NSPoint, count: Int) async {
+    static func click(_ view: NSView, at p: NSPoint, count: Int, direct: Bool) async {
         guard let window = view.window else { return }
         let wp = view.convert(p, to: nil)
         for n in 1...max(1, count) {
@@ -79,8 +80,10 @@ public enum OverlayChecks {
             // in a key window (a check runs in the background, where the first
             // click would only bring the window forward).
             NSApp.postEvent(up, atStart: false)
-            hit.mouseDown(with: down)
-            if let pending = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) { hit.mouseUp(with: pending) }
+            if direct { hit.mouseDown(with: down) } else { window.sendEvent(down) }
+            if let pending = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                if direct { hit.mouseUp(with: pending) } else { window.sendEvent(pending) }
+            }
         }
         try? await Task.sleep(for: .milliseconds(80))
     }

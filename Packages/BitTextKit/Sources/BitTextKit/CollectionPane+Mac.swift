@@ -246,8 +246,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         list.rowHeight = Self.listRowHeight
         list.addTableColumn(NSTableColumn(identifier: .init("list")))
         list.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        list.target = self
-        list.action = #selector(listClicked)
+        // Anywhere on a row opens it (its labels, the space after them, the inset edges).
+        list.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(listClicked(_:))))
         list.setAccessibilityLabel("Collection list")
         listScroll.documentView = list
         listScroll.drawsBackground = false
@@ -571,8 +571,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         CollectionSupport.saveSchema(schema, in: snap)
     }
 
-    @objc private func listClicked() {
-        let r = list.clickedRow
+    @objc private func listClicked(_ g: NSClickGestureRecognizer) {
+        let r = list.row(at: g.location(in: list))
         guard r >= 0, r < rows.count else { return }
         onOpen?(rows[r].id)
     }

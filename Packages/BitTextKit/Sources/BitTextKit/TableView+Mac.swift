@@ -78,6 +78,9 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         addColumn.action = #selector(appendColumn(_:))
         NotificationCenter.default.addObserver(self, selector: #selector(columnResized(_:)),
                                                name: NSTableView.columnDidResizeNotification, object: tableView)
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let s = self?.scroll { EdgeFade.update(s) } }
+        }
         update(table: table, theme: theme, force: true)
     }
 
@@ -155,6 +158,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         // margin, small: it never covers the last row (your note).
         scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: tableHeight + 1 + m)
         rules.frame = CGRect(x: 0, y: m, width: bounds.width, height: tableHeight + 1)
+        EdgeFade.update(scroll)
         rules.rowHeight = h
         rules.rows = table.rows.count
         rules.contentWidth = min(bounds.width, tableView.tableColumns.reduce(0) { $0 + $1.width })
@@ -634,5 +638,36 @@ final class MenuClosure: NSObject {
         return item
     }
     @objc func run(_ sender: NSMenuItem) { (sender.representedObject as? Box)?.run() }
+}
+#endif
+
+#if os(macOS)
+/// A soft edge where a wide table is clipped (your note): a fade on the side
+/// that has more columns, appearing only while there is something hidden
+/// there. AppKit's scroll edge effects only exist for title bars and split
+/// item accessories, so this is a gradient mask on the scroll view.
+enum EdgeFade {
+    static let width: CGFloat = 28
+
+    static func update(_ scroll: NSScrollView) {
+        guard let doc = scroll.documentView else { return }
+        let clip = scroll.contentView.bounds
+        let left = clip.minX > 0.5
+        let right = doc.frame.width - clip.maxX > 0.5
+        scroll.wantsLayer = true
+        guard left || right, scroll.bounds.width > 2 * width else { scroll.layer?.mask = nil; return }
+        let mask = (scroll.layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = scroll.bounds
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        let f = Double(width / scroll.bounds.width)
+        let clear = NSColor.clear.cgColor, solid = NSColor.black.cgColor
+        mask.colors = [left ? clear : solid, solid, solid, right ? clear : solid]
+        mask.locations = [0, NSNumber(value: f), NSNumber(value: 1 - f), 1]
+        scroll.layer?.mask = mask
+        CATransaction.commit()
+    }
 }
 #endif

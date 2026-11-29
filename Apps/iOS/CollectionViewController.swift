@@ -98,6 +98,7 @@ final class CollectionViewController: UICollectionViewController {
             collectionView.setCollectionViewLayout(layout(for: current.kind), animated: false)
             // A new view starts at its left edge (the list/gallery left a stale sideways offset).
             collectionView.contentOffset.x = -collectionView.adjustedContentInset.left
+            updateFades()
         }
         tableLayout.invalidateLayout()
         collectionView.reloadData()
@@ -354,6 +355,46 @@ final class CollectionViewController: UICollectionViewController {
         }.joined(separator: ", ")
     }
 
+    /// A table wider than the screen fades where it's clipped (your note): two
+    /// gradients in the background color over the rows (a mask would show the
+    /// window behind this full-screen scroll view).
+    private lazy var fades: [CAGradientLayer] = [CAGradientLayer(), CAGradientLayer()]
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) { updateFades() }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateFades()
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        updateFades()
+    }
+
+    private func updateFades() {
+        guard let cv = collectionView else { return }
+        let b = cv.bounds
+        let top = max(b.minY, tableLayout.rowsTop)
+        let show = current.kind == .table && b.maxY > top
+        let left = show && b.minX > -cv.adjustedContentInset.left + 0.5
+        let right = show && cv.contentSize.width - b.maxX > 0.5
+        let bg = UIColor.systemBackground.resolvedColor(with: traitCollection).cgColor
+        let clear = UIColor.systemBackground.resolvedColor(with: traitCollection).withAlphaComponent(0).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, f) in fades.enumerated() {
+            if f.superlayer == nil { cv.layer.addSublayer(f); f.zPosition = 10 }
+            let w: CGFloat = 20
+            f.frame = CGRect(x: i == 0 ? b.minX : b.maxX - w, y: top, width: w, height: max(0, b.maxY - top))
+            f.startPoint = CGPoint(x: 0, y: 0.5)
+            f.endPoint = CGPoint(x: 1, y: 0.5)
+            f.colors = i == 0 ? [bg, clear] : [clear, bg]
+            f.isHidden = !(i == 0 ? left : right)
+        }
+        CATransaction.commit()
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {
         collectionView.deselectItem(at: ip, animated: true)
         if ip.section == 0 { return }
@@ -448,6 +489,8 @@ final class TableGridLayout: UICollectionViewLayout {
     }
 
     var tableWidth: CGFloat { widths.reduce(0, +) }
+    /// Where the column header starts (the fades cover from here down).
+    var rowsTop: CGFloat { headerHeight }
 
     override func prepare() {
         super.prepare()
@@ -773,7 +816,11 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             let b = v as! UIButton
             let text = CollectionSupport.text(value)
             var c = UIButton.Configuration.plain()
-            c.title = text.isEmpty ? "—" : text
+            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: max(20, b.bounds.width)) {
+                c.image = pills          // tags as pills (your note)
+            } else {
+                c.title = text.isEmpty ? "—" : text
+            }
             c.baseForegroundColor = text.isEmpty ? .tertiaryLabel : .label
             c.contentInsets = .zero
             c.titleLineBreakMode = .byTruncatingTail

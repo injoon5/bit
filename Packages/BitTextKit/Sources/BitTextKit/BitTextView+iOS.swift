@@ -7,6 +7,9 @@ import BitKit
 @MainActor
 public protocol EmbedView: AnyObject {
     var embedKey: String { get }
+    /// The text's side margins: the view runs edge to edge (its sideways
+    /// scrolling ignores the text padding) and lines its content up with the text.
+    var sideMargins: (left: CGFloat, right: CGFloat) { get set }
     var onHeightChange: (() -> Void)? { get set }
     func fittingHeight(width: CGFloat) -> CGFloat
 }
@@ -342,9 +345,10 @@ public final class BitTextView: UITextView {
             guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
                   let fragment = tlm.textLayoutFragment(for: location) else { continue }
             let f = fragment.layoutFragmentFrame
-            let frame = CGRect(x: textContainerInset.left, y: textContainerInset.top + f.minY + 6, width: width,
+            let frame = CGRect(x: 0, y: textContainerInset.top + f.minY + 6, width: bounds.width,
                                height: max(40, (embedHeights[key] ?? 120) - 12))
             if v.frame != frame { v.frame = frame }
+            v.sideMargins = (textContainerInset.left, textContainerInset.right)
         }
     }
 

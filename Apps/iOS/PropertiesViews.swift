@@ -181,6 +181,10 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         case .select, .multiSelect:
             let text = value?.display ?? ""
             let b = button(text, empty: text.isEmpty)
+            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: UIScreen.main.bounds.width - 160) {
+                b.configuration?.attributedTitle = nil
+                b.configuration?.image = pills          // tags as pills (your note)
+            }
             b.showsMenuAsPrimaryAction = true
             let chosen = Set(value?.strings ?? [])
             var options = def.options
@@ -257,10 +261,14 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
 /// A collection inside a page on iPhone (`bit-view`, M4): its title, then up
 /// to six rows in the block's view, compact; a tap opens the row (or the
 /// collection), the title opens the collection.
-final class EmbeddedCollectionView: UIView, EmbedView {
+final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
     let collectionId: String
     let view: String?
     var embedKey: String { "\(collectionId)|\(view ?? "")" }
+    var sideMargins: (left: CGFloat, right: CGFloat) = (20, 20) { didSet { setNeedsLayout() } }
+    private var placedAtMargin = false
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { EdgeFade.update(scrollView) }
     var onHeightChange: (() -> Void)?
     var onOpen: ((String) -> Void)?
     private var observation: StoreObservation?
@@ -288,6 +296,7 @@ final class EmbeddedCollectionView: UIView, EmbedView {
         title.addAction(UIAction { [weak self] _ in guard let self else { return }; self.onOpen?(self.collectionId) }, for: .primaryActionTriggered)
         addSubview(title)
         scroll.showsHorizontalScrollIndicator = false
+        scroll.delegate = self
         scroll.addSubview(stack)
         addSubview(scroll)
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
@@ -398,13 +407,64 @@ final class EmbeddedCollectionView: UIView, EmbedView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        title.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 26)
-        scroll.frame = CGRect(x: 0, y: 30, width: bounds.width, height: bounds.height - 30)
-        let size = stack.systemLayoutSizeFitting(CGSize(width: kind == .gallery ? 0 : bounds.width, height: 0),
+        let m = sideMargins
+        title.frame = CGRect(x: m.left, y: 0, width: bounds.width - m.left - m.right, height: 26)
+        if kind == .gallery {
+            // Tiles run edge to edge, starting on the text's margin (like the M3 table grid).
+            scroll.frame = CGRect(x: 0, y: 30, width: bounds.width, height: bounds.height - 30)
+            scroll.contentInset = UIEdgeInsets(top: 0, left: m.left, bottom: 0, right: m.right)
+            if !placedAtMargin || scroll.contentOffset.x < -m.left { scroll.contentOffset.x = -m.left; placedAtMargin = true }
+        } else {
+            scroll.frame = CGRect(x: m.left, y: 30, width: bounds.width - m.left - m.right, height: bounds.height - 30)
+            scroll.contentInset = .zero
+        }
+        let size = stack.systemLayoutSizeFitting(CGSize(width: kind == .gallery ? 0 : bounds.width - m.left - m.right, height: 0),
                                                  withHorizontalFittingPriority: kind == .gallery ? .fittingSizeLevel : .required,
                                                  verticalFittingPriority: .fittingSizeLevel)
-        stack.frame = CGRect(x: 0, y: 0, width: kind == .gallery ? size.width : bounds.width,
+        stack.frame = CGRect(x: 0, y: 0, width: kind == .gallery ? size.width : scroll.bounds.width,
                              height: kind == .gallery ? CardCell.height(width: Self.tileWidth) : size.height)
         scroll.contentSize = stack.frame.size
+        if kind == .gallery { EdgeFade.update(scroll) } else { scroll.layer.mask = nil }
+    }
+}
+
+/// Multi-select values as tags (your note): rounded tinted pills, like the
+/// Mac's token fields, drawn into one image (light and dark variants) so the
+/// value can stay the stock menu button it is.
+enum TagPills {
+    static func image(_ tags: [String], font: UIFont = .systemFont(ofSize: 14), maxWidth: CGFloat) -> UIImage? {
+        guard !tags.isEmpty else { return nil }
+        let asset = UIImageAsset()
+        var base: UIImage?
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
+            let traits = UITraitCollection(traitsFrom: [UITraitCollection(userInterfaceStyle: style), UITraitCollection(displayScale: scale)])
+            let text = UIColor.label.resolvedColor(with: traits)
+            let fill = UIColor.tintColor.resolvedColor(with: traits).withAlphaComponent(style == .dark ? 0.32 : 0.14)
+            let padX: CGFloat = 7, gap: CGFloat = 5, h = ceil(font.lineHeight) + 4
+            var x: CGFloat = 0
+            var pills: [(NSAttributedString, CGRect)] = []
+            for tag in tags {
+                let s = NSAttributedString(string: tag, attributes: [.font: font, .foregroundColor: text])
+                let w = ceil(s.size().width) + 2 * padX
+                if x + w > maxWidth, !pills.isEmpty { break }          // the rest is clipped, like a token field
+                pills.append((s, CGRect(x: x, y: 0, width: min(w, maxWidth - x), height: h)))
+                x += w + gap
+            }
+            let size = CGSize(width: max(1, min(maxWidth, x - gap)), height: h)
+            let format = UIGraphicsImageRendererFormat(for: traits)
+            format.scale = scale
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                for (s, r) in pills {
+                    fill.setFill()
+                    UIBezierPath(roundedRect: r, cornerRadius: 5).fill()
+                    s.draw(with: r.insetBy(dx: padX, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                }
+            }
+            asset.register(image.withRenderingMode(.alwaysOriginal), with: traits)
+            if base == nil { base = image }
+        }
+        let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
+        return asset.image(with: UITraitCollection(traitsFrom: [UITraitCollection.current, UITraitCollection(displayScale: scale)]))
     }
 }

@@ -163,6 +163,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         tableScroll.scrollerStyle = .overlay
         tableScroll.horizontalScroller?.controlSize = .mini
         tableScroll.verticalScrollElasticity = .none
+        tableScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: tableScroll.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let s = self?.tableScroll { EdgeFade.update(s) } }
+        }
         addSubview(tableScroll)
         addSubview(rules)
         addProperty.target = self
@@ -336,6 +340,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             rules.rows = n
             rules.contentWidth = min(w, contentWidth)
             rules.needsDisplay = true
+            EdgeFade.update(tableScroll)
             let s = addProperty.fittingSize
             addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: top + theme.tableMargin + (h - s.height) / 2, width: s.width, height: s.height)
             contentBottom = rules.frame.maxY + theme.tableMargin

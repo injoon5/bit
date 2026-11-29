@@ -9,7 +9,7 @@ import BitKit
 /// Return / Tab move on like the Mac, each committed cell is one undoable
 /// text edit of one line. A tap on the header row opens the sheet for the
 /// table's structure; long-press for quick actions.
-final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate {
+final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate {
 
     var onEdit: (() -> Void)?
     var onChange: ((PipeTable) -> Void)?
@@ -43,6 +43,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         scroll.alwaysBounceVertical = false
         scroll.isDirectionalLockEnabled = true
         scroll.clipsToBounds = true
+        scroll.delegate = self
         scroll.addSubview(content)
         addSubview(scroll)
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -97,7 +98,11 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         if wasAtStart { scroll.contentOffset.x = -margins.left }
         content.configure(table: table, theme: theme, widths: widths, rowHeight: h, padding: padding)
         if let e = editing, let r = cellRect(row: e.row, column: e.column) { field.frame = r.insetBy(dx: 2, dy: 2) }
+        EdgeFade.update(scroll)
     }
+
+    /// The clipped edge fades while columns are hidden past it.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { EdgeFade.update(scrollView) }
 
     // MARK: - Editing in place (M4-1)
 
@@ -386,6 +391,33 @@ private final class GridContent: UIView {
         for r in 1..<max(1, cache.count - 1) {
             ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(r + 1) - hair, width: w, height: hair))
         }
+    }
+}
+#endif
+
+#if os(iOS)
+/// A soft edge where a horizontally scrolling view is clipped (your note):
+/// a fade on each side that has hidden content, only while it does. The
+/// system's left/right scroll edge effects don't show without an inset there.
+/// Call from layout and on every scroll (the mask follows the bounds).
+public enum EdgeFade {
+    public static func update(_ scroll: UIScrollView, width: CGFloat = 18) {
+        let b = scroll.bounds
+        let left = b.minX > -scroll.adjustedContentInset.left + 0.5
+        let right = scroll.contentSize.width + scroll.adjustedContentInset.right - b.maxX > 0.5
+        guard left || right, b.width > 2 * width else { scroll.layer.mask = nil; return }
+        let mask = (scroll.layer.mask as? CAGradientLayer) ?? CAGradientLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = b
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        let f = Double(width / b.width)
+        let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
+        mask.colors = [left ? clear : solid, solid, solid, right ? clear : solid]
+        mask.locations = [0, NSNumber(value: f), NSNumber(value: 1 - f), 1]
+        scroll.layer.mask = mask
+        CATransaction.commit()
     }
 }
 #endif

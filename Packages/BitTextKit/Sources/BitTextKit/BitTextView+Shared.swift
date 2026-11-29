@@ -105,6 +105,32 @@ extension BitTextView {
         textSelection = NSRange(location: engine.document.lines.first?.end ?? engine.storage.length, length: 0)
     }
 
+    /// Focuses the text with the title's words selected (Rename… with no sidebar).
+    public func selectTitle() {
+        focusText()
+        guard let line = engine.document.lines.first else { return }
+        let start = min(line.end, line.start + line.style.contentStart)
+        textSelection = NSRange(location: start, length: line.end - start)
+    }
+
+    /// Every attachment's source, in page order (Quick Look pages through them).
+    public func attachmentSources() -> [String] {
+        engine.attachmentRuns.flatMap(\.sources)
+    }
+
+    /// Where an attachment is drawn, in view coordinates (Quick Look zooms from it).
+    public func attachmentRect(_ src: String) -> CGRect? {
+        for run in engine.attachmentRuns {
+            guard let i = run.sources.firstIndex(of: src), let f = fragmentFrame(at: run.range.lowerBound) else { continue }
+            let infos = run.sources.map { Attachments.describe($0) }
+            let rects = AttachmentLayout.layout(infos, width: engine.containerWidth, maxHeight: engine.attachmentMaxHeight).rects
+            guard rects.indices.contains(i) else { return nil }
+            let origin = textOrigin
+            return rects[i].offsetBy(dx: origin.x, dy: origin.y + f.minY)
+        }
+        return nil
+    }
+
     /// Focuses the text with the caret at the end of line `n` (the last line
     /// when there are fewer), scrolled into view.
     public func caretToEnd(ofLine n: Int) {
@@ -120,6 +146,7 @@ extension BitTextView {
         guard !lines.isEmpty else { return }
         apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
                                     caret: min(textSelection.location, engine.storage.length)))
+        undoManager?.setActionName(lines.count == 1 ? "Insert Attachment" : "Insert Attachments")
     }
 
     // MARK: - For benchmarks and self-checks
@@ -408,7 +435,10 @@ extension BitTextView {
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection
+            let wasChecked: Bool = if case .task(_, let checked) = engine.document.lines[line].style.block { checked } else { false }
             apply(edit)
+            // Edit ▸ Undo names it (a repeating task moves to its next date: "Complete Task").
+            undoManager?.setActionName(wasChecked ? "Uncheck Task" : edit.replacement == "x" ? "Check Task" : "Complete Task")
             textSelection = keep
         }
         return true
@@ -437,6 +467,7 @@ extension BitTextView {
             guard !lines.isEmpty else { return }
             apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
                                         caret: min(caret, engine.storage.length)))
+            undoManager?.setActionName(lines.count == 1 ? "Insert Attachment" : "Insert Attachments")
         }
         return true
     }

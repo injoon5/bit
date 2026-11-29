@@ -31,6 +31,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var embedHeights: [String: CGFloat] = [:]
     private var isApplyingExternal = false
     private var fallbackObserver: NSObjectProtocol?
+    private var preferencesObserver: NSObjectProtocol?
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     @_spi(Checks) public private(set) static var fallbackCount = 0
@@ -87,6 +88,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         isAutomaticDataDetectionEnabled = false
         smartInsertDeleteEnabled = false
         isContinuousSpellCheckingEnabled = true
+        // Then what Edit ▸ Substitutions and Spelling say (Text Replacement on by default).
+        applyTextPreferences()
+        preferencesObserver = NotificationCenter.default.addObserver(forName: TextPreferences.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyTextPreferences() }
+        }
     }
 
     // MARK: - TextKit 1 fallback guard
@@ -258,14 +264,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard n < blocks.count else { return }
         let r = blocks[n].range
         replaceBlock(NSRange(location: r.lowerBound, length: r.count),
-                     with: CollectionEmbed.markdown(collection: blocks[n].collectionId, view: view), actionName: nil)
+                     with: CollectionEmbed.markdown(collection: blocks[n].collectionId, view: view), actionName: "Change View")
     }
 
     private func removeEmbed(at n: Int) {
         let blocks = engine.embeds
         guard n < blocks.count else { return }
         let r = deletionRange(of: blocks[n].range)
-        replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: nil)
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Remove Collection View")
     }
 
     // MARK: - Tables (D8)
@@ -412,16 +418,16 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     /// ⌘B
-    @objc public func formatBold(_ sender: Any?) { wrapSelection("**") }
+    @objc public func formatBold(_ sender: Any?) { wrapSelection("**"); undoManager?.setActionName("Bold") }
 
     /// ⌘I
-    @objc public func formatItalic(_ sender: Any?) { wrapSelection("*") }
+    @objc public func formatItalic(_ sender: Any?) { wrapSelection("*"); undoManager?.setActionName("Italic") }
 
     /// ⌘K: start a page link (`[[`), which opens link completion.
-    @objc public func insertPageLink(_ sender: Any?) { startPageLink() }
+    @objc public func insertPageLink(_ sender: Any?) { startPageLink(); undoManager?.setActionName("Link to Page") }
 
     /// ⇧⌘L: turn the line into a task (or back).
-    @objc public func formatTask(_ sender: Any?) { toggleTaskLine() }
+    @objc public func formatTask(_ sender: Any?) { toggleTaskLine(); undoManager?.setActionName("Task") }
 
     override public func paste(_ sender: Any?) {
         if insertAttachments(from: NSPasteboard.general) { return }
@@ -463,7 +469,26 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let point = convert(sender.draggingLocation, from: nil)
         let index = characterIndexForInsertion(at: point)
         if insertAttachments(from: sender.draggingPasteboard, at: index == NSNotFound ? nil : index) { return true }
+        if insertTextFiles(from: sender.draggingPasteboard, at: index == NSNotFound ? selectedRange().location : index) { return true }
         return super.performDragOperation(sender)
+    }
+
+    /// Markdown and plain-text files dropped from Finder: their text goes in
+    /// where they're dropped (not their paths), as one undoable edit.
+    private func insertTextFiles(from pb: NSPasteboard, at index: Int) -> Bool {
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let texts = urls.compactMap { url -> String? in
+            guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .plainText) == true,
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return String(data: data, encoding: .utf8).map(Self.cleanPastedText)
+        }
+        guard !texts.isEmpty else { return false }
+        let text = texts.joined(separator: "\n\n")
+        let at = min(index, (string as NSString).length)
+        window?.makeFirstResponder(self)
+        apply(TextEdit(range: at..<at, replacement: text, selection: (at + (text as NSString).length)..<(at + (text as NSString).length)))
+        undoManager?.setActionName("Insert Text")
+        return true
     }
 
     private var attachmentClick: NSClickGestureRecognizer?
@@ -579,6 +604,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// and Learn (the system's own items act on the system's idea of the word).
     override public func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
+        if let menu {
+            addFormatSubmenu(to: menu)
+            // The owner's own commands first (a journal day: Open Page).
+            let own = callbacks.contextItems?() ?? []
+            if !own.isEmpty {
+                menu.insertItem(.separator(), at: 0)
+                for item in own.reversed() { menu.insertItem(item, at: 0) }
+            }
+        }
         let point = convert(event.locationInWindow, from: nil)
         let index = characterIndexForInsertion(at: point)
         guard let menu, index != NSNotFound, index <= (string as NSString).length,

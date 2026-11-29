@@ -1,5 +1,8 @@
 import Foundation
 import BitKit
+#if os(macOS)
+import AppKit
+#endif
 
 /// Keys the completion UI takes while it is open (the text view keeps focus,
 /// so IME keeps working; PLAN §8).
@@ -30,6 +33,12 @@ public struct BitTextViewCallbacks {
     public var storeAttachment: ((_ data: Data, _ mime: String, _ name: String?) async -> String?)?
     /// iPhone: a table was tapped. Show an editor; call `save` with the result.
     public var editTable: ((_ table: PipeTable, _ save: @escaping (PipeTable) -> Void) -> Void)?
+    /// Mac: Insert ▸ Image or PDF… / Collection View…: the owner's picker for that slash command.
+    public var pick: ((SlashCommand) -> Void)?
+    #if os(macOS)
+    /// Mac: items the owner puts at the top of the text's right-click menu.
+    public var contextItems: (() -> [NSMenuItem])?
+    #endif
     public init() {}
 }
 

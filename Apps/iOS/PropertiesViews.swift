@@ -397,6 +397,15 @@ final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
         kind = v.kind
         rows = Array(CollectionQuery.apply(v, schema: s.schema, rows: s.rows).prefix(Self.maxRows))
         columns = CollectionSupport.columns(s, view: v)
+        // A calendar block (2-3): the coming dated rows (today on), as a short list, date first.
+        if v.kind == .calendar, let date = CollectionQuery.calendarDate(v, schema: s.schema) {
+            let today = DailyNotes.today()
+            rows = Array(CollectionQuery.byDay(v, schema: s.schema, rows: s.rows)
+                .filter { $0.key >= today }
+                .sorted { $0.key < $1.key }.flatMap(\.value).prefix(Self.maxRows))
+            kind = .list
+            columns = [date] + columns.filter { $0.key != date.key }
+        }
         let more = s.rows.count > rows.count ? "  \(s.rows.count) pages" : ""
         title.configuration?.attributedTitle = AttributedString(s.page.displayTitle + more, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)]))

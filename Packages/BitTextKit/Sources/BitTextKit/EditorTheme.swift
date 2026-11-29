@@ -30,6 +30,9 @@ public struct EditorTheme: Sendable, Equatable {
     public var bodyLineHeight: CGFloat = 1.5
     public var headingLineHeight: CGFloat = 1.22
     public var codeLineHeight: CGFloat = 1.45
+    /// The title line's size over the body size (a page: 2; the iPhone
+    /// journal stream's day headers: smaller).
+    public var titleScale: CGFloat = 2.0
 
     public init(font: PageFont = .sfPro, width: PageWidth = .standard, bodySize: CGFloat, hangMargin: CGFloat) {
         self.font = font
@@ -58,7 +61,7 @@ public struct EditorTheme: Sendable, Equatable {
     }
 
     public func size(for block: BlockKind, isTitle: Bool) -> CGFloat {
-        if isTitle { return (bodySize * 2.0).rounded() }
+        if isTitle { return (bodySize * titleScale).rounded() }
         switch block {
         case .heading(let level):
             switch level {

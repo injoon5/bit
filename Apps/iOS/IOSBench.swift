@@ -298,3 +298,90 @@ final class FrameDriver: NSObject {
 enum LongText {
     static let value = SampleDocuments.longDocument()
 }
+
+/// The journal stream (5-1): `-BitSeedJournal 365 -BitBench journal`.
+/// Open time (push to the first laid-out days), then a sweep down the whole
+/// stream and back up: per frame from the display link, and per step the
+/// main-thread work a frame pays (scroll, cells, text layout, the commit).
+final class JournalBench {
+    private let library: LibraryViewController
+    private let report = BenchReport()
+
+    init(library: LibraryViewController) { self.library = library }
+
+    func run() async {
+        report.set("platform", "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) \(UIDevice.current.model)")
+        try? await Task.sleep(for: .seconds(1))
+        let days = App.store.journalDays()
+        let t0 = CACurrentMediaTime()
+        let vc = JournalViewController()
+        var firstLayout: Double?
+        vc.onFirstLayout = { firstLayout = (CACurrentMediaTime() - t0) * 1000 }
+        library.navigationController?.pushViewController(vc, animated: false)
+        let start = CACurrentMediaTime()
+        while firstLayout == nil, CACurrentMediaTime() - start < 5 { await frames(1) }
+        await frames(1)
+        let firstFrame = (CACurrentMediaTime() - t0) * 1000
+        let cv = vc.scrollView
+        report.set("open", ["days": days.count, "blankDays": days.filter(\.isBlank).count,
+                            "toFirstLayoutMs": r1(firstLayout ?? -1), "toFirstFrameMs": r1(firstFrame),
+                            "visibleDays": cv.visibleCells.count])
+        benchLog("journal open \(r1(firstLayout ?? -1)) ms, \(days.count) days")
+        try? await Task.sleep(for: .milliseconds(500))
+
+        // Display-link sweep: 40 pt a frame (a brisk flick), down then up.
+        var stats = FrameStats()
+        stats.expected = 1.0 / Double(cv.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
+        var last: CFTimeInterval = 0
+        var down = true
+        var y = cv.contentOffset.y
+        var steps = 0
+        await FrameDriver().run { ts in
+            if last > 0 { stats.intervals.append(ts - last) }
+            last = ts
+            let top = -cv.adjustedContentInset.top
+            let maxY = max(top, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+            if down && y >= maxY { down = false }
+            if !down && y <= top { return false }
+            y = down ? min(maxY, y + 40) : max(top, y - 40)
+            cv.contentOffset = CGPoint(x: 0, y: y)
+            steps += 1
+            return steps < 20000
+        }
+        report.set("sweep", stats.summary.merging(["stepPt": 40, "contentHeight": Int(cv.contentSize.height)]) { a, _ in a })
+
+        // Main-thread work per step (the Simulator's display link isn't a phone's).
+        var work = FrameStats()
+        work.expected = 1.0 / 120
+        cv.contentOffset.y = -cv.adjustedContentInset.top
+        cv.layoutIfNeeded()
+        for downward in [true, false] {
+            var yy = cv.contentOffset.y
+            while true {
+                let top = -cv.adjustedContentInset.top
+                let maxY = max(top, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+                if downward ? yy >= maxY : yy <= top { break }
+                yy = downward ? min(maxY, yy + 24) : max(top, yy - 24)
+                let s0 = CACurrentMediaTime()
+                cv.contentOffset = CGPoint(x: 0, y: yy)
+                cv.layoutIfNeeded()
+                CATransaction.flush()
+                work.intervals.append(CACurrentMediaTime() - s0)
+                await Task.yield()
+            }
+        }
+        var summary = work.summary
+        summary["stepPt"] = 24
+        summary["over8msSteps"] = work.intervals.filter { $0 > 1.0 / 120 }.count
+        report.set("stepWork", summary)
+        report.emit()
+        benchLog("journal done")
+    }
+
+    private func frames(_ n: Int) async {
+        var c = 0
+        await FrameDriver().run { _ in c += 1; return c < n }
+    }
+
+    private func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+}

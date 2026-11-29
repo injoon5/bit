@@ -66,6 +66,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Task { @MainActor in
             await App.prepare()
             if options.bench.isEmpty { SyncController.shared.launch(); ShareService.shared.start() }
+            // `journal` measures the journal stream (5-1).
+            if options.bench.contains("journal") {
+                await JournalBench(library: library).run()
+                return
+            }
             // `pagescroll` measures the page `-BitPage` names; the other benchmarks use the detached sample.
             if (!options.bench.isEmpty && !options.bench.contains("pagescroll")) || options.exportPDF != nil {
                 library.openDetachedForBench()

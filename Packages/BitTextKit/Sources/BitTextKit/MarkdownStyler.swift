@@ -78,12 +78,35 @@ public final class MarkdownStyler {
 
     // MARK: - Applying styles
 
+    /// How a line of a table shows (D8). While the caret is outside the
+    /// table, its text is collapsed and a native table view sits over the
+    /// space the first line reserves; with the caret inside, the pipes show.
+    public enum TableLineMode: Equatable {
+        /// The first line: reserves `height` for the table view.
+        case first(height: CGFloat)
+        /// Every other line of the table: collapsed to nothing.
+        case collapsed
+    }
+
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?) {
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, table: TableLineMode? = nil) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
         guard full.length > 0 else { return }
+        if let table {
+            let p = NSMutableParagraphStyle()
+            let h: CGFloat
+            switch table {
+            case .first(let height): h = height
+            case .collapsed: h = 0.01
+            }
+            p.minimumLineHeight = h
+            p.maximumLineHeight = h
+            storage.setAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear, .paragraphStyle: p,
+                                   .bitTable: table == .collapsed ? "c" : "t"], range: full)
+            return
+        }
 
         var base = ctx.base
         let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage)
@@ -109,6 +132,19 @@ public final class MarkdownStyler {
                                        .strikethroughColor: PlatformColor.bitTertiary],
                                       range: NSRange(location: line.start + style.contentStart, length: end - style.contentStart))
             }
+        }
+        // Raw table lines (the caret is inside): pipes and the delimiter row recede.
+        switch style.block {
+        case .tableDelimiter, .tableAttributes:
+            storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: full)
+        case .tableRow:
+            let text = (storage.string as NSString).substring(with: NSRange(location: line.start, length: line.length))
+            var offset = 0
+            for unit in text.utf16 {
+                if unit == 0x7C { storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: NSRange(location: line.start + offset, length: 1)) }
+                offset += 1
+            }
+        default: break
         }
         // Ordered list numbers: secondary color.
         if case .ordered = style.block {
@@ -321,7 +357,7 @@ public final class MarkdownStyler {
             p.tailIndent = -(m + 12)
             p.paragraphSpacing = 0
 
-        case .blank:
+        case .blank, .tableRow, .tableDelimiter, .tableAttributes:
             p.paragraphSpacing = 0
 
         case .paragraph:

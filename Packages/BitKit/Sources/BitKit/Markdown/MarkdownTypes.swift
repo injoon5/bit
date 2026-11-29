@@ -20,6 +20,13 @@ public enum BlockKind: Sendable, Hashable {
     case codeFence
     /// A line inside a fenced block. Never parsed for inline syntax.
     case code
+    /// A GFM pipe-table line starting with `|` (D8). `TableBlocks` decides
+    /// whether consecutive rows form a real table (a delimiter row second).
+    case tableRow
+    /// `| --- | :-: |`
+    case tableDelimiter
+    /// `{: widths=2,1 align=l,r sort=2d}` right after a table.
+    case tableAttributes
 }
 
 /// Inline styles. A run carries the union of every span that covers it.
@@ -100,10 +107,12 @@ public struct LineStyle: Sendable, Hashable {
     }
 }
 
-/// State carried from one line to the next. Only fenced code spans lines.
+/// State carried from one line to the next: fenced code, and a table (for its `{: }` line).
 public enum BlockState: Sendable, Hashable {
     case normal
     case fenced(char: UInt16, count: Int)
+    /// After a table line: a `{: … }` line belongs to the table.
+    case table
 }
 
 /// Read access to UTF-16 text. `NSString` and `[UInt16]` conform, so the

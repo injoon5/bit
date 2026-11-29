@@ -27,6 +27,8 @@ public final class EditorEngine: NSObject {
     /// Called after the whole text was restyled (load, theme change): layout
     /// must start over, so the view restarts its full layout.
     public var onFullRestyle: (() -> Void)?
+    /// Called after a restyle that touched a table (the view moves its table views).
+    public var onTablesChanged: (() -> Void)?
 
     /// Counters for the M0/M1 measurements.
     public struct Stats: Sendable {
@@ -132,7 +134,20 @@ public final class EditorEngine: NSObject {
             }
         }
         dirty = nil
+        // A table restyles as a whole: its first line's height depends on its rows,
+        // and the caret entering or leaving it switches it between view and pipes.
+        let oldReveal = revealedTable(styledSelection)
         styledSelection = sel
+        if oldReveal != revealedTable(sel) {
+            for n in [oldReveal, revealedTable(sel)].compactMap({ $0 }) where n < tables.count {
+                lines.insert(integersIn: tables[n].lines)
+            }
+        }
+        expandToTables(&lines)
+        if textChanged, tables.count != lastTableCount || lines.contains(where: { nearTable($0) }) {
+            lines.formUnion(staleTableLines())
+        }
+        lastTableCount = tables.count
         guard !lines.isEmpty else { return }
         fade?.cancel()
         for range in lines.rangeView {
@@ -167,6 +182,83 @@ public final class EditorEngine: NSObject {
         EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
     }
 
+    // MARK: - Tables (D8)
+
+    private var tableVersion = -1
+    private var editVersion = 0
+    private var tableCache: [TableBlock] = []
+    private var tableByLine: [Int: Int] = [:]
+    private var lastShown: [Range<Int>] = []
+    private var lastTableCount = 0
+
+    private func nearTable(_ i: Int) -> Bool {
+        for j in max(0, i - 1)...min(document.lines.count - 1, i + 1) {
+            switch document.lines[j].style.block {
+            case .tableRow, .tableDelimiter, .tableAttributes: return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    /// Lines still styled as part of a table view that no longer belong to one
+    /// (an edit elsewhere split or broke the table): they must show again.
+    private func staleTableLines() -> IndexSet {
+        var stale = IndexSet()
+        storage.enumerateAttribute(.bitTable, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil, range.length > 0 else { return }
+            let r = document.lineIndices(touching: range.location..<NSMaxRange(range))
+            for i in r where tableByLine[i] == nil { stale.insert(i) }
+        }
+        return stale
+    }
+
+    /// Every table in the document (cached until the text changes).
+    public var tables: [TableBlock] {
+        if tableVersion != editVersion {
+            tableCache = document.tableBlocks(in: storage.string as NSString)
+            tableByLine = [:]
+            for (n, b) in tableCache.enumerated() { for l in b.lines { tableByLine[l] = n } }
+            tableVersion = editVersion
+        }
+        return tableCache
+    }
+
+    /// The table a caret reveals as raw pipes (while editing, caret only).
+    private func revealedTable(_ selection: Range<Int>?) -> Int? {
+        guard let sel = selection, sel.isEmpty else { return nil }
+        return tables.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+    }
+
+    /// Tables showing as views (not revealed), in document order.
+    public var shownTables: [TableBlock] {
+        let r = revealedTable(styledSelection)
+        return tables.enumerated().filter { $0.offset != r }.map(\.element)
+    }
+
+    private func isTableLine(_ i: Int) -> Bool { _ = tables; return tableByLine[i] != nil }
+
+    private func tableMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.TableLineMode? {
+        _ = tables
+        guard let n = tableByLine[i], n != revealedTable(selection) else { return nil }
+        let block = tableCache[n]
+        return i == block.lines.lowerBound ? .first(height: theme.tableHeight(rows: block.table.rows.count)) : .collapsed
+    }
+
+    private func tablesShownChanged() -> Bool {
+        let now = shownTables.map(\.range)
+        defer { lastShown = now }
+        return now != lastShown
+    }
+
+    /// Lines of every table touching `lines`, so a table restyles as a whole.
+    private func expandToTables(_ lines: inout IndexSet) {
+        _ = tables
+        for i in lines {
+            if let n = tableByLine[i] { lines.insert(integersIn: tableCache[n].lines) }
+        }
+    }
+
     // MARK: - Internals
 
     private func clamp(_ r: Range<Int>) -> Range<Int> {
@@ -188,11 +280,15 @@ public final class EditorEngine: NSObject {
     private func restyle(lines: Range<Int>, selection: Range<Int>?) {
         guard !lines.isEmpty else { return }
         if isComposing() { stats.restylesWhileComposing += 1 }   // must stay 0
+        var touchedTable = false
         storage.beginEditing()
         for i in lines where i < document.lines.count {
-            styler.apply(line: document.lines[i], to: storage, selection: selection)
+            let mode = tableMode(line: i, selection: selection)
+            if mode != nil || isTableLine(i) { touchedTable = true }
+            styler.apply(line: document.lines[i], to: storage, selection: selection, table: mode)
         }
         storage.endEditing()
+        if touchedTable || tablesShownChanged() { onTablesChanged?() }
         stats.restyles += 1
         stats.restyledLines += lines.count
     }
@@ -229,6 +325,7 @@ public final class EditorEngine: NSObject {
 
     fileprivate func storageDidEdit(editedRange: NSRange, delta: Int) {
         let t0 = CACurrentMediaTime()
+        editVersion += 1
         fade?.cancel()
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)
         let oldRange = newRange.lowerBound..<(newRange.upperBound - delta)

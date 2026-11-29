@@ -327,6 +327,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                     benchLog("spelling menu at \(word): \(titles)")
                 }
             }
+        case "tabletest":
+            Task { @MainActor in await editor.textView.runTableSelfTest { benchLog($0) } }
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())

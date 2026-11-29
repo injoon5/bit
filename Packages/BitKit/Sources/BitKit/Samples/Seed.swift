@@ -28,7 +28,20 @@ extension Store {
         try await setIcon(sync.id, symbol: "arrow.triangle.2.circlepath", color: IconColor.blue.rawValue)
         _ = try await createPage(body: "# Typography\nSF Pro for UI, New York for long reading. 한글은 나눔명조.\n", parentId: design.id)
 
-        let reading = try await createPage(body: "# Reading list\n- [ ] Piranesi\n- [x] The Remains of the Day\n- [ ] 소년이 온다\n")
+        let reading = try await createPage(body: """
+            # Reading list
+            Books for the winter, with what I thought of them.
+            | Title | Author | Pages | Finished |
+            | --- | --- | ---: | --- |
+            | Piranesi | Susanna Clarke | 272 | |
+            | The Remains of the Day | Kazuo Ishiguro | 258 | @2026-10-02 |
+            | 소년이 온다 | 한강 | 216 | @2026-11-14 |
+            | **Middlemarch** | George Eliot | 880 | |
+            {: widths=4,3,1,2}
+            - [ ] Piranesi
+            - [x] The Remains of the Day
+            - [ ] 소년이 온다
+            """)
         try await setIcon(reading.id, symbol: "books.vertical", color: IconColor.brown.rawValue)
         try await setPinned(reading.id, true)
         let projects = try await createPage(body: "# Projects\n- [[Sync engine|p:\(sync.id)]]\n- [[bit — design notes|p:\(design.id)]]\n")

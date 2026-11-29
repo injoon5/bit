@@ -28,6 +28,20 @@ public enum LineParser {
         let (indent, p) = leadingIndent(line)
         if p == line.count { return (LineStyle(block: .blank, contentStart: line.count), .normal) }
 
+        // Tables (D8): rows start with `|`; the `{: }` line only right after one.
+        if indent <= 3, line[p] == A.pipe {
+            if isTableDelimiter(line, from: p) {
+                return (LineStyle(block: .tableDelimiter, contentStart: line.count), .table)
+            }
+            var style = LineStyle(block: .tableRow, contentStart: 0)
+            parseInline(line, from: 0, into: &style)
+            return (style, .table)
+        }
+        if state == .table, indent <= 3, line[p] == A.lbrace, p + 1 < line.count, line[p + 1] == A.colon,
+           line.last(where: { $0 != A.space }) == A.rbrace {
+            return (LineStyle(block: .tableAttributes, contentStart: line.count), .normal)
+        }
+
         if indent <= 3, let fence = isFence(line, char: nil, minCount: 3, closing: false) {
             return (LineStyle(block: .codeFence, contentStart: line.count), .fenced(char: fence.char, count: fence.count))
         }
@@ -143,6 +157,31 @@ public enum LineParser {
             while i < line.count { if line[i] == A.backtick { return nil }; i += 1 }
         }
         return (c, count)
+    }
+
+    /// Inline content only (a table cell): no block markers, `- ` is text.
+    public static func inline(_ line: [UInt16]) -> LineStyle {
+        var style = LineStyle(block: .paragraph)
+        parseInline(line, from: 0, into: &style)
+        return style
+    }
+
+    /// `| --- | :---: | --: |`: pipes, dashes, colons and spaces, at least one dash per cell.
+    static func isTableDelimiter(_ line: [UInt16], from p: Int) -> Bool {
+        var cells = 0, dashes = 0, sawPipe = false
+        for c in line[p...] {
+            switch c {
+            case A.pipe:
+                if dashes > 0 { cells += 1 } else if sawPipe && cells > 0 { return false }
+                dashes = 0
+                sawPipe = true
+            case A.dash: dashes += 1
+            case A.colon, A.space, A.tab: break
+            default: return false
+            }
+        }
+        if dashes > 0 { cells += 1 }
+        return cells > 0
     }
 
     // MARK: - Inline
@@ -434,6 +473,8 @@ enum A {
     static let at: UInt16 = 0x40
     static let X: UInt16 = 0x58
     static let lbracket: UInt16 = 0x5B
+    static let lbrace: UInt16 = 0x7B
+    static let rbrace: UInt16 = 0x7D
     static let backslash: UInt16 = 0x5C
     static let rbracket: UInt16 = 0x5D
     static let underscore: UInt16 = 0x5F

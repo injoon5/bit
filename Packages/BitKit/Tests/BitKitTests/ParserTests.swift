@@ -138,3 +138,48 @@ extension ParserTests {
         #expect(SlashCommand.matches("todo", includeImage: true).first == .task)
     }
 }
+
+extension ParserTests {
+    /// Pipe tables: the lines parse as rows, delimiter and `{: }`; the model
+    /// round-trips; one cell edit changes one line; sorting is display-only.
+    @Test func pipeTableRoundTrip() throws {
+        let text = "# T\nBefore\n| Name | Qty | When |\n| :--- | ---: | :-: |\n| Apple | 3 | @2026-12-01 |\n| Pear \\| Quince | 12 | |\n{: widths=2,1,1 sort=2d}\nAfter"
+        let doc = MarkdownDocument(text)
+        #expect(doc.lines[2].style.block == .tableRow)
+        #expect(doc.lines[3].style.block == .tableDelimiter)
+        #expect(doc.lines[6].style.block == .tableAttributes)
+        #expect(doc.lines[7].style.block == .paragraph)
+        // `{:` only counts right after a table.
+        #expect(MarkdownDocument("# T\n{: widths=1}").lines[1].style.block == .paragraph)
+
+        let blocks = doc.tableBlocks(in: Array(text.utf16))
+        let block = try #require(blocks.first)
+        #expect(blocks.count == 1 && block.lines == 2..<7)
+        let t = block.table
+        #expect(t.header == ["Name", "Qty", "When"])
+        #expect(t.align == [.left, .right, .center])
+        #expect(t.rows == [["Apple", "3", "@2026-12-01"], ["Pear | Quince", "12", ""]])
+        #expect(t.widths == [2, 1, 1] && t.sort == PipeTable.Sort(column: 1, descending: true))
+        #expect(t.displayOrder() == [1, 0])                   // 12 before 3: numbers, descending
+        #expect(t.effectiveType(1) == .number)
+
+        // Round trip: written, parsed again, the same table.
+        let md = t.markdown()
+        #expect(PipeTable.parse(md.components(separatedBy: "\n")) == t)
+        #expect(md.contains("| Pear \\| Quince | 12 |  |"))
+        // One cell edit → one changed line.
+        var edited = t
+        edited.rows[0][1] = "4"
+        let before = md.components(separatedBy: "\n"), after = edited.markdown().components(separatedBy: "\n")
+        #expect(zip(before, after).filter { $0 != $1 }.count == 1)
+        // A row without a closing pipe and a short row are filled out.
+        #expect(PipeTable.parse(["| a | b |", "|---|---|", "| 1"])?.rows == [["1", ""]])
+        // Editing a row inside the table re-parses incrementally like a full parse.
+        var live = MarkdownDocument(text)
+        let ns = NSMutableString(string: text)
+        let at = (text as NSString).range(of: "| 3 |").location + 2
+        ns.replaceCharacters(in: NSRange(location: at, length: 1), with: "30")
+        live.applyEdit(replacing: at..<(at + 1), newLength: 2, in: ns as NSString)
+        #expect(live.lines.map(\.style) == MarkdownDocument(ns as String).lines.map(\.style))
+    }
+}

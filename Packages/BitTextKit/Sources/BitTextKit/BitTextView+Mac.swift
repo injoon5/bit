@@ -43,6 +43,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
+        engine.onTablesChanged = { [unowned self] in setNeedsTableLayout() }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -190,6 +191,85 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+    }
+
+    // MARK: - Tables (D8)
+
+    /// One table view per table showing as a table (not revealed), in order.
+    private(set) var tableViews: [BitTableView] = []
+    private var tableLayoutPending = false
+
+    private func setNeedsTableLayout() {
+        guard !tableLayoutPending else { return }
+        tableLayoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.tableLayoutPending = false
+            self?.layoutTables()
+        }
+    }
+
+    override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+        super.textViewportLayoutControllerDidLayout(controller)
+        setNeedsTableLayout()
+    }
+
+    /// Puts a stock table view over each table's reserved space (its first
+    /// line, made as tall as the table by the styler).
+    private func layoutTables() {
+        let shown = engine.shownTables
+        while tableViews.count > shown.count { tableViews.removeLast().removeFromSuperview() }
+        guard !shown.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let origin = textContainerOrigin
+        let width = textContainer?.size.width ?? bounds.width
+        for (n, block) in shown.enumerated() {
+            let view: BitTableView
+            if n < tableViews.count {
+                view = tableViews[n]
+                view.update(table: block.table, theme: engine.theme)
+            } else {
+                view = BitTableView(table: block.table, theme: engine.theme)
+                addSubview(view)
+                tableViews.append(view)
+            }
+            view.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
+            view.onEditAsText = { [weak self] in self?.editTableAsText(at: n) }
+            guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
+                  let fragment = tlm.textLayoutFragment(for: location) else { continue }
+            let f = fragment.layoutFragmentFrame
+            let frame = CGRect(x: origin.x, y: origin.y + f.minY, width: width, height: engine.theme.tableHeight(rows: block.table.rows.count))
+            if view.frame != frame { view.frame = frame }
+            // Marks the checker left on the pipes while they showed would peek out as dots.
+            setSpellingState(0, range: NSRange(location: block.range.lowerBound, length: block.range.count))
+        }
+    }
+
+    /// A change made in a table view, written back as one undoable text edit
+    /// of the table's lines. The caret and scroll position stay where they were.
+    private func replaceTable(at n: Int, with table: PipeTable) {
+        let shown = engine.shownTables
+        guard n < shown.count else { return }
+        let block = shown[n]
+        let ns = NSRange(location: block.range.lowerBound, length: block.range.count)
+        let replacement = table.markdown()
+        guard (string as NSString).substring(with: ns) != replacement,
+              shouldChangeText(in: ns, replacementString: replacement) else { return }
+        var sel = selectedRange()
+        let delta = (replacement as NSString).length - ns.length
+        if sel.location >= NSMaxRange(ns) { sel.location += delta }
+        isApplyingExternal = true
+        textStorage?.replaceCharacters(in: ns, with: replacement)
+        didChangeText()
+        setSelectedRange(sel)
+        isApplyingExternal = false
+        undoManager?.setActionName("Edit Table")
+    }
+
+    /// Context menu ▸ Edit as Text: the caret goes into the table, which shows its pipes.
+    private func editTableAsText(at n: Int) {
+        let shown = engine.shownTables
+        guard n < shown.count else { return }
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: shown[n].range.lowerBound, length: 0))
     }
 
     // MARK: - Scrolling to a range
@@ -524,8 +604,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         let doc = engine.document
         guard r.location != NSNotFound, NSMaxRange(r) <= doc.utf16Count else { return true }
         let line = doc.lines[doc.lineIndex(containing: r.location)]
-        if case .code = line.style.block { return false }
-        if case .codeFence = line.style.block { return false }
+        switch line.style.block {
+        case .code, .codeFence, .tableDelimiter, .tableAttributes: return false
+        default: break
+        }
+        // A table showing as a table view: its text is hidden.
+        if textStorage?.attribute(.bitTable, at: r.location, effectiveRange: nil) != nil { return false }
         let rel = (r.location - line.start)..<(NSMaxRange(r) - line.start)
         if line.style.markers.contains(where: { $0.range.overlaps(rel) }) { return false }
         if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date)) && $0.range.overlaps(rel) }) { return false }

@@ -23,10 +23,21 @@ public enum TypstRenderer {
         // A mostly-Korean page breaks lines the Korean way and never hyphenates.
         var out = preamble(font: font, korean: PageText.stats(markdown).isMostlyKorean)
         var inCode = false
-        for line in doc.lines {
+        let tables = Dictionary(doc.tableBlocks(in: units).map { ($0.lines.lowerBound, $0) }, uniquingKeysWith: { a, _ in a })
+        var skipUntil = 0
+        for (n, line) in doc.lines.enumerated() {
+            if n < skipUntil { continue }
+            if let block = tables[n] {
+                out += table(block.table) + "\n\n"
+                skipUntil = block.lines.upperBound
+                continue
+            }
             let text = units[line.start..<line.end]
             let style = line.style
             switch style.block {
+            case .tableRow, .tableDelimiter, .tableAttributes:
+                // Pipes that don't make a table (no delimiter row): plain text.
+                out += escape(String(decoding: text, as: UTF16.self)) + "\n\n"
             case .codeFence:
                 if !inCode {
                     let info = String(decoding: text, as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: "`~ "))
@@ -86,9 +97,30 @@ public enum TypstRenderer {
                if done { text(fill: luma(120), strike(body)) } else { body }))
         #let bit-date(d) = box(inset: (x: 3pt), outset: (y: 2pt), radius: 3pt, fill: rgb("#007aff").lighten(88%), text(size: 0.85em, fill: rgb("#0060d6"), d))
         #let bit-link(body) = underline(stroke: 0.5pt + luma(150), offset: 2pt, body)
+        #let bit-table(columns: auto, align: auto, header: (), ..rows) = block(above: 1em, below: 1em, table(
+          columns: columns, align: align, stroke: none, inset: (x: 5pt, y: 4pt),
+          table.hline(stroke: 0.7pt), table.header(..header.map(h => strong(h))), table.hline(stroke: 0.4pt),
+          ..rows.pos(), table.hline(stroke: 0.7pt)))
 
 
         """
+    }
+
+    // MARK: - Tables
+
+    static func table(_ t: PipeTable) -> String {
+        let n = t.columnCount
+        let columns = t.widths.isEmpty ? "(auto,) * \(n)" : "(" + t.widths.map { "\($0)fr" }.joined(separator: ", ") + ",)"
+        let align = "(" + t.align.map { a -> String in
+            switch a { case .center: "center"; case .right: "right"; default: "left" }
+        }.joined(separator: ", ") + ",)"
+        func cell(_ s: String) -> String {
+            let units = Array(s.utf16)
+            return "[" + inline(units, LineParser.inline(units)) + "]"
+        }
+        let header = t.header.map(cell).joined(separator: ", ")
+        let rows = t.displayOrder().map { t.rows[$0].map(cell).joined(separator: ", ") }.joined(separator: ",\n  ")
+        return "#bit-table(columns: \(columns), align: \(align),\n  header: (\(header),),\n  \(rows.isEmpty ? "" : rows + ",")\n)"
     }
 
     // MARK: - Inline

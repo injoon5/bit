@@ -43,6 +43,20 @@ public struct EditorTheme: Sendable, Equatable {
 
     public var hangsHeadingMarkers: Bool { hangMargin > 0 }
 
+    // MARK: Tables (D8)
+
+    /// One table row (header included). Fixed, so the text can reserve the
+    /// table's height before any view exists.
+    public var tableRowHeight: CGFloat { (bodySize * 1.9).rounded() }
+    /// Space above and below a table.
+    public var tableMargin: CGFloat { (bodySize * 0.6).rounded() }
+    public var tableFontSize: CGFloat { (bodySize * 0.94).rounded() }
+
+    /// The height a table with `rows` body rows takes in the text.
+    public func tableHeight(rows: Int) -> CGFloat {
+        tableRowHeight * CGFloat(rows + 1) + 2 * tableMargin + 1
+    }
+
     public func size(for block: BlockKind, isTitle: Bool) -> CGFloat {
         if isTitle { return (bodySize * 2.0).rounded() }
         switch block {
@@ -71,6 +85,7 @@ public struct EditorTheme: Sendable, Equatable {
         switch block {
         case .heading: return (size * headingLineHeight).rounded()
         case .code, .codeFence: return (size * codeLineHeight).rounded()
+        case .tableRow, .tableDelimiter, .tableAttributes: return (size * 1.4).rounded()
         case .blank: return (bodySize * bodyLineHeight * 0.6).rounded()
         default: return (size * bodyLineHeight).rounded()
         }

@@ -21,7 +21,6 @@ final class ShareService {
 
     private var observation: StoreObservation?
 
-    /// The public URL of a slug.
     func url(_ slug: String) -> URL { SyncController.shared.server.appendingPathComponent("s/\(slug)") }
 
     /// A slug's link as the share controls show it: host, port and path, no scheme.

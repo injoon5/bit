@@ -42,7 +42,6 @@ enum PDFRendering {
         return urls.filter { seen.insert($0).inserted }
     }()
 
-    /// What a page prints with: its own choice, or the default.
     static func choice(for page: Page?) -> PrintChoice {
         PrintChoice(stored: page?.printTemplate)
     }

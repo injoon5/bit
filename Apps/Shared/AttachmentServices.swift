@@ -67,7 +67,6 @@ enum AttachmentServices {
         ] as CFDictionary)
     }
 
-    /// A picked file's type, from its extension.
     nonisolated static func mime(for url: URL) -> String {
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }

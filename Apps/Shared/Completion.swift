@@ -129,7 +129,6 @@ enum Completion {
         return nil
     }
 
-    /// The edit a slash command makes, from the text view's current text.
     private static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
         let text = textView.markdown as NSString
         guard trigger.range.upperBound <= text.length else { return nil }

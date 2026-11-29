@@ -7,7 +7,6 @@ import AppKit
 import UIKit
 #endif
 
-/// The one store per process.
 enum App {
     /// Nonisolated: the store is an actor with synchronous WAL reads, safe from any thread.
     nonisolated static let store: Store = {
@@ -74,7 +73,6 @@ enum Trash {
 
     static var note: String { "Pages are deleted after \(retentionDays) days." }
 
-    /// Days until a trashed page is deleted.
     static func daysLeft(trashedAt: Date) -> Int {
         max(0, retentionDays - (Calendar.current.dateComponents([.day], from: trashedAt, to: Date()).day ?? 0))
     }
@@ -240,7 +238,6 @@ final class PageSession {
         }
     }
 
-    /// The editor's text changed.
     func textChanged() {
         // An edit while the app isn't active (dictation, an agent, a test via
         // Accessibility) saves right away: a background app's timers are

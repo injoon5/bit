@@ -13,6 +13,7 @@ Continue bit (my notes app, iPhone + Mac). M4 is done on branch `m4`. Read these
 - **Tests** only for parser, merge, sync, store and renderer logic: few and meaningful. A new test must fail without its fix.
 - **Product principles.** Text is text: storage stays markdown, and properties travel as page fields. Sync stays invisible.
 - **Design.** Apple's standard sizes for most things; **no** accessibility or Dynamic Type work. No middle dots (·) in UI text. Stock components unless really needed.
+- **Subagents.** You may use up to 2 subagents at a time, both on Opus (e.g. one reads and digests the best-in-class book while you build; one audits a surface or drives the Simulator). Give each a complete brief, review what they return, and keep commits your own.
 - **Work autonomously.** Ask me only for real product/design decisions or credentials, and record decisions in PLAN §15f as M5-n. When I send feedback mid-session: fix it, commit, and tell me in one short message.
 - **Server and data:**
   - Deploying the Worker needs my OK each time.

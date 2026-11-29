@@ -267,78 +267,80 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 }
 
 /// The keyboard accessory (Q10): only what's hard to type on a phone.
-/// `[[` · `@` · task · indent · outdent · undo · done. While completing it
-/// shows a strip of suggestions instead (like QuickType).
+/// `[[` · `@` · task · indent · outdent · undo · redo · hide keyboard, as a
+/// horizontally scrolling row of stock glass buttons (nothing folds away into
+/// a "…" menu). While completing, the same row shows suggestions instead.
 final class FormattingBar: UIInputView {
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
-    private let toolbar = UIToolbar()
+    private let tools = UIScrollView()
+    private let toolStack = UIStackView()
     private let strip = UIScrollView()
     private let stack = UIStackView()
     private var items: [CompletionItem] = []
 
     init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 50), inputViewStyle: .keyboard)
+        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 52), inputViewStyle: .keyboard)
         allowsSelfSizing = true
-        toolbar.translatesAutoresizingMaskIntoConstraints = false
-        toolbar.setBackgroundImage(UIImage(), forToolbarPosition: .any, barMetrics: .default)
-        toolbar.setShadowImage(UIImage(), forToolbarPosition: .any)
-        func text(_ title: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
-            let item = UIBarButtonItem(title: title, primaryAction: UIAction { _ in action() })
-            item.setTitleTextAttributes([.font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)], for: .normal)
-            item.accessibilityLabel = label
-            return item
+        func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
+            var config = UIButton.Configuration.glass()
+            config.cornerStyle = .capsule
+            if let title {
+                config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+                    .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)]))
+            }
+            if let symbol { config.image = UIImage(systemName: symbol) }
+            config.contentInsets = .init(top: 8, leading: 14, bottom: 8, trailing: 14)
+            let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+            b.accessibilityLabel = label
+            return b
         }
-        func symbol(_ name: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
-            let item = UIBarButtonItem(image: UIImage(systemName: name), primaryAction: UIAction { _ in action() })
-            item.accessibilityLabel = label
-            return item
-        }
-        toolbar.items = [
-            text("[[", "Link to page") { [weak self] in self?.textView?.insertPageLink() },
-            text("@", "Date") { [weak self] in self?.textView?.insertDateMarker() },
-            symbol("checklist", "Task") { [weak self] in self?.textView?.formatTask() },
-            symbol("increase.indent", "Indent") { [weak self] in self?.textView?.indent(outdent: false) },
-            symbol("decrease.indent", "Outdent") { [weak self] in self?.textView?.indent(outdent: true) },
-            .flexibleSpace(),
-            symbol("arrow.uturn.backward", "Undo") { [weak self] in self?.textView?.undoManager?.undo() },
-            symbol("keyboard.chevron.compact.down", "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() },
+        let buttons = [
+            button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
+            button(title: "@", label: "Date") { [weak self] in self?.textView?.insertDateMarker() },
+            button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
+            button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) },
+            button(symbol: "decrease.indent", label: "Outdent") { [weak self] in self?.textView?.indent(outdent: true) },
+            button(symbol: "arrow.uturn.backward", label: "Undo") { [weak self] in self?.textView?.undoManager?.undo() },
+            button(symbol: "arrow.uturn.forward", label: "Redo") { [weak self] in self?.textView?.undoManager?.redo() },
+            button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() },
         ]
-        stack.axis = .horizontal
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        strip.showsHorizontalScrollIndicator = false
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        strip.addSubview(stack)
+        for (scroll, stack) in [(tools, toolStack), (strip, self.stack)] {
+            stack.axis = .horizontal
+            stack.spacing = 8
+            stack.alignment = .center
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            scroll.showsHorizontalScrollIndicator = false
+            scroll.alwaysBounceHorizontal = true
+            scroll.clipsToBounds = false
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            scroll.addSubview(stack)
+            addSubview(scroll)
+            NSLayoutConstraint.activate([
+                scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+                scroll.topAnchor.constraint(equalTo: topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 12),
+                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -12),
+                stack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+                stack.heightAnchor.constraint(equalToConstant: 42),
+            ])
+        }
+        buttons.forEach(toolStack.addArrangedSubview)
         strip.isHidden = true
-        addSubview(toolbar)
-        addSubview(strip)
-        NSLayoutConstraint.activate([
-            toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            toolbar.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            toolbar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
-            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            strip.topAnchor.constraint(equalTo: topAnchor),
-            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -8),
-            stack.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            stack.heightAnchor.constraint(equalToConstant: 38),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 50) }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 52) }
 
     func show(suggestions: [CompletionItem]) {
         items = suggestions
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, item) in suggestions.enumerated() {
-            var config = i == 0 ? UIButton.Configuration.tinted() : UIButton.Configuration.gray()
+            var config = i == 0 ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
             config.title = item.title
             config.subtitle = item.subtitle.isEmpty ? nil : item.subtitle
             config.image = UIImage(systemName: item.symbol)
@@ -358,13 +360,13 @@ final class FormattingBar: UIInputView {
                 return a
             }
             let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
-            if let tint = item.tint { button.configuration?.imageColorTransformer = .init { _ in tint } }
+            if let tint = item.tint, i != 0 { button.configuration?.imageColorTransformer = .init { _ in tint } }
             button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
             stack.addArrangedSubview(button)
         }
         let showing = !suggestions.isEmpty
         strip.isHidden = !showing
-        toolbar.isHidden = showing
+        tools.isHidden = showing
         strip.contentOffset = .zero
     }
 }

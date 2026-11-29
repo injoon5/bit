@@ -239,7 +239,7 @@ public enum HTMLRenderer {
                     var items: [String] = []
                     var k = n
                     while k < lines.count, case .image = lines[k].style.block {
-                        if let item = attachment(text(k).trimmingCharacters(in: .whitespaces)) { items.append(item) }
+                        if let a = lines[k].style.attachment(content(k).units) { items.append(attachment(a.alt, a.src)) }
                         k += 1
                     }
                     if items.count == 1 { out += "<figure>\(items[0])</figure>\n" }
@@ -268,10 +268,7 @@ public enum HTMLRenderer {
         }
 
         /// `![name](src)` → an image, or a file name for PDFs and other files.
-        mutating func attachment(_ line: String) -> String? {
-            guard line.hasPrefix("!["), let close = line.range(of: "]("), line.hasSuffix(")") else { return nil }
-            let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
-            let src = String(line[close.upperBound..<line.index(before: line.endIndex)])
+        mutating func attachment(_ alt: String, _ src: String) -> String {
             let ext = (alt as NSString).pathExtension.lowercased()
             let isFile = ["pdf", "zip", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "txt", "csv"].contains(ext)
             if !isFile, let url = options.image(src) {

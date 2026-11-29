@@ -118,6 +118,14 @@ public struct LineStyle: Sendable, Hashable {
     }
 }
 
+extension LineStyle {
+    /// An `.image` line's name and source: `![name](src)`.
+    func attachment(_ line: [UInt16]) -> (alt: String, src: String)? {
+        guard case .image = block, let run = runs.first, let src = run.payload, run.range.upperBound <= line.count else { return nil }
+        return (String(decoding: line[run.range], as: UTF16.self), src)
+    }
+}
+
 /// State carried from one line to the next: fenced code, and a table (for its `{: }` line).
 public enum BlockState: Sendable, Hashable {
     case normal

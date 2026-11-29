@@ -28,4 +28,11 @@ struct RendererTests {
         #expect(typst(md) == "    \\$\\$\n\n    x^2\n\n    \\$\\$\n\n    \\$\\$y\\$\\$\n\n$ z $\n\n")
         #expect(html(md) == "<p>    $$</p>\n<p>    x^2</p>\n<p>    $$</p>\n<p>    $$y$$</p>\n<div class=\"math display\" role=\"math\" aria-label=\"z\"><svg>z</svg></div>\n")
     }
+
+    /// Only a line the parser reads as `![name](src)` is an image; near misses print as text.
+    @Test func onlyParsedImageLinesAreImages() {
+        let md = "# Images\n![x](a b)\n![y]()\n    ![z](img.png)\n![w](ok.png)"
+        #expect(typst(md) == "!\\[x\\](a b)\n\n!\\[y\\]()\n\n    !\\[z\\](img.png)\n\n#bit-image(\"img/ok.png\", alt: \"w\")\n\n")
+        #expect(html(md) == "<p>![x](a b)</p>\n<p>![y]()</p>\n<p>    ![z](img.png)</p>\n<figure><img src=\"/b/ok.png\" alt=\"w\" loading=\"lazy\"></figure>\n")
+    }
 }

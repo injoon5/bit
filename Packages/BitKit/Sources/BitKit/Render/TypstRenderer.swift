@@ -297,7 +297,7 @@ public enum TypstRenderer {
                 var images: [String] = []
                 var k = n
                 while k < lines.count, case .image = lines[k].style.block {
-                    if let img = image(lineText(k).trimmingCharacters(in: .whitespaces), o) { images.append(img) }
+                    if let a = lines[k].style.attachment(Array(units[lines[k].start..<lines[k].end])) { images.append(image(a.alt, a.src, o)) }
                     k += 1
                 }
                 if images.count == 1 { out += "#bit-image(\(images[0]))\n\n" }
@@ -311,14 +311,6 @@ public enum TypstRenderer {
                 if raw.range(of: #"^\[\^[^\]\s]+\]:"#, options: .regularExpression) != nil { n += 1; continue }   // a footnote definition
                 if trimmed.range(of: #"^(-{3,}|\*{3,}|_{3,})$"#, options: .regularExpression) != nil {
                     out += "#bit-rule()\n\n"; n += 1; continue
-                }
-                // Consecutive image lines are a gallery.
-                if let first = image(trimmed, o) {
-                    var images = [first]
-                    var k = n + 1
-                    while k < lines.count, let img = image(lineText(k).trimmingCharacters(in: .whitespaces), o) { images.append(img); k += 1 }
-                    out += images.count == 1 ? "#bit-image(\(images[0]))\n\n" : "#bit-gallery(\(images.map { "(\($0))" }.joined(separator: ", ")))\n\n"
-                    n = k; continue
                 }
                 if o.template == .letter, trimmed.hasPrefix("— ") || trimmed.hasPrefix("– ") || trimmed.hasPrefix("-- ") {
                     out += "#bit-signature[\(inl(n))]\n\n"; n += 1; continue
@@ -336,11 +328,8 @@ public enum TypstRenderer {
         switch b { case .bullet, .ordered, .task: true; default: false }
     }
 
-    /// `![alt](path)` alone on a line → the arguments of `bit-image`.
-    static func image(_ line: String, _ o: Options) -> String? {
-        guard line.hasPrefix("!["), let close = line.range(of: "]("), line.hasSuffix(")") else { return nil }
-        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<close.lowerBound])
-        let src = String(line[close.upperBound..<line.index(before: line.endIndex)])
+    /// An attachment → the arguments of `bit-image`.
+    static func image(_ alt: String, _ src: String, _ o: Options) -> String {
         guard let path = o.imagePath(src) else { return "none, alt: \(quoted(alt))" }
         return "\(quoted(path)), alt: \(quoted(alt))"
     }

@@ -460,6 +460,7 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M4-25 | `#tags` stay search-only; pinned pages stay in the tree too (like Finder's Favorites); quick notes keep going into today's note | Your answers |
 | M4-26 | Settings ▸ Journal: **Week starts on** (Monday by default, or Sunday; the Journal month grid and the coming calendar views use it) and **Edit Daily Template…** | Your answers; closes Q-I |
 | M4-27 | iPhone collection table: the sideways indicator sits under the table's bottom rule, not at the bottom of the screen | Your note |
+| M4-28 | No built-in importer: notes come from Obsidian and Notion through agents, using the agent API (M8). The milestone order M5 → M6 → M7 → M8 is confirmed. Server deployed with daily backups; the book PDF scrubbed from `m4`'s history | Your answers |
 | M4-18 | iPhone design audit: stock large title, system margins, plain row titles, Photos-style tiles in collections and in pages, "Add text…" for an empty collection text | Your notes |
 
 
@@ -624,7 +625,7 @@ Goal: scripts and agents read and write your notes through a proper API (§7), n
 
 ## 21. Backlog from the comparison (your list, 2026-11-29)
 
-Numbers are section-item of the comparison (in this session's conversation). **Done now:** 2-1/11-1 (rows out of the tree), 2-10 (dated rows in Due today), 3-4 (properties in search), 4-3 (aliases in `[[`), 5-2 (overdue), 6-3 (iPhone Find), 9-1 (backups; not deployed yet), 10-1 (links between shares), 10-2 (basic link-preview tags; the image and favicon wait for branding), 10-3 (iPhone uploads Live shares before sleeping), 13-2 (CSV). The rest, grouped into proposed milestones (order to confirm; the agent API moves after these):
+Numbers are section-item of the comparison (in this session's conversation). **Done now:** 2-1/11-1 (rows out of the tree), 2-10 (dated rows in Due today), 3-4 (properties in search), 4-3 (aliases in `[[`), 5-2 (overdue), 6-3 (iPhone Find), 9-1 (backups; not deployed yet), 10-1 (links between shares), 10-2 (basic link-preview tags; the image and favicon wait for branding), 10-3 (iPhone uploads Live shares before sleeping), 13-2 (CSV). The rest, grouped into milestones (order confirmed: M5, M6, M7, then the agent API):
 
 **M5 · Daily driver: tasks, journal, properties**
 - **5-1 Journal stream:** every day in one scroll, newest first, each day editable in place (both apps); the day stepping stays for keyboard users.
@@ -657,4 +658,4 @@ Numbers are section-item of the comparison (in this session's conversation). **D
 - **10-2 Link previews, final:** an Open Graph image and a favicon once bit has its branding.
 - **6-6 UX pass** (§20.6) and **iOS polish** (§20.7) run alongside.
 
-**Then M8 · Agent API** (§20, unchanged).
+**Then M8 · Agent API** (§20). It is also how notes come over from Obsidian and Notion: no built-in importer (your call); an agent migrates what you want through the API. So the API needs bulk create with properties, front matter in (3-5), links resolved to `[[Title|p:id]]`, attachments as blobs, and a dry run.

@@ -25,7 +25,7 @@ Continue bit (my notes app, iPhone + Mac). M4 is done on branch `m4`. Read these
 
 ## Part 1: follow-ups
 
-1. **Ask me** what I decided on (if I haven't said): deploying the R2 backups (9-1, built and tested on `wrangler dev`, not deployed); scrubbing the book PDF out of `m4`'s history (it went into commit 368b64a by accident; 98 MB, never pushed); the milestone order in §21 (daily driver, then collections 2, then editor and links, then the agent API).
+1. **Already decided** (M4-28): backups are deployed (check one exists in R2 after a day of use, via `/api/stats` with a device token on a scratch vault, or ask me); the book PDF is out of `m4`; the order is M5 → M6 → M7 → M8; no importer (agents migrate my Obsidian and Notion notes through the M8 API).
 2. **UX pass (PLAN §20.6):** the I-beam over collection titles, toolbars and every overlay on the text (tables, embeds, the properties grid); clicks and taps that don't land on obvious targets. Both apps.
 3. **Best-in-class pass (PLAN §20.7):** read the listed chapters of `best-in-class-ios-58.pdf` (PDFKit text works; there is no poppler), write `research/m5/best-in-class.md` (what applies to bit, per surface), apply the small things, put the big ones in the plan.
 4. **Reinstall on my iPhone** before the free profile expires (about 2026-12-06); it may be locked, retry.

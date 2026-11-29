@@ -23,7 +23,6 @@ final class CollectionViewController: UICollectionViewController {
     private var observation: StoreObservation?
     private var thumbnailObserver: NSObjectProtocol?
     private let tableLayout = TableGridLayout()
-    /// The kind the collection view is laid out for.
     private var layoutKind: CollectionView.Kind?
     /// The views (your note: the stock control, its thumb sliding): made once,
     /// owned here and pinned under the navigation bar, outside the reloaded
@@ -1080,14 +1079,12 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
         }
     }
 
-    /// The tapped checkbox's column.
     private func toggle(column c: Int) {
         guard let r = row, c < columns.count else { return }
         let def = columns[c]
         CollectionSupport.set(r.value(def)?.bool == true ? nil : .checkbox(true), type: def.type, onLoosePage: false, row: r.id, key: def.key)
     }
 
-    /// The tapped date's column.
     private func pickDate(column c: Int) {
         guard let r = row, c < columns.count else { return }
         let def = columns[c]

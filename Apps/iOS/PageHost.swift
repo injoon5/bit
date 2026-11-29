@@ -53,7 +53,6 @@ enum PageHost {
     }
 }
 
-/// Quick Look's data source for one file.
 final class PreviewSource: NSObject, QLPreviewControllerDataSource {
     nonisolated(unsafe) static var key = 0
     let url: URL

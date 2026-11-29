@@ -23,7 +23,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
     private var days: [JournalDay] = []
     private var byIso: [String: JournalDay] = [:]
-    /// What the collection view shows.
     private var stream = JournalStream(days: [], today: "", opened: [])
     private var observation: StoreObservation?
     /// The day whose note was last made sure of.

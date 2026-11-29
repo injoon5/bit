@@ -15,7 +15,6 @@ final class TasksViewController: UICollectionViewController {
     private var dataSource: UICollectionViewDiffableDataSource<TaskGroups.Group, Item>!
     private var observation: StoreObservation?
     private let linger = TaskLinger()
-    /// What each row shows, by id.
     private var items: [String: TaskItem] = [:]
     private var today = DailyNotes.today()
 

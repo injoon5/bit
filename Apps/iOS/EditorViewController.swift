@@ -20,9 +20,15 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     private var completionItems: [CompletionItem] = []
     private var trigger: CompletionTrigger?
     var startEditingTitle = false
+    /// A collection's text (from its screen's Edit Text): not redirected to the collection.
+    let textOnly: Bool
+    private let properties = PropertiesGridView()
+    private var parentObservation: StoreObservation?
+    private var parentPage: Page?
 
-    init(pageId: String?) {
+    init(pageId: String?, textOnly: Bool = false) {
         self.pageId = pageId
+        self.textOnly = textOnly
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
     }
@@ -77,6 +83,16 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             }
         }
         textView.completionDelegate = self
+        // Properties (Q-E): a grid in the space after the title.
+        properties.host = self
+        properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
+        textView.titleAccessory = properties
+        // bit-view blocks (M4).
+        textView.makeEmbed = { [weak self] id, view in
+            let v = EmbeddedCollectionView(collectionId: id, view: view)
+            v.onOpen = { id in self?.openPage(id) }
+            return v
+        }
         textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
         textView.callbacks.openPage = { [weak self] id in self?.openPage(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
@@ -173,6 +189,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         navigationItem.backButtonTitle = page.kind == .template ? "Template" : page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
         configureItems(page)
+        updateProperties(page)
         if (page.font, page.width) != lastSettings {
             lastSettings = (page.font, page.width)
             setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro,
@@ -186,6 +203,28 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         if let width { theme.width = width }
         textView.engine.theme = theme
         layoutFooter()
+    }
+
+    // MARK: - Properties (M4)
+
+    private func updateProperties(_ page: Page) {
+        if page.parentId != parentPage?.id || parentObservation == nil {
+            parentPage = page.parentId.flatMap { App.store.page($0) }
+            parentObservation = page.parentId.map { pid in
+                App.store.observePage(pid) { [weak self] parent in
+                    guard let self, let current = self.session?.page else { return }
+                    self.parentPage = parent
+                    self.properties.update(page: current, collection: parent?.kind == .collection ? parent : nil)
+                    self.updatePropertiesHeight()
+                }
+            }
+        }
+        properties.update(page: page, collection: parentPage?.kind == .collection ? parentPage : nil)
+        updatePropertiesHeight()
+    }
+
+    private func updatePropertiesHeight() {
+        textView.engine.titleAccessoryHeight = properties.fittingHeight
     }
 
     /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9).
@@ -218,7 +257,20 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                         self?.navigationController?.pushViewController(editor, animated: true)
                     }
                 }, onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-                   extra: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                   extra: [CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
+                           UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+                               guard let self else { return }
+                               let id = page.id
+                               Task { @MainActor in
+                                   if page.kind != .collection { try? await App.store.setCollection(id, true) }
+                                   self.session?.save()
+                                   var stack = self.navigationController?.viewControllers ?? []
+                                   stack.removeAll { ($0 as? CollectionViewController)?.collectionId == id }
+                                   if let i = stack.firstIndex(of: self) { stack[i] = CollectionViewController(collectionId: id) }
+                                   self.navigationController?.setViewControllers(stack, animated: true)
+                               }
+                           },
+                           UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
                        guard let self else { return }
                        self.session?.save()
                        PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.engine.theme.font, from: self)
@@ -283,7 +335,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 
     private func openPage(_ id: String) {
         guard App.store.page(id) != nil else { return }
-        navigationController?.pushViewController(EditorViewController(pageId: id), animated: true)
+        navigationController?.pushViewController(PageRouter.controller(for: id), animated: true)
     }
 
     private func openDay(_ iso: String, replace: Bool = false) {
@@ -335,6 +387,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             textView.closeCompletion()
             if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
             if command == .image { pickPhotos() }
+            if command == .collection { pickCollection() }
             return
         }
         let parent = pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
@@ -670,6 +723,22 @@ extension EditorViewController: PHPickerViewControllerDelegate {
             }
             textView.insertAttachmentLines(lines)
         }
+    }
+
+    /// /collection: a stock action sheet of collections; the choice becomes a `bit-view` block.
+    func pickCollection() {
+        let collections = App.store.summaries().filter { $0.kind == .collection }
+        let sheet = UIAlertController(title: "Collection View", message: collections.isEmpty ? "No collections yet." : nil, preferredStyle: .actionSheet)
+        for c in collections {
+            for kind in CollectionView.Kind.allCases {
+                sheet.addAction(UIAlertAction(title: "\(c.displayTitle) — \(kind.title)", style: .default) { [weak self] _ in
+                    self?.textView.insertAttachmentLines([CollectionEmbed.markdown(collection: c.id, view: kind.rawValue)])
+                })
+            }
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = textView
+        present(sheet, animated: true)
     }
 
     /// Choose File…: any file from Files; images show inline, the rest as chips.

@@ -113,6 +113,18 @@ final class LibraryViewController: UICollectionViewController {
             self?.newPage(parent: nil)
         })
         compose.accessibilityLabel = "New Page"
+        // Touch and hold: New Collection (M4).
+        compose.menu = UIMenu(children: [
+            UIAction(title: "New Page", image: UIImage(systemName: "doc.badge.plus")) { [weak self] _ in self?.newPage(parent: nil) },
+            UIAction(title: "New Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+                Task { @MainActor in
+                    guard let page = try? await App.store.createCollection(title: "") else { return }
+                    let editor = EditorViewController(pageId: page.id, textOnly: true)
+                    editor.startEditingTitle = true
+                    self?.navigationController?.pushViewController(editor, animated: true)
+                }
+            },
+        ])
         toolbarItems = [journal, .flexibleSpace(), navigationItem.searchBarPlacementBarButtonItem, .flexibleSpace(), compose]
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
@@ -368,7 +380,7 @@ final class LibraryViewController: UICollectionViewController {
 
     func open(_ id: String, animated: Bool) {
         guard let nav = navigationController else { return }
-        let editor = EditorViewController(pageId: id)
+        let editor = PageRouter.controller(for: id)
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
         nav.pushViewController(editor, animated: animated)
     }

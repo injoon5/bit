@@ -1,0 +1,890 @@
+import UIKit
+import BitKit
+import BitTextKit
+
+/// A collection page on iPhone (M4, D9): its own screen, like a list in
+/// Reminders. The page's title and the start of its text on top (tap to edit
+/// the text), then the rows in one of three views, switched, sorted and
+/// filtered from the bottom toolbar (stock menus):
+///
+/// - **Table:** the M3 grid look (booktabs rules, a semibold header), as
+///   wide as its columns, scrolling sideways; a tap on a title opens the
+///   page, every other cell edits in place with the stock control for its type.
+/// - **List:** a stock inset-grouped list (title, two properties).
+/// - **Gallery:** a compositional grid of cards (first image or first lines).
+final class CollectionViewController: UICollectionViewController {
+
+    let collectionId: String
+    private var snap: CollectionSnapshot?
+    private var rows: [CollectionRow] = []
+    private var current = CollectionView(kind: .table)
+    private var columns: [PropDef] = []
+    private var observation: StoreObservation?
+    private var thumbnailObserver: NSObjectProtocol?
+    private let tableLayout = TableGridLayout()
+
+    init(collectionId: String) {
+        self.collectionId = collectionId
+        super.init(collectionViewLayout: UICollectionViewFlowLayout())
+        navigationItem.largeTitleDisplayMode = .never
+        hidesBottomBarWhenPushed = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        collectionView.backgroundColor = .systemBackground
+        collectionView.alwaysBounceVertical = true
+        collectionView.keyboardDismissMode = .interactive
+        collectionView.register(HeaderCell.self, forCellWithReuseIdentifier: HeaderCell.id)
+        collectionView.register(TableRowCell.self, forCellWithReuseIdentifier: TableRowCell.id)
+        collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "list")
+        collectionView.register(CardCell.self, forCellWithReuseIdentifier: CardCell.id)
+        tableLayout.owner = self
+        observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
+        thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
+            let src = note.userInfo?["src"] as? String
+            MainActor.assumeIsolated {
+                guard let self, self.current.kind == .gallery, let src else { return }
+                let paths = self.rows.enumerated().filter { $0.element.firstImage == src }.map { IndexPath(item: $0.offset, section: 1) }
+                if !paths.isEmpty { self.collectionView.reloadItems(at: paths) }
+            }
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setToolbarHidden(false, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        navigationController?.setToolbarHidden(true, animated: animated)
+    }
+
+    // MARK: - Data
+
+    private func apply(_ new: CollectionSnapshot?) {
+        guard let new else {
+            navigationController?.popViewController(animated: true)
+            return
+        }
+        let kindBefore = snap.map { CollectionSupport.currentView($0).kind }
+        snap = new
+        current = CollectionSupport.currentView(new)
+        rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
+        columns = CollectionSupport.columns(new, view: current)
+        navigationItem.backButtonTitle = new.page.displayTitle
+        navigationItem.backButtonDisplayMode = .minimal
+        configureBars()
+        // A list is inset-grouped: the whole screen takes its background.
+        collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
+        if kindBefore != current.kind {
+            collectionView.setCollectionViewLayout(layout(for: current.kind), animated: false)
+        }
+        tableLayout.invalidateLayout()
+        collectionView.reloadData()
+    }
+
+
+    private func layout(for kind: CollectionView.Kind) -> UICollectionViewLayout {
+        if kind == .table { return tableLayout }
+        return UICollectionViewCompositionalLayout { [weak self] section, env in
+            if section == 0 {
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(120)))
+                let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
+                return NSCollectionLayoutSection(group: group)
+            }
+            if kind == .list {
+                var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+                config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeActions(ip) }
+                return NSCollectionLayoutSection.list(using: config, layoutEnvironment: env)
+            }
+            // Gallery: two cards a row (three when there's room).
+            let perRow = env.container.effectiveContentSize.width > 600 ? 3 : 2
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(perRow)), heightDimension: .fractionalHeight(1)))
+            item.contentInsets = .init(top: 0, leading: 6, bottom: 0, trailing: 6)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(208)),
+                                                           subitems: Array(repeating: item, count: perRow))
+            let s = NSCollectionLayoutSection(group: group)
+            s.interGroupSpacing = 12
+            s.contentInsets = .init(top: 8, leading: 14, bottom: 24, trailing: 14)
+            _ = self
+            return s
+        }
+    }
+
+    // MARK: - Bars
+
+    private func configureBars() {
+        guard let snap else { return }
+        let view = current
+        let kinds = CollectionView.Kind.allCases.map { kind in
+            UIAction(title: kind.title, image: UIImage(systemName: kind.symbol), state: kind == view.kind ? .on : .off) { [weak self] _ in
+                guard let self, let snap = self.snap else { return }
+                let v = CollectionSupport.view(kind, in: snap)
+                CollectionSupport.setCurrentViewId(v.id, for: snap.page.id)
+                if !snap.views.contains(where: { $0.id == v.id }) { CollectionSupport.save(v, in: snap) } else { self.apply(snap) }
+            }
+        }
+        let viewItem = UIBarButtonItem(image: UIImage(systemName: view.kind.symbol), menu: UIMenu(title: "View", options: .singleSelection, children: kinds))
+        viewItem.accessibilityLabel = "View: \(view.kind.title)"
+        let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: CollectionSupport.uiMenu(CollectionSupport.sortMenu(snap, view: view), title: "Sort By"))
+        sort.accessibilityLabel = "Sort"
+        sort.style = view.sort == nil ? .plain : .prominent
+        let filter = UIBarButtonItem(image: UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"),
+                                     menu: CollectionSupport.uiMenu(CollectionSupport.filterMenu(snap, view: view), title: "Filter"))
+        filter.accessibilityLabel = CollectionSupport.filterTitle(view)
+        let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
+        add.accessibilityLabel = "New Page"
+        toolbarItems = [viewItem, sort, filter, .flexibleSpace(), add]
+
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIAction(title: "Edit Text", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.editText() },
+            CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(snap) { [weak self] type, done in
+                self?.ask("New \(type.title) Property", value: type.title, done: done)
+            }, title: "Add Property"),
+            UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
+                CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, snap: snap, view: view) { [weak self] title, value, done in
+                    self?.ask(title, value: value, done: done)
+                }, title: def.name)
+            } + CollectionSupport.hiddenMenu(snap, view: view).map { item in
+                UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
+            }),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.showSettings() },
+                UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in
+                    guard let self else { return }
+                    let id = self.collectionId
+                    Task { try? await App.store.setCollection(id, false) }
+                    self.navigationController?.setViewControllers((self.navigationController?.viewControllers.dropLast() ?? []) + [EditorViewController(pageId: id)], animated: false)
+                },
+            ]),
+        ]))
+        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
+        aa.accessibilityLabel = "Page settings"
+        navigationItem.rightBarButtonItems = [more, aa]
+    }
+
+    private func showSettings() {
+        let sheet = PageSettingsSheet(pageId: collectionId, text: snap?.page.body ?? "")
+        presentFitting(sheet)
+    }
+
+    private func editText() {
+        navigationController?.pushViewController(EditorViewController(pageId: collectionId, textOnly: true), animated: true)
+    }
+
+    private func newRow() {
+        var props: [String: PropValue] = [:]
+        if let snap {
+            for f in current.filters where f.op == .is {
+                guard let def = snap.schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
+                props[def.key] = def.type == .multiSelect ? .multi([v]) : PropValue(type: def.type, value: .string(v))
+            }
+            for f in current.filters where f.op == .checked { props[f.key] = .checkbox(true) }
+        }
+        let id = collectionId, starting = props
+        Task { @MainActor in
+            guard let page = try? await App.store.addRow(to: id, props: starting) else { return }
+            let editor = EditorViewController(pageId: page.id)
+            editor.startEditingTitle = true
+            self.navigationController?.pushViewController(editor, animated: true)
+        }
+    }
+
+    func open(_ id: String) {
+        navigationController?.pushViewController(PageRouter.controller(for: id), animated: true)
+    }
+
+    func ask(_ title: String, value: String, done: @escaping (String) -> Void) {
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        alert.addTextField { $0.text = value; $0.clearButtonMode = .whileEditing; $0.autocapitalizationType = .sentences }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in done(PageText.nfc(alert.textFields?.first?.text ?? "")) })
+        present(alert, animated: true)
+    }
+
+    private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+        guard ip.section == 1, ip.item < rows.count else { return nil }
+        let id = rows[ip.item].id
+        return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
+            Task { try? await App.store.trash(id) }
+            done(true)
+        }])
+    }
+
+    // MARK: - Data source
+
+    override func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
+
+    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        section == 0 ? 1 : rows.count
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
+        if ip.section == 0 {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HeaderCell.id, for: ip) as! HeaderCell
+            cell.configure(snap?.page, count: rows.count, total: snap?.rows.count ?? 0)
+            return cell
+        }
+        let r = rows[ip.item]
+        switch current.kind {
+        case .table:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TableRowCell.id, for: ip) as! TableRowCell
+            cell.configure(r, columns: columns, widths: tableLayout.widths, owner: self, last: ip.item == rows.count - 1)
+            return cell
+        case .list:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "list", for: ip) as! UICollectionViewListCell
+            var c = UIListContentConfiguration.subtitleCell()
+            c.text = r.displayTitle
+            c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
+            c.secondaryText = meta(r, max: 3)
+            c.secondaryTextProperties.color = .secondaryLabel
+            c.image = UIImage(systemName: r.icon ?? "doc.text")
+            c.imageProperties.tintColor = r.iconColor.flatMap(UIColor.bitIcon) ?? .secondaryLabel
+            cell.contentConfiguration = c
+            cell.accessories = [.disclosureIndicator()]
+            return cell
+        case .gallery:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CardCell.id, for: ip) as! CardCell
+            cell.configure(r, meta: meta(r, max: 2))
+            return cell
+        }
+    }
+
+    private func meta(_ r: CollectionRow, max: Int) -> String {
+        columns.prefix(max).compactMap { def -> String? in
+            let t = CollectionSupport.text(r.value(def))
+            return t.isEmpty ? nil : (def.type == .checkbox ? def.name : t)
+        }.joined(separator: " · ")
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {
+        collectionView.deselectItem(at: ip, animated: true)
+        if ip.section == 0 { editText(); return }
+        guard current.kind != .table, ip.item < rows.count else { return }
+        open(rows[ip.item].id)
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {
+        current.kind != .table || ip.section == 0
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at ip: IndexPath) -> UICollectionReusableView {
+        let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: TableHeaderRow.id, for: ip) as! TableHeaderRow
+        v.configure(columns: columns, widths: tableLayout.widths, sort: current.sort) { [weak self] key in self?.headerTapped(key) }
+        return v
+    }
+
+    /// A header tap sorts by that column (again: the other way); its menu edits the property.
+    private func headerTapped(_ key: String) {
+        guard let snap else { return }
+        var v = current
+        v.sort = .init(key: key, descending: v.sort?.key == key ? !(v.sort!.descending) : false)
+        CollectionSupport.save(v, in: snap)
+    }
+
+    func headerMenu(_ key: String) -> UIMenu? {
+        guard let snap, let def = snap.schema.first(where: { $0.key == key }) else { return nil }
+        return CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, snap: snap, view: current) { [weak self] t, v, d in self?.ask(t, value: v, done: d) }, title: def.name)
+    }
+
+    // MARK: - Table geometry
+
+    var tableColumns: [PropDef] { columns }
+    var rowCount: Int { rows.count }
+
+    func set(_ value: PropValue?, row: String, key: String) { CollectionSupport.setValue(value, row: row, key: key) }
+
+    func addOption(_ option: String, key: String) {
+        guard let snap else { return }
+        CollectionSupport.addOption(option, to: key, in: snap)
+    }
+
+    func pickDate(_ iso: String?, done: @escaping (String?) -> Void) {
+        let picker = DateSheet(iso: iso, done: done)
+        presentFitting(picker)
+    }
+}
+
+/// Which screen a page opens in: collections in their own (iPhone, M4).
+enum PageRouter {
+    static func controller(for id: String) -> UIViewController {
+        App.store.summary(id)?.kind == .collection ? CollectionViewController(collectionId: id) : EditorViewController(pageId: id)
+    }
+}
+
+// MARK: - Table layout
+
+/// The table on iPhone: rows as wide as their columns (wider than the screen
+/// scrolls sideways), the page header pinned to the left edge, the column
+/// header as a supplementary row. A plain `UICollectionViewLayout`, because
+/// compositional layouts don't scroll in two directions.
+final class TableGridLayout: UICollectionViewLayout {
+    weak var owner: CollectionViewController?
+    static let header = "columns"
+    let rowHeight: CGFloat = 44
+    let margin: CGFloat = 16
+    private(set) var widths: [CGFloat] = []
+    private var headerHeight: CGFloat = 120
+    private var cache: [UICollectionViewLayoutAttributes] = []
+    private var columnHeader: UICollectionViewLayoutAttributes?
+
+    override init() {
+        super.init()
+        register(TableHeaderRow.self, forDecorationViewOfKind: "unused")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    static func width(_ def: PropDef?) -> CGFloat {
+        switch def?.type {
+        case nil: 176
+        case .checkbox: 76
+        case .number: 76
+        case .date: 116
+        case .select: 112
+        case .multiSelect: 140
+        case .url: 160
+        default: 140
+        }
+    }
+
+    var tableWidth: CGFloat { widths.reduce(0, +) }
+
+    override func prepare() {
+        super.prepare()
+        guard let cv = collectionView, let owner else { return }
+        collectionView?.register(TableHeaderRow.self, forSupplementaryViewOfKind: Self.header, withReuseIdentifier: TableHeaderRow.id)
+        widths = [Self.width(nil)] + owner.tableColumns.map { Self.width($0) }
+        // Fill the screen when the columns are narrower than it.
+        let available = cv.bounds.width - 2 * margin
+        if tableWidth < available, tableWidth > 0 { widths = widths.map { $0 * available / tableWidth } }
+        let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        let size = HeaderCell.sizing.systemLayoutSizeFitting(CGSize(width: cv.bounds.width, height: 0), withHorizontalFittingPriority: .required,
+                                                            verticalFittingPriority: .fittingSizeLevel)
+        headerHeight = max(80, size.height)
+        header.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: headerHeight)
+        header.zIndex = 2
+        cache = [header]
+        let columns = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.header, with: IndexPath(item: 0, section: 1))
+        columns.frame = CGRect(x: margin, y: headerHeight, width: tableWidth, height: rowHeight)
+        columnHeader = columns
+        for i in 0..<owner.rowCount {
+            let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 1))
+            a.frame = CGRect(x: margin, y: headerHeight + rowHeight * CGFloat(i + 1), width: tableWidth, height: rowHeight)
+            cache.append(a)
+        }
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: tableWidth + 2 * margin, height: headerHeight + rowHeight * CGFloat((owner?.rowCount ?? 0) + 1) + 40)
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let cv = collectionView else { return nil }
+        var result: [UICollectionViewLayoutAttributes] = []
+        if let h = cache.first {
+            h.frame.origin.x = cv.contentOffset.x + cv.adjustedContentInset.left
+            if h.frame.intersects(rect) { result.append(h) }
+        }
+        if let columnHeader, columnHeader.frame.intersects(rect) { result.append(columnHeader) }
+        // Rows are uniform: only the visible range.
+        let first = max(1, Int((rect.minY - headerHeight) / rowHeight))
+        let last = min(cache.count - 1, Int((rect.maxY - headerHeight) / rowHeight) + 1)
+        if first <= last { result += cache[first...last].filter { $0.frame.intersects(rect) } }
+        return result
+    }
+
+    override func layoutAttributesForItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
+        ip.section == 0 ? cache.first : (ip.item + 1 < cache.count ? cache[ip.item + 1] : nil)
+    }
+
+    override func layoutAttributesForSupplementaryView(ofKind kind: String, at ip: IndexPath) -> UICollectionViewLayoutAttributes? { columnHeader }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        guard let cv = collectionView else { return false }
+        return newBounds.width != cv.bounds.width || newBounds.minX != cv.bounds.minX
+    }
+}
+
+// MARK: - Cells
+
+/// The page's title, the start of its text, and the row count.
+private final class HeaderCell: UICollectionViewCell {
+    static let id = "header"
+    static let sizing = HeaderCell(frame: .zero)
+    private let title = UILabel()
+    private let preview = UILabel()
+    private let count = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        title.font = .systemFont(ofSize: 30, weight: .bold)
+        title.numberOfLines = 0
+        preview.font = .preferredFont(forTextStyle: .body)
+        preview.textColor = .secondaryLabel
+        preview.numberOfLines = 3
+        count.font = .preferredFont(forTextStyle: .footnote)
+        count.textColor = .tertiaryLabel
+        let stack = UIStackView(arrangedSubviews: [title, preview, count])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityHint = "Edits the page’s text"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ page: Page?, count n: Int, total: Int) {
+        title.text = page?.displayTitle
+        let text = page.map { PageText.preview($0.body) } ?? ""
+        preview.text = text
+        preview.isHidden = text.isEmpty
+        count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
+        accessibilityLabel = [title.text, text].compactMap { $0 }.joined(separator: ". ")
+    }
+}
+
+/// The column names (semibold, secondary), firm rule above, lighter below;
+/// a tap sorts, a long press edits the property.
+final class TableHeaderRow: UICollectionReusableView, UIContextMenuInteractionDelegate {
+    static let id = "columns"
+    private var labels: [UIButton] = []
+    private var keys: [String] = []
+    private var onTap: ((String) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(columns: [PropDef], widths: [CGFloat], sort: CollectionView.Sort?, onTap: @escaping (String) -> Void) {
+        self.onTap = onTap
+        keys = ["title"] + columns.map(\.key)
+        let names = ["Name"] + columns.map(\.name)
+        while labels.count > keys.count { labels.removeLast().removeFromSuperview() }
+        while labels.count < keys.count {
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.titleLabel?.lineBreakMode = .byTruncatingTail
+            b.addAction(UIAction { [weak self, weak b] _ in
+                guard let self, let b, let i = self.labels.firstIndex(of: b) else { return }
+                self.onTap?(self.keys[i])
+            }, for: .primaryActionTriggered)
+            addSubview(b)
+            labels.append(b)
+        }
+        var x: CGFloat = 0
+        for (i, b) in labels.enumerated() {
+            let sorted = sort?.key == keys[i]
+            var c = UIButton.Configuration.plain()
+            c.attributedTitle = AttributedString(names[i], attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)]))
+            c.baseForegroundColor = .secondaryLabel
+            c.image = sorted ? UIImage(systemName: sort!.descending ? "chevron.down" : "chevron.up",
+                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)) : nil
+            c.imagePlacement = .trailing
+            c.imagePadding = 4
+            c.titleLineBreakMode = .byTruncatingTail
+            c.contentInsets = .init(top: 0, leading: 8, bottom: 0, trailing: 8)
+            b.configuration = c
+            b.accessibilityLabel = "Sort by \(names[i])"
+            b.frame = CGRect(x: x, y: 0, width: i < widths.count ? widths[i] : 100, height: bounds.height)
+            x += i < widths.count ? widths[i] : 100
+        }
+        setNeedsDisplay()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for b in labels { b.frame.size.height = bounds.height }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        UIColor.label.withAlphaComponent(0.55).setFill()
+        ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 1))
+        UIColor.label.withAlphaComponent(0.3).setFill()
+        ctx.fill(CGRect(x: 0, y: bounds.height - 0.67, width: bounds.width, height: 0.67))
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let i = labels.firstIndex(where: { $0.frame.contains(location) }), i > 0,
+              let owner = (superview as? UICollectionView)?.delegate as? CollectionViewController,
+              let menu = owner.headerMenu(keys[i]) else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { _ in menu })
+    }
+}
+
+/// One table row: the title (a tap opens the page) and a stock control per value.
+private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
+    static let id = "row"
+    private var views: [UIView] = []
+    private var kinds: [PropType?] = []
+    private var row: CollectionRow?
+    private var columns: [PropDef] = []
+    private weak var owner: CollectionViewController?
+    private var last = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ r: CollectionRow, columns: [PropDef], widths: [CGFloat], owner: CollectionViewController, last: Bool) {
+        row = r
+        self.columns = columns
+        self.owner = owner
+        self.last = last
+        let types: [PropType?] = [nil] + columns.map(\.type)
+        if types != kinds {
+            views.forEach { $0.removeFromSuperview() }
+            views = types.map(make)
+            views.forEach(contentView.addSubview)
+            kinds = types
+        }
+        var x: CGFloat = 0
+        for (i, v) in views.enumerated() {
+            let w = i < widths.count ? widths[i] : 100
+            v.frame = CGRect(x: x + 8, y: 0, width: w - 16, height: bounds.height)
+            x += w
+            if i == 0 {
+                var c = UIButton.Configuration.plain()
+                c.attributedTitle = AttributedString(r.displayTitle, attributes: AttributeContainer([
+                    .font: UIFont.systemFont(ofSize: 16, weight: .medium), .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .underlineColor: UIColor.quaternaryLabel]))
+                c.baseForegroundColor = r.title.isEmpty ? .tertiaryLabel : .label
+                c.titleLineBreakMode = .byTruncatingTail
+                c.contentInsets = .zero
+                (v as? UIButton)?.configuration = c
+                v.accessibilityLabel = "Open \(r.displayTitle)"
+                continue
+            }
+            let def = columns[i - 1]
+            fill(v, def: def, value: r.value(def))
+        }
+        setNeedsDisplay()
+    }
+
+    private func make(_ type: PropType?) -> UIView {
+        switch type {
+        case nil:
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.addAction(UIAction { [weak self] _ in
+                guard let self, let id = self.row?.id else { return }
+                self.owner?.open(id)
+            }, for: .primaryActionTriggered)
+            return b
+        case .checkbox:
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.addAction(UIAction { [weak self] _ in self?.toggle() }, for: .primaryActionTriggered)
+            return b
+        case .select, .multiSelect:
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.showsMenuAsPrimaryAction = true
+            b.titleLabel?.lineBreakMode = .byTruncatingTail
+            return b
+        case .date:
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.addAction(UIAction { [weak self] _ in self?.pickDate() }, for: .primaryActionTriggered)
+            return b
+        default:
+            let f = UITextField()
+            f.font = .systemFont(ofSize: 16)
+            f.delegate = self
+            f.returnKeyType = .done
+            f.smartQuotesType = .no
+            f.smartDashesType = .no
+            f.inlinePredictionType = .no
+            f.writingToolsBehavior = .none
+            f.keyboardType = type == .number ? .decimalPad : type == .url ? .URL : .default
+            f.autocapitalizationType = type == .url ? .none : .sentences
+            return f
+        }
+    }
+
+    private func fill(_ v: UIView, def: PropDef, value: PropValue?) {
+        switch def.type {
+        case .checkbox:
+            let on = value?.bool == true
+            (v as? UIButton)?.configuration = {
+                var c = UIButton.Configuration.plain()
+                c.image = UIImage(systemName: on ? "checkmark.square.fill" : "square")
+                c.baseForegroundColor = on ? .tintColor : .tertiaryLabel
+                c.contentInsets = .zero
+                return c
+            }()
+            v.accessibilityLabel = "\(def.name), \(on ? "checked" : "not checked")"
+        case .select, .multiSelect:
+            let b = v as! UIButton
+            let text = CollectionSupport.text(value)
+            var c = UIButton.Configuration.plain()
+            c.title = text.isEmpty ? "—" : text
+            c.baseForegroundColor = text.isEmpty ? .tertiaryLabel : .label
+            c.contentInsets = .zero
+            c.titleLineBreakMode = .byTruncatingTail
+            b.configuration = c
+            b.menu = optionsMenu(def, value: value)
+            b.accessibilityLabel = "\(def.name), \(text.isEmpty ? "empty" : text)"
+        case .date:
+            var c = UIButton.Configuration.plain()
+            c.title = value?.display.isEmpty == false ? value!.display : "—"
+            c.baseForegroundColor = value?.isEmpty == false ? .label : .tertiaryLabel
+            c.titleLineBreakMode = .byTruncatingTail
+            c.contentInsets = .zero
+            (v as? UIButton)?.configuration = c
+            v.accessibilityLabel = "\(def.name), \(value?.display ?? "empty")"
+        default:
+            let f = v as! UITextField
+            if !f.isFirstResponder { f.text = value?.formatted ?? "" }
+            f.textAlignment = def.type == .number ? .right : .natural
+            f.textColor = def.type == .url ? .link : .label
+            f.placeholder = ""
+            f.accessibilityLabel = def.name
+        }
+    }
+
+    private func optionsMenu(_ def: PropDef, value: PropValue?) -> UIMenu {
+        let chosen = Set(value?.strings ?? [])
+        var options = def.options
+        for v in chosen where !options.contains(v) { options.append(v) }
+        let multi = def.type == .multiSelect
+        let items: [UIMenuElement] = options.map { o in
+            UIAction(title: o, attributes: multi ? .keepsMenuPresented : [], state: chosen.contains(o) ? .on : .off) { [weak self] _ in
+                guard let self, let id = self.row?.id else { return }
+                if multi {
+                    var set = chosen
+                    if set.contains(o) { set.remove(o) } else { set.insert(o) }
+                    let ordered = options.filter(set.contains)
+                    self.owner?.set(ordered.isEmpty ? nil : .multi(ordered), row: id, key: def.key)
+                } else {
+                    self.owner?.set(chosen.contains(o) ? nil : .select(o), row: id, key: def.key)
+                }
+            }
+        }
+        let new = UIAction(title: "New Option…", image: UIImage(systemName: "plus")) { [weak self] _ in
+            guard let self, let id = self.row?.id else { return }
+            self.owner?.ask("New Option", value: "") { [weak self] name in
+                let n = name.trimmingCharacters(in: .whitespaces)
+                guard !n.isEmpty else { return }
+                self?.owner?.addOption(n, key: def.key)
+                self?.owner?.set(multi ? .multi(options.filter(chosen.contains) + [n]) : .select(n), row: id, key: def.key)
+            }
+        }
+        return UIMenu(title: def.name, children: [UIMenu(options: .displayInline, children: items), new])
+    }
+
+    private func toggle() {
+        guard let r = row, let i = kinds.firstIndex(of: .checkbox), i > 0 else { return }
+        let def = columns[i - 1]
+        owner?.set(r.value(def)?.bool == true ? nil : .checkbox(true), row: r.id, key: def.key)
+    }
+
+    private func pickDate() {
+        guard let r = row, let i = kinds.firstIndex(of: .date), i > 0 else { return }
+        let def = columns[i - 1]
+        owner?.pickDate(r.value(def)?.string) { [weak self] iso in self?.owner?.set(iso.map { .date($0) }, row: r.id, key: def.key) }
+    }
+
+    // Text, number and URL cells: edited in place, saved on Return or when focus leaves.
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return false
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
+        textField.text = r.value(columns[i - 1])?.display ?? ""      // raw while editing (no grouping)
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
+        let def = columns[i - 1]
+        let text = PageText.nfc(textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var new: PropValue? = text.isEmpty ? nil : PropValue(type: def.type, value: .string(text))
+        if def.type == .number, !text.isEmpty {
+            guard let n = PropValue.text(text).number else { textField.text = r.value(def)?.formatted; return }
+            new = .number(n)
+        }
+        if new != r.value(def) { owner?.set(new, row: r.id, key: def.key) }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if last {
+            UIColor.label.withAlphaComponent(0.55).setFill()
+            ctx.fill(CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
+        } else {
+            UIColor.separator.setFill()
+            let hair = 1 / max(1, traitCollection.displayScale)
+            ctx.fill(CGRect(x: 0, y: bounds.height - hair, width: bounds.width, height: hair))
+        }
+    }
+}
+
+/// A gallery card: the first image (cropped 4:3) or the first lines, the title, two properties.
+private final class CardCell: UICollectionViewCell {
+    static let id = "card"
+    private let image = UIImageView()
+    private let preview = UILabel()
+    private let title = UILabel()
+    private let meta = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = .secondarySystemBackground
+        contentView.layer.cornerRadius = 14
+        contentView.layer.cornerCurve = .continuous
+        contentView.clipsToBounds = true
+        image.contentMode = .scaleAspectFill
+        image.clipsToBounds = true
+        preview.font = .preferredFont(forTextStyle: .footnote)
+        preview.textColor = .secondaryLabel
+        preview.numberOfLines = 5
+        title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+        meta.font = .preferredFont(forTextStyle: .caption1)
+        meta.textColor = .secondaryLabel
+        for v in [image, preview, title, meta] { contentView.addSubview(v) }
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ r: CollectionRow, meta text: String) {
+        title.text = r.displayTitle
+        meta.text = text
+        preview.text = r.preview
+        image.image = nil
+        if let src = r.firstImage {
+            let max: CGFloat = 600
+            if let cg = Attachments.cachedImage(src, maxPixel: max) { image.image = UIImage(cgImage: cg) }
+            else { Attachments.request(src, maxPixel: max) }
+        }
+        image.isHidden = r.firstImage == nil
+        preview.isHidden = r.firstImage != nil
+        accessibilityLabel = [r.displayTitle, text].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = contentView.bounds.width, h = contentView.bounds.height
+        image.frame = CGRect(x: 0, y: 0, width: w, height: h - 56)
+        preview.frame = CGRect(x: 12, y: 10, width: w - 24, height: h - 72)
+        preview.sizeToFit()
+        preview.frame.size.width = w - 24
+        title.frame = CGRect(x: 12, y: h - 50, width: w - 24, height: 20)
+        meta.frame = CGRect(x: 12, y: h - 28, width: w - 24, height: 16)
+    }
+}
+
+/// A date: the stock inline calendar, Clear and Done (ISO in, ISO out).
+final class DateSheet: UIViewController, FittingSheet {
+    private let iso: String?
+    private let done: (String?) -> Void
+    private let picker = UIDatePicker()
+    private(set) var fittingHeight: CGFloat = 470
+
+    init(iso: String?, done: @escaping (String?) -> Void) {
+        self.iso = iso
+        self.done = done
+        super.init(nibName: nil, bundle: nil)
+        title = "Date"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        picker.datePickerMode = .date
+        picker.preferredDatePickerStyle = .inline
+        picker.date = iso.flatMap(Self.formatter.date(from:)) ?? Date()
+        picker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(picker)
+        NSLayoutConstraint.activate([
+            picker.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            picker.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            picker.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+        ])
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Clear", primaryAction: UIAction { [weak self] _ in
+            self?.done(nil)
+            self?.dismiss(animated: true)
+        })
+        let ok = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            self.done(Self.formatter.string(from: self.picker.date))
+            self.dismiss(animated: true)
+        })
+        ok.style = .prominent
+        navigationItem.rightBarButtonItem = ok
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let h = picker.frame.maxY + 16
+        if abs(h - fittingHeight) > 1, picker.frame.height > 0 { fittingHeight = h; refit() }
+    }
+}
+
+extension UIColor {
+    /// A page icon color by name (Q-P).
+    static func bitIcon(_ name: String) -> UIColor? {
+        switch IconColor(rawValue: name) {
+        case .red: .systemRed
+        case .orange: .systemOrange
+        case .yellow: .systemYellow
+        case .green: .systemGreen
+        case .mint: .systemMint
+        case .teal: .systemTeal
+        case .cyan: .systemCyan
+        case .blue: .systemBlue
+        case .indigo: .systemIndigo
+        case .purple: .systemPurple
+        case .pink: .systemPink
+        case .brown: .systemBrown
+        case .gray: .systemGray
+        case nil: nil
+        }
+    }
+}

@@ -3,6 +3,14 @@ import UIKit
 import UniformTypeIdentifiers
 import BitKit
 
+/// A collection shown inside a page (`bit-view`, M4), made by the app.
+@MainActor
+public protocol EmbedView: AnyObject {
+    var embedKey: String { get }
+    var onHeightChange: (() -> Void)? { get set }
+    func fittingHeight(width: CGFloat) -> CGFloat
+}
+
 /// The iPhone editor: a stock `UITextView` on TextKit 2 with live preview.
 ///
 /// UIKit has no TextKit 1 fallback notification, so the guard is an override of
@@ -46,6 +54,7 @@ public final class BitTextView: UITextView {
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
         engine.onTablesChanged = { [unowned self] in setNeedsTableLayout() }
+        engine.embedHeight = { [unowned self] block in embedHeight(block) }
         fullLayout.viewDidComplete = { [weak self] in
             // The content size is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -238,7 +247,33 @@ public final class BitTextView: UITextView {
         setNeedsTableLayout()
     }
 
+    /// A view laid over the space after the title (the properties grid, M4).
+    /// Set `engine.titleAccessoryHeight` to its height to make the room.
+    public var titleAccessory: UIView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let titleAccessory { addSubview(titleAccessory) }
+            setNeedsTableLayout()
+        }
+    }
+
+    private func layoutTitleAccessory() {
+        guard let accessory = titleAccessory, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let gap = engine.titleAccessoryHeight
+        accessory.isHidden = gap < 1 || engine.document.lines.count < 2
+        guard !accessory.isHidden else { return }
+        let second = engine.document.lines[1].start
+        guard let location = cm.location(cm.documentRange.location, offsetBy: second),
+              let fragment = tlm.textLayoutFragment(for: location) else { return }
+        let spacing = (engine.theme.bodySize * 0.6).rounded()
+        let frame = CGRect(x: textContainerInset.left, y: textContainerInset.top + fragment.layoutFragmentFrame.minY - gap - spacing / 2,
+                           width: bounds.width - textContainerInset.left - textContainerInset.right, height: gap)
+        if accessory.frame != frame { accessory.frame = frame }
+    }
+
     private func layoutTables() {
+        layoutTitleAccessory()
+        layoutEmbeds()
         let shown = engine.shownTables
         while tableGrids.count > shown.count { tableGrids.removeLast().removeFromSuperview() }
         guard !shown.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
@@ -272,6 +307,49 @@ public final class BitTextView: UITextView {
             if grid.frame != frame { grid.frame = frame }
             grid.margins = (textContainerInset.left, textContainerInset.right)
         }
+    }
+
+    // MARK: - Collection views in the text (M4)
+
+    /// Made by the app (it owns the data): a compact view of a collection for a
+    /// `bit-view` block, and its height at a width.
+    public var makeEmbed: ((_ collectionId: String, _ view: String?) -> UIView & EmbedView)?
+    private var embedViews: [UIView & EmbedView] = []
+    private var embedHeights: [String: CGFloat] = [:]
+
+    private func layoutEmbeds() {
+        let blocks = engine.embeds
+        while embedViews.count > blocks.count { embedViews.removeLast().removeFromSuperview() }
+        guard !blocks.isEmpty, let make = makeEmbed, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let width = bounds.width - textContainerInset.left - textContainerInset.right
+        for (n, block) in blocks.enumerated() {
+            let key = "\(block.collectionId)|\(block.view ?? "")"
+            let v: UIView & EmbedView
+            if n < embedViews.count, embedViews[n].embedKey == key { v = embedViews[n] } else {
+                v = make(block.collectionId, block.view)
+                if n < embedViews.count { embedViews[n].removeFromSuperview(); embedViews[n] = v } else { embedViews.append(v) }
+                addSubview(v)
+            }
+            v.onHeightChange = { [weak self, weak v] in
+                guard let self, let v else { return }
+                let h = v.fittingHeight(width: width) + 12
+                if abs((self.embedHeights[key] ?? 0) - h) > 0.5 {
+                    self.embedHeights[key] = h
+                    self.engine.invalidateEmbeds()
+                }
+            }
+            if embedHeights[key] == nil { v.onHeightChange?() }
+            guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
+                  let fragment = tlm.textLayoutFragment(for: location) else { continue }
+            let f = fragment.layoutFragmentFrame
+            let frame = CGRect(x: textContainerInset.left, y: textContainerInset.top + f.minY + 6, width: width,
+                               height: max(40, (embedHeights[key] ?? 120) - 12))
+            if v.frame != frame { v.frame = frame }
+        }
+    }
+
+    private func embedHeight(_ block: EditorEngine.EmbedBlock) -> CGFloat {
+        embedHeights["\(block.collectionId)|\(block.view ?? "")"] ?? 120
     }
 
     /// Taps and presses on a table belong to the table; scrolling still passes through.

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="generator" content="bit">
+<title>On writing slowly</title>
+<meta property="og:type" content="article">
+<meta property="og:title" content="On writing slowly">
+<meta name="description" content="Most of my notes apps wanted me to build a system before I could write a sentence. This essay is about the opposite: tools that stay out of the way, and the Craft, and the cost of …">
+<meta property="og:description" content="Most of my notes apps wanted me to build a system before I could write a sentence. This essay is about the opposite: tools that stay out of the way, and the Craft, and the cost of …">
+<meta property="og:site_name" content="bit">
+<meta property="og:locale" content="en_US">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="twitter:card" content="summary">
+<style>/* css */</style>
+</head>
+<body class="serif">
+<article>
+<h1 class="title">On writing slowly</h1>
+<p>Most of my notes apps wanted me to build a system before I could write a sentence. This essay is about the opposite: tools that stay out of the way, and the <span class="pagelink">Craft, and the cost of whimsy</span> when they don&#39;t.<sup class="fnref" id="ref-1"><a href="#fn-1">1</a></sup></p>
+<p>Good tools are <strong>quiet</strong>. They show up when you need them and <em>disappear</em> the rest of the time. 좋은 도구는 조용하다. Mixed lines like this one should keep <strong>one baseline</strong> — 한글과 English가 섞여도.</p>
+<aside class="callout note"><p class="callout-title">Rule of thumb</p><p>If a feature needs a tutorial, it probably belongs in a different app.</p></aside>
+<h2>What I kept from each app</h2>
+<ul>
+<li>Notion: calm layout, nested pages</li>
+<li>Obsidian: plain markdown and <code>[[links]]</code></li>
+<li>Things 3: sync you never think about<ul>
+<li>per-field merges, no conflict dialogs</li>
+</ul>
+</li>
+</ul>
+<div class="table"><table>
+<thead><tr><th>App</th><th>Started</th><th class="r">Notes</th><th class="r">Price</th></tr></thead>
+<tbody>
+<tr><td>Notion</td><td>2016</td><td class="r">1,240</td><td class="r">$10</td></tr>
+<tr><td>Obsidian</td><td>2020</td><td class="r">860</td><td class="r">$0</td></tr>
+<tr><td>bit</td><td>2026</td><td class="r">214</td><td class="r">$0</td></tr>
+</tbody></table></div>
+<h2>A little arithmetic</h2>
+<p>If a page takes <code class="math">t = \frac{w}{v}</code> minutes to read at <code class="math">v</code> words a minute, a year of daily notes is</p>
+<pre class="math display"><code>T = \sum_{d=1}^{365} \frac{w_d}{v} \approx 365 \cdot \bar{w} / v</code></pre>
+<pre><code class="language-swift">let quiet = notes.filter { $0.isQuiet }</code></pre>
+<blockquote><p>Simplicity is not the absence of clutter; that&#39;s a consequence of simplicity.</p></blockquote>
+<h2>Before the next draft</h2>
+<ul class="tasks">
+<li class="task done"><span class="box" aria-hidden="true">✓</span><span>Cut the second section in half</span></li>
+<li class="task"><span class="box" aria-hidden="true"></span><span>Find a closing quote <time datetime="2026-11-29">2026-11-29</time></span></li>
+<li class="task"><span class="box" aria-hidden="true"></span><span>Read it out loud</span></li>
+</ul>
+<hr>
+<p>More at <a href="https://bit.ij5.dev" rel="noopener noreferrer nofollow">https://bit.ij5.dev</a> and in <mark>the plan</mark>. <span class="tag">#essay</span></p>
+<section class="footnotes"><hr><ol>
+<li id="fn-1">Craft is lovely. The whimsy is the cost. <a href="#ref-1" class="back">↩</a></li>
+</ol></section>
+</article>
+</body>
+</html>

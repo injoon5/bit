@@ -346,7 +346,7 @@ final class JournalDayCell: NSTableCellView {
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 700, height: 200))
         identifier = Self.id
-        text.textContainerInset = NSSize(width: 24, height: 18)
+        text.textContainerInset = NSSize(width: EditorMetrics.textMargin, height: 18)
         text.ownsUndo = true
         text.minSize = .zero
         text.automaticFullLayout = true

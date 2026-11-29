@@ -67,7 +67,7 @@ public final class BitTextView: UITextView {
         allowsEditingTextAttributes = false
         alwaysBounceVertical = true
         keyboardDismissMode = .interactive
-        textContainerInset = UIEdgeInsets(top: 12, left: 20, bottom: 48, right: 20)
+        textContainerInset = UIEdgeInsets(top: 12, left: EditorMetrics.textMargin, bottom: 48, right: EditorMetrics.textMargin)
         backgroundColor = .systemBackground
     }
 

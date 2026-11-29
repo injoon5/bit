@@ -1,0 +1,156 @@
+import Foundation
+import GRDB
+
+/// The SQLite schema (PLAN §16.1). WAL mode comes with `DatabasePool`.
+enum Schema {
+
+    static var migrator: DatabaseMigrator {
+        var m = DatabaseMigrator()
+        m.registerMigration("v1") { db in
+            try db.execute(sql: """
+                CREATE TABLE page (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    parentId TEXT,
+                    sortKey TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    icon TEXT,
+                    iconColor TEXT,
+                    font TEXT,
+                    width TEXT,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    createdAt DATETIME NOT NULL,
+                    updatedAt DATETIME NOT NULL,
+                    trashedAt DATETIME,
+                    dailyDate TEXT UNIQUE,
+                    clocks TEXT NOT NULL DEFAULT '{}',
+                    syncedBody TEXT
+                );
+                CREATE INDEX page_parent ON page(parentId, sortKey);
+                CREATE INDEX page_updated ON page(updatedAt);
+
+                -- Every local change, in the same transaction as the change (PLAN §4).
+                -- M2 sends rows in seq order and deletes them on ack. `sentAt` marks
+                -- in-flight rows, which are never coalesced again.
+                CREATE TABLE outbox (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    opId TEXT NOT NULL UNIQUE,
+                    entity TEXT NOT NULL,
+                    entityId TEXT NOT NULL,
+                    fields TEXT NOT NULL,
+                    hlc TEXT NOT NULL,
+                    device TEXT NOT NULL,
+                    createdAt DATETIME NOT NULL,
+                    sentAt DATETIME
+                );
+                CREATE INDEX outbox_entity ON outbox(entity, entityId);
+
+                CREATE TABLE revision (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pageId TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    at DATETIME NOT NULL,
+                    device TEXT NOT NULL,
+                    reason TEXT NOT NULL
+                );
+                CREATE INDEX revision_page ON revision(pageId, at);
+
+                -- Derived from bodies; rebuilt per page on every body change.
+                CREATE TABLE link (
+                    sourceId TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    line INTEGER NOT NULL,
+                    context TEXT NOT NULL
+                );
+                CREATE INDEX link_target ON link(kind, target);
+                CREATE INDEX link_source ON link(sourceId);
+
+                CREATE TABLE task (
+                    pageId TEXT NOT NULL,
+                    line INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    due TEXT,
+                    checked INTEGER NOT NULL,
+                    PRIMARY KEY (pageId, line)
+                );
+                CREATE INDEX task_due ON task(due);
+
+                CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+
+                -- Trigram FTS5: Korean substring search with no morphological analyzer.
+                -- External content keyed on page's rowid. Never VACUUM without a
+                -- `INSERT INTO page_fts(page_fts) VALUES('rebuild')` afterwards.
+                CREATE VIRTUAL TABLE page_fts USING fts5(
+                    title, body, content='page', content_rowid='rowid', tokenize='trigram'
+                );
+                CREATE TRIGGER page_fts_ai AFTER INSERT ON page BEGIN
+                    INSERT INTO page_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+                END;
+                CREATE TRIGGER page_fts_ad AFTER DELETE ON page BEGIN
+                    INSERT INTO page_fts(page_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+                END;
+                CREATE TRIGGER page_fts_au AFTER UPDATE OF title, body ON page BEGIN
+                    INSERT INTO page_fts(page_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+                    INSERT INTO page_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+                END;
+                """)
+        }
+        return m
+    }
+}
+
+/// One row of the outbox.
+public struct OutboxRow: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "outbox"
+    public var seq: Int64?
+    public var opId: String
+    public var entity: String
+    public var entityId: String
+    public var fields: [String: JSONValue]
+    public var hlc: String
+    public var device: String
+    public var createdAt: Date
+    public var sentAt: Date?
+
+    public var op: SyncOp {
+        var op = SyncOp(opId: opId, entity: entity, id: entityId, fields: fields,
+                        hlc: HLC(hlc) ?? HLC(wallMs: 0, counter: 0, node: device), device: device)
+        op.seq = nil
+        return op
+    }
+}
+
+struct RevisionRow: Codable, Sendable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "revision"
+    var id: Int64?
+    var pageId: String
+    var body: String
+    var at: Date
+    var device: String
+    var reason: String
+}
+
+/// A saved earlier version of a page (PLAN §2: a safety net).
+public struct Revision: Sendable, Hashable, Identifiable {
+    public var id: Int64
+    public var body: String
+    public var at: Date
+    public var reason: String
+}
+
+extension Page {
+    /// The fields that sync, as op values. `title` is derived, `updatedAt` and
+    /// `clocks` are local, so they don't travel.
+    func syncFields() -> [String: JSONValue] {
+        func s(_ v: String?) -> JSONValue { v.map(JSONValue.string) ?? .null }
+        func t(_ d: Date?) -> JSONValue { d.map { .number(($0.timeIntervalSince1970 * 1000).rounded()) } ?? .null }
+        return [
+            "parentId": s(parentId), "sortKey": .string(sortKey), "kind": .string(kind.rawValue),
+            "body": .string(body), "icon": s(icon), "iconColor": s(iconColor), "font": s(font),
+            "width": s(width), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
+            "dailyDate": s(dailyDate),
+        ]
+    }
+}

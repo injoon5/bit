@@ -1,0 +1,134 @@
+import Foundation
+import GRDB
+import Testing
+@testable import BitKit
+
+@Suite struct StoreTests {
+
+    private func makeStore() throws -> Store {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-tests-\(UUID().uuidString)")
+        return try Store(url: dir.appendingPathComponent("bit.sqlite"))
+    }
+
+    /// Q14: the first line is the title, with or without `#`, without markers.
+    @Test func titleDerivationAndNormalization() {
+        #expect(PageText.title(fromBody: "# On writing slowly\nbody") == "On writing slowly")
+        #expect(PageText.title(fromBody: "No hash here\nbody") == "No hash here")
+        #expect(PageText.title(fromBody: "## **Bold** and [[Link|p:abc]] @2026-11-29") == "Bold and Link 2026-11-29")
+        #expect(PageText.title(fromBody: "\nbody") == "")
+        #expect(PageText.title(fromBody: "") == "")
+        // The `#` comes back on save; `#tag` is content, not a marker.
+        #expect(PageText.normalizedBody("Title\nrest") == "# Title\nrest")
+        #expect(PageText.normalizedBody("### Title") == "# Title")
+        #expect(PageText.normalizedBody("#tag first") == "# #tag first")
+        #expect(PageText.normalizedBody("# Title\n") == "# Title\n")
+        #expect(PageText.normalizedBody("\nno title") == "\nno title")
+    }
+
+    /// PLAN §4: the change and its op commit together, or neither does.
+    @Test func outboxIsWrittenInTheSameTransaction() async throws {
+        let store = try makeStore()
+        let page = try await store.createPage(title: "Draft")
+        #expect(store.outbox().count == 1)
+
+        // A transaction that fails after writing the page leaves nothing behind.
+        await #expect(throws: CancellationError.self) {
+            try await store.write { tx in
+                let old = try Store.fetch(page.id, tx.db)
+                var p = old
+                p.body = "# Changed"
+                try Store.commit(&p, old: old, tx: tx)
+                throw CancellationError()
+            }
+        }
+        #expect(store.page(page.id)?.body == "# Draft\n")
+        #expect(store.outbox().count == 1)
+
+        // Body saves while typing coalesce into the one unsent op, and the page's
+        // clock for `body` matches the op that carries it.
+        try await store.updateBody(page.id, body: "# Draft\nOne")
+        try await store.updateBody(page.id, body: "Draft\nOne two")
+        let rows = store.outbox()
+        #expect(rows.count == 1)
+        #expect(rows[0].fields["body"] == .string("# Draft\nOne two"))
+        #expect(store.page(page.id)?.clocks["body"] == rows[0].hlc)
+        #expect(store.page(page.id)?.title == "Draft")
+    }
+
+    /// Links, dates and tasks are indexed from the body; trash hides a subtree.
+    @Test func indexBacklinksAgendaAndTrash() async throws {
+        let store = try makeStore()
+        let target = try await store.createPage(title: "Target")
+        let child = try await store.createPage(title: "Child", parentId: target.id)
+        let today = DailyNotes.today()
+        let source = try await store.createPage(body: "# Source\nSee [[Target|p:\(target.id)]].\n- [ ] Due @\(today)\n- [x] Done")
+
+        let hits = store.search("Targ")
+        #expect(hits.contains { $0.id == target.id && $0.titleMatch })
+        #expect(hits.contains { $0.id == source.id })
+        #expect(store.search("도쿄").isEmpty)
+
+        let agenda = try await store.pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM task WHERE due = ?", arguments: [today])
+        }
+        #expect(agenda == 1)
+        try await store.toggleTask(source.id, line: 2)
+        #expect(store.page(source.id)?.body.contains("- [x] Due") == true)
+
+        try await store.trash(target.id)
+        #expect(store.summaries().map(\.id) == [source.id])
+        try await store.restore(target.id)
+        #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
+
+        // Two devices make the same daily page id.
+        #expect(PageID.daily("2026-11-29") == PageID.daily("2026-11-29"))
+        let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
+        #expect(daily.id == PageID.daily("2026-11-29"))
+        #expect(daily.title == "Sunday, November 29")
+    }
+
+    @Test func fractionalIndexOrdersAndMovesStayBetween() async throws {
+        var keys = FractionalIndex.sequence(after: nil, count: 50)
+        #expect(keys == keys.sorted())
+        let mid = FractionalIndex.between(keys[3], keys[4])
+        #expect(keys[3] < mid && mid < keys[4])
+        keys = [FractionalIndex.between(nil, "1")]
+        #expect(keys[0] < "1")
+
+        let store = try makeStore()
+        let a = try await store.createPage(title: "A")
+        let b = try await store.createPage(title: "B")
+        let c = try await store.createPage(title: "C")
+        try await store.move(c.id, toParent: nil, index: 0)
+        #expect(store.summaries().map(\.title) == ["C", "A", "B"])
+        await #expect(throws: StoreError.self) { try await store.move(a.id, toParent: a.id, index: 0) }
+        try await store.move(a.id, toParent: b.id, index: 0)
+        await #expect(throws: StoreError.self) { try await store.move(b.id, toParent: a.id, index: 0) }
+    }
+}
+
+@Suite struct MergeTests {
+
+    @Test func differentParagraphsBothSurvive() {
+        let base = "# T\none\ntwo\nthree"
+        let local = "# T\none (mac)\ntwo\nthree"
+        let remote = "# T\none\ntwo\nthree\nfour (phone)"
+        let r = ParagraphMerge.merge(base: base, local: local, remote: remote)
+        #expect(r == .init(text: "# T\none (mac)\ntwo\nthree\nfour (phone)", conflicts: 0))
+    }
+
+    @Test func sameParagraphConflictPicksWinner() {
+        let base = "# T\nshared\nend"
+        let local = "# T\nshared, edited on the Mac\nend"
+        let remote = "# T\nshared, edited on the phone\nend"
+        #expect(ParagraphMerge.merge(base: base, local: local, remote: remote, winner: .remote)
+            == .init(text: remote, conflicts: 1))
+        #expect(ParagraphMerge.merge(base: base, local: local, remote: remote, winner: .local)
+            == .init(text: local, conflicts: 1))
+        // Identical edits on both sides are not a conflict.
+        #expect(ParagraphMerge.merge(base: base, local: local, remote: local).conflicts == 0)
+        // Insertions at the same spot that differ do conflict.
+        let r = ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .local)
+        #expect(r == .init(text: "a\nx\nb", conflicts: 1))
+    }
+}

@@ -1,0 +1,573 @@
+import Foundation
+import GRDB
+import Synchronization
+
+public enum StoreError: Error, Sendable {
+    case notFound(String)
+    case invalidMove
+}
+
+/// The local database (PLAN §16.1): GRDB on SQLite in WAL mode.
+///
+/// - Every mutation writes the page **and** an `outbox` op in the same
+///   transaction (PLAN §4), so M2 only has to send the outbox.
+/// - Writes are async and never block the UI. Reads are synchronous and safe
+///   from the main thread (WAL readers never wait for the writer).
+/// - The UI listens with `ValueObservation` (`observe…` methods), delivered on
+///   the main actor.
+public actor Store {
+
+    public nonisolated let pool: DatabasePool
+    /// This device's node id in HLCs and ops.
+    public nonisolated let deviceId: String
+    private nonisolated let clock: Mutex<HybridClock>
+
+    public init(url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var config = Configuration()
+        config.foreignKeysEnabled = false
+        pool = try DatabasePool(path: url.path, configuration: config)
+        try Schema.migrator.migrate(pool)
+        let (device, last) = try pool.write { db -> (String, String?) in
+            let device: String
+            if let d = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'device'") {
+                device = d
+            } else {
+                device = String(UUID().uuidString.prefix(8)).lowercased()
+                try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('device', ?)", arguments: [device])
+            }
+            return (device, try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'hlc'"))
+        }
+        deviceId = device
+        var c = HybridClock(node: device)
+        // A clock that went backwards (or a restore) must not reorder our own edits.
+        if let last, let hlc = HLC(last) { c.receive(hlc) }
+        clock = Mutex(c)
+    }
+
+    /// `~/Library/Application Support/bit/bit.sqlite` (the app's container on iOS).
+    public static var defaultURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("bit", isDirectory: true).appendingPathComponent("bit.sqlite")
+    }
+
+    // MARK: - Transactions
+
+    /// One write transaction with a fresh HLC. The tick happens inside the
+    /// transaction, so HLC order equals commit order.
+    struct Tx {
+        let db: Database
+        let hlc: HLC
+        let device: String
+        let now: Date
+    }
+
+    func write<T: Sendable>(_ body: @escaping @Sendable (Tx) throws -> T) async throws -> T {
+        try await pool.write { [self] db in
+            let hlc = self.clock.withLock { $0.tick() }
+            try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('hlc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                           arguments: [hlc.description])
+            return try body(Tx(db: db, hlc: hlc, device: self.deviceId, now: Date()))
+        }
+    }
+
+    /// Saves `page` (new or changed from `old`), stamps the changed fields'
+    /// clocks, appends the op to the outbox and reindexes a changed body.
+    static func commit(_ page: inout Page, old: Page?, tx: Tx) throws {
+        let after = page.syncFields()
+        let before = old?.syncFields() ?? [:]
+        let changed = after.filter { before[$0.key] != $0.value }
+        guard !changed.isEmpty else { return }
+        for key in changed.keys { page.clocks[key] = tx.hlc.description }
+        if let old {
+            try page.updateChanges(tx.db, from: old)
+        } else {
+            try page.insert(tx.db)
+        }
+        try enqueue(entity: "page", id: page.id, fields: changed, tx: tx)
+        if old?.body != page.body { try reindex(page, db: tx.db) }
+    }
+
+    /// Appends an op, merging it into the newest unsent op for the same entity
+    /// (body saves while typing would otherwise pile up). Merged fields take the
+    /// newer HLC, which only makes our own latest write a little later.
+    static func enqueue(entity: String, id: String, fields: [String: JSONValue], tx: Tx) throws {
+        if var last = try OutboxRow.fetchOne(tx.db, sql: """
+            SELECT * FROM outbox WHERE entity = ? AND entityId = ? ORDER BY seq DESC LIMIT 1
+            """, arguments: [entity, id]), last.sentAt == nil {
+            last.fields.merge(fields) { _, new in new }
+            last.hlc = tx.hlc.description
+            last.createdAt = tx.now
+            try last.update(tx.db)
+            if entity == "page" {
+                // Keep the page's clocks equal to the op that will carry them.
+                try fixClocks(id: id, keys: Array(last.fields.keys), hlc: tx.hlc, db: tx.db)
+            }
+            return
+        }
+        try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: entity, entityId: id, fields: fields,
+                      hlc: tx.hlc.description, device: tx.device, createdAt: tx.now, sentAt: nil).insert(tx.db)
+    }
+
+    private static func fixClocks(id: String, keys: [String], hlc: HLC, db: Database) throws {
+        guard var page = try Page.fetchOne(db, key: id) else { return }
+        let old = page
+        for k in keys { page.clocks[k] = hlc.description }
+        try page.updateChanges(db, from: old)
+    }
+
+    static func reindex(_ page: Page, db: Database) throws {
+        try db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [page.id])
+        try db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [page.id])
+        let (links, tasks) = PageText.index(page.body)
+        for l in links {
+            try db.execute(sql: "INSERT INTO link(sourceId, target, kind, line, context) VALUES (?, ?, ?, ?, ?)",
+                           arguments: [page.id, l.target, l.kind.rawValue, l.line, l.context])
+        }
+        for t in tasks {
+            try db.execute(sql: "INSERT INTO task(pageId, line, text, due, checked) VALUES (?, ?, ?, ?, ?)",
+                           arguments: [page.id, t.line, t.text, t.due, t.checked])
+        }
+    }
+
+    static func fetch(_ id: String, _ db: Database) throws -> Page {
+        guard let p = try Page.fetchOne(db, key: id) else { throw StoreError.notFound(id) }
+        return p
+    }
+
+    /// Changes a page with `change` and commits whatever changed.
+    @discardableResult
+    func modify(_ id: String, _ change: @escaping @Sendable (inout Page, Tx) throws -> Void) async throws -> Page {
+        try await write { tx in
+            let old = try Self.fetch(id, tx.db)
+            var page = old
+            try change(&page, tx)
+            try Self.commit(&page, old: old, tx: tx)
+            return page
+        }
+    }
+
+    // MARK: - Creating
+
+    /// Creates a page at the end of `parentId`'s children (or right after `afterId`).
+    @discardableResult
+    public func createPage(title: String = "", body: String? = nil, parentId: String? = nil,
+                           after afterId: String? = nil, kind: PageKind = .note) async throws -> Page {
+        try await write { tx in
+            let siblings = try Self.siblingKeys(parentId: parentId, excluding: nil, db: tx.db)
+            let key: String
+            if let afterId, let i = siblings.firstIndex(where: { $0.id == afterId }) {
+                key = FractionalIndex.between(siblings[i].key, i + 1 < siblings.count ? siblings[i + 1].key : nil)
+            } else {
+                key = FractionalIndex.between(siblings.last?.key, nil)
+            }
+            let text = PageText.normalizedBody(body ?? (title.isEmpty ? "" : "# \(title)\n"))
+            var page = Page(id: PageID.make(now: tx.now), parentId: parentId, sortKey: key, kind: kind, body: text,
+                            title: PageText.title(fromBody: text), icon: nil, iconColor: nil, font: nil, width: nil,
+                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
+                            clocks: [:], syncedBody: nil)
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
+    // MARK: - Editing
+
+    /// Saves an edited body (debounced by the editor). Derives the title,
+    /// restores the title's `#`, reindexes, and keeps a revision at most every
+    /// 30 minutes of editing (a safety net, PLAN §2).
+    @discardableResult
+    public func updateBody(_ id: String, body: String) async throws -> Page {
+        try await modify(id) { page, tx in
+            let text = PageText.normalizedBody(body)
+            guard text != page.body else { return }
+            let lastRevision = try Date.fetchOne(tx.db, sql: "SELECT max(at) FROM revision WHERE pageId = ?", arguments: [page.id])
+            if !page.body.isEmpty, lastRevision.map({ tx.now.timeIntervalSince($0) > 30 * 60 }) ?? true {
+                var r = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: "edit")
+                try r.insert(tx.db)
+            }
+            page.body = text
+            page.title = PageText.title(fromBody: text)
+            page.updatedAt = tx.now
+        }
+    }
+
+    /// Renames a page by rewriting its first line (the title *is* the first line).
+    public func rename(_ id: String, to title: String) async throws {
+        try await modify(id) { page, tx in
+            let text = PageText.normalizedBody(PageText.body(page.body, withTitle: title))
+            guard text != page.body else { return }
+            page.body = text
+            page.title = PageText.title(fromBody: text)
+            page.updatedAt = tx.now
+        }
+    }
+
+    /// Ticks or unticks the task on `line` (0-based) of a page's body.
+    public func toggleTask(_ id: String, line: Int) async throws {
+        try await modify(id) { page, tx in
+            guard let edit = EditCommands.toggleTask(in: page.body, line: line) else { return }
+            page.body = edit
+            page.title = PageText.title(fromBody: edit)
+            page.updatedAt = tx.now
+        }
+    }
+
+    public func setPinned(_ id: String, _ pinned: Bool) async throws {
+        try await modify(id) { page, _ in page.pinned = pinned }
+    }
+
+    /// Icon symbol and color (Q-P). `nil` resets to the default.
+    public func setIcon(_ id: String, symbol: String?, color: String?) async throws {
+        try await modify(id) { page, _ in
+            page.icon = symbol
+            page.iconColor = color
+        }
+    }
+
+    /// Per-page "Aa" settings.
+    public func setSettings(_ id: String, font: String?, width: String?) async throws {
+        try await modify(id) { page, _ in
+            page.font = font
+            page.width = width
+        }
+    }
+
+    // MARK: - Tree
+
+    struct SiblingKey: Sendable { let id: String; let key: String }
+
+    static func siblingKeys(parentId: String?, excluding: String?, db: Database) throws -> [SiblingKey] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT id, sortKey FROM page WHERE parentId IS ? AND trashedAt IS NULL
+              AND kind IN ('note', 'collection') AND id IS NOT ? ORDER BY sortKey, id
+            """, arguments: [parentId, excluding])
+        return rows.map { SiblingKey(id: $0["id"], key: $0["sortKey"]) }
+    }
+
+    /// Moves a page under `parentId` (nil = top level) at `index` among its new siblings.
+    public func move(_ id: String, toParent parentId: String?, index: Int) async throws {
+        try await modify(id) { page, tx in
+            // No cycles: the new parent can't be the page or one of its descendants.
+            if let parentId {
+                let descendants = try Self.subtree(id, db: tx.db)
+                if descendants.contains(parentId) { throw StoreError.invalidMove }
+            }
+            let siblings = try Self.siblingKeys(parentId: parentId, excluding: id, db: tx.db)
+            let i = max(0, min(index, siblings.count))
+            var lower = i > 0 ? siblings[i - 1].key : nil
+            var upper = i < siblings.count ? siblings[i].key : nil
+            if let l = lower, let u = upper, l >= u {
+                // Equal keys (two offline creates): fall back to appending after the lower one.
+                upper = nil
+                lower = siblings.last?.key
+            }
+            page.parentId = parentId
+            page.sortKey = FractionalIndex.between(lower, upper)
+        }
+    }
+
+    /// The page and all its descendants (ids), trashed or not.
+    static func subtree(_ id: String, db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: """
+            WITH RECURSIVE t(id) AS (SELECT ? UNION ALL SELECT page.id FROM page JOIN t ON page.parentId = t.id)
+            SELECT id FROM t
+            """, arguments: [id])
+    }
+
+    /// Moves a page and its children to the Trash (30 days, Q26). The whole
+    /// subtree gets the same `trashedAt`, so Restore brings back exactly it.
+    public func trash(_ id: String) async throws {
+        try await write { tx in
+            let stamp = tx.now
+            for pid in try Self.subtree(id, db: tx.db) {
+                let old = try Self.fetch(pid, tx.db)
+                guard old.trashedAt == nil else { continue }
+                var page = old
+                page.trashedAt = stamp
+                try Self.commit(&page, old: old, tx: tx)
+            }
+        }
+    }
+
+    public func restore(_ id: String) async throws {
+        try await write { tx in
+            let top = try Self.fetch(id, tx.db)
+            guard let stamp = top.trashedAt else { return }
+            for pid in try Self.subtree(id, db: tx.db) {
+                let old = try Self.fetch(pid, tx.db)
+                guard let t = old.trashedAt, abs(t.timeIntervalSince(stamp)) < 0.001 else { continue }
+                var page = old
+                page.trashedAt = nil
+                // A parent that is still in the Trash: come back at the top level.
+                if pid == id, let parent = page.parentId,
+                   try Page.fetchOne(tx.db, key: parent).map({ $0.trashedAt != nil }) ?? true {
+                    page.parentId = nil
+                    page.sortKey = FractionalIndex.between(try Self.siblingKeys(parentId: nil, excluding: id, db: tx.db).last?.key, nil)
+                }
+                try Self.commit(&page, old: old, tx: tx)
+            }
+        }
+    }
+
+    /// Deletes a trashed subtree for good. The op is a tombstone (`deleted: true`).
+    public func deleteForever(_ id: String) async throws {
+        try await write { tx in
+            for pid in try Self.subtree(id, db: tx.db) {
+                try tx.db.execute(sql: "DELETE FROM page WHERE id = ?", arguments: [pid])
+                try tx.db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [pid])
+                try tx.db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [pid])
+                try tx.db.execute(sql: "DELETE FROM revision WHERE pageId = ?", arguments: [pid])
+                try Self.enqueue(entity: "page", id: pid, fields: ["deleted": .bool(true)], tx: tx)
+            }
+        }
+    }
+
+    /// Deletes pages that have been in the Trash longer than `days`.
+    public func purgeTrash(olderThan days: Int = 30) async throws {
+        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+        let ids = try await pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT id FROM page WHERE trashedAt IS NOT NULL AND trashedAt < ?
+                  AND (parentId IS NULL OR parentId NOT IN (SELECT id FROM page WHERE trashedAt IS NOT NULL))
+                """, arguments: [cutoff])
+        }
+        for id in ids { try await deleteForever(id) }
+    }
+
+    // MARK: - Daily notes
+
+    /// Today's (or any day's) note, created from the template if it doesn't exist.
+    /// Its id is derived from the date, so creating it on two devices is a no-op merge.
+    @discardableResult
+    public func dailyPage(_ iso: String, locale: Locale = .current) async throws -> Page {
+        let id = PageID.daily(iso)
+        if let p = page(id), p.trashedAt == nil { return p }
+        return try await write { tx in
+            if let existing = try Page.fetchOne(tx.db, key: id) {
+                guard existing.trashedAt != nil else { return existing }
+                var page = existing
+                page.trashedAt = nil
+                try Self.commit(&page, old: existing, tx: tx)
+                return page
+            }
+            let template = try String.fetchOne(tx.db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
+            let body = DailyNotes.body(for: iso, template: template ?? DailyNotes.defaultTemplate, locale: locale)
+            var page = Page(id: id, parentId: nil, sortKey: iso, kind: .daily, body: body,
+                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil,
+                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: iso,
+                            clocks: [:], syncedBody: nil)
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
+    /// The daily template page (D17), created on first use.
+    public func dailyTemplate() async throws -> Page {
+        if let p = page(PageID.dailyTemplate) { return p }
+        return try await write { tx in
+            if let p = try Page.fetchOne(tx.db, key: PageID.dailyTemplate) { return p }
+            let body = DailyNotes.defaultTemplate
+            var page = Page(id: PageID.dailyTemplate, parentId: nil, sortKey: "0", kind: .template, body: body,
+                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil,
+                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
+                            clocks: [:], syncedBody: nil)
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
+    // MARK: - Reads (synchronous, any thread)
+
+    public nonisolated func page(_ id: String) -> Page? {
+        try? pool.read { db in try Page.fetchOne(db, key: id) }
+    }
+
+    public nonisolated func summary(_ id: String) -> PageSummary? {
+        try? pool.read { db in
+            try PageSummary.fetchOne(db, sql: "SELECT \(PageSummary.columns) FROM page WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// Every live page except the template, in sibling order.
+    public nonisolated func summaries() -> [PageSummary] {
+        (try? pool.read { db in try Self.fetchSummaries(db) }) ?? []
+    }
+
+    static func fetchSummaries(_ db: Database) throws -> [PageSummary] {
+        try PageSummary.fetchAll(db, sql: """
+            SELECT \(PageSummary.columns) FROM page WHERE trashedAt IS NULL AND kind != 'template'
+            ORDER BY sortKey, id
+            """)
+    }
+
+    /// Live pages and their parents, for building paths ("Essays › On writing slowly").
+    public nonisolated func ancestors(of id: String) -> [PageSummary] {
+        (try? pool.read { db -> [PageSummary] in
+            var result: [PageSummary] = []
+            var current = try PageSummary.fetchOne(db, sql: "SELECT \(PageSummary.columns) FROM page WHERE id = ?", arguments: [id])
+            var guardCount = 0
+            while let parent = current?.parentId, guardCount < 64 {
+                current = try PageSummary.fetchOne(db, sql: "SELECT \(PageSummary.columns) FROM page WHERE id = ?", arguments: [parent])
+                if let c = current { result.insert(c, at: 0) }
+                guardCount += 1
+            }
+            return result
+        }) ?? []
+    }
+
+    public nonisolated func pagesForExport() -> [Page] {
+        (try? pool.read { db in
+            try Page.fetchAll(db, sql: "SELECT * FROM page WHERE trashedAt IS NULL AND kind != 'template' ORDER BY sortKey, id")
+        }) ?? []
+    }
+
+    public nonisolated func revisions(_ id: String) -> [Revision] {
+        (try? pool.read { db in
+            try RevisionRow.fetchAll(db, sql: "SELECT * FROM revision WHERE pageId = ? ORDER BY at DESC LIMIT 50", arguments: [id])
+                .map { Revision(id: $0.id ?? 0, body: $0.body, at: $0.at, reason: $0.reason) }
+        }) ?? []
+    }
+
+    public nonisolated func outbox() -> [OutboxRow] {
+        (try? pool.read { db in try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox ORDER BY seq") }) ?? []
+    }
+
+    /// Search for quick open (PLAN §16.1): FTS5 trigram for terms of 3+
+    /// characters, a plain LIKE for shorter ones (trigram can't index them;
+    /// 2-syllable Korean words are common). Title hits first, then recent.
+    public nonisolated func search(_ query: String, limit: Int = 50) -> [SearchResult] {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return [] }
+        let long = terms.filter { $0.count >= 3 }
+        let short = terms.filter { $0.count < 3 }
+        var sql = "SELECT page.id, page.body, page.title FROM page"
+        var args: [any DatabaseValueConvertible] = []
+        var conditions = ["page.trashedAt IS NULL", "page.kind != 'template'"]
+        if !long.isEmpty {
+            sql += " JOIN page_fts ON page_fts.rowid = page.rowid"
+            conditions.append("page_fts MATCH ?")
+            args.append(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "))
+        }
+        for t in short {
+            conditions.append("(page.title LIKE ? ESCAPE '\\' OR page.body LIKE ? ESCAPE '\\')")
+            let pattern = "%" + t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_") + "%"
+            args.append(pattern)
+            args.append(pattern)
+        }
+        sql += " WHERE " + conditions.joined(separator: " AND ") + " ORDER BY page.updatedAt DESC LIMIT 400"
+        let rows: [(String, String, String)] = (try? pool.read { db in
+            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { ($0["id"], $0["body"], $0["title"]) }
+        }) ?? []
+        let summaries = Dictionary(summaries().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var results: [SearchResult] = []
+        for (id, body, title) in rows {
+            guard let s = summaries[id] else { continue }
+            let titleMatch = terms.allSatisfy { title.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            let snippet = titleMatch ? "" : PageText.snippet(body, matching: terms.max(by: { $0.count < $1.count }) ?? "")
+            results.append(SearchResult(summary: s, snippet: snippet, titleMatch: titleMatch))
+        }
+        // Stable: title matches first, otherwise keep recency.
+        let ordered = results.filter(\.titleMatch) + results.filter { !$0.titleMatch }
+        return Array(ordered.prefix(limit))
+    }
+}
+
+// MARK: - Observation
+
+/// A running observation. Cancel it (or let it go) to stop.
+public final class StoreObservation: Sendable {
+    private let cancellable: AnyDatabaseCancellable
+    init(_ c: AnyDatabaseCancellable) { cancellable = c }
+    public func cancel() { cancellable.cancel() }
+}
+
+extension Store {
+
+    @MainActor
+    private func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
+                                                  onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
+        let observation = ValueObservation.tracking(fetch).removeDuplicates()
+        let c = observation.start(in: pool, scheduling: .immediate, onError: { error in
+            print("bit: observation failed: \(error)")
+        }, onChange: onChange)
+        return StoreObservation(c)
+    }
+
+    /// Every live page except the template (tree, pinned, journal).
+    @MainActor
+    public func observeSummaries(_ onChange: @escaping @MainActor ([PageSummary]) -> Void) -> StoreObservation {
+        observe({ db in try Store.fetchSummaries(db) }, onChange: onChange)
+    }
+
+    @MainActor
+    public func observePage(_ id: String, _ onChange: @escaping @MainActor (Page?) -> Void) -> StoreObservation {
+        observe({ db in try Page.fetchOne(db, key: id) }, onChange: onChange)
+    }
+
+    /// Pages linking to `id`, plus pages mentioning `date` (for daily notes).
+    @MainActor
+    public func observeBacklinks(_ id: String, date: String?, _ onChange: @escaping @MainActor ([Backlink]) -> Void) -> StoreObservation {
+        observe({ db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
+                       l.context, l.line
+                FROM link l JOIN page p ON p.id = l.sourceId
+                WHERE p.trashedAt IS NULL AND p.id != ? AND p.kind != 'template'
+                  AND ((l.kind = 'page' AND l.target = ?) OR (l.kind = 'date' AND l.target = ?))
+                ORDER BY p.updatedAt DESC, l.line
+                """, arguments: [id, id, date ?? "\u{0}"])
+            return try rows.map { row in
+                Backlink(source: try PageSummary(row: row), context: row["context"], line: row["line"])
+            }
+        }, onChange: onChange)
+    }
+
+    /// The agenda for a day: tasks due that day anywhere, plus the tasks
+    /// written in that day's own note (the Today ring, the "Due today" mirror).
+    @MainActor
+    public func observeAgenda(_ iso: String, _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
+        let dailyId = PageID.daily(iso)
+        return observe({ db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
+                       t.line, t.text, t.due, t.checked
+                FROM task t JOIN page p ON p.id = t.pageId
+                WHERE p.trashedAt IS NULL AND p.kind != 'template' AND (t.due = ? OR p.id = ?)
+                ORDER BY p.id = ? DESC, p.updatedAt DESC, t.line
+                """, arguments: [iso, dailyId, dailyId])
+            return try rows.map { row in
+                TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"],
+                         due: row["due"], checked: row["checked"])
+            }
+        }, onChange: onChange)
+    }
+
+    /// Recently edited pages (not daily notes), with a preview.
+    @MainActor
+    public func observeRecent(limit: Int = 12, _ onChange: @escaping @MainActor ([RecentPage]) -> Void) -> StoreObservation {
+        observe({ db in
+            try Row.fetchAll(db, sql: """
+                SELECT \(PageSummary.columns), body, updatedAt FROM page
+                WHERE trashedAt IS NULL AND kind IN ('note', 'collection')
+                ORDER BY updatedAt DESC LIMIT ?
+                """, arguments: [limit]).map { row in
+                RecentPage(summary: try PageSummary(row: row), preview: PageText.preview(row["body"]), updatedAt: row["updatedAt"])
+            }
+        }, onChange: onChange)
+    }
+
+    /// Tops of trashed subtrees, newest first.
+    @MainActor
+    public func observeTrash(_ onChange: @escaping @MainActor ([TrashedPage]) -> Void) -> StoreObservation {
+        observe({ db in
+            try Row.fetchAll(db, sql: """
+                SELECT \(PageSummary.columns), trashedAt FROM page
+                WHERE trashedAt IS NOT NULL AND kind != 'template'
+                  AND (parentId IS NULL OR parentId NOT IN (SELECT id FROM page WHERE trashedAt IS NOT NULL))
+                ORDER BY trashedAt DESC
+                """).map { TrashedPage(summary: try PageSummary(row: $0), trashedAt: $0["trashedAt"]) }
+        }, onChange: onChange)
+    }
+}

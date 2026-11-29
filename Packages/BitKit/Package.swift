@@ -11,8 +11,11 @@ let package = Package(
         .library(name: "BitKit", targets: ["BitKit"]),
         .executable(name: "bit-sync-probe", targets: ["bit-sync-probe"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.0"),
+    ],
     targets: [
-        .target(name: "BitKit"),
+        .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         .executableTarget(name: "bit-sync-probe", dependencies: ["BitKit"]),
         .testTarget(name: "BitKitTests", dependencies: ["BitKit"]),
     ],

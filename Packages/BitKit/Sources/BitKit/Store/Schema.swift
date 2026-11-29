@@ -146,6 +146,17 @@ enum Schema {
                 CREATE UNIQUE INDEX revision_uid ON revision(uid) WHERE uid IS NOT NULL;
                 """)
         }
+        m.registerMigration("v6-collections-shares") { db in
+            // M4: properties (JSON object, one clock per key in `clocks` as
+            // `props.<key>`), a collection's schema and views (JSON arrays),
+            // and the share link (`snapshot:<slug>` / `live:<slug>`).
+            try db.execute(sql: """
+                ALTER TABLE page ADD COLUMN props TEXT NOT NULL DEFAULT '{}';
+                ALTER TABLE page ADD COLUMN schema TEXT;
+                ALTER TABLE page ADD COLUMN views TEXT;
+                ALTER TABLE page ADD COLUMN share TEXT;
+                """)
+        }
         return m
     }
 }
@@ -202,6 +213,21 @@ extension Page {
             "body": .string(body), "icon": s(icon), "iconColor": s(iconColor), "font": s(font),
             "width": s(width), "printTemplate": s(printTemplate), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
             "dailyDate": s(dailyDate),
-        ]
+            "schema": schema.map(JSONValue.init(encoding:)) ?? .null, "views": views.map(JSONValue.init(encoding:)) ?? .null,
+            "share": s(share),
+        ].merging(props.map { ("props." + $0.key, $0.value.json) }) { a, _ in a }
+    }
+}
+
+extension JSONValue {
+    /// Any Codable value as JSON (schema and views travel as JSON arrays).
+    init<T: Encodable>(encoding value: T) {
+        let data = (try? JSONEncoder().encode(value)) ?? Data("null".utf8)
+        self = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+    }
+
+    func decode<T: Decodable>(_ type: T.Type) -> T? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
     }
 }

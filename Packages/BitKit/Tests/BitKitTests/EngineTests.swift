@@ -328,4 +328,77 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(c.store.lastSeq == (await vault.log.count))
         #expect(c.store.outboxCount == 0)
     }
+
+    // MARK: - M4
+
+    /// Properties are per-key LWW: two devices editing different properties
+    /// of one page offline both keep their edit; the same property: the
+    /// newer write wins on both; a removed property stays removed against an
+    /// older set. A new device gets the same from the snapshot.
+    @Test func propsArePerKeyLastWriterWins() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(title: "Essay")
+        try await a.store.setProp(page.id, key: "Status", .select("Draft"))
+        try await a.store.setProp(page.id, key: "Tags", .multi(["writing"]))
+        await settle([a, b])
+        #expect(b.store.page(page.id)?.props["Status"] == .select("Draft"))
+
+        await offline([a, b])
+        try await a.store.setProp(page.id, key: "Status", .select("Review"))       // A: Status
+        try await b.store.setProp(page.id, key: "Due", .date("2026-12-03"))         // B: a new key
+        try await a.store.setProp(page.id, key: "Tags", .multi(["writing", "m4"]))  // older…
+        try await Task.sleep(for: .milliseconds(5))
+        try await b.store.setProp(page.id, key: "Tags", nil)                         // …newer: removed
+        await settle([a, b])
+
+        let c = try device(vault)
+        await settle([c])
+        for d in [a, b, c] {
+            let p = try #require(d.store.page(page.id))
+            #expect(p.props["Status"] == .select("Review"))
+            #expect(p.props["Due"] == .date("2026-12-03"))
+            #expect(p.props["Tags"] == nil)
+            #expect(d.store.outboxCount == 0)
+        }
+        // Each key travelled as its own field.
+        #expect(await vault.log.contains { $0.fields["props.Due"] != nil && $0.fields["props.Status"] == nil })
+    }
+
+    /// A schema change on one device (rename a column, change its type, add
+    /// an option) against a row edit on the other: both land. Rows store
+    /// values under the column's stable key, so the rename never touches them.
+    @Test func schemaChangeAgainstARowEdit() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let books = try await a.store.createCollection(title: "Books")
+        var schema = try #require(books.schema)
+        let status = schema[0]
+        let pages = PropDef(name: "Pages", type: .text)
+        schema.append(pages)
+        try await a.store.setSchema(books.id, schema)
+        let row = try await a.store.addRow(to: books.id, title: "Piranesi", props: [status.key: .select("Not started"), pages.key: .text("272")])
+        await settle([a, b])
+
+        await offline([a, b])
+        // A: rename Status → State, add an option, and make Pages a number column.
+        schema[0].name = "State"
+        schema[0].options.append("Abandoned")
+        schema[2].type = .number
+        try await a.store.setSchema(books.id, schema)
+        // B: edits the row's values meanwhile.
+        try await b.store.setProp(row.id, key: status.key, .select("Done"))
+        try await b.store.setProp(row.id, key: pages.key, .text("288"))
+        await settle([a, b])
+
+        for d in [a, b] {
+            let s = try #require(d.store.page(books.id)?.schema)
+            #expect(s.map(\.name) == ["State", "Date", "Pages"])
+            #expect(s[0].options.last == "Abandoned")
+            let r = try #require(d.store.collectionRows(books.id).first)
+            #expect(r.value(s[0]) == .select("Done"))
+            #expect(r.value(s[2]) == .number(288))          // read as the new type, not rewritten
+            #expect(d.store.schema(forRow: row.id)?.count == 3)
+        }
+    }
 }

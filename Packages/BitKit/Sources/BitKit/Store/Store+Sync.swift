@@ -375,7 +375,14 @@ extension Page {
         case "createdAt": createdAt = date() ?? createdAt
         case "trashedAt": trashedAt = date()
         case "dailyDate": dailyDate = str()
-        default: break
+        case "schema": schema = value == .null ? nil : value.decode([PropDef].self)
+        case "views": views = value == .null ? nil : value.decode([CollectionView].self)
+        case "share": share = str()
+        default:
+            if key.hasPrefix("props.") {
+                let k = String(key.dropFirst(6))
+                if let v = PropValue(json: value) { props[k] = v } else { props.removeValue(forKey: k) }
+            }
         }
     }
 }

@@ -694,7 +694,7 @@ extension EditorViewController: UIDocumentPickerDelegate {
             for url in urls {
                 guard let data = try? Data(contentsOf: url) else { continue }
                 let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                if let md = await AttachmentServices.store(data, mime: mime, name: url.deletingPathExtension().lastPathComponent) { lines.append(md) }
+                if let md = await AttachmentServices.store(data, mime: mime, name: url.lastPathComponent) { lines.append(md) }
             }
             textView.insertAttachmentLines(lines)
         }

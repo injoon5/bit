@@ -50,7 +50,8 @@ public enum MarkdownExporter {
         return paths.keys.sorted().compactMap { id in
             guard let page = byId[id], let path = paths[id] else { return nil }
             let body = rewriteLinks(page.body, from: path, paths: paths)
-            return File(path: path, contents: frontMatter(page) + body)
+            let schema = page.parentId.flatMap { byId[$0] }.flatMap { $0.kind == .collection ? ($0.schema ?? []) : nil }
+            return File(path: path, contents: frontMatter(page, schema: schema) + body)
         }
     }
 
@@ -91,7 +92,7 @@ public enum MarkdownExporter {
         return String(s.prefix(120))
     }
 
-    static func frontMatter(_ p: Page) -> String {
+    static func frontMatter(_ p: Page, schema: [PropDef]? = nil) -> String {
         let iso = ISO8601DateFormatter()
         var lines = ["---", "id: \(p.id)", "title: \(yamlString(p.displayTitle))"]
         if p.kind != .note { lines.append("kind: \(p.kind.rawValue)") }
@@ -103,8 +104,29 @@ public enum MarkdownExporter {
         if p.pinned { lines.append("pinned: true") }
         if let f = p.font { lines.append("font: \(f)") }
         if let w = p.width { lines.append("width: \(w)") }
+        // Properties (M4): by name, in the collection's column order.
+        for (def, value) in p.propertyRows(schema: schema) {
+            guard let value, !value.isEmpty || value.type == .checkbox else { continue }
+            lines.append("\(yamlKey(def.name)): \(yamlValue(value))")
+        }
         lines.append("---")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func yamlKey(_ s: String) -> String {
+        let plain = !s.isEmpty && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" || $0 == " " }
+            && !s.hasPrefix(" ") && !s.hasPrefix("-")
+        return plain ? s : yamlString(s)
+    }
+
+    static func yamlValue(_ v: PropValue) -> String {
+        switch v.type {
+        case .number: return v.number.map(PropValue.format) ?? "null"
+        case .checkbox: return v.bool ? "true" : "false"
+        case .date: return (v.string?.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil) ? v.string! : yamlString(v.display)
+        case .multiSelect: return "[" + v.strings.map(yamlString).joined(separator: ", ") + "]"
+        default: return yamlString(v.display)
+        }
     }
 
     static func yamlString(_ s: String) -> String {

@@ -22,15 +22,21 @@ public protocol SyncTransport: Sendable {
 /// deployed Worker never gets its ops rejected (the M2 server rejects a whole
 /// op for one unknown field).
 public enum SyncFeatures {
-    public static let gatedFields: [String: String] = ["printTemplate": "printTemplate"]
+    public static let gatedFields: [String: String] = ["printTemplate": "printTemplate", "schema": "collections",
+                                                        "views": "collections", "share": "shares"]
+    /// Field prefixes (M4: `props.<key>`, one field per property).
+    public static let gatedPrefixes: [String: String] = ["props.": "props"]
     public static let gatedEntities: [String: String] = ["revision": "revisions"]
-    public static let all: Set<String> = Set(gatedFields.values).union(gatedEntities.values)
+    public static let all: Set<String> = Set(gatedFields.values).union(gatedEntities.values).union(gatedPrefixes.values)
 
     /// The op as the server may see it, or nil if nothing of it is supported yet.
     public static func filter(_ op: SyncOp, supported: Set<String>) -> SyncOp? {
         if let f = gatedEntities[op.entity], !supported.contains(f) { return nil }
         var op = op
         for (field, feature) in gatedFields where !supported.contains(feature) { op.fields.removeValue(forKey: field) }
+        for (prefix, feature) in gatedPrefixes where !supported.contains(feature) {
+            for key in op.fields.keys where key.hasPrefix(prefix) { op.fields.removeValue(forKey: key) }
+        }
         return op.fields.isEmpty ? nil : op
     }
 }

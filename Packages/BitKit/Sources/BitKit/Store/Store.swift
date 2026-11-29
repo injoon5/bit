@@ -82,7 +82,9 @@ public actor Store {
     static func commit(_ page: inout Page, old: Page?, tx: Tx) throws {
         let after = page.syncFields()
         let before = old?.syncFields() ?? [:]
-        let changed = after.filter { before[$0.key] != $0.value }
+        var changed = after.filter { before[$0.key] != $0.value }
+        // A property removed: `props.<key>: null` (its clock stays, so an older set loses).
+        for key in before.keys where after[key] == nil { changed[key] = .null }
         guard !changed.isEmpty else { return }
         for key in changed.keys { page.clocks[key] = tx.hlc.description }
         if let old {

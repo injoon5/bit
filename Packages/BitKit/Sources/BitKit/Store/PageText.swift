@@ -176,6 +176,22 @@ public enum PageText {
         return joined.count > maxLength ? String(joined.prefix(maxLength)) + "…" : joined
     }
 
+    /// Every attachment in a body, in order: (label, `blob:<sha>`).
+    public static func attachments(_ body: String) -> [(name: String, source: String)] {
+        let re = /!\[([^\]\n]*)\]\((blob:[0-9a-f]{64})\)/
+        return body.matches(of: re).map { (String($0.output.1), String($0.output.2)) }
+    }
+
+    /// The first attachment that looks like an image (gallery cards): PDFs and
+    /// other files are named with their extension when stored.
+    public static func firstImage(_ body: String) -> String? {
+        let files = ["pdf", "zip", "txt", "md", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "csv", "json"]
+        return attachments(body).first { a in
+            let ext = (a.name as NSString).pathExtension.lowercased()
+            return !files.contains(ext)
+        }?.source
+    }
+
     /// Plain text around the first occurrence of `query` in the body (not the
     /// title). Hangul terms ignore spacing and 초성 terms match initials, like search.
     public static func snippet(_ body: String, matching query: String, radius: Int = 48) -> String {

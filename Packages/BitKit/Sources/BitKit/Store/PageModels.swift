@@ -72,6 +72,13 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     public var clocks: [String: String]
     /// The last body both sides agreed on: the base of the 3-way merge (M2).
     public var syncedBody: String?
+    /// Properties (M4): synced per key as `props.<key>` (each key its own clock).
+    public var props: [String: PropValue] = [:]
+    /// A collection's columns and views (M4; synced as whole fields).
+    public var schema: [PropDef]? = nil
+    public var views: [CollectionView]? = nil
+    /// The share link (`ShareSetting.field`), nil = off (M4).
+    public var share: String? = nil
 
     public var displayTitle: String { title.isEmpty ? "Untitled" : title }
     public var symbol: String { icon ?? kind.defaultSymbol }

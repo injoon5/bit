@@ -132,7 +132,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if textContainerInset.width != side {
             textContainerInset = NSSize(width: side, height: textContainerInset.height)
         }
-        columnWidthDidChange(theme.width.columnWidth)
+        // Narrower than the column (a small window): the container is what's left.
+        if let width = textContainer?.size.width { columnWidthDidChange(width) }
     }
 
     // MARK: - Text

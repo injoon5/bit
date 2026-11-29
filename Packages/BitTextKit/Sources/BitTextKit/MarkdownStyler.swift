@@ -190,6 +190,10 @@ public final class MarkdownStyler {
             var a = base
             a[.strikethroughStyle] = nil
             a[.foregroundColor] = revealed ? PlatformColor.bitTertiary : PlatformColor.clear
+            // A revealed `>` stands in for the quote bar; drawing both put the
+            // bar right under the caret. (The fragment reads .bitBlock at the
+            // line's first character, which is this marker.)
+            if revealed, case .quote = marker.kind { a[.bitBlock] = nil }
             if !revealed {
                 switch marker.kind {
                 case .bullet: a[.bitDecoration] = DecorationKind.bullet.rawValue

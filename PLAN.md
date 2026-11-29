@@ -4,7 +4,8 @@
 > Draft 1 includes your answers. Where you didn't pick, I took my recommendation and marked it **(default)**. Change anything by saying so.
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
-> **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15, follow-ups in §16, the M2 plan in §17.
+> **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
+> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-22 are in §15c; the deploy to bit.ij5.dev waits on Access (§17). The M3 plan is in §18.
 
 ---
 
@@ -125,7 +126,8 @@ Same design as draft 0, now final:
 - An op is `{opId, entity, id, fields, hlc}`; HLC is a hybrid logical clock. Per-field last-write-wins, like Things Cloud's per-property history.
 - **Body merge (D3 B):** each device stores `syncedBody` (the last body both sides agreed on). When a remote body arrives and the local body has unsent edits: run a 3-way merge per paragraph (base = `syncedBody`). If both sides changed the *same* paragraph, the newest HLC wins and the other version is saved as a `Revision`.
 - The Durable Object "Vault" assigns `seq`, appends to its SQLite log, broadcasts over WebSockets (hibernation API) and keeps a snapshot for new devices. It never merges.
-- Foreground: WebSocket. Launch / foreground: `GET /ops?since=`. Background iPhone: silent APNs push from the DO.
+- Foreground: WebSocket (`?since=lastSeq`; the server sends the backlog first). New device or one past the compaction floor: `GET /api/snapshot` first. Background iPhone: no APNs (no paid program, M2-13): the outbox is flushed in a background task when the app leaves, and background app refresh catches up when iOS allows.
+- **As built in M2** (§15c): per-field LWW against `page.clocks`; a remote value that wins is stripped from our unsent outbox rows (M2-16). `syncedBody` = the last body the server is known to have (set on our body op's ack and when a remote body is applied); a remote body that arrives while ours is unacknowledged is merged with `syncedBody` as base (daily notes and the template: the template as base). Pure insertions at the same spot keep both (M2-12). The merging device keeps the loser as a revision; the merged body is a new local op. A tombstone is final; an unsent local edit to a deleted page survives as a new page; a newer full create (a daily note opened again) brings an id back (M2-15). Applying remote ops never creates outbox ops (except a merge result).
 - Attachments: content-addressed by SHA-256 → R2.
 - **P2P (late milestone):** the same op protocol over Network.framework + Bonjour peer-to-peer (AWDL), so Mac and iPhone sync with no internet. **Signals** ride the same channel: e.g. "Mac is near" shows a chip on the iPhone to continue there, and a quick capture on the phone appears on the Mac instantly.
 
@@ -138,6 +140,8 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 - `bit.ij5.dev/s/<slug>` — share pages (public, `noindex`)
 - `bit.ij5.dev/` — **read-only web view** of all your pages, behind Cloudflare Access (Q59)
 
+**API (M2):** `GET /api/health`; `GET /api/auth/device?name=&redirect=bit://auth` (behind Access; mints a device token); with `Authorization: Bearer <token>`: `GET /api/sync?since=` (WebSocket: `push`/`ack` from the client, `ack`/`ops`/`reset` from the server), `GET /api/ops?since=`, `GET /api/snapshot`, `GET /api/devices`, `DELETE /api/devices/<id>`. The Vault DO keeps `ops`, `entities` (snapshot), `devices` (token hashes, acked seq) and the compaction floor.
+
 **Rendering:** apps render HTML **on device** with the same renderer used for export, then upload it together with the ops. The Worker only serves stored HTML; it never parses markdown. This one decision powers share pages (snapshot or live) and the read-only web view.
 
 ---
@@ -147,6 +151,7 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 - **Cloudflare Access** guards `bit.ij5.dev`. The identity provider is **your own OAuth service at ij5.dev**, added to Access as a generic OIDC provider (it works the same way GitHub login would). The policy allows only your account.
   → Need from you: the ij5.dev issuer URL, a client id + secret for Access, and whether it speaks OIDC (`/.well-known/openid-configuration`) or plain OAuth 2.
 - **First device:** the app opens `ASWebAuthenticationSession` → Access login via ij5.dev → `/api/auth/device` (the Worker checks the `Cf-Access-Jwt-Assertion`) → mints a long-lived **device token** → redirects to `bit://auth?token=…` → stored in the Keychain.
+  As built (M2-10): Access covers only `bit.ij5.dev/api/auth/*` (and later `/`, the web view); every other API route checks the device token instead, since an app can't carry an Access session. ij5.dev is an OIDC provider with one client, Access, so bit never holds a client secret. The Worker needs only `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (plain vars).
 - **More devices:** sign in the same way, **or** pair by QR code from a signed-in device (B). The QR carries a one-time code that the Worker exchanges for a new device token.
 - **Agents / scripts:** **Access service tokens** (C) with a scoped API (read pages, write pages, append to the daily note).
 - Revoke any device from Settings → Devices.
@@ -256,8 +261,8 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | P | **Prototypes (now).** HTML mockups → you pick → I make a second round of variants of your picks |
 | M0 ✓ | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo. **Done**: [results](research/m0/results.md) |
 | M1 ✓ | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. **Done**: [results](research/m1/results.md), follow-ups in §16 |
-| M2 | Sync: send the outbox, DO, WebSocket, APNs (needs a paid account, see §17), revisions UI, 3-way merge on remote edits, Access + device tokens. R2 attachments move to M3 with images. Plan in §17 |
-| M3 | Tables + print (Typst Essay / Report) + math |
+| M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Built**: [results](research/m2/results.md); deploy pending (§17) |
+| M3 | Tables, slash commands, print themes (Essay / Report), math, images + R2 attachments. Plan in §18 |
 | M4 | Collections (table / list / gallery) + share links + read-only web view |
 | M5 | Agent API (CLI + MCP, remote) |
 | M6 | P2P sync + signals, Handoff, motion polish, iPad pass |
@@ -359,6 +364,33 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M1-24 | Real-input testing: `-BitInputSource` sets this editor's input source; HID `CGEvent`s + AX for caret placement and read-back; `-BitDatabase`/`-BitSeed` keep tests off your notes | 2-Set typing tested for real without touching the system input source |
 | M1-25 | Page icon picker: a stock color row (default tint + 13 system colors) and a 56-symbol curated grid; Mac popover from the row's context menu, iPhone sheet | Q-P |
 
+## 15c. Decisions made during M2
+
+| # | Decision | Why |
+|---|---|---|
+| M2-1 | Mac popovers are sized by Auto Layout (content pinned at 20 pt margins, popover takes the fitting size); Aa is a macOS form: trailing labels, one control column, each font segment drawn in its font | M1's Aa and icon popovers were clipped |
+| M2-2 | **Open Quickly opens centered over the window**; the sidebar search field is only a button (your call). Spotlight's shape: one `NSGlassEffectView` slab, 22 pt query line, accent-colored selection; the panel is clipped to the glass | Your notes; the square backing showed at the corners |
+| M2-3 | Completion: menu material and metrics (24 pt single-line rows, accent highlight). Anchored on the trigger's TextKit 2 segment rect; never covers the line; flips above when there's no room in the *visible text area*; stays inside it; follows scroll, growth, moves and resizes; hides while the trigger is off screen | Your note: it covered the typed text (`firstRect` landed on the line) |
+| M2-4 | Icon picker condensed: two swatch rows, 28 pt symbol circles filling with the color (Reminders) | Your note: smaller |
+| M2-5 | Trash = Recently Deleted: inset table, where it was + when, days left, empty state, actions enabled by selection, ↩ restores | macOS 27 conventions |
+| M2-6 | Screenshots via ScreenCaptureKit filtered to bit's windows (`tools/shot.swift`); never a screen-rect capture while other apps are up | A rect capture caught other apps' windows |
+| M2-7 | iPhone keyboard bar = Link · Task · Bold · Indent (hold for Outdent) · Hide. It is a view of the page pinned to `keyboardLayoutGuide`, not an `inputAccessoryView`; the text scrolls under it with the stock soft edge | Your picks; any accessory view sits on the keyboard's opaque host and clips the text |
+| M2-8 | No caret-visibility check while Korean is composing | −0.5 ms per composition step; Latin was already at M0's level side by side |
+| M2-9 | Revert To: File menu (Mac), ⋯ menu (iPhone); save first, restore through the normal merge path; the replaced text is kept as "Before reverting" | Q36, minimal; a revert can be reverted |
+| M2-10 | Access covers only `/api/auth/*`; the Worker verifies the Access JWT itself and mints device tokens (stored hashed in the Vault, handed only to `bit://auth`); every other route takes `Authorization: Bearer` | An app can't hold an Access session; defense in depth |
+| M2-11 | The server validates ops (field whitelist, HLC format, size) and acks a bad op with an error (the client drops it); snapshot = per-field LWW; hourly compaction behind the lowest acked seq of devices seen in 90 days; `reset` below the floor | PLAN §17; a bad op must not loop forever |
+| M2-12 | Paragraph merge: lines both sides only *added* at the same spot are all kept, the older side's first | Two devices appending to today's note conflicted; HLC order makes both devices agree |
+| M2-13 | No APNs (free account): foreground WebSocket, flush on background (background task), BGAppRefresh catch-up | Decision 1 |
+| M2-14 | Device token in the Keychain; a scratch store (`-BitDatabase`) keeps its own in `meta`; `-BitServer`, `-BitDevSignIn`, `-BitSyncLog` for testing | Tests never touch your sign-in |
+| M2-15 | Tombstones are final; an unsent local edit to a deleted page survives as a new page; a newer full create (daily note) brings the id back | Never lose a keystroke without resurrecting half pages |
+| M2-16 | A remote field that wins is stripped from our unsent outbox rows | Coalescing would otherwise resend our older value with a newer HLC |
+| M2-17 | The device that merges keeps the losing version as a revision (revisions don't sync) | Simple; see Risks (M3 may sync revisions) |
+| M2-18 | Mac: an edit while bit is inactive saves immediately; a user-initiated activity is held while the outbox has unsent rows | App Nap delayed saves and sends by tens of seconds |
+| M2-19 | Each engine start is a generation; a stale loop never touches state; network/wake only cut the backoff (`reconnectNow`) | Found end to end: two loops, nothing sent |
+| M2-20 | Sends wait ~0.8 s after local writes settle | Typing doesn't become one op per save; ~1–1.2 s end to end is within §0.3 |
+| M2-21 | `bit-sync-probe` (M0) removed | The engine tests and the end-to-end run replace it |
+| M2-22 | Settings is a SwiftUI form: bit ▸ Settings… (⌘,) on the Mac, Library ⋯ ▸ Settings on iPhone: Sync (sign in/out) and Devices (remove) | The plan allows SwiftUI for Settings |
+
 ## 16. M1 plan (done)
 
 Goal: both apps usable every day for local notes. No sync yet, but every write already goes through the outbox, so M2 only adds the network.
@@ -403,17 +435,19 @@ On real devices (once `Config/Local.xcconfig` has the team) — **done in M1** o
 
 Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enable it) typing through the input method, real clicks deep in the long note, vsync frame pacing, and window-chrome screenshots. **Done in M1** (2-Set 8/8, clicks 31/31, 120 Hz with 0 dropped). 3-Set is still untested (not enabled).
 
-### M1 follow-ups (todo)
-- [ ] **iPhone keyboard bar rework** (your note): keep only the items you'd actually use; see if the black keyboard-style background can go (e.g. a plain `UIView` accessory so the glass buttons float).
-- [ ] **Mac popovers and search screens redesign** (your note): Aa popover, icon picker, Open Quickly, completion panel, Trash window.
-- [ ] iPhone: confirm the "title pill appears twice" on link taps is gone with chevron-only back buttons (not reproduced in the Simulator).
-- [ ] iPhone: tapping into search can stutter on device; it's lighter now (results view preloaded, FTS debounced). Profile on the phone if it persists.
-- [ ] Revision restore UI (a minimal "Restore…" menu; revisions are already written).
-- [ ] Typing costs ~1 ms more than M0 (caret-visibility rect + completion trigger per keystroke; still under the 8.3 ms budget): skip both for plain typing.
+### M1 follow-ups
+- [x] **iPhone keyboard bar rework**: Link · Task · Bold · Indent (hold: Outdent) · Hide, floating over the text (M2-7).
+- [x] **Mac popovers and search screens redesign**: Aa, icon picker, Open Quickly, completion, Trash (M2-1…M2-5).
+- [ ] iPhone: confirm the "title pill appears twice" on link taps is gone (build installed on the phone; waiting on you).
+- [ ] iPhone: tapping into search can stutter on device (same build; waiting on you; profile if it does).
+- [x] Revision restore UI: File ▸ Revert To / ⋯ ▸ Revert To (M2-9).
+- [x] Per-keystroke work: Latin was already at M0's level when measured side by side; skipping the caret check while composing saves ~0.5 ms on Korean (M2-8).
 - [ ] Print: synthetic oblique for Hangul italics in Typst (screen has it, the SF print doesn't) — with M3 print themes.
 - [ ] Try 3-Set (세벌식) once it's enabled.
 
-## 17. M2 plan (proposed): sync
+## 17. M2 plan: sync (built; deploy pending)
+
+**Status:** everything below is built and tested locally (Mac + iPhone Simulator against `wrangler dev`, [results](research/m2/results.md)). Decision 1: no paid program, so no APNs (M2-13). Decision 2: ij5.dev is an OIDC provider (issuer `https://ij5.dev`, one client: Access). Left: deploy the Worker with `bit.ij5.dev` as custom domain, create the Access application for `bit.ij5.dev/api/auth`, set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`, then the real-iPhone run.
 
 Goal: edits on one device show up on the other within a couple of seconds, offline edits merge, nothing is lost. The store already writes every change to the outbox (M1-2), the editor already merges changes made elsewhere (M1-8), and the M0 server spike already sequences ops. M2 connects them.
 
@@ -438,3 +472,33 @@ Goal: edits on one device show up on the other within a couple of seconds, offli
 **Tests (sync and merge only, as agreed):** LWW apply per field; send/ack/resend state machine (idempotent); concurrent body edits merge with the loser kept as a revision; tombstone vs late edit; daily note created on two devices.
 
 **PLAN changes M2 needs:** §4 should spell out the `syncedBody` rules and tombstones above. §5/§6 should get the token and snapshot endpoints. M2's milestone line drops R2 attachments (they come with images in M3).
+
+## 18. M3 plan (proposed): tables, slash commands, print, math, images
+
+Goal: the rest of the writing surface. Everything stays "text is text": the storage keeps the markdown.
+
+1. **Slash commands** (first; tables and math use them):
+   - `/table`, `/date`, `/math`, `/task`, `/heading`, `/quote`, `/code`, `/image`.
+   - The same completion panel and strip as `[[`/`@` (M2-3): the Mac's menu-style panel, the iPhone's suggestion row.
+2. **Tables (D8):**
+   - **Spike first (1 day):** iOS 27's public `NSTextTable` under TextKit 2 on both platforms (does it fall back, can cells be edited). Expected: keep the plan.
+   - **Mac:** pipe-table paragraphs collapse (`shouldEnumerate`) into one attachment hosting a stock `NSTableView`: column resize, header sort (`sort=` in the `{: }` line), Tab between cells, edits write back to the pipe text as normal storage edits. The 27 reuse policies keep the view alive.
+   - **iPhone:** a read-only grid; a tap opens an edit sheet (a stock list per row).
+   - With the caret inside the table on the Mac, the raw pipes show (the live-preview rule).
+   - **Tests:** the pipe/attribute parser and the round trip.
+3. **Print themes (§9):**
+   - **Essay** and **Report** as Typst templates, with your examples in `Design/print-examples/` (still empty: please add a few).
+   - The Hangul synthetic oblique in Typst (§16 follow-up).
+   - Trim typst-assets (~55 MB per app).
+4. **Math:** `$…$` / `$$…$$`. SwiftMath in attachment views on screen, Typst math in print. The markers hide like the others; the source shows around the caret.
+5. **Images + R2 attachments:**
+   - Paste or drop → SHA-256 → stored locally → uploaded to R2 through the Worker (`PUT /api/blobs/<sha>`, device token). Ops carry only `![](blob:<sha>)`.
+   - iPhone downloads on demand (Q40). A gallery = consecutive images. PDFs are Quick Look chips.
+   - **Server:** an R2 binding and a blob GC behind the snapshot (a blob no live body references).
+6. **Sync follow-ups:**
+   - Sync revisions as their own entity, so the losing version of a conflict is on every device (M2-17).
+   - Silent APNs if you join the paid program.
+   - QR pairing (§6 B).
+7. **Exit:** tables on both platforms, print themes, math and images on device; benchmarks unchanged (typing p50 ≤ 3 ms, 0 height changes).
+
+PLAN changes this needs: §3 lists slash commands as M3 (already in §8); D8 stays unless the spike says otherwise; §9 gets the theme specs once the examples exist; §5 gets the blob endpoints.

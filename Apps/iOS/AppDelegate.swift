@@ -68,13 +68,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         let library = LibraryViewController()
         self.library = library
-        let nav = UINavigationController(rootViewController: library)
+        let nav = RootNavigationController(rootViewController: library)
         nav.navigationBar.prefersLargeTitles = true
         window.rootViewController = nav
         window.makeKeyAndVisible()
         self.window = window
 
-        let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
+        let restored = Self.restoredPlace(session.stateRestorationActivity)
         let launchAction = connectionOptions.shortcutItem
         let startup = AppDelegate.startOnce()
         Task { @MainActor in
@@ -85,7 +85,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self.perform(launchAction)
             } else if let place = await App.launchPage() {
                 library.open(place, animated: false)
-            } else if let restored, App.store.page(restored)?.trashedAt == nil, App.store.page(restored) != nil {
+            } else if let restored {
                 library.open(restored, animated: false)
             } else if Settings.openToToday {
                 if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
@@ -132,13 +132,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         return true
     }
 
-    /// The page on top comes back after the system ends the app.
+    /// The screen on top comes back after the system ends the app: a page
+    /// (the editor or a collection, which keeps its own view tab), Journal or
+    /// Tasks. Ids only (best-in-class p923).
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-        guard let nav = window?.rootViewController as? UINavigationController,
-              let editor = nav.topViewController as? EditorViewController else { return nil }
+        guard let nav = window?.rootViewController as? UINavigationController else { return nil }
+        let place: [String: String]
+        switch nav.topViewController {
+        case let editor as EditorViewController: place = ["page": editor.pageId]
+        case let collection as CollectionViewController: place = ["page": collection.collectionId]
+        case is JournalViewController: place = ["place": "journal"]
+        case is TasksViewController: place = ["place": "tasks"]
+        default: return nil
+        }
         let activity = NSUserActivity(activityType: Self.pageActivity)
-        activity.userInfo = ["page": editor.pageId]
+        activity.userInfo = place
         return activity
+    }
+
+    /// The place a restoration activity names, if it still exists.
+    private static func restoredPlace(_ activity: NSUserActivity?) -> Place? {
+        switch activity?.userInfo?["place"] as? String {
+        case "journal": return .journal
+        case "tasks": return .tasks
+        default:
+            guard let id = activity?.userInfo?["page"] as? String, let page = App.store.page(id), page.trashedAt == nil else { return nil }
+            return .page(page.id)
+        }
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

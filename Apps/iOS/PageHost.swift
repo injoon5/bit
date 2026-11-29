@@ -214,7 +214,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         let sheet = UIAlertController(title: "Collection View", message: choices.isEmpty ? "No collections yet." : nil, preferredStyle: .actionSheet)
         for choice in choices {
             sheet.addAction(UIAlertAction(title: choice.title, style: .default) { [weak textView] _ in
-                textView?.insertAttachmentLines([choice.markdown])
+                textView?.named("Insert Collection View") { textView?.insertAttachmentLines([choice.markdown]) }
             })
         }
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -251,7 +251,7 @@ extension FormattingBarHost: PHPickerViewControllerDelegate {
                 let mime = type.preferredMIMEType ?? "image/jpeg"
                 if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
             }
-            textView.insertAttachmentLines(lines)
+            textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) }
         }
     }
 }
@@ -260,7 +260,8 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let textView else { return }
         Task { @MainActor in
-            textView.insertAttachmentLines(await AttachmentServices.lines(forFiles: urls))
+            let lines = await AttachmentServices.lines(forFiles: urls)
+            textView.named(lines.count == 1 ? "Insert File" : "Insert Files") { textView.insertAttachmentLines(lines) }
         }
     }
 }

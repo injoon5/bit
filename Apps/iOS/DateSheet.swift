@@ -15,6 +15,8 @@ final class DateSheet: UIViewController, FittingSheet {
     private let kind: Kind
     private let picker = UIDatePicker()
     private(set) var fittingHeight: CGFloat = 470
+    /// A value sheet's leading button: Clear (a property) or Cancel (Reschedule).
+    var clearsValue = true
 
     init(iso: String?, done: @escaping (String?) -> Void) {
         kind = .value(done: done)
@@ -54,10 +56,16 @@ final class DateSheet: UIViewController, FittingSheet {
         ])
         switch kind {
         case .value(let done):
-            navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Clear", primaryAction: UIAction { [weak self] _ in
-                done(nil)
-                self?.dismiss(animated: true)
-            })
+            if clearsValue {
+                navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Clear", primaryAction: UIAction { [weak self] _ in
+                    done(nil)
+                    self?.dismiss(animated: true)
+                })
+            } else {
+                navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+                    self?.dismiss(animated: true)
+                })
+            }
             let ok = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
                 guard let self else { return }
                 done(DailyNotes.isoDate(self.picker.date))

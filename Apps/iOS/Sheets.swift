@@ -654,7 +654,7 @@ final class IconPickerSheet: UICollectionViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var defaultSymbol: String { App.store.page(pageId)?.kind.defaultSymbol ?? "doc.text" }
+    private var defaultSymbol: String { PageIcon.defaultSymbol(pageId) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -671,7 +671,7 @@ final class IconPickerSheet: UICollectionViewController {
             var content = UIListContentConfiguration.cell()
             let selected = c == color
             content.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
-            content.imageProperties.tintColor = c.flatMap(IconColor.init(rawValue:))?.platformColor ?? .tintColor
+            content.imageProperties.tintColor = IconColor.platformColor(c) ?? .tintColor
             content.imageProperties.preferredSymbolConfiguration = .init(pointSize: 28)
             content.directionalLayoutMargins = .zero
             cell.contentConfiguration = content
@@ -682,7 +682,7 @@ final class IconPickerSheet: UICollectionViewController {
             guard let self, case .symbol(let name) = item else { return }
             var content = UIListContentConfiguration.cell()
             content.image = UIImage(systemName: name)
-            content.imageProperties.tintColor = color.flatMap(IconColor.init(rawValue:))?.platformColor ?? .secondaryLabel
+            content.imageProperties.tintColor = IconColor.platformColor(color) ?? .secondaryLabel
             content.imageProperties.preferredSymbolConfiguration = .init(textStyle: .title3)
             content.directionalLayoutMargins = .init(top: 8, leading: 8, bottom: 8, trailing: 8)
             cell.contentConfiguration = content
@@ -716,10 +716,7 @@ final class IconPickerSheet: UICollectionViewController {
     }
 
     private func save() {
-        let s = symbol == defaultSymbol ? nil : symbol
-        let c = color
-        let id = pageId
-        Task { try? await App.store.setIcon(id, symbol: s, color: c) }
+        PageIcon.save(pageId: pageId, symbol: symbol, color: color)
         var snap = dataSource.snapshot()
         snap.reconfigureItems(snap.itemIdentifiers)
         dataSource.apply(snap, animatingDifferences: false)

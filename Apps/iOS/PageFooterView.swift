@@ -4,8 +4,6 @@ import BitKit
 /// Under the text: "Due today" (daily notes), "Linked from N pages" and
 /// "Unlinked Mentions" (4-1), each with its own rows.
 final class PageFooterView: UIView {
-    /// Mentions listed; the header counts them all.
-    static let mentionRows = 30
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private let stack = UIStackView()
@@ -52,7 +50,7 @@ final class PageFooterView: UIView {
         if !content.mentions.isEmpty {
             if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
             stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(content.mentions.count)"))
-            for m in content.mentions.prefix(Self.mentionRows) { stack.addArrangedSubview(mentionRow(m)) }
+            for m in content.mentions.prefix(PageFooterModel.Content.mentionRows) { stack.addArrangedSubview(mentionRow(m)) }
         }
     }
 

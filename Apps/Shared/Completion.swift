@@ -35,24 +35,23 @@ enum Completion {
     /// What a slash command asks the owner for after its edit.
     enum FollowUp { case pickImage, pickCollection }
 
-    /// The "new page" row for a link trigger: always offered (the iPhone pins it
-    /// at the end of the suggestion row; the Mac lists it last).
-    static func createItem(for trigger: CompletionTrigger) -> CompletionItem? {
-        guard case .link(_, let query) = trigger else { return nil }
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return CompletionItem(title: q.isEmpty ? "New Page" : "Create “\(q)”", subtitle: "New page", symbol: "plus",
-                              action: .create(title: q))
+    /// The "new page" row for a link: pinned in its own button at the end of
+    /// the iPhone's strip (always, "New Page" with nothing typed), or listed
+    /// last on the Mac (only for a title no page has).
+    private static func createItem(_ query: String, pinned: Bool) -> CompletionItem {
+        let title = pinned ? (query.isEmpty ? "New Page" : "Create “\(query)”") : "Create page “\(query)”"
+        return CompletionItem(title: title, subtitle: "New page", symbol: "plus", action: .create(title: query))
     }
 
-    /// The iPhone's strip: the rows without "Create page…", and the create row
-    /// it pins in its own button.
+    /// The iPhone's strip: the rows, and the create row it pins.
     static func strip(for trigger: CompletionTrigger, excluding currentId: String?) -> (suggestions: [CompletionItem], create: CompletionItem?) {
-        let suggestions = items(for: trigger, excluding: currentId).filter { if case .create = $0.action { return false }; return true }
-        return (suggestions, createItem(for: trigger))
+        guard case .link(_, let query) = trigger else { return (items(for: trigger, excluding: currentId), nil) }
+        return (items(for: trigger, excluding: currentId, listsCreate: false),
+                createItem(query.trimmingCharacters(in: .whitespaces), pinned: true))
     }
 
     /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
-    static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
+    static func items(for trigger: CompletionTrigger, excluding currentId: String?, listsCreate: Bool = true) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
             return SlashCommand.matches(query).prefix(12).map {
@@ -92,9 +91,8 @@ enum Completion {
                 return CompletionItem(title: s.displayTitle, subtitle: tree.locationLabel(of: s),
                                       symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
             }
-            if !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
-                rows.append(CompletionItem(title: "Create page “\(q)”", subtitle: "New page", symbol: "plus",
-                                           action: .create(title: q)))
+            if listsCreate, !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
+                rows.append(createItem(q, pinned: false))
             }
             return Array(rows)
         }

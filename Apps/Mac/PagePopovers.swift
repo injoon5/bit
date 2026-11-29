@@ -288,7 +288,7 @@ final class IconPickerViewController: FittingPopoverViewController, NSCollection
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var defaultSymbol: String { App.store.page(pageId)?.kind.defaultSymbol ?? "doc.text" }
+    private var defaultSymbol: String { PageIcon.defaultSymbol(pageId) }
 
     override func loadView() {
         // Colors: the default tint, then the 13 system colors, in two rows of
@@ -390,10 +390,7 @@ final class IconPickerViewController: FittingPopoverViewController, NSCollection
     }
 
     private func save() {
-        let s = symbol == defaultSymbol ? nil : symbol
-        let c = color
-        let id = pageId
-        Task { try? await App.store.setIcon(id, symbol: s, color: c) }
+        PageIcon.save(pageId: pageId, symbol: symbol, color: color)
         collection.reloadData()
         selectCurrentSymbol()
     }
@@ -420,7 +417,7 @@ final class IconPickerViewController: FittingPopoverViewController, NSCollection
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: SymbolItem.id, for: indexPath) as! SymbolItem
         let name = PageSymbols.curated[indexPath.item]
-        item.configure(symbol: name, tint: color.flatMap(IconColor.init(rawValue:))?.platformColor)
+        item.configure(symbol: name, tint: IconColor.platformColor(color))
         return item
     }
 

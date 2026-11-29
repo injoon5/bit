@@ -260,12 +260,14 @@ public actor Store {
         }
     }
 
-    /// Per-page "Aa" settings.
-    public func setSettings(_ id: String, font: String?, width: String?) async throws {
-        try await modify(id) { page, _ in
-            page.font = font
-            page.width = width
-        }
+    /// Per-page "Aa" settings, one at a time (nil = the default), so a change
+    /// synced in meanwhile to the other one isn't written back over.
+    public func setFont(_ id: String, _ font: String?) async throws {
+        try await modify(id) { page, _ in page.font = font }
+    }
+
+    public func setWidth(_ id: String, _ width: String?) async throws {
+        try await modify(id) { page, _ in page.width = width }
     }
 
     /// The print template (M3); nil = the default for the page's kind.

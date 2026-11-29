@@ -69,7 +69,7 @@ final class TasksViewController: UICollectionViewController {
     private func configure(_ cell: UICollectionViewListCell, task: TaskItem) {
         let checked = task.checked
         var c = UIListContentConfiguration.subtitleCell()
-        c.text = task.text.isEmpty ? "Untitled" : task.text
+        c.text = task.text.isEmpty ? PageText.untitled : task.text
         c.textProperties.color = checked ? .secondaryLabel : .label
         c.textProperties.numberOfLines = 3
         // The source page (a row's collection), then the date.

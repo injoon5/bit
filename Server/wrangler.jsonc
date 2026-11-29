@@ -9,10 +9,9 @@
   "routes": [{ "pattern": "bit.ij5.dev", "custom_domain": true }],
   "workers_dev": false,
   "vars": {
-    // Filled in from the Access application (not secrets). Until both are set,
-    // sign-in answers 403 in production.
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    // From the Access application "bit sign-in" (bit.ij5.dev/api/auth). Not secrets.
+    "ACCESS_TEAM_DOMAIN": "https://injoon5.cloudflareaccess.com",
+    "ACCESS_AUD": "273fb7471b757768ac2f419b326cfe919ccce76daf52219ae51b37b6551a821d"
   },
   "durable_objects": {
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]

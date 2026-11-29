@@ -51,7 +51,22 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         lastQuery = nil
     }
 
+    private var dismissing = false
+
+    func willDismissSearchController(_ searchController: UISearchController) {
+        // Closing clears the field; rebuilding the list now would run during
+        // the dismiss animation (the hitch you saw). Do nothing until it's gone.
+        dismissing = true
+        debounce?.invalidate()
+    }
+
+    func didDismissSearchController(_ searchController: UISearchController) {
+        dismissing = false
+        lastQuery = nil
+    }
+
     func updateSearchResults(for searchController: UISearchController) {
+        guard !dismissing, searchController.isActive else { return }
         let q = searchController.searchBar.text?.trimmingCharacters(in: .whitespaces) ?? ""
         guard q != lastQuery else { return }
         lastQuery = q

@@ -102,9 +102,9 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             }
         }
         NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { [weak self] note in
-            let tv = note.object as? BitTextView
+            let id = (note.object as AnyObject?).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
-                guard let self, let tv, self.cells.allObjects.contains(where: { $0.textView === tv }) else { return }
+                guard let self, let id, let tv = self.cells.allObjects.first(where: { ObjectIdentifier($0.textView) == id })?.textView else { return }
                 self.active = tv
                 if !self.barReady { self.configureBar() }
                 self.bar.textView = tv

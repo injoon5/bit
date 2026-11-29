@@ -406,9 +406,6 @@ final class LibraryViewController: UICollectionViewController {
         case .today: openToday()
         case .tasks: openTasks()
         case .journal: openJournal()
-        case .page(let id) where tree.childCount(of: id) > 0 && tree.all[id]?.kind == .note:
-            // A page with subpages lists them (12-1); its chevron still expands here.
-            navigationController?.pushViewController(PageChildrenViewController(pageId: id), animated: true)
         case .pinned(let id), .recent(let id), .page(let id): open(id, animated: true)
         }
     }

@@ -25,6 +25,8 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     /// A collection's text (from its screen's Edit Text): not redirected to the collection.
     let textOnly: Bool
     private let properties = PropertiesGridView()
+    /// Subpages under the text (M5-11): the drill-in is the page itself.
+    private lazy var subpages = PageChildrenListView(pageId: pageId ?? "")
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
 
@@ -54,6 +56,21 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         ])
         textView.addSubview(footer)
         footer.onOpenPage = { [weak self] id in self?.openPage(id) }
+        if pageId != nil {
+            textView.addSubview(subpages)
+            subpages.host = self
+            subpages.onOpen = { [weak self] id in self?.openPage(id) }
+            subpages.onHeightChange = { [weak self] in self?.layoutFooter() }
+            subpages.onNewPage = { [weak self] in
+                guard let self, let id = self.pageId else { return }
+                Task { @MainActor in
+                    guard let page = try? await App.store.createPage(parentId: id) else { return }
+                    let editor = EditorViewController(pageId: page.id)
+                    editor.startEditingTitle = true
+                    self.navigationController?.pushViewController(editor, animated: true)
+                }
+            }
+        }
         contentObservation = textView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.layoutFooter() }
         }
@@ -343,7 +360,10 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                 self?.footerRefresh?()
                 Task { try? await App.store.linkMention(m, to: page.id) }
             }
-            footerObservations.append(App.store.observeSummaries { [weak self] _ in self?.scheduleMentions() })
+            footerObservations.append(App.store.observeSummaries { [weak self] s in
+                self?.subpages.update(PageTree(s))
+                self?.scheduleMentions()
+            })
             refreshMentions()
         }
         if let date = page.dailyDate {
@@ -380,10 +400,17 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         let height = footer.isEmpty ? 0 : footer.systemLayoutSizeFitting(CGSize(width: width, height: 0),
                                                                           withHorizontalFittingPriority: .required,
                                                                           verticalFittingPriority: .fittingSizeLevel).height
-        let bottom = 48 + height
+        // Subpages (M5-11) come right after the text, the footer after them.
+        let childHeight = pageId == nil ? 0 : subpages.fittingHeight
+        let bottom = 48 + childHeight + height
         if abs(textView.textContainerInset.bottom - bottom) > 0.5 { textView.textContainerInset.bottom = bottom }
+        let top = textView.contentSize.height - bottom + 8
+        if pageId != nil {
+            subpages.isHidden = subpages.isEmpty
+            subpages.frame = CGRect(x: textView.textContainerInset.left, y: top, width: width, height: childHeight)
+        }
         footer.isHidden = footer.isEmpty
-        footer.frame = CGRect(x: textView.textContainerInset.left, y: textView.contentSize.height - bottom + 8,
+        footer.frame = CGRect(x: textView.textContainerInset.left, y: top + childHeight,
                               width: width, height: height)
     }
 

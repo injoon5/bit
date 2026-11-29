@@ -269,6 +269,10 @@ final class PageSession {
     /// Every session's body writes, one after another: the last one done
     /// means all are (quitting, going to the background).
     private static var lastWrite: Task<Void, Never>?
+    private static var writesInFlight = 0
+
+    /// True while a save is on its way to the store.
+    static var isWriting: Bool { writesInFlight > 0 }
 
     /// Returns once every save made so far is in the store.
     static func writesFinished() async {
@@ -284,7 +288,9 @@ final class PageSession {
         let previous = lastSaved
         lastSaved = body
         let id = pageId, before = Self.lastWrite
+        Self.writesInFlight += 1
         let task = Task { [weak self] in
+            defer { Self.writesInFlight -= 1 }
             await before?.value
             do {
                 try await App.store.updateBody(id, body: text)

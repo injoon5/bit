@@ -566,8 +566,10 @@ private final class HeaderCell: UICollectionViewCell {
 
     func configure(_ page: Page?, count n: Int, total: Int, kind: CollectionView.Kind) {
         let text = page.map { PageText.preview($0.body) } ?? ""
-        preview.text = text
-        preview.isHidden = text.isEmpty
+        // No text yet: a quiet "Add text…" so writing is one tap away (not only in ⋯).
+        preview.text = text.isEmpty ? "Add text…" : text
+        preview.textColor = text.isEmpty ? .tertiaryLabel : .secondaryLabel
+        preview.isHidden = page == nil
         tabs.selectedSegmentIndex = CollectionView.Kind.allCases.firstIndex(of: kind) ?? 0
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
     }

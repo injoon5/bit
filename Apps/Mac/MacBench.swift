@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import BitKit
-import BitTextKit
+@_spi(Checks) import BitTextKit
 
 /// M0 measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
 /// or Debug ▸ Run Editor Benchmarks. Prints one JSON report (`BITBENCH-BEGIN`).
@@ -13,9 +13,11 @@ final class MacBench {
 
     init(window: MainWindowController) { wc = window }
 
+    /// What Debug ▸ Run Editor Benchmarks runs.
+    static let menuSet: Set<String> = ["open", "scroll", "caret", "ime", "typing"]
+
     func run(_ which: Set<String>) async {
-        report.set("platform", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        report.set("font", tv.engine.theme.font.rawValue)
+        report.set("font", tv.theme.font.rawValue)
         benchLog("start \(which.sorted())")
         await frames(10)
         benchLog("frames ok")
@@ -47,10 +49,10 @@ final class MacBench {
         report.set("open", [
             "words": SampleDocuments.wordCount(text),
             "utf16": (text as NSString).length,
-            "lines": tv.engine.document.lines.count,
+            "lines": tv.document.lines.count,
             "loadMs": round1(loadMs),
-            "fullParseMs": round1(tv.engine.stats.lastParseMs),
-            "fullStyleMs": round1(tv.engine.stats.lastFullStyleMs),
+            "fullParseMs": round1(tv.stats.lastParseMs),
+            "fullStyleMs": round1(tv.stats.lastFullStyleMs),
             "toFirstFrameMs": round1(firstFrameMs),
             "estimatedHeightAtOpen": round1(tv.frame.height),
         ])
@@ -74,32 +76,25 @@ final class MacBench {
     /// open time, a scroll sweep through the page, and sort + filter time.
     private func collection() async {
         benchLog("collection")
-        guard let id = App.store.summaries().first(where: { $0.title == "Big collection" })?.id else { benchLog("no Big collection"); return }
+        guard let id = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.bigCollection })?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id)
         let t0 = CACurrentMediaTime()
         wc.open(id)
         // Until the pane has laid out its rows.
         // The calendar is six weeks tall whatever the row count; the other views grow with the rows.
-        let calendar = UserDefaults.standard.string(forKey: "BitCollectionKind") == "calendar"
-        while (scrollView.documentView?.frame.height ?? 0) < (calendar ? 900 : 2000), CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        let kind = LaunchOptions.current.collectionKind
+        while (scrollView.documentView?.frame.height ?? 0) < (kind == .calendar ? 900 : 2000), CACurrentMediaTime() - t0 < 5 { await frames(1) }
         await frames(2)
         let openMs = (CACurrentMediaTime() - t0) * 1000
         let clip = scrollView.contentView
         var stats = FrameStats()
         stats.expected = 1.0 / 120
-        var y: CGFloat = 0
         let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
-        var i = 0
-        while y < maxY {
-            y = min(maxY, y + 40)
-            let s0 = CACurrentMediaTime()
+        stats.intervals = await sweepSteps(from: 0, to: { maxY }, by: 40, yieldEvery: 8) { y in
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
             tv.window?.layoutIfNeeded()
             tv.window?.displayIfNeeded()
-            stats.intervals.append(CACurrentMediaTime() - s0)
-            i += 1
-            if i % 8 == 0 { await Task.yield() }
         }
         // Sorting and filtering are a pure pass over the rows (CollectionQuery).
         let snap = CollectionSnapshot(page: App.store.page(id)!, rows: rows)
@@ -113,7 +108,7 @@ final class MacBench {
         for _ in 0..<5 { _ = App.store.collectionRows(id) }
         let fetchMs = (CACurrentMediaTime() - r0) * 1000 / 5
         report.set("collection", [
-            "rows": rows.count, "view": UserDefaults.standard.string(forKey: "BitCollectionKind") ?? "table",
+            "rows": rows.count, "view": kind?.rawValue ?? "table",
             "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
             "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
         ])
@@ -127,34 +122,26 @@ final class MacBench {
         benchLog("journal")
         let journal = wc.content.journal
         let t0 = CACurrentMediaTime()
-        wc.open(ContentController.journalId)
-        while journal.table.numberOfRows < 2, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        wc.open(.journal)
+        while journal.benchState.rows < 2, CACurrentMediaTime() - t0 < 5 { await frames(1) }
         journal.view.window?.layoutIfNeeded()
         journal.view.window?.displayIfNeeded()
         let openMs = (CACurrentMediaTime() - t0) * 1000
         await frames(3)
-        let sv = journal.scrollView
+        let sv = journal.benchState.scrollView
         let clip = sv.contentView
+        var height: CGFloat { sv.documentView?.frame.height ?? 0 }
         var stats = FrameStats()
         stats.expected = 1.0 / 120
-        var y: CGFloat = 0
-        var i = 0
-        while true {
-            let maxY = max(0, journal.table.frame.height - clip.bounds.height)
-            guard y < maxY else { break }
-            y = min(maxY, y + 40)
-            let s0 = CACurrentMediaTime()
+        stats.intervals = await sweepSteps(from: 0, to: { max(0, height - clip.bounds.height) }, by: 40, yieldEvery: 8) { y in
             clip.scroll(to: NSPoint(x: 0, y: y))
             sv.reflectScrolledClipView(clip)
             sv.window?.layoutIfNeeded()
             sv.window?.displayIfNeeded()
-            stats.intervals.append(CACurrentMediaTime() - s0)
-            i += 1
-            if i % 8 == 0 { await Task.yield() }
         }
         report.set("journal", [
-            "days": journal.rows.filter { if case .day = $0 { true } else { false } }.count,
-            "openToDrawnMs": round1(openMs), "height": round1(journal.table.frame.height), "scroll": stats.summary,
+            "days": journal.benchState.days,
+            "openToDrawnMs": round1(openMs), "height": round1(height), "scroll": stats.summary,
         ])
     }
 
@@ -434,9 +421,9 @@ final class MacBench {
         let ns = tv.string as NSString
         // A plain paragraph line about 90% in.
         let target = Int(Double(ns.length) * 0.9)
-        let lineIdx = tv.engine.document.lineIndex(containing: target)
-        let line = tv.engine.document.lines[(lineIdx..<tv.engine.document.lines.count).first {
-            if case .paragraph = tv.engine.document.lines[$0].style.block { return tv.engine.document.lines[$0].length > 40 }
+        let lineIdx = tv.document.lineIndex(containing: target)
+        let line = tv.document.lines[(lineIdx..<tv.document.lines.count).first {
+            if case .paragraph = tv.document.lines[$0].style.block { return tv.document.lines[$0].length > 40 }
             return false
         } ?? lineIdx]
         tv.window?.makeFirstResponder(tv)
@@ -475,7 +462,7 @@ final class MacBench {
         }
         report.set("typingAt90pct", ["latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean),
                                      "structuralEditMs": stats(structural), "budgetMs": 8.33,
-                                     "lastParseMs": round1(tv.engine.stats.lastParseMs)])
+                                     "lastParseMs": round1(tv.stats.lastParseMs)])
     }
 
     // MARK: - Writing Tools menus
@@ -524,9 +511,9 @@ final class MacBench {
         await frames(2)
         // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
-        // 3-Set typing "한글": final consonants come from their own keys; same protocol, different marked strings.
-        let threeSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
-        // Backspace during composition: 한 → 하 → ㅎ → cancelled, then retype.
+        // 3-Set typing "한글": final consonants come from their own keys, but the marked strings are the same.
+        let threeSet = twoSet
+        // Backspace during composition: 닫 → 다 → ㄷ → cancelled, then retype.
         let backspace: [Step] = [.mark("ㄷ"), .mark("다"), .mark("닫"), .mark("다"), .mark("ㄷ"), .mark(""), .mark("ㅇ"), .mark("어"), .commit("어")]
 
         let s = tv.string as NSString
@@ -536,7 +523,7 @@ final class MacBench {
             ("after closing ** (bold)", after("**quiet**"), twoSet, "한글"),
             ("inside bold", before("iet**."), twoSet, "한글"),
             ("before [[ link", before("[[Craft"), twoSet, "한글"),
-            ("after ]] link (|p:id hidden)", after("|p:01JD8Y2K]]"), threeSet, "한글"),
+            ("after ]] link (|p:id hidden)", after("|p:\(SampleDocuments.linkId)]]"), threeSet, "한글"),
             ("after @date chip", after("@2026-11-29"), twoSet, "한글"),
             ("task start (hidden - [ ])", after("- [ ] "), twoSet, "한글"),
             ("heading start (hanging ##)", after("## What"), backspace, "어"),
@@ -556,7 +543,7 @@ final class MacBench {
     private func runIME(name: String, at location: Int, steps: [Step], expected: String) async -> [String: Any] {
         tv.setSelectedRange(NSRange(location: location, length: 0))
         await frames(1)
-        let before = tv.engine.stats
+        let before = tv.stats
         var invisibleMarked = 0
         var markedSamples = 0
         for step in steps {
@@ -579,7 +566,7 @@ final class MacBench {
             }
             await frames(1)
         }
-        let after = tv.engine.stats
+        let after = tv.stats
         let text = tv.string as NSString
         let inserted = text.substring(with: NSRange(location: location, length: min((expected as NSString).length, text.length - location)))
         // After commit the inserted text must be visible and styled.
@@ -628,7 +615,7 @@ final class MacBench {
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(NSRange(location: location, length: 0))
             await frames(2)
-            let before = tv.engine.stats
+            let before = tv.stats
             var sawMarked = false
             for (code, chars) in keys {
                 send(key: code, chars: chars)
@@ -636,7 +623,7 @@ final class MacBench {
                 if tv.hasMarkedText() { sawMarked = true }
             }
             try? await Task.sleep(for: .milliseconds(150))
-            let after = tv.engine.stats
+            let after = tv.stats
             let text = tv.string as NSString
             let got = text.substring(with: NSRange(location: location, length: min(3, text.length - location)))
             results.append([
@@ -673,43 +660,11 @@ final class MacBench {
             try? await Task.sleep(for: .milliseconds(12))
         }
     }
-
-    private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
-    private func round1(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
 }
 
-/// Calls a closure on every display refresh until it returns false.
-final class FrameDriver: NSObject {
-    private weak var view: NSView?
-    private var link: CADisplayLink?
-    private var body: ((CFTimeInterval) -> Bool)?
-    private var done: CheckedContinuation<Void, Never>?
-
-    init(view: NSView) { self.view = view }
-
-    func run(_ body: @escaping (CFTimeInterval) -> Bool) async {
-        guard let view else { return }
-        self.body = body
-        await withCheckedContinuation { c in
-            done = c
-            link = view.displayLink(target: self, selector: #selector(tick(_:)))
-            link?.add(to: .main, forMode: .common)
-        }
+extension MainWindowController {
+    /// Debug ▸ Run Editor Benchmarks.
+    @objc func runBenchmarks(_ sender: Any?) {
+        Task { await MacBench(window: self).run(MacBench.menuSet) }
     }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        if body?(link.timestamp) != true {
-            link.invalidate()
-            self.link = nil
-            body = nil
-            done?.resume()
-            done = nil
-        }
-    }
-}
-
-
-/// The 20k-word benchmark document, built once.
-enum LongText {
-    static let value = SampleDocuments.longDocument()
 }

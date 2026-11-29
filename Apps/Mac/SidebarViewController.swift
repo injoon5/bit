@@ -10,8 +10,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                                    NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpen: ((String) -> Void)?
-    /// The journal stream or Tasks (`ContentController` ids).
-    var onOpenPlace: ((String) -> Void)?
+    /// The journal stream or Tasks.
+    var onOpenPlace: ((Place) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
     /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
@@ -23,21 +23,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Overdue and today's open tasks (the Tasks row's count).
     private var tasksDue = 0
     private var renamingId: String?
-    private var selectedId: String?
+    private var selected: Place?
     private var isReloading = false
     private var pendingReload = false
 
     /// Rows. Instances are reused across reloads (by key) so NSOutlineView
     /// keeps expansion state.
     final class Item: NSObject {
-        enum Kind: Equatable { case today, journal, tasks, daily, section, page }
+        enum Kind: Equatable { case today, journal, tasks, section, page }
         let key: String
         var kind: Kind
         var title = ""
         var summary: PageSummary?
         var children: [Item] = []
         init(key: String, kind: Kind) { self.key = key; self.kind = kind }
-        var pageId: String? { kind == .page || kind == .daily ? summary?.id : nil }
+        var pageId: String? { kind == .page ? summary?.id : nil }
     }
     private var cache: [String: Item] = [:]
     private var roots: [Item] = []
@@ -73,7 +73,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         outline.draggingDestinationFeedbackStyle = .sourceList
         outline.target = self
-        outline.action = #selector(clicked(_:))
         outline.doubleAction = #selector(doubleClicked(_:))
         let menu = NSMenu()
         menu.delegate = self
@@ -86,10 +85,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             self?.reload()
         })
         startAgendaObservation()
-        // A new day: the Today count follows.
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startAgendaObservation() }
-        }
     }
 
     private var agendaObservation: StoreObservation?
@@ -104,7 +99,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 isReloading = false
             }
         }
-        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+        agendaObservation = App.store.observeTodaysAgenda { [weak self] tasks in
             guard let self else { return }
             todayLeft = tasks.filter { !$0.checked }.count
             if let today = cache["today"] {
@@ -122,10 +117,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if renamingId != nil { pendingReload = true; return }
         let today = item("today", .today)
         today.title = "Today"
+        // The journal is the stream (5-1); its days aren't listed here (your note).
         let journal = item("journal", .journal)
         journal.title = "Journal"
-        // The journal is the stream (5-1); its days aren't listed here (your note).
-        journal.children = []
         let tasks = item("tasks", .tasks)
         tasks.title = "Tasks"
         var rows: [Item] = [today, tasks, journal]
@@ -160,7 +154,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.reloadData()
         for r in roots where r.kind == .section { outline.expandItem(r) }
         restoreExpansion(roots)
-        if let selectedId { selectRow(for: selectedId) }
+        if let selected { selectRow(for: selected) }
         isReloading = false
         scheduleGeometryReport()
     }
@@ -207,27 +201,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
-    /// Selects the row for `id`, expanding its ancestors.
-    func reveal(_ id: String) {
+    /// Selects the row for `place`, expanding a page's ancestors.
+    func reveal(_ place: Place) {
         _ = view
-        selectedId = id
-        if id.hasPrefix(":") {
-            isReloading = true
-            let key = id == ContentController.journalId ? "journal" : "tasks"
-            if let i = cache[key] { outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false) }
-            isReloading = false
-            return
+        selected = place
+        if case .page(let id) = place {
+            for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         }
-        let summary = tree.all[id]
-        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         isReloading = true
-        selectRow(for: id)
+        selectRow(for: place)
         isReloading = false
     }
 
-    private func selectRow(for id: String) {
-        if id.hasPrefix(":") {
-            if let i = cache[id == ContentController.journalId ? "journal" : "tasks"] {
+    private func selectRow(for place: Place) {
+        guard case .page(let id) = place else {
+            if let i = cache[place == .journal ? "journal" : "tasks"] {
                 outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false)
             }
             return
@@ -278,20 +266,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineViewItemDidExpand(_ notification: Notification) {
         guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
-        expanded.insert(i.key)
-        UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey)
+        setExpanded(i.key, true)
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
-        expanded.remove(i.key)
+        setExpanded(i.key, false)
+    }
+
+    private func setExpanded(_ key: String, _ on: Bool) {
+        if on { expanded.insert(key) } else { expanded.remove(key) }
         UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let i = item as? Item else { return nil }
         if i.kind == .section {
-            let cell = outlineView.makeView(withIdentifier: .init("header"), owner: self) as? NSTableCellView ?? makeCell("header", image: false)
+            let cell = outlineView.makeView(withIdentifier: .init("header"), owner: self) as? NSTableCellView ?? makeCell("header")
             cell.textField?.stringValue = i.title
             return cell
         }
@@ -319,30 +310,26 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isReloading, let i = outline.item(atRow: outline.selectedRow) as? Item else { return }
         // Only a real change of page navigates (reloads and reveals never do).
-        if let id = i.pageId, id == selectedId { return }
-        if i.kind == .today, let s = selectedId, tree.all[s]?.dailyDate == DailyNotes.today() { return }
+        if let id = i.pageId, .page(id) == selected { return }
+        if i.kind == .today, let s = selected?.pageId, tree.all[s]?.dailyDate == DailyNotes.today() { return }
         switch i.kind {
         case .today:
             Task { @MainActor in
-                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selectedId = page.id; onOpen?(page.id) }
+                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selected = .page(page.id); onOpen?(page.id) }
             }
-        case .page, .daily:
-            if let id = i.pageId { selectedId = id; onOpen?(id) }
+        case .page:
+            if let id = i.pageId { selected = .page(id); onOpen?(id) }
         case .journal:
-            guard selectedId != ContentController.journalId else { return }
-            selectedId = ContentController.journalId
-            onOpenPlace?(ContentController.journalId)
+            guard selected != .journal else { return }
+            selected = .journal
+            onOpenPlace?(.journal)
         case .tasks:
-            guard selectedId != ContentController.tasksId else { return }
-            selectedId = ContentController.tasksId
-            onOpenPlace?(ContentController.tasksId)
+            guard selected != .tasks else { return }
+            selected = .tasks
+            onOpenPlace?(.tasks)
         default:
             break
         }
-    }
-
-    @objc private func clicked(_ sender: Any?) {
-        // Journal opens the stream (5-1); its disclosure still lists recent days.
     }
 
     @objc private func doubleClicked(_ sender: Any?) {
@@ -350,7 +337,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         onOpenInNewWindow?(id)
     }
 
-    private func makeCell(_ id: String, image: Bool) -> NSTableCellView {
+    private func makeCell(_ id: String) -> NSTableCellView {
         let cell = NSTableCellView()
         cell.identifier = .init(id)
         let text = NSTextField(labelWithString: "")
@@ -400,7 +387,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             if old < at { at -= 1 }
             siblings.remove(at: old)
         }
-        if parent != nil { expanded.insert(target.key); UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey) }
+        if parent != nil { setExpanded(target.key, true) }
         Task { try? await App.store.move(id, toParent: parent, index: at) }
         return true
     }

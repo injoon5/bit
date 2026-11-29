@@ -112,7 +112,7 @@ public struct Recurrence: Sendable, Hashable {
     /// The date after `iso` by this rule, stepping on until it's after `today`
     /// (a weekly task checked three weeks late comes back next week, not
     /// three times in a row).
-    public func next(after iso: String, today: String, calendar: Calendar = .current) -> String {
+    public func next(after iso: String, today: String, calendar: Calendar = DailyNotes.calendar) -> String {
         guard var date = DailyNotes.date(fromISO: iso, calendar: calendar) else { return iso }
         var result = iso
         var guardCount = 0

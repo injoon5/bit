@@ -12,10 +12,8 @@ import BitTextKit
 /// select offers the options that name has anywhere; Reorder… (in a label's
 /// menu) is a stock reorder list (3-2).
 final class PropertiesGridView: UIView, UITextFieldDelegate {
-    private var page: Page?
-    private var collection: Page?
-    private var rawItems: [(def: PropDef, value: PropValue?)] = []
-    private var items: [(def: PropDef, value: PropValue?)] = []
+    private var grid = PropertyGrid()
+    private var items: [PropertyGrid.Item] { grid.items }
     private var labels: [UIButton] = []
     private var values: [UIView] = []
     private let add = UIButton(type: .system)
@@ -45,94 +43,36 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
 
     var fittingHeight: CGFloat { items.isEmpty ? 0 : CGFloat(items.count) * Self.rowHeight + 30 }
 
-    private var collectionSnapshot: CollectionSnapshot? { collection.map { CollectionSnapshot(page: $0, rows: []) } }
-
     func update(page: Page, collection: Page?) {
-        let new = page.propertyRows(schema: collection?.schema)
-        let same = page.id == self.page?.id && new.map(\.def) == rawItems.map(\.def) && new.map(\.value) == rawItems.map(\.value)
-            && collection?.schema == self.collection?.schema
-        self.page = page
-        self.collection = collection
-        guard !same else { return }
-        rawItems = new
-        let shown = collection == nil ? Self.withRegistryOptions(new) : new
-        if values.contains(where: { $0.isFirstResponder }), shown.map(\.def) == items.map(\.def) { items = shown; return }
-        items = shown
-        rebuild()
-    }
-
-    /// A loose page's select and multi-select offer the options its name has
-    /// across the vault (3-1, M5-5). Read only when the rows change.
-    static func withRegistryOptions(_ rows: [(def: PropDef, value: PropValue?)]) -> [(def: PropDef, value: PropValue?)] {
-        guard rows.contains(where: { $0.def.type == .select || $0.def.type == .multiSelect }) else { return rows }
-        let byName = Dictionary(App.store.propertyRegistry().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return rows.map { row in
-            guard row.def.type == .select || row.def.type == .multiSelect, let info = byName[row.def.name.lowercased()] else { return row }
-            var def = row.def
-            def.options = info.options
-            return (def, row.value)
+        switch grid.update(page: page, collection: collection) {
+        case .unchanged: return
+        // Don't rebuild under a field being edited: its value comes back as the same row.
+        case .values where values.contains(where: { $0.isFirstResponder }): return
+        default: rebuild()
         }
-    }
-
-    /// Registry names this page (or its collection) doesn't use yet, most used first.
-    private func suggestions() -> [PropertyInfo] {
-        let have = Set(items.map { $0.def.name.lowercased() })
-        return App.store.propertyRegistry().filter { !have.contains($0.id) }
     }
 
     /// Add Property (the page's … menu): New Property… opens the sheet; the
     /// vault's most used names this page lacks are one tap away.
     func addMenu() -> [CollectionSupport.MenuItem] {
-        var out: [CollectionSupport.MenuItem] = [.init("New Property…", symbol: "plus") { [weak self] in self?.presentAddSheet() }]
-        let top = suggestions().prefix(5)
-        if !top.isEmpty {
-            out.append(.init("", inline: true))
-            for info in top { out.append(.init(info.name, symbol: info.type.symbol) { [weak self] in self?.addProperty(info.name, info.type) }) }
-        }
-        return out
-    }
-
-    /// Screenshots: `-BitShow propreorder|addproperty` on a page with properties.
-    func showForScreenshot(_ what: String) {
-        if what == "propreorder" { presentReorder() } else { presentAddSheet(typing: "Ta") }
+        grid.addMenu(suggesting: 5) { [weak self] in self?.presentAddSheet() }
     }
 
     func presentAddSheet(typing: String = "") {
-        let sheet = AddPropertySheet(suggestions: suggestions(), collectionTitle: collection?.displayTitle, typing: typing) { [weak self] name, type in
-            self?.addProperty(name, type)
+        let sheet = AddPropertySheet(suggestions: grid.suggestions(), collectionTitle: grid.collection?.displayTitle, typing: typing) { [weak self] name, type in
+            self?.grid.addProperty(named: name, type: type)
         }
         let nav = UINavigationController(rootViewController: sheet)
         nav.sheetPresentationController?.detents = [.medium(), .large()]
         nav.sheetPresentationController?.prefersGrabberVisible = true
         host?.present(nav, animated: true)
-    }
-
-    /// A row: a column of its collection (every page gets it). A loose page:
-    /// a property at the end. A known name brings its select options.
-    private func addProperty(_ name: String, _ type: PropType) {
-        let n = PageText.nfc(name).trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, let id = page?.id else { return }
-        let options = (type == .select || type == .multiSelect) ? (App.store.propertyRegistry().first { $0.id == n.lowercased() }?.options ?? []) : []
-        if let snap = collectionSnapshot {
-            guard !snap.schema.contains(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { return }
-            CollectionSupport.saveSchema(snap.schema + [PropDef(name: n, type: type, options: options)], in: snap)
-            return
-        }
-        let value = PropValue(type: type, value: type == .checkbox ? .bool(false) : .null)
-        CollectionSupport.write { try await $0.addProp(id, name: n, value) }
     }
 
     /// Reorder… : a stock list in edit mode (3-2).
-    private func presentReorder() {
-        guard let id = page?.id else { return }
+    func presentReorder() {
         let sheet = ReorderPropertiesSheet(items: items.map { ($0.def.key, $0.def.name, $0.def.type) }) { [weak self] keys in
-            guard let self else { return }
-            let byKey = Dictionary(self.items.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
-            self.items = keys.compactMap { byKey[$0] }
-            let raw = Dictionary(self.rawItems.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
-            self.rawItems = keys.compactMap { raw[$0] }
-            self.rebuild()
-            CollectionSupport.write { try await $0.setPropOrder(id, keys) }
+            self?.grid.reorder(keys)
+            self?.rebuild()
         }
         let nav = UINavigationController(rootViewController: sheet)
         nav.sheetPresentationController?.detents = [.medium(), .large()]
@@ -140,12 +80,9 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         host?.present(nav, animated: true)
     }
 
-    private func ask(_ title: String, _ value: String, _ done: @escaping (String) -> Void) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-        alert.addTextField { $0.text = value; $0.clearButtonMode = .whileEditing }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in done(PageText.nfc(alert.textFields?.first?.text ?? "")) })
-        host?.present(alert, animated: true)
+    /// Prompts as alerts on the host (menus keep it weakly).
+    private var ask: CollectionSupport.Ask {
+        { [weak self] prompt, done in CollectionSupport.ask(prompt, from: self?.host, done: done) }
     }
 
     private func rebuild() {
@@ -188,39 +125,12 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     }
 
     private func labelMenu(_ i: Int) -> UIMenu {
-        let def = items[i].def
-        if let snap = collectionSnapshot {
-            return CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, snap: snap, view: CollectionView(kind: .table)) { [weak self] t, v, d in
-                self?.ask(t, v, d)
-            }.filter { $0.title != "Hide in This View" }, title: def.name)
-        }
-        guard let id = page?.id else { return UIMenu() }
-        let value = items[i].value
-        return CollectionSupport.uiMenu([
-            .init("Rename…", symbol: "pencil") { [weak self] in
-                self?.ask("Rename Property", def.name) { name in
-                    let n = name.trimmingCharacters(in: .whitespaces)
-                    CollectionSupport.write { try await $0.renameProp(id, from: def.key, to: n) }
-                }
-            },
-            .init("Type", symbol: def.type.symbol, children: PropType.allCases.map { t in
-                .init(t.title, symbol: t.symbol, checked: t == def.type) {
-                    CollectionSupport.setValue(value?.coerced(to: t) ?? PropValue(type: t, value: .null), row: id, key: def.key)
-                }
-            }),
-        ] + (items.count > 1 ? [.init("Reorder…", symbol: "arrow.up.arrow.down") { [weak self] in self?.presentReorder() }] : []) + [
-            .init("", inline: true),
-            .init("Remove Property", symbol: "trash", destructive: true) { CollectionSupport.setValue(nil, row: id, key: def.key) },
-        ], title: def.name)
+        let reorder: [CollectionSupport.MenuItem] = items.count > 1
+            ? [.init("Reorder…", symbol: "arrow.up.arrow.down") { [weak self] in self?.presentReorder() }] : []
+        return CollectionSupport.uiMenu(grid.labelMenu(i, reorder: reorder, ask: ask), title: items[i].def.name)
     }
 
-    private func set(_ value: PropValue?, _ def: PropDef) {
-        guard let id = page?.id else { return }
-        // A loose page keeps an emptied property (it stays in its grid); a row clears it.
-        var v = value
-        if v == nil, collection == nil { v = PropValue(type: def.type, value: def.type == .checkbox ? .bool(false) : .null) }
-        CollectionSupport.setValue(v, row: id, key: def.key)
-    }
+    private func set(_ value: PropValue?, _ def: PropDef) { grid.set(value, def) }
 
     private func valueView(_ def: PropDef, _ value: PropValue?, index i: Int) -> UIView {
         let font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -240,11 +150,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         case .checkbox:
             let on = value?.bool == true
             let b = UIButton(type: .system)
-            var c = UIButton.Configuration.plain()
-            c.image = UIImage(systemName: on ? "checkmark.square.fill" : "square")
-            c.baseForegroundColor = on ? .tintColor : .tertiaryLabel
-            c.contentInsets = .zero
-            b.configuration = c
+            b.configuration = .checkbox(on)
             b.contentHorizontalAlignment = .leading
             b.accessibilityLabel = "\(def.name), \(on ? "checked" : "not checked")"
             b.addAction(UIAction { [weak self] _ in self?.set(on ? nil : .checkbox(true), def) }, for: .primaryActionTriggered)
@@ -257,28 +163,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
                 b.configuration?.image = pills          // tags as pills (your note)
             }
             b.showsMenuAsPrimaryAction = true
-            let chosen = Set(value?.strings ?? [])
-            var options = def.options
-            for c in chosen where !options.contains(c) { options.append(c) }
-            let multi = def.type == .multiSelect
-            b.menu = UIMenu(title: def.name, children: [UIMenu(options: .displayInline, children: options.map { o in
-                UIAction(title: o, attributes: multi ? .keepsMenuPresented : [], state: chosen.contains(o) ? .on : .off) { [weak self] _ in
-                    if multi {
-                        var s = chosen
-                        if s.contains(o) { s.remove(o) } else { s.insert(o) }
-                        self?.set(.multi(options.filter(s.contains)), def)
-                    } else {
-                        self?.set(chosen.contains(o) ? nil : .select(o), def)
-                    }
-                }
-            }), UIAction(title: "New Option…", image: UIImage(systemName: "plus")) { [weak self] _ in
-                self?.ask("New Option", "") { name in
-                    let n = name.trimmingCharacters(in: .whitespaces)
-                    guard !n.isEmpty else { return }
-                    if let snap = self?.collectionSnapshot { CollectionSupport.addOption(n, to: def.key, in: snap) }
-                    self?.set(multi ? .multi(options.filter(chosen.contains) + [n]) : .select(n), def)
-                }
-            }])
+            b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.set($0, def) }
             return b
         case .date:
             let text = value?.string ?? ""
@@ -295,13 +180,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             f.placeholder = "Empty"
             f.tag = i
             f.delegate = self
-            f.returnKeyType = .done
-            f.smartQuotesType = .no
-            f.smartDashesType = .no
-            f.inlinePredictionType = .no
-            f.writingToolsBehavior = .none
-            f.keyboardType = def.type == .number ? .decimalPad : def.type == .url ? .URL : .default
-            f.autocapitalizationType = def.type == .url ? .none : .sentences
+            f.configureForValue(def.type)
             f.textColor = def.type == .url ? .link : .label
             f.accessibilityLabel = def.name
             return f
@@ -316,16 +195,41 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     }
 
     func textFieldDidEndEditing(_ textField: UITextField) {
-        guard textField.tag < items.count else { return }
+        guard textField.tag < items.count, let id = grid.page?.id else { return }
         let (def, old) = items[textField.tag]
-        let text = PageText.nfc(textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var new: PropValue? = text.isEmpty ? nil : PropValue(type: def.type, value: .string(text))
-        if def.type == .number, !text.isEmpty {
-            guard let n = PropValue.text(text).number else { textField.text = old?.formatted; return }
-            new = .number(n)
+        let new: PropValue?
+        switch PropValue.parse(textField.text ?? "", as: def.type) {
+        case .invalid: textField.text = old?.formatted; return
+        case .empty: new = PropValue.cleared(def.type, onLoosePage: grid.onLoosePage)
+        case .value(let v): new = v
         }
-        if new != old { set(new, def) }
-        textField.text = (new ?? old)?.formatted
+        if new != old { CollectionSupport.setValue(new, row: id, key: def.key) }
+        textField.text = new?.formatted
+    }
+}
+
+extension UIButton.Configuration {
+    /// A checkbox value: a filled check in the tint, or an empty square.
+    static func checkbox(_ on: Bool) -> UIButton.Configuration {
+        var c = UIButton.Configuration.plain()
+        c.image = UIImage(systemName: on ? "checkmark.square.fill" : "square")
+        c.baseForegroundColor = on ? .tintColor : .tertiaryLabel
+        c.contentInsets = .zero
+        return c
+    }
+}
+
+extension UITextField {
+    /// A value field (the properties grid, a collection's table): Done, no
+    /// smart punctuation, predictions or Writing Tools, the keyboard for its type.
+    func configureForValue(_ type: PropType) {
+        returnKeyType = .done
+        smartQuotesType = .no
+        smartDashesType = .no
+        inlinePredictionType = .no
+        writingToolsBehavior = .none
+        keyboardType = type == .number ? .decimalPad : type == .url ? .URL : .default
+        autocapitalizationType = type == .url ? .none : .sentences
     }
 }
 
@@ -393,16 +297,13 @@ final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
     private func apply(_ s: CollectionSnapshot?) {
         snap = s
         guard let s else { rows = []; return }
-        let v = s.views.first { $0.id == view || $0.kind.rawValue == view } ?? s.views[0]
+        let v = CollectionView.resolve(view, in: s.views)
         kind = v.kind
         rows = Array(CollectionQuery.apply(v, schema: s.schema, rows: s.rows).prefix(Self.maxRows))
-        columns = CollectionSupport.columns(s, view: v)
+        columns = v.columns(s.schema)
         // A calendar block (2-3): the coming dated rows (today on), as a short list, date first.
         if v.kind == .calendar, let date = CollectionQuery.calendarDate(v, schema: s.schema) {
-            let today = DailyNotes.today()
-            rows = Array(CollectionQuery.byDay(v, schema: s.schema, rows: s.rows)
-                .filter { $0.key >= today }
-                .sorted { $0.key < $1.key }.flatMap(\.value).prefix(Self.maxRows))
+            rows = CollectionQuery.datedList(v, schema: s.schema, rows: s.rows, from: DailyNotes.today(), limit: Self.maxRows).map(\.row)
             kind = .list
             columns = [date] + columns.filter { $0.key != date.key }
         }
@@ -418,10 +319,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
         stack.axis = kind == .gallery ? .horizontal : .vertical
         stack.spacing = kind == .gallery ? 12 : 0
         for r in rows {
-            let meta = columns.prefix(2).compactMap { d -> String? in
-                let t = CollectionSupport.text(r.value(d))
-                return t.isEmpty ? nil : t
-            }.joined(separator: ", ")
+            let meta = CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false)
             if kind == .gallery {
                 // The same tiles as the collection's gallery, smaller.
                 let card = CardCell(frame: CGRect(x: 0, y: 0, width: Self.tileWidth, height: CardCell.height(width: Self.tileWidth)))

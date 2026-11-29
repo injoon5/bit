@@ -94,11 +94,10 @@ public enum SlashCommand: String, Sendable, CaseIterable {
     }
 
     /// Commands matching `query`, best first (all of them for an empty query).
-    public static func matches(_ query: String, includeImage: Bool) -> [SlashCommand] {
-        let all = allCases.filter { includeImage || $0 != .image }
+    public static func matches(_ query: String) -> [SlashCommand] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return all }
-        let scored: [(SlashCommand, Int)] = all.compactMap { c in
+        guard !q.isEmpty else { return allCases }
+        let scored: [(SlashCommand, Int)] = allCases.compactMap { c in
             let best = ([c.title, c.rawValue] + c.aliases).compactMap { FuzzyMatch.score(q, $0) }.max()
             return best.map { (c, $0) }
         }
@@ -201,9 +200,44 @@ extension EditCommands {
     }
 }
 
+/// `[[Title|p:<id>]]`: a link to a page.
+public enum PageLink {
+    /// The title can't end the link early or start another one: `|` → `-`, `]]` → `] ]`, `[[` → `[ [`.
+    public static func markdown(id: String, title: String) -> String {
+        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
+            .replacingOccurrences(of: "[[", with: "[ [")
+        return "[[\(clean)|p:\(id)]]"
+    }
+}
+
 /// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).
 public enum CollectionEmbed {
     public static func markdown(collection id: String, view: String = "table") -> String {
         "```bit-view collection=p:\(id) view=\(view)\n```"
+    }
+
+    /// A fence's info string (`bit-view collection=p:<id> view=<kind>`): the
+    /// collection's id, and the view if it names one. Nil without a collection.
+    public static func parse(info: String) -> (collection: String, view: String?)? {
+        guard info.hasPrefix("bit-view") else { return nil }
+        var id: String?, view: String?
+        for part in info.dropFirst(8).split(separator: " ") {
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
+            if kv[0] == "view" { view = kv[1] }
+        }
+        return id.map { ($0, view) }
+    }
+
+    /// The embed a fence opens at line `i`, by the one rule the editor and share pages share: an opening line of
+    /// exactly three backticks and `bit-view` naming a collection, closed by a fence within 3 lines (an embed has
+    /// no body). Any other fence is a code block.
+    public static func parse(_ doc: MarkdownDocument, fenceAt i: Int, in text: some UTF16Text) -> (close: Int, collection: String, view: String?)? {
+        let open = String(decoding: text.utf16Units(in: doc.lines[i].range), as: UTF16.self).trimmingCharacters(in: .whitespaces)
+        guard open.hasPrefix("```bit-view"),
+              let close = (i + 1..<min(doc.lines.count, i + 4)).first(where: { doc.lines[$0].style.block == .codeFence }),
+              let embed = parse(info: String(open.dropFirst(3))) else { return nil }
+        return (close, embed.collection, embed.view)
     }
 }

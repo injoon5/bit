@@ -35,8 +35,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private var renderTask: Task<Void, Never>?
     private var fontRow: NSView?
 
-    private var pageFont: PageFont { font }
-    private var currentFont: PrintFont { fonts[selected] ?? PDFRendering.font(PrintChoice(template: selected), pageFont: pageFont) }
+    private var currentFont: PrintFont { fonts[selected] ?? PDFRendering.font(PrintChoice(template: selected), pageFont: font) }
 
     private func syncFontControl() {
         fontRow?.isHidden = !selected.hasFontChoice
@@ -102,9 +101,6 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         fontControl.target = self
         fontControl.action = #selector(fontChanged(_:))
         fontControl.segmentDistribution = .fillEqually
-        // Each segment in its own face, like the Aa popover.
-        fontControl.setLabel(PrintFont.sans.title, forSegment: 0)
-        fontControl.setLabel(PrintFont.serif.title, forSegment: 1)
         let fontLabel = NSTextField(labelWithString: "Font:")
         let fontRow = NSStackView(views: [fontLabel, fontControl])
         fontRow.spacing = 8
@@ -219,8 +215,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private func show(_ pdf: Data) {
         spinner.stopAnimation(nil)
         preview.image = PDFRendering.thumbnail(pdf, width: 600)
-        let n = PDFDocument(data: pdf)?.pageCount ?? 0
-        pages.stringValue = n == 1 ? "1 page, A4" : "\(n) pages, A4"
+        pages.stringValue = PDFRendering.pageCount(pdf)
     }
 
     // MARK: - Actions
@@ -230,12 +225,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     @objc private func confirm(_ sender: Any?) {
         let c = choice, key = cacheKey
         let window = view.window?.sheetParent
-        // Remember the template, and the font only if it differs from the page's own.
-        var stored = c
-        if let f = c.font, f == PDFRendering.font(PrintChoice(template: c.template), pageFont: font) { stored.font = nil }
-        if let pageId, App.store.page(pageId)?.printTemplate != stored.stored {
-            Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
-        }
+        PDFRendering.remember(c, pageId: pageId, pageFont: font)
         dismiss(nil)
         Task { @MainActor in
             do {

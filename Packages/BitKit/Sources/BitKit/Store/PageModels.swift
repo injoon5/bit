@@ -83,8 +83,31 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     /// nil = name order. Synced as one field.
     public var propOrder: [String]? = nil
 
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
+}
+
+extension Page {
+    /// A new page: what isn't given starts empty (`Store.commit` stamps the clocks).
+    init(id: String, parentId: String? = nil, sortKey: String, kind: PageKind, body: String = "", createdAt: Date,
+         dailyDate: String? = nil) {
+        self.init(id: id, parentId: parentId, sortKey: sortKey, kind: kind, body: body, title: PageText.title(fromBody: body),
+                  icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil, pinned: false, createdAt: createdAt,
+                  updatedAt: createdAt, trashedAt: nil, dailyDate: dailyDate, clocks: [:], syncedBody: nil)
+    }
+
+    /// A local body edit: stored as NFC with the title line as a heading
+    /// (M2-31, Q14), the title derived from it, `updatedAt` moved. False
+    /// (nothing changed) when that is the body already.
+    @discardableResult
+    mutating func setBody(_ text: String, now: Date) -> Bool {
+        let normalized = PageText.normalizedBody(text)
+        guard normalized != body else { return false }
+        body = normalized
+        title = PageText.title(fromBody: normalized)
+        updatedAt = now
+        return true
+    }
 }
 
 /// What lists and the tree need: no body.
@@ -99,7 +122,7 @@ public struct PageSummary: Codable, Sendable, Hashable, Identifiable, FetchableR
     public var pinned: Bool
     public var dailyDate: String?
 
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
 
     static let columns = "id, parentId, sortKey, kind, title, icon, iconColor, pinned, dailyDate"

@@ -20,7 +20,7 @@ public enum BlockKind: Sendable, Hashable {
     case codeFence
     /// A line inside a fenced block. Never parsed for inline syntax.
     case code
-    /// A GFM pipe-table line starting with `|` (D8). `TableBlocks` decides
+    /// A GFM pipe-table line starting with `|` (D8). `tableBlocks(in:)` decides
     /// whether consecutive rows form a real table (a delimiter row second).
     case tableRow
     /// `| --- | :-: |`
@@ -36,6 +36,16 @@ public enum BlockKind: Sendable, Hashable {
     /// A line that is only `![name](src)`: an image or a file (M3). Consecutive
     /// ones are a gallery. The run's payload is the source (`blob:<sha>`, a path or URL).
     case image
+}
+
+extension BlockKind {
+    /// A list item's indent (bullets, numbers and tasks); nil for any other line.
+    var listIndent: Int? {
+        switch self {
+        case .bullet(let indent), .ordered(let indent, _), .task(let indent, _): indent
+        default: nil
+        }
+    }
 }
 
 /// Inline styles. A run carries the union of every span that covers it.
@@ -115,6 +125,14 @@ public struct LineStyle: Sendable, Hashable {
         self.contentStart = contentStart
         self.runs = runs
         self.markers = markers
+    }
+}
+
+extension LineStyle {
+    /// An `.image` line's name and source: `![name](src)`.
+    func attachment(_ line: [UInt16]) -> (alt: String, src: String)? {
+        guard case .image = block, let run = runs.first, let src = run.payload, run.range.upperBound <= line.count else { return nil }
+        return (String(decoding: line[run.range], as: UTF16.self), src)
     }
 }
 

@@ -32,21 +32,19 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         var device: String
     }
 
-    static let defaultServer = URL(string: "https://bit.ij5.dev")!
+    nonisolated static let defaultServer = URL(string: "https://bit.ij5.dev")!
 
     /// `-BitServer http://127.0.0.1:8787` (or the `BitServer` default) for `wrangler dev`.
     var server: URL { Self.serverURL }
 
-    nonisolated static var serverURL: URL {
-        UserDefaults.standard.string(forKey: "BitServer").flatMap(URL.init(string:)) ?? URL(string: "https://bit.ij5.dev")!
-    }
+    nonisolated static var serverURL: URL { LaunchOptions.current.server ?? defaultServer }
 
     private(set) var credentials: Credentials?
     private(set) var engine: SyncEngine?
     private var pathMonitor: NWPathMonitor?
     private var authSession: ASWebAuthenticationSession?
-    /// Settings listens to this.
-    var onChange: (() -> Void)?
+    /// Posted when this device signs in or out (Settings and share links follow it).
+    static let accountChanged = Notification.Name("bit.syncAccountChanged")
 
     var isSignedIn: Bool { credentials != nil }
 
@@ -59,7 +57,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 
     /// At launch: dev sign-in if asked (`-BitDevSignIn YES`, wrangler dev only), then start.
     func launch() {
-        if credentials == nil, UserDefaults.standard.bool(forKey: "BitDevSignIn") {
+        if credentials == nil, LaunchOptions.current.devSignIn {
             Task {
                 do {
                     let r = try await HTTPSyncTransport.devSignIn(base: server, name: Self.deviceName)
@@ -81,9 +79,9 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             self.engine = engine
             Task {
                 await engine.setOnUnauthorized { Task { @MainActor in SyncController.shared.signedOutElsewhere() } }
-                if UserDefaults.standard.bool(forKey: "BitSyncLog") {
+                if LaunchOptions.current.syncLog {
                     // stderr, and a file next to a scratch store (the Simulator's stderr isn't kept).
-                    let file = LaunchOptions.current.database.map { URL(fileURLWithPath: $0 + ".synclog") }
+                    let file = LaunchOptions.current.syncLogURL
                     if let file { FileManager.default.createFile(atPath: file.path, contents: nil) }
                     let handle = file.flatMap { try? FileHandle(forWritingTo: $0) }
                     await engine.setLog { line in
@@ -98,11 +96,6 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         } else if let engine {
             Task { await engine.start() }
         }
-    }
-
-    func stop() {
-        guard let engine else { return }
-        Task { await engine.stop() }
     }
 
     /// Reconnect now instead of waiting out the backoff (wake, network back).
@@ -122,9 +115,10 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         reconnect()
     }
 
-    /// Going to the background: send what's left, then let go of the socket,
-    /// unless the app came back meanwhile (found on the phone: returning
-    /// within those seconds left sync stopped in the foreground).
+    /// Going to the background: once the editors' last saves are in the
+    /// store, send what's left, then let go of the socket, unless the app came
+    /// back meanwhile (found on the phone: returning within those seconds left
+    /// sync stopped in the foreground).
     func didEnterBackground() {
         guard let engine else { return }
         inBackground = true
@@ -133,6 +127,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             UIApplication.shared.endBackgroundTask(task)
         }
         Task {
+            await PageSession.writesFinished()
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
             // Live share pages go up before the app sleeps (10-3), not on the next launch.
             await ShareService.shared.flushNow()
@@ -238,14 +233,14 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     private func save(_ c: Credentials) {
         credentials = c
         TokenStore.save(c, server: server)
-        onChange?()
+        NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     private func clear() {
         engine = nil
         credentials = nil
         TokenStore.delete(server: server)
-        onChange?()
+        NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     func transport() -> HTTPSyncTransport? {
@@ -266,7 +261,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 /// Where the device token is kept: the Keychain, or a scratch store's own `meta`.
 enum TokenStore {
     private static let service = "dev.ij5.bit.sync"
-    private static var scratch: Bool { LaunchOptions.current.database != nil }
+    private static var scratch: Bool { LaunchOptions.current.isScratch }
     private static func metaKey(_ server: URL) -> String { "syncCredentials:\(server.host() ?? "")" }
 
     static func load(server: URL) -> SyncController.Credentials? {

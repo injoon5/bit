@@ -28,7 +28,7 @@ extension Store {
 
     // MARK: - Collections
 
-    /// A new collection page with a starter schema and the three views.
+    /// A new collection page with a starter schema and the default views.
     @discardableResult
     public func createCollection(title: String, parentId: String? = nil) async throws -> Page {
         let page = try await createPage(title: title, parentId: parentId, kind: .collection)
@@ -103,7 +103,7 @@ extension Store {
             if let info = try BlobInfo.fetchOne(db, key: String(a.source.dropFirst(5))) {
                 if info.isImage { image = a.source; break } else { continue }
             }
-            if PageText.firstImage("![\(a.name)](\(a.source))") != nil { image = a.source; break }
+            if PageText.isImage(name: a.name) { image = a.source; break }
         }
         return CollectionRow(id: p.id, title: p.title, icon: p.icon, iconColor: p.iconColor, props: p.props,
                              preview: PageText.preview(p.body, maxLength: 220), firstImage: image,
@@ -113,12 +113,10 @@ extension Store {
     /// A collection and its rows, kept current (views, `bit-view` blocks).
     @MainActor
     public func observeCollection(_ id: String, _ onChange: @escaping @MainActor (CollectionSnapshot?) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db -> CollectionSnapshot? in
+        observe({ db -> CollectionSnapshot? in
             guard let p = try Page.fetchOne(db, key: id), p.trashedAt == nil else { return nil }
             return CollectionSnapshot(page: p, rows: try Self.fetchRows(id, db))
-        }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        }, onChange: onChange)
     }
 
     /// A new row: a child page with optional starting values.
@@ -129,24 +127,6 @@ extension Store {
         return try await modify(page.id) { p, _ in p.props = props }
     }
 
-    /// Name aliases (4-3): a page's `Aliases` property (multi-select or text;
-    /// also `alias`, `별칭`), for `[[` completion.
-    public nonisolated func aliases() -> [String: [String]] {
-        let names: Set<String> = ["aliases", "alias", "별칭"]
-        let rows = (try? pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, props FROM page WHERE trashedAt IS NULL AND props != '{}'").map { ($0["id"] as String, $0["props"] as String) }
-        }) ?? []
-        var result: [String: [String]] = [:]
-        for (id, json) in rows {
-            guard let props = try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8)) else { continue }
-            let values = props.filter { names.contains($0.key.lowercased()) }.values.flatMap { v in
-                v.type == .multiSelect ? v.strings : v.display.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            }.filter { !$0.isEmpty }
-            if !values.isEmpty { result[id] = values }
-        }
-        return result
-    }
-
     // MARK: - Share links
 
     public func setShare(_ id: String, _ share: ShareSetting?) async throws {
@@ -154,18 +134,38 @@ extension Store {
     }
 
     /// Pages with a share link (live ones re-upload on save).
-    public nonisolated func sharedPages() -> [Page] {
+    nonisolated func sharedPages() -> [Page] {
         (try? pool.read { db in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE share IS NOT NULL AND trashedAt IS NULL") }) ?? []
     }
 }
 
 /// A collection page and its rows at one moment.
 public struct CollectionSnapshot: Sendable, Equatable {
-    public var page: Page
+    public var page: Page { didSet { views = CollectionView.complete(page.views) } }
     public var rows: [CollectionRow]
-    public init(page: Page, rows: [CollectionRow]) { self.page = page; self.rows = rows }
+    /// The page's views, one of every kind (`CollectionView.complete`).
+    public private(set) var views: [CollectionView]
+    public init(page: Page, rows: [CollectionRow]) {
+        self.page = page
+        self.rows = rows
+        views = CollectionView.complete(page.views)
+    }
     public var schema: [PropDef] { page.schema ?? [] }
-    public var views: [CollectionView] { CollectionView.complete(page.views) }
+    public var context: CollectionContext { .init(pageId: page.id, schema: schema, views: views) }
+}
+
+/// What the collection menus and writes need of a collection: its id,
+/// schema and views (a collection pane's snapshot, or a row's parent page).
+public struct CollectionContext: Sendable, Equatable {
+    public var pageId: String
+    public var schema: [PropDef]
+    public var views: [CollectionView]
+    public init(pageId: String, schema: [PropDef], views: [CollectionView]) {
+        self.pageId = pageId
+        self.schema = schema
+        self.views = views
+    }
+    public init(page: Page) { self.init(pageId: page.id, schema: page.schema ?? [], views: CollectionView.complete(page.views)) }
 }
 
 /// A page with a share link, as the share uploader watches it.
@@ -179,11 +179,9 @@ extension Store {
     /// Pages with a share link and when they last changed (M4: Live re-uploads, Off deletes).
     @MainActor
     public func observeShared(_ onChange: @escaping @MainActor ([SharedPageState]) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db in
+        observe({ db in
             try Row.fetchAll(db, sql: "SELECT id, share, updatedAt FROM page WHERE share IS NOT NULL AND trashedAt IS NULL")
                 .map { SharedPageState(id: $0["id"], share: $0["share"], updatedAt: $0["updatedAt"]) }
-        }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        }, onChange: onChange)
     }
 }

@@ -79,7 +79,7 @@ import Testing
 
     /// The incremental parse must always equal a full parse of the same text.
     @Test func incrementalMatchesFullParse() {
-        var rng = SeededRandom(seed: 42)
+        var rng = SplitMix(seed: 42)
         let snippets = ["**", "*", "_", "`", "```", "\n", "\n```\n", "# ", "- [ ] ", "> ", "[[", "]]", "|p:x",
                         "@2026-11-29", "#tag", "한글", "word ", " ", "1. ", "\n\n", "~~~"]
         var text = Array(SampleDocuments.editorSample.utf16)
@@ -96,19 +96,6 @@ import Testing
                 if doc.lines != full.lines { return }
             }
         }
-    }
-}
-
-/// SplitMix64, so the fuzz test is reproducible.
-struct SeededRandom: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
     }
 }
 
@@ -134,8 +121,8 @@ extension ParserTests {
             let t = EditCommands.completionTrigger(text: ns, document: MarkdownDocument(text), caret: ns.length)
             if case .slash = t { Testing.Issue.record("\(text) opened slash commands") }
         }
-        #expect(SlashCommand.matches("표", includeImage: true).first == .table)
-        #expect(SlashCommand.matches("todo", includeImage: true).first == .task)
+        #expect(SlashCommand.matches("표").first == .table)
+        #expect(SlashCommand.matches("todo").first == .task)
     }
 }
 

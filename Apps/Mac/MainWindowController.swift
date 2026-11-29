@@ -15,16 +15,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private(set) lazy var content = ContentController(editor: editor)
     private var sidebarItem: NSSplitViewItem!
     private(set) var pageId: String?
-    private var back: [String] = []
-    private var forward: [String] = []
+    private var back: [Place] = []
+    private var forward: [Place] = []
     private var focusMode = false
     private weak var dayItem: NSToolbarItem?
     private weak var dateItem: NSToolbarItem?
     private weak var historyItem: NSToolbarItemGroup?
     private weak var settingsItem: NSToolbarItem?
-    private(set) weak var searchAccessory: SidebarSearchController?
 
-    init(pageId: String?) {
+    init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -46,9 +45,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.allowsFullHeightLayout = true
         // Search sits at the top of the sidebar (a stock accessory, like System
         // Settings); clicking it opens the Open Quickly panel over it.
-        let searchAccessory = SidebarSearchController()
-        sidebarItem.addTopAlignedAccessoryViewController(searchAccessory)
-        self.searchAccessory = searchAccessory
+        sidebarItem.addTopAlignedAccessoryViewController(SidebarSearchController())
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
         sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
@@ -77,12 +74,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.journal.onOpenPage = { [weak self] id in self?.open(id) }
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
-        sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(pageId: id) }
+        sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         editor.onOpenPage = { [weak self] id in self?.open(id) }
         editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         editor.onPageChanged = { [weak self] page in self?.pageChanged(page) }
-        if let font = LaunchOptions.current.font { editor.setFont(font) }
-        if let pageId { open(pageId, recordHistory: false) }
     }
 
     @available(*, unavailable)
@@ -90,31 +85,32 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: - Navigation
 
-    /// Where the window is: a page id, or the journal / Tasks (`ContentController` ids).
-    var location: String? {
+    var location: Place? {
         switch content.mode {
-        case .page: pageId
-        case .journal: ContentController.journalId
-        case .tasks: ContentController.tasksId
+        case .page: pageId.map(Place.page)
+        case .journal: .journal
+        case .tasks: .tasks
         }
     }
 
-    func open(_ id: String, recordHistory: Bool = true) {
-        if id == ContentController.journalId || id == ContentController.tasksId {
-            guard id != location else { return }
+    func open(_ id: String) { open(.page(id)) }
+
+    func open(_ place: Place, recordHistory: Bool = true) {
+        guard case .page(let id) = place else {
+            guard place != location else { return }
             if recordHistory, let current = location { back.append(current); forward.removeAll() }
             editor.close()
             pageId = nil
-            content.show(id == ContentController.journalId ? .journal : .tasks)
-            sidebar.reveal(id)
-            window?.title = id == ContentController.journalId ? "Journal" : "Tasks"
+            content.show(place == .journal ? .journal : .tasks)
+            sidebar.reveal(place)
+            window?.title = place == .journal ? "Journal" : "Tasks"
             window?.subtitle = ""
             window?.invalidateRestorableState()
             updateToolbar()
             return
         }
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
-        guard id != location, App.store.page(id) != nil else { return }
+        guard place != location, App.store.page(id) != nil else { return }
         if recordHistory, let current = location {
             back.append(current)
             forward.removeAll()
@@ -122,12 +118,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.show(.page)
         pageId = id
         editor.show(pageId: id)
-        sidebar.reveal(id)
+        sidebar.reveal(place)
         window?.invalidateRestorableState()
         updateToolbar()
     }
 
-    @objc func showJournal(_ sender: Any?) { open(ContentController.journalId) }
+    @objc func showJournal(_ sender: Any?) { open(.journal) }
 
     /// Go ▸ Go to Date… (M5-8): a stock calendar; the day opens in the journal stream.
     @objc func goToDate(_ sender: Any?) {
@@ -168,10 +164,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc private func datePicked(_ sender: NSDatePicker) {
         datePopover?.close()
         let iso = DailyNotes.isoDate(sender.dateValue)
-        open(ContentController.journalId)
+        open(.journal)
         content.journal.reveal(iso)
     }
-    @objc func showTasks(_ sender: Any?) { open(ContentController.tasksId) }
+    @objc func showTasks(_ sender: Any?) { open(.tasks) }
 
     func openDay(_ iso: String) {
         Task { @MainActor in
@@ -188,8 +184,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return
         }
         window.title = page.kind == .template ? "Daily Template" : page.displayTitle
-        let path = App.store.ancestors(of: page.id).map(\.displayTitle).joined(separator: " › ")
-        window.subtitle = page.kind == .daily ? "Journal" : path
+        window.subtitle = PageTree.locationLabel(kind: page.kind, ancestors: App.store.ancestors(of: page.id))
         if page.trashedAt != nil { window.subtitle = "In the Trash" }
         updateToolbar()
     }
@@ -268,11 +263,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func openInNewWindow(_ sender: Any?) {
-        AppDelegate.shared.newWindow(pageId: sidebar.clickedPageId ?? pageId)
+        AppDelegate.shared.newWindow((sidebar.clickedPageId ?? pageId).map(Place.page))
     }
 
     override func newWindowForTab(_ sender: Any?) {
-        let wc = AppDelegate.shared.newWindow(pageId: pageId, show: false)
+        let wc = AppDelegate.shared.newWindow(pageId.map(Place.page), show: false)
         if let w = wc.window { window?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil) }
     }
 
@@ -296,7 +291,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             try? await App.store.trash(id)
             if wasOpen {
                 // Leave the trashed page: back in history, else today.
-                if let previous = back.last(where: { App.store.page($0)?.trashedAt == nil }) {
+                if let previous = back.last(where: { $0.pageId.map { App.store.page($0)?.trashedAt == nil } ?? true }) {
                     pageId = nil
                     open(previous, recordHistory: false)
                 } else {
@@ -320,15 +315,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     var isFocusMode: Bool { focusMode }
-    var isSidebarVisible: Bool { !sidebarItem.isCollapsed }
 
     @objc func showPageSettings(_ sender: Any?) {
         guard let pageId else { return }
         editor.showSettings(pageId: pageId, from: window?.toolbar?.isVisible == true ? settingsItem : nil, window: self)
-    }
-
-    @objc func runBenchmarks(_ sender: Any?) {
-        Task { await MacBench(window: self).run(["open", "scroll", "caret", "ime", "typing"]) }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -343,112 +333,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// `-BitShow settings|icon|quickopen|completion|trash` for screenshots.
-    func showForScreenshot(_ what: String) {
-        switch what {
-        case "settings": showPageSettings(nil)
-        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "")
-        case "icon": if let pageId { sidebar.showIconPicker(for: pageId) }
-        case "trash":
-            // Scratch stores only (-BitSeed): put two sample pages in the Trash first.
-            Task { @MainActor in
-                for title in ["Typography", "Notes on AppKit"] {
-                    if let s = App.store.summaries().first(where: { $0.title == title }) { try? await App.store.trash(s.id) }
-                }
-                AppDelegate.shared.showTrash(nil)
-            }
-        case "newpage":
-            newPage(nil)
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(600))
-                var actual = NSRange()
-                let r = editor.textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: &actual)
-                benchLog("empty page caret rect \(r) font \(String(describing: editor.textView.typingAttributes[.font]))")
-            }
-        case "emptycaret":
-            // M2-30 check: the caret on a blank line, and whether AppKit resets
-            // the insertion indicator's frame later (blink, layout, typing).
-            editor.placeCaret(after: UserDefaults.standard.string(forKey: "BitCaretAfter") ?? "when they don't.")
-            Task { @MainActor in
-                let tv = editor.textView
-                @MainActor func log(_ label: String) {
-                    func find(_ v: NSView) -> NSView? {
-                        if v is NSTextInsertionIndicator { return v }
-                        for s in v.subviews { if let f = find(s) { return f } }
-                        return nil
-                    }
-                    let ind = tv.window?.contentView.flatMap(find)
-                    benchLog("emptycaret \(label): key \(tv.window?.isKeyWindow ?? false) indicator \(ind.map { "\($0.frame) in \(type(of: $0.superview!)) (tv? \($0.superview === tv))" } ?? "none") sel \(tv.selectedRange().location) emptyH \(tv.engine.emptyLineCaretHeight(at: tv.selectedRange().location) ?? -1)")
-                }
-                // The blank line after the first paragraph.
-                tv.moveRight(nil)
-                for t in [100, 400, 900, 1500, 2500] {
-                    try? await Task.sleep(for: .milliseconds(t == 100 ? 100 : 400))
-                    log("\(t) ms")
-                }
-                tv.insertText("x", replacementRange: tv.selectedRange())
-                try? await Task.sleep(for: .milliseconds(200)); log("after typing x")
-                tv.deleteBackward(nil)
-                try? await Task.sleep(for: .milliseconds(200)); log("after delete")
-                try? await Task.sleep(for: .milliseconds(1500)); log("idle 1.5 s")
-            }
-        case "spelling":
-            // M3-1 check: bit's Korean marks next to system spelling, and the right-click menu.
-            editor.focusEnd()
-            let tv = editor.textView
-            tv.insertText("\n몇일 걸려요? 내일 할께요. 이건 할수있다. 선생님들께 드렸다. Teh typo.", replacementRange: tv.selectedRange())
-            tv.setSelectedRange(NSRange(location: 0, length: 0))
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                benchLog("spelling stats \(KoreanCheckStats.shared.summary)")
-                let text = tv.string as NSString
-                for word in ["몇일", "할께요", "할수있"] {
-                    let r = text.range(of: word)
-                    guard let rect = tv.rect(for: NSRange(location: r.location + 1, length: 0)), let window = tv.window else {
-                        benchLog("spelling: no rect for \(word) at \(r)"); continue
-                    }
-                    let p = tv.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
-                    let e = NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: 0,
-                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                    let titles = tv.menu(for: e)?.items.prefix(9).map { $0.isSeparatorItem ? "—" : "\($0.title)[\($0.action.map(NSStringFromSelector) ?? "-")]" } ?? []
-                    benchLog("spelling menu at \(word): \(titles)")
-                }
-            }
-        case "images":
-            // M3 check: one image alone, then three as a gallery, then a PDF chip (files from -BitImages <dir>).
-            Task { @MainActor in
-                guard let dir = UserDefaults.standard.string(forKey: "BitImages"),
-                      let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
-                        .filter({ ["png", "jpg", "pdf"].contains($0.pathExtension) }).sorted(by: { $0.path < $1.path }) else { return }
-                var lines: [String] = []
-                for f in Array(files.filter { $0.pathExtension != "pdf" }.prefix(4)) + files.filter({ $0.pathExtension == "pdf" }).prefix(1) {
-                    let mime = f.pathExtension == "pdf" ? "application/pdf" : "image/\(f.pathExtension == "jpg" ? "jpeg" : "png")"
-                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: mime, name: f.lastPathComponent) { lines.append(md) }
-                }
-                let tv = editor.textView
-                tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location, length: 0))
-                tv.insertAttachmentLines(Array(lines.prefix(1)))
-                tv.insertText("\nA gallery of three:", replacementRange: tv.selectedRange())
-                tv.insertAttachmentLines(Array(lines.dropFirst().prefix(3)))
-                tv.insertText("\nAnd a PDF:", replacementRange: tv.selectedRange())
-                tv.insertAttachmentLines(Array(lines.suffix(1)))
-                window?.makeFirstResponder(nil)
-            }
-        case "print": editor.printPage(nil)
-        case "export": editor.exportPDF(nil)
-        case "tabletest":
-            Task { @MainActor in await editor.textView.runTableSelfTest { benchLog($0) } }
-        case "completion":
-            editor.focusEnd()
-            editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: break
-        }
-    }
-
     // MARK: - Window delegate
 
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
-        if let location { state.encode(location as NSString, forKey: Self.pageKey) }
+        if let location { state.encode(location.id as NSString, forKey: Self.pageKey) }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -458,8 +346,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        editor.saveNow()
-        content.journal.saveNow()
+        content.saveNow()
     }
 
     // MARK: - Toolbar
@@ -468,7 +355,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let historyItemID = NSToolbarItem.Identifier("bit.history")
     private static let dayItemID = NSToolbarItem.Identifier("bit.day")
     private static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
-    private static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
@@ -526,14 +412,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.target = self
             item.action = #selector(showPageSettings(_:))
             settingsItem = item
-            return item
-        case Self.searchItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Open Quickly"
-            item.toolTip = "Open Quickly (⌘O)"
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
-            item.target = AppDelegate.shared
-            item.action = #selector(AppDelegate.openQuickly(_:))
             return item
         default:
             return nil

@@ -6,10 +6,6 @@ import BitKit
 final class ContentController: NSViewController {
     enum Mode: Equatable { case page, journal, tasks }
 
-    /// History and restoration use these ids for the two non-page places.
-    static let journalId = ":journal"
-    static let tasksId = ":tasks"
-
     let editor: EditorViewController
     let journal = JournalViewController()
     let tasks = TasksViewController()
@@ -38,6 +34,12 @@ final class ContentController: NSViewController {
         }
         view = root
         apply()
+    }
+
+    /// Saves the page and the journal's open days (the window lost focus, the app is quitting).
+    func saveNow() {
+        editor.saveNow()
+        journal.saveNow()
     }
 
     func show(_ mode: Mode) {

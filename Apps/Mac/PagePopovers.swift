@@ -31,10 +31,10 @@ class FittingPopoverViewController: NSViewController {
     }
 }
 
-/// The page's "Aa" popover (PLAN §1): font, width, focus mode, counts.
-/// Laid out like a macOS form: trailing labels, controls on one leading edge,
-/// a separator before the window-level setting, and the counts as a footnote.
-/// Share link joins in M4, when there is a server to share from (M1-6).
+/// The page's "Aa" popover (PLAN §1): font, width, share link, focus mode,
+/// counts. Laid out like a macOS form: trailing labels, controls on one
+/// leading edge, a separator before the window-level setting, and the counts
+/// as a footnote.
 final class PageSettingsViewController: FittingPopoverViewController {
     private let pageId: String
     private let text: String
@@ -54,21 +54,21 @@ final class PageSettingsViewController: FittingPopoverViewController {
     override func loadView() {
         let page = self.page
         // Each font's segment is set in that font, so the choice previews itself.
-        let font = NSSegmentedControl(labels: ["SF Pro", "New York"], trackingMode: .selectOne,
+        let font = NSSegmentedControl(labels: [PageFont.sfPro.title, PageFont.newYork.title], trackingMode: .selectOne,
                                       target: self, action: #selector(fontChanged(_:)))
         font.segmentDistribution = .fillEqually
         font.selectedSegment = page?.font == PageFont.newYork.rawValue ? 1 : 0
         if let ny = NSFont.systemFont(ofSize: NSFont.systemFontSize).fontDescriptor.withDesign(.serif).flatMap({ NSFont(descriptor: $0, size: NSFont.systemFontSize) }) {
             let cell = font.cell as? NSSegmentedCell
-            cell?.setToolTip("New York", forSegment: 1)
-            font.setImage(Self.textImage("New York", font: ny), forSegment: 1)
+            cell?.setToolTip(PageFont.newYork.title, forSegment: 1)
+            font.setImage(Self.textImage(PageFont.newYork.title, font: ny), forSegment: 1)
             font.setLabel("", forSegment: 1)
-            font.setImage(Self.textImage("SF Pro", font: .systemFont(ofSize: NSFont.systemFontSize)), forSegment: 0)
+            font.setImage(Self.textImage(PageFont.sfPro.title, font: .systemFont(ofSize: NSFont.systemFontSize)), forSegment: 0)
             font.setLabel("", forSegment: 0)
             font.setAccessibilityLabel("Font")
         }
 
-        let width = NSSegmentedControl(labels: ["Narrow", "Standard", "Wide"], trackingMode: .selectOne,
+        let width = NSSegmentedControl(labels: PageWidth.allCases.map(\.title), trackingMode: .selectOne,
                                        target: self, action: #selector(widthChanged(_:)))
         width.segmentDistribution = .fillEqually
         width.selectedSegment = PageWidth.allCases.firstIndex { $0.rawValue == (page?.width ?? PageWidth.standard.rawValue) } ?? 1
@@ -80,8 +80,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         focus.action = #selector(focusChanged(_:))
         focus.setAccessibilityLabel("Focus Mode")
 
-        let separator = NSBox()
-        separator.boxType = .separator
+        let separator = Self.separator()
 
         // Counts: characters and words (your note), no separators.
         let counts = PageText.stats(text)
@@ -113,12 +112,12 @@ final class PageSettingsViewController: FittingPopoverViewController {
         // Share (D12, M4): Off / Snapshot / Live, the link, Copy, Edit Link…
         // A stock pop-up button (the up/down chevron control; your note).
         let share = NSPopUpButton(frame: .zero, pullsDown: false)
-        share.addItems(withTitles: ["Off", "Snapshot", "Live"])
+        share.addItems(withTitles: ShareService.modes.map(\.title))
         share.target = self
         share.action = #selector(shareChanged(_:))
         share.setAccessibilityLabel("Share link")
         let setting = ShareSetting(page?.share)
-        share.selectItem(at: setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2)
+        share.selectItem(at: ShareService.modeIndex(setting))
         share.isEnabled = SyncController.shared.isSignedIn
         share.toolTip = SyncController.shared.isSignedIn ? nil : "Sign in to sync (Settings) to share pages"
         linkField.isSelectable = true
@@ -154,7 +153,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         font.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
         linkRow.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
 
-        let stack = NSStackView(views: [grid, separator, focusRow, separator2(), stats])
+        let stack = NSStackView(views: [grid, separator, focusRow, Self.separator(), stats])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -164,7 +163,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         install(stack)
     }
 
-    private func separator2() -> NSBox {
+    private static func separator() -> NSBox {
         let b = NSBox()
         b.boxType = .separator
         return b
@@ -185,15 +184,11 @@ final class PageSettingsViewController: FittingPopoverViewController {
     }
 
     @objc private func fontChanged(_ sender: NSSegmentedControl) {
-        let font = sender.selectedSegment == 1 ? PageFont.newYork : .sfPro
-        let w = page?.width
-        Task { try? await App.store.setSettings(pageId, font: font.rawValue, width: w) }
+        PageSettings.set(pageId, font: sender.selectedSegment == 1 ? .newYork : .sfPro)
     }
 
     @objc private func widthChanged(_ sender: NSSegmentedControl) {
-        let width = PageWidth.allCases[sender.selectedSegment]
-        let f = page?.font
-        Task { try? await App.store.setSettings(pageId, font: f, width: width.rawValue) }
+        PageSettings.set(pageId, width: PageWidth.allCases[sender.selectedSegment])
     }
 
     @objc private func focusChanged(_ sender: NSSwitch) {
@@ -210,16 +205,13 @@ final class PageSettingsViewController: FittingPopoverViewController {
         linkRow.isHidden = setting == nil
         update.isHidden = setting?.mode != .snapshot
         if let setting {
-            let url = ShareService.shared.url(setting.slug).absoluteString
-            linkField.stringValue = url.replacingOccurrences(of: "https://", with: "")
-            linkField.toolTip = url
+            linkField.stringValue = ShareService.shared.displayLink(setting.slug)
+            linkField.toolTip = ShareService.shared.url(setting.slug).absoluteString
         }
     }
 
     @objc private func shareChanged(_ sender: NSPopUpButton) {
-        let i = sender.indexOfSelectedItem
-        let mode: ShareSetting.Mode? = i == 0 ? nil : i == 1 ? .snapshot : .live
-        showLink(ShareService.shared.setMode(mode, for: pageId))
+        showLink(ShareService.shared.setMode(ShareService.modes[sender.indexOfSelectedItem].mode, for: pageId))
     }
 
     @objc private func copyLink() {
@@ -242,7 +234,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         guard let current = ShareSetting(page?.share), let host = view.window else { return }
         let alert = NSAlert()
         alert.messageText = "Edit Link"
-        alert.informativeText = "bit.ij5.dev/s/… — 3 to 64 letters, digits or hyphens. Anyone with the link can open the page; a short word is easy to guess."
+        alert.informativeText = "\(ShareService.shared.displayLink("…")) — 3 to 64 letters, digits or hyphens. Anyone with the link can open the page; a short word is easy to guess."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: current.slug)

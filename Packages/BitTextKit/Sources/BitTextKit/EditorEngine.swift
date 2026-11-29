@@ -16,22 +16,23 @@ import UIKit
 ///   (Korean composition); the dirty range is kept and styled after commit.
 /// - Markers that a caret move reveals fade in over 120 ms (§16.2). Typing
 ///   never fades (it would flicker), and nothing fades with Reduce Motion.
-public final class EditorEngine: NSObject {
+@_spi(Checks) public final class EditorEngine: NSObject {
 
-    public let storage: NSTextStorage
-    public let styler: MarkdownStyler
-    public private(set) var document: MarkdownDocument
+    let storage: NSTextStorage
+    let styler: MarkdownStyler
+    private(set) var document: MarkdownDocument
 
     /// Asked before every restyle. The view answers whether IME composition is active.
-    public var isComposing: () -> Bool = { false }
+    var isComposing: () -> Bool = { false }
     /// Called after the whole text was restyled (load, theme change): layout
     /// must start over, so the view restarts its full layout.
-    public var onFullRestyle: (() -> Void)?
-    /// Called after a restyle that touched a table (the view moves its table views).
-    public var onTablesChanged: (() -> Void)?
+    var onFullRestyle: (() -> Void)?
+    /// Called after a restyle that may have moved what the view lays over the
+    /// text (tables, `bit-view` embeds, the title accessory): their frames are stale.
+    var onOverlaysChanged: (() -> Void)?
 
     /// Counters for the M0/M1 measurements.
-    public struct Stats: Sendable {
+    @_spi(Checks) public struct Stats: Sendable {
         public var restyles = 0
         public var restyledLines = 0
         public var restylesWhileComposing = 0
@@ -40,17 +41,20 @@ public final class EditorEngine: NSObject {
         public var lastParseMs: Double = 0
         public var fades = 0
     }
-    public private(set) var stats = Stats()
+    private(set) var stats = Stats()
 
     private var dirty: Range<Int>? = nil
-    /// Text changed since the last spelling pass (new-text coordinates).
-    public private(set) var spellDirty: Range<Int>? = nil
     private var styledSelection: Range<Int>? = nil
     /// Markers revealed by the last flush (absolute ranges), to fade in only new ones.
     private var revealed: [Range<Int>: MarkerKind] = [:]
     private var fade: MarkerFade?
+    /// Images, formulas and embed heights that arrived while composing: their
+    /// lines restyle at the next flush (styling waits for the commit).
+    private var arrivedSources: Set<String> = []
+    private var arrivedFormulas: Set<String> = []
+    private var embedsChanged = false
 
-    public init(storage: NSTextStorage, theme: EditorTheme) {
+    init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
         self.document = MarkdownDocument(text: storage.string as NSString)
@@ -60,7 +64,7 @@ public final class EditorEngine: NSObject {
         observeAttachments()
     }
 
-    public var theme: EditorTheme {
+    var theme: EditorTheme {
         get { styler.theme }
         set {
             guard newValue != styler.theme else { return }
@@ -69,38 +73,23 @@ public final class EditorEngine: NSObject {
         }
     }
 
-    /// Replaces the whole text and styles it.
-    public func load(_ text: String) {
+    func load(_ text: String) {
         fade?.cancel()
         revealed = [:]
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
-        spellDirty = 0..<storage.length
+        styler.spelling?.markAllDirty(length: storage.length)
         restyleAll(selection: nil)
     }
 
-    /// Takes up to `maxLines` lines of text that changed since the last
-    /// spelling pass; the rest stays for the next one.
-    public func takeSpellDirtyLines(maxLines: Int) -> Range<Int>? {
-        guard let d = spellDirty, !document.lines.isEmpty else { return nil }
-        let r = document.lineIndices(touching: clamp(d))
-        let end = min(r.upperBound + 1, r.lowerBound + maxLines)
-        if end <= r.upperBound {
-            spellDirty = document.lines[end].start..<min(d.upperBound, storage.length)
-        } else {
-            spellDirty = nil
-        }
-        return r.lowerBound..<end
-    }
-
     /// Restyles lines whose look changed without a text change (spelling marks).
-    public func restyleLines(_ indices: [Int]) {
+    func restyleLines(_ indices: [Int]) {
         guard !indices.isEmpty, !isComposing() else { return }
         for i in indices { restyle(lines: i..<(i + 1), selection: styledSelection) }
     }
 
-    public func restyleAll(selection: Range<Int>?) {
+    private func restyleAll(selection: Range<Int>?) {
         let t0 = CACurrentMediaTime()
         fade?.cancel()
         dirty = nil
@@ -114,7 +103,7 @@ public final class EditorEngine: NSObject {
 
     /// Applies pending styles and marker reveals. Call after text and selection changes.
     /// Pass `nil` when the view is not editing: then every marker stays hidden.
-    public func flush(selection: NSRange?) {
+    func flush(selection: NSRange?) {
         guard !isComposing() else {
             stats.deferredWhileComposing += 1
             return
@@ -136,34 +125,21 @@ public final class EditorEngine: NSObject {
             }
         }
         dirty = nil
-        // A table restyles as a whole: its first line's height depends on its rows,
-        // and the caret entering or leaving it switches it between view and pipes.
-        let oldReveal = revealedTable(styledSelection)
+        lines.formUnion(takeArrivals())
         let previousSelection = styledSelection
         styledSelection = sel
-        if oldReveal != revealedTable(sel) {
-            for n in [oldReveal, revealedTable(sel)].compactMap({ $0 }) where n < tables.count {
-                lines.insert(integersIn: tables[n].lines)
-            }
+        // A table, an embed, display math and an attachment run restyle as a
+        // whole: a table's first line holds the height of all its rows, and the
+        // caret entering or leaving math or attachments shows or hides their source.
+        let index = blocks
+        for i in lines { if let block = index.block(ofLine: i) { lines.insert(integersIn: index.lines(of: block)) } }
+        for (old, new) in [(revealedAttachments(previousSelection), revealedAttachments(sel)), (revealedMath(previousSelection), revealedMath(sel))] where old != new {
+            for block in [old, new].compactMap({ $0 }) { lines.insert(integersIn: index.lines(of: block)) }
         }
-        expandToTables(&lines)
-        // Display math restyles as a whole; the caret entering or leaving shows or hides its source.
-        _ = mathBlocks
-        for i in lines { if let n = mathByLine[i] { lines.insert(integersIn: mathCache[n].lines) } }
-        _ = attachmentBlocks
-        for i in lines { if let n = attachmentByLine[i] { lines.insert(integersIn: attachmentCache[n].lines) } }
-        let oldAtt = revealedAttachment(previousSelection), newAtt = revealedAttachment(sel)
-        if oldAtt != newAtt {
-            for n in [oldAtt, newAtt].compactMap({ $0 }) where n < attachmentCache.count { lines.insert(integersIn: attachmentCache[n].lines) }
-        }
-        let oldMath = revealedMath(previousSelection), newMath = revealedMath(sel)
-        if oldMath != newMath {
-            for n in [oldMath, newMath].compactMap({ $0 }) where n < mathCache.count { lines.insert(integersIn: mathCache[n].lines) }
-        }
-        if textChanged, tables.count != lastTableCount || lines.contains(where: { nearTable($0) }) {
+        if textChanged, index.tables.count != lastTableCount || lines.contains(where: { nearTable($0) }) {
             lines.formUnion(staleTableLines())
         }
-        lastTableCount = tables.count
+        lastTableCount = index.tables.count
         guard !lines.isEmpty else { return }
         fade?.cancel()
         for range in lines.rangeView {
@@ -178,7 +154,7 @@ public final class EditorEngine: NSObject {
     }
 
     /// Attributes for text typed at `caret` (also used for marked text).
-    public func typingAttributes(at caret: Int) -> [NSAttributedString.Key: Any] {
+    func typingAttributes(at caret: Int) -> [NSAttributedString.Key: Any] {
         styler.typingAttributes(in: document, caret: min(caret, storage.length), storage: storage)
     }
 
@@ -186,7 +162,7 @@ public final class EditorEngine: NSObject {
     /// of a line, so blank lines don't open big gaps). The caret there should
     /// still be a full body line tall: this is that height, or nil when the
     /// caret's line has text (M2-30).
-    public func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
+    func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
         guard !document.lines.isEmpty, caret <= storage.length else { return nil }
         let line = document.lines[document.lineIndex(containing: caret)]
         guard case .blank = line.style.block else { return nil }
@@ -194,7 +170,7 @@ public final class EditorEngine: NSObject {
     }
 
     /// `[[query` or `@query` right before `caret`, for completion.
-    public func completionTrigger(caret: Int) -> CompletionTrigger? {
+    func completionTrigger(caret: Int) -> CompletionTrigger? {
         EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
     }
 
@@ -202,23 +178,150 @@ public final class EditorEngine: NSObject {
 
     /// The height of the properties grid under the title (0 = none). The
     /// title's paragraph spacing makes the room; the view lays the grid over it.
-    public var titleAccessoryHeight: CGFloat {
+    var titleAccessoryHeight: CGFloat {
         get { styler.titleGap }
         set {
             guard abs(newValue - styler.titleGap) > 0.5 else { return }
             styler.titleGap = newValue
             guard !document.lines.isEmpty else { return }
             restyle(lines: 0..<1, selection: styledSelection)
-            onTablesChanged?()
+            onOverlaysChanged?()
         }
     }
 
-    // MARK: - Tables (D8)
+    // MARK: - Blocks that show as something other than their text
 
-    private var tableVersion = -1
+    /// A ` ```bit-view collection=p:<id> view=<kind or id> ``` ` block (M4):
+    /// shown as the collection's view over the space its first line reserves,
+    /// like a table (the caret skips it; its text never shows).
+    struct EmbedBlock: Equatable {
+        var lines: Range<Int>
+        var range: Range<Int>
+        var collectionId: String
+        var view: String?
+        /// The view's identity: a block keeps its view (and measured height) while this stays.
+        var key: String { "\(collectionId)|\(view ?? "")" }
+    }
+
+    /// `$$` … `$$` (or a one-line `$$x$$`), drawn as a formula (M3).
+    struct MathBlock: Equatable {
+        var lines: Range<Int>
+        var range: Range<Int>
+        var latex: String
+    }
+
+    /// Consecutive image and file lines, drawn as one image, a gallery or file chips (M3).
+    struct AttachmentRun: Equatable {
+        var lines: Range<Int>
+        var range: Range<Int>
+        var sources: [String]
+    }
+
+    /// Every table, embed, display formula and attachment run, found once
+    /// after each edit (tables by `tableBlocks`, the rest in one pass over the
+    /// lines), with the block each line belongs to.
+    struct BlockIndex {
+        enum Block: Equatable { case table(Int), embed(Int), math(Int), attachments(Int) }
+
+        var tables: [TableBlock] = []
+        var embeds: [EmbedBlock] = []
+        var math: [MathBlock] = []
+        var attachments: [AttachmentRun] = []
+        private var byLine: [Int: Block] = [:]
+
+        init() {}
+
+        init(document: MarkdownDocument, text: NSString) {
+            tables = document.tableBlocks(in: text)
+            for (n, b) in tables.enumerated() { for l in b.lines { byLine[l] = .table(n) } }
+            let lines = document.lines
+            var i = 0
+            while i < lines.count {
+                switch lines[i].style.block {
+                case .codeFence:
+                    guard let embed = CollectionEmbed.parse(document, fenceAt: i, in: text) else { i += 1; continue }
+                    add(.embed(embeds.count), lines: i..<(embed.close + 1))
+                    embeds.append(EmbedBlock(lines: i..<(embed.close + 1), range: lines[i].start..<lines[embed.close].end,
+                                             collectionId: embed.collection, view: embed.view))
+                    i = embed.close + 1
+                case .mathLine:
+                    add(.math(math.count), lines: i..<(i + 1))
+                    math.append(MathBlock(lines: i..<(i + 1), range: lines[i].range, latex: lines[i].style.runs.first?.payload ?? ""))
+                    i += 1
+                case .mathFence:
+                    var j = i + 1
+                    while j < lines.count, case .math = lines[j].style.block { j += 1 }
+                    let closed = j < lines.count && { if case .mathFence = lines[j].style.block { return true }; return false }()
+                    let end = closed ? j + 1 : j
+                    let latex = (i + 1..<j).map { text.substring(with: NSRange(location: lines[$0].start, length: lines[$0].length)) }.joined(separator: " ")
+                    if closed, !latex.trimmingCharacters(in: .whitespaces).isEmpty {
+                        add(.math(math.count), lines: i..<end)
+                        math.append(MathBlock(lines: i..<end, range: lines[i].start..<lines[end - 1].end, latex: latex))
+                    }
+                    i = end
+                case .image:
+                    var j = i
+                    var sources: [String] = []
+                    while j < lines.count, case .image = lines[j].style.block {
+                        sources.append(lines[j].style.runs.first?.payload ?? "")
+                        j += 1
+                    }
+                    add(.attachments(attachments.count), lines: i..<j)
+                    attachments.append(AttachmentRun(lines: i..<j, range: lines[i].start..<lines[j - 1].end, sources: sources))
+                    i = j
+                default:
+                    i += 1
+                }
+            }
+        }
+
+        private mutating func add(_ block: Block, lines: Range<Int>) {
+            for l in lines { byLine[l] = block }
+        }
+
+        func block(ofLine i: Int) -> Block? { byLine[i] }
+
+        func lines(of block: Block) -> Range<Int> {
+            switch block {
+            case .table(let n): tables[n].lines
+            case .embed(let n): embeds[n].lines
+            case .math(let n): math[n].lines
+            case .attachments(let n): attachments[n].lines
+            }
+        }
+
+        /// Whether a line belongs to a table or an embed (a view lies over it).
+        func isOverlay(line i: Int) -> Bool {
+            switch byLine[i] {
+            case .table?, .embed?: true
+            default: false
+            }
+        }
+    }
+
     private var editVersion = 0
-    private var tableCache: [TableBlock] = []
-    private var tableByLine: [Int: Int] = [:]
+    private var indexVersion = -1
+    private var index = BlockIndex()
+
+    /// The block index, rebuilt once after the text changed.
+    private var blocks: BlockIndex {
+        if indexVersion != editVersion {
+            index = BlockIndex(document: document, text: storage.string as NSString)
+            indexVersion = editVersion
+        }
+        return index
+    }
+
+    // MARK: - Tables (D8) and embeds (M4)
+
+    /// Every table in the document. A table never shows its pipes (M3-9): it
+    /// is always a table view, edited through the table UI.
+    var tables: [TableBlock] { blocks.tables }
+    var embeds: [EmbedBlock] { blocks.embeds }
+
+    /// The view's height for a block (set by the text view, which owns the views).
+    var embedHeight: ((EmbedBlock) -> CGFloat)?
+
     private var lastShown: [Range<Int>] = []
     private var lastTableCount = 0
 
@@ -236,31 +339,16 @@ public final class EditorEngine: NSObject {
     /// (an edit elsewhere split or broke the table): they must show again.
     private func staleTableLines() -> IndexSet {
         var stale = IndexSet()
+        let index = blocks
         storage.enumerateAttribute(.bitTable, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value != nil, range.length > 0 else { return }
             let r = document.lineIndices(touching: range.location..<NSMaxRange(range))
-            for i in r where tableByLine[i] == nil && embedByLine[i] == nil { stale.insert(i) }
+            for i in r where !index.isOverlay(line: i) { stale.insert(i) }
         }
         return stale
     }
 
-    /// Every table in the document (cached until the text changes).
-    public var tables: [TableBlock] {
-        if tableVersion != editVersion {
-            tableCache = document.tableBlocks(in: storage.string as NSString)
-            tableByLine = [:]
-            for (n, b) in tableCache.enumerated() { for l in b.lines { tableByLine[l] = n } }
-            tableVersion = editVersion
-        }
-        return tableCache
-    }
-
-    /// A table never shows its pipes (your call, M3): it is always a table,
-    /// edited through the table UI. Kept as a hook in case that changes.
-    private func revealedTable(_ selection: Range<Int>?) -> Int? { nil }
-
-    public enum TableSnap: Equatable {
-        /// Put the caret here instead.
+    enum TableSnap: Equatable {
         case move(Int)
         /// The table ends the page: add a line after it for the caret.
         case appendLine
@@ -268,9 +356,9 @@ public final class EditorEngine: NSObject {
 
     /// A caret that landed inside a table's (hidden) text moves past it, in
     /// the direction it was going, so typing never goes into the pipes.
-    public func tableSnap(from old: Int, to new: Int) -> TableSnap? {
-        let blocks = tables.map(\.range) + embeds.map(\.range)
-        guard let t = blocks.first(where: { $0.lowerBound <= new && new <= $0.upperBound }) else { return nil }
+    func tableSnap(from old: Int, to new: Int) -> TableSnap? {
+        let index = blocks
+        guard let t = (index.tables.map(\.range) + index.embeds.map(\.range)).first(where: { $0.lowerBound <= new && new <= $0.upperBound }) else { return nil }
         if new < old { return .move(max(0, t.lowerBound - 1)) }      // going up / left: the line before
         return t.upperBound < storage.length ? .move(t.upperBound + 1) : .appendLine
     }
@@ -278,257 +366,186 @@ public final class EditorEngine: NSObject {
     /// Whether `caret` sits right after a table (start of the next line) or
     /// right before one (end of the previous line): deleting the newline there
     /// would merge text into the table.
-    public func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
-        (tables.map(\.range) + embeds.map(\.range)).contains { deletingForward ? $0.lowerBound == caret + 1 : $0.upperBound + 1 == caret }
+    func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
+        let index = blocks
+        func edge(_ r: Range<Int>) -> Bool { deletingForward ? r.lowerBound == caret + 1 : r.upperBound + 1 == caret }
+        return index.tables.contains { edge($0.range) } || index.embeds.contains { edge($0.range) }
     }
 
-    /// Tables showing as views (not revealed), in document order.
-    public var shownTables: [TableBlock] {
-        let r = revealedTable(styledSelection)
-        return tables.enumerated().filter { $0.offset != r }.map(\.element)
-    }
-
-    private func isTableLine(_ i: Int) -> Bool { _ = tables; _ = embeds; return tableByLine[i] != nil || embedByLine[i] != nil }
-
-    private func tableMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.TableLineMode? {
-        _ = tables
-        _ = embeds
-        if let n = embedByLine[i] {
-            let block = embedCache[n]
-            return i == block.lines.lowerBound ? .first(height: max(40, embedHeight?(block) ?? 120)) : .collapsed
-        }
-        guard let n = tableByLine[i], n != revealedTable(selection) else { return nil }
-        let block = tableCache[n]
-        return i == block.lines.lowerBound ? .first(height: theme.tableHeight(rows: block.table.rows.count)) : .collapsed
-    }
-
-    private func tablesShownChanged() -> Bool {
-        let now = shownTables.map(\.range) + embeds.map(\.range)
+    private func overlaysMoved() -> Bool {
+        let index = blocks
+        let now = index.tables.map(\.range) + index.embeds.map(\.range)
         defer { lastShown = now }
         return now != lastShown
     }
 
-    /// Lines of every table touching `lines`, so a table restyles as a whole.
-    private func expandToTables(_ lines: inout IndexSet) {
-        _ = tables
-        _ = embeds
-        for i in lines {
-            if let n = tableByLine[i] { lines.insert(integersIn: tableCache[n].lines) }
-            if let n = embedByLine[i] { lines.insert(integersIn: embedCache[n].lines) }
-        }
-    }
-
-    // MARK: - Collection views in the text (M4)
-
-    /// A ` ```bit-view collection=p:<id> view=<kind or id> ``` ` block: shown
-    /// as the collection's view over the space its first line reserves, like
-    /// a table (the caret skips it; its text never shows).
-    public struct EmbedBlock: Equatable {
-        public var lines: Range<Int>
-        public var range: Range<Int>
-        public var collectionId: String
-        public var view: String?
-    }
-
-    /// The view's height for a block (set by the text view, which owns the views).
-    public var embedHeight: ((EmbedBlock) -> CGFloat)?
-    private var embedVersion = -1
-    private var embedCache: [EmbedBlock] = []
-    private var embedByLine: [Int: Int] = [:]
-
-    public var embeds: [EmbedBlock] {
-        if embedVersion != editVersion {
-            embedCache = []
-            embedByLine = [:]
-            let text = storage.string as NSString
-            let lines = document.lines
-            var i = 0
-            while i < lines.count {
-                defer { i += 1 }
-                guard case .codeFence = lines[i].style.block else { continue }
-                let open = text.substring(with: NSRange(location: lines[i].start, length: lines[i].end - lines[i].start)).trimmingCharacters(in: .whitespaces)
-                guard open.hasPrefix("```bit-view") else { continue }
-                guard let close = (i + 1..<min(lines.count, i + 4)).first(where: { if case .codeFence = lines[$0].style.block { return true }; return false }) else { continue }
-                var id: String?, view: String?
-                for part in open.dropFirst(11).split(separator: " ") {
-                    let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
-                    guard kv.count == 2 else { continue }
-                    if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
-                    if kv[0] == "view" { view = kv[1] }
-                }
-                guard let id else { continue }
-                let block = EmbedBlock(lines: i..<(close + 1), range: lines[i].start..<lines[close].end, collectionId: id, view: view)
-                for l in block.lines { embedByLine[l] = embedCache.count }
-                embedCache.append(block)
-                i = close
-            }
-            embedVersion = editVersion
-        }
-        return embedCache
-    }
-
     /// The views' heights changed (rows arrived): restyle the blocks.
-    public func invalidateEmbeds() {
-        let lines = embeds.flatMap { Array($0.lines) }
-        guard !lines.isEmpty, !isComposing() else { return }
-        restyle(lines: lines.min()!..<(lines.max()! + 1), selection: styledSelection)
+    func invalidateEmbeds() {
+        guard !isComposing() else { embedsChanged = true; return }
+        var lines = IndexSet()
+        for b in embeds { lines.insert(integersIn: b.lines) }
+        for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
     }
 
     // MARK: - Display math (M3)
 
-    public struct MathBlock: Equatable {
-        public var lines: Range<Int>
-        public var range: Range<Int>
-        public var latex: String
-    }
-
-    private var mathVersion = -1
-    private var mathCache: [MathBlock] = []
-    private var mathByLine: [Int: Int] = [:]
-    private var mathObserver: NSObjectProtocol?
-
-    /// `$$` … `$$` blocks and one-line `$$x$$`, cached until the text changes.
-    public var mathBlocks: [MathBlock] {
-        if mathVersion != editVersion {
-            mathCache = []
-            let text = storage.string as NSString
-            var i = 0
-            let lines = document.lines
-            while i < lines.count {
-                switch lines[i].style.block {
-                case .mathLine:
-                    mathCache.append(MathBlock(lines: i..<(i + 1), range: lines[i].start..<lines[i].end,
-                                               latex: lines[i].style.runs.first?.payload ?? ""))
-                    i += 1
-                case .mathFence:
-                    var j = i + 1
-                    while j < lines.count, case .math = lines[j].style.block { j += 1 }
-                    let closed = j < lines.count && { if case .mathFence = lines[j].style.block { return true }; return false }()
-                    let end = closed ? j + 1 : j
-                    let latex = (i + 1..<j).map { text.substring(with: NSRange(location: lines[$0].start, length: lines[$0].length)) }.joined(separator: " ")
-                    if closed, !latex.trimmingCharacters(in: .whitespaces).isEmpty {
-                        mathCache.append(MathBlock(lines: i..<end, range: lines[i].start..<lines[end - 1].end, latex: latex))
-                    }
-                    i = end
-                default:
-                    i += 1
-                }
-            }
-            mathByLine = [:]
-            for (n, b) in mathCache.enumerated() { for l in b.lines { mathByLine[l] = n } }
-            mathVersion = editVersion
-        }
-        return mathCache
-    }
-
     /// The block the caret is in shows its LaTeX (live preview).
-    private func revealedMath(_ selection: Range<Int>?) -> Int? {
+    private func revealedMath(_ selection: Range<Int>?) -> BlockIndex.Block? {
         guard let sel = selection, sel.isEmpty else { return nil }
-        return mathBlocks.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+        return blocks.math.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }.map { .math($0) }
     }
+
+    private var displayMathSize: CGFloat { (theme.bodySize * 1.1).rounded() }
 
     // MARK: - Attachments (M3)
 
     /// The text column's width (set by the view); attachment blocks size to it.
-    public var containerWidth: CGFloat = 680 {
-        didSet { if abs(containerWidth - oldValue) > 0.5, !attachmentBlocks.isEmpty { restyleAttachments() } }
+    var containerWidth: CGFloat = 680 {
+        didSet { if abs(containerWidth - oldValue) > 0.5, !blocks.attachments.isEmpty { restyleAttachments() } }
     }
 
-    private var attachmentVersion = -1
-    private var attachmentCache: [MathBlock] = []
-    private var attachmentByLine: [Int: Int] = [:]
+    var attachmentRuns: [AttachmentRun] { blocks.attachments }
 
-    /// Runs of attachment lines (`latex` unused; `sources` in order).
-    public var attachmentBlocks: [(lines: Range<Int>, range: Range<Int>, sources: [String])] {
-        if attachmentVersion != editVersion {
-            attachmentCache = []
-            var i = 0
-            let lines = document.lines
-            while i < lines.count {
-                guard case .image = lines[i].style.block else { i += 1; continue }
-                var j = i
-                var sources: [String] = []
-                while j < lines.count, case .image = lines[j].style.block {
-                    sources.append(lines[j].style.runs.first?.payload ?? "")
-                    j += 1
-                }
-                attachmentCache.append(MathBlock(lines: i..<j, range: lines[i].start..<lines[j - 1].end, latex: sources.joined(separator: "\u{1}")))
-                i = j
-            }
-            attachmentByLine = [:]
-            for (n, b) in attachmentCache.enumerated() { for l in b.lines { attachmentByLine[l] = n } }
-            attachmentVersion = editVersion
-        }
-        return attachmentCache.map { ($0.lines, $0.range, $0.latex.components(separatedBy: "\u{1}")) }
-    }
+    var attachmentMaxHeight: CGFloat { EditorMetrics.attachmentMaxHeight(bodySize: theme.bodySize) }
 
-    /// The tallest a single image may be.
-    public var attachmentMaxHeight: CGFloat { (theme.bodySize * 26).rounded() }
-
-    private func revealedAttachment(_ selection: Range<Int>?) -> Int? {
+    private func revealedAttachments(_ selection: Range<Int>?) -> BlockIndex.Block? {
         guard let sel = selection, sel.isEmpty else { return nil }
-        return attachmentBlocks.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+        return blocks.attachments.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }.map { .attachments($0) }
     }
-
-    private func attachmentMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.MathLineMode? {
-        _ = attachmentBlocks
-        guard let n = attachmentByLine[i], n != revealedAttachment(selection) else { return nil }
-        let b = attachmentCache[n]
-        guard i == b.lines.lowerBound else { return .collapsed }
-        let sources = b.latex.components(separatedBy: "\u{1}")
-        let infos = sources.map { Attachments.describe($0) }
-        let layout = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight)
-        // Each image decoded for the size it's drawn at (a gallery cell is small).
-        for (k, (src, info)) in zip(sources, infos).enumerated() where info.kind == .image {
-            let r = layout.rects[k]
-            Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
-        }
-        let height = layout.height
-        return .attachments(sources: sources, height: height)
-    }
-
-    /// Thumbnails are decoded at this long side (pixels): sharp on a 3× screen at column width.
-    nonisolated public static let thumbnailPixels: CGFloat = 2400
 
     private func restyleAttachments() {
         var lines = IndexSet()
-        for b in attachmentBlocks { lines.insert(integersIn: b.lines) }
+        for b in blocks.attachments { lines.insert(integersIn: b.lines) }
         for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
     }
 
-    /// The attachment under a point in the first line's fragment coordinates, if any.
-    public func attachment(atBlockStartingAt location: Int, point: CGPoint) -> String? {
-        guard let b = attachmentBlocks.first(where: { $0.range.lowerBound == location }) else { return nil }
-        let infos = b.sources.map { Attachments.describe($0) }
+    /// The attachment under a point in the run's first line fragment coordinates, if any.
+    func attachment(in run: AttachmentRun, at point: CGPoint) -> String? {
+        let infos = run.sources.map { Attachments.describe($0) }
         let rects = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight).rects
-        return rects.firstIndex { $0.contains(point) }.map { b.sources[$0] }
+        return rects.firstIndex { $0.contains(point) }.map { run.sources[$0] }
     }
 
-    private func mathMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.MathLineMode? {
-        if let a = attachmentMode(line: i, selection: selection) { return a }
-        _ = mathBlocks
-        guard let n = mathByLine[i], n != revealedMath(selection) else { return nil }
-        let b = mathCache[n]
-        guard i == b.lines.lowerBound else { return .collapsed }
-        return .first(latex: b.latex, height: MathImages.blockHeight(b.latex, size: (theme.bodySize * 1.1).rounded()))
+    // MARK: - How a line shows
+
+    /// How line `i` shows when it belongs to a block that isn't shown as text.
+    private func blockMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.BlockLineMode? {
+        let index = blocks
+        switch index.block(ofLine: i) {
+        case .table(let n)?:
+            let block = index.tables[n]
+            return i == block.lines.lowerBound ? .overlay(height: theme.tableHeight(rows: block.table.rows.count)) : .overlayRest
+        case .embed(let n)?:
+            let block = index.embeds[n]
+            return i == block.lines.lowerBound
+                ? .overlay(height: max(EditorMetrics.embedMinHeight, embedHeight?(block) ?? EditorMetrics.embedDefaultHeight)) : .overlayRest
+        case .math(let n)?:
+            guard revealedMath(selection) != .math(n) else { return nil }
+            let b = index.math[n]
+            guard i == b.lines.lowerBound else { return .collapsed }
+            let size = displayMathSize
+            return .math(MathDrawing(latex: b.latex, size: size), height: MathImages.blockHeight(b.latex, size: size))
+        case .attachments(let n)?:
+            guard revealedAttachments(selection) != .attachments(n) else { return nil }
+            let run = index.attachments[n]
+            guard i == run.lines.lowerBound else { return .collapsed }
+            let infos = run.sources.map { Attachments.describe($0) }
+            let layout = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight)
+            // Each image decoded for the size it's drawn at (a gallery cell is small).
+            for (k, (src, info)) in zip(run.sources, infos).enumerated() where info.kind == .image {
+                let r = layout.rects[k]
+                Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
+            }
+            return .attachments(sources: run.sources, height: layout.height)
+        case nil:
+            return nil
+        }
     }
 
-    /// A formula image arrived: restyle the lines that show it.
+    // MARK: - Clicks and taps
+
+    /// What a click or tap on the text opens.
+    enum Target: Equatable {
+        case page(String)
+        case date(String)
+        /// A task's checkbox: toggle the task on this line.
+        case task(line: Int)
+        case attachment(String)
+    }
+
+    /// The target on the character at `index`: a page link, a date chip, or
+    /// a task's marker (its checkbox). Attachments are found by point
+    /// (`attachment(in:at:)`).
+    func target(at index: Int) -> Target? {
+        guard index < storage.length, !document.lines.isEmpty else { return nil }
+        if let link = storage.attribute(.bitLink, at: index, effectiveRange: nil) as? String, link.hasPrefix("p:") {
+            return .page(String(link.dropFirst(2)))
+        }
+        if let date = storage.attribute(.bitDate, at: index, effectiveRange: nil) as? String { return .date(date) }
+        let i = document.lineIndex(containing: index)
+        let line = document.lines[i]
+        if let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
+           marker.range.contains(index - line.start) {
+            return .task(line: i)
+        }
+        return nil
+    }
+
+    // MARK: - Prose (spelling, M3-1)
+
+    /// Whether line `i` can hold prose at all: not code, math, an attachment
+    /// line, or a table or embed (their text never shows).
+    func isProseLine(_ i: Int) -> Bool {
+        switch document.lines[i].style.block {
+        case .code, .codeFence, .math, .mathFence, .mathLine, .image, .tableDelimiter, .tableAttributes: return false
+        default: return !blocks.isOverlay(line: i)
+        }
+    }
+
+    /// Whether `range` (line-relative, on line `i`) is prose the user reads:
+    /// not a hidden marker (the `|p:id` of a link), code, a date, a link or math.
+    func isProse(line i: Int, _ range: Range<Int>) -> Bool {
+        let style = document.lines[i].style
+        if style.markers.contains(where: { $0.range.overlaps(range) }) { return false }
+        return !style.runs.contains {
+            ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.link) || $0.style.contains(.math)) && $0.range.overlaps(range)
+        }
+    }
+
+    /// The same for a range in the text (a system spelling result).
+    func isProse(_ r: NSRange) -> Bool {
+        guard r.location != NSNotFound, NSMaxRange(r) <= document.utf16Count, !document.lines.isEmpty else { return true }
+        let i = document.lineIndex(containing: r.location)
+        let start = document.lines[i].start
+        return isProseLine(i) && isProse(line: i, (r.location - start)..<(NSMaxRange(r) - start))
+    }
+
+    /// bit's Korean issues on line `i` (its `text`; line-relative ranges)
+    /// that fall on prose, minus learned and ignored words.
+    func koreanIssues(line i: Int, text: String, accepted: (String) -> Bool) -> [KoreanCheck.Issue] {
+        guard isProseLine(i) else { return [] }
+        return KoreanCheck.check(text, accepted: accepted).filter { isProse(line: i, $0.range) }
+    }
+
+    // MARK: - Images and formulas arriving
+
+    /// An image was decoded: restyle the lines that show it.
     private func observeAttachments() {
         attachmentObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
             MainActor.assumeIsolated {
-                guard let self, let src, !self.isComposing() else { return }
-                for b in self.attachmentBlocks where b.sources.contains(src) { self.restyle(lines: b.lines, selection: self.styledSelection) }
+                guard let self, let src else { return }
+                self.refresh(source: src)
                 // It replaced a skeleton on screen: fade it in over the skeleton (the line keeps its height).
                 guard Attachments.beginFade(src), !MarkerFade.reduceMotion else { Attachments.setFade(src, 1); return }
                 let fade = MarkerFade(duration: Attachments.fadeDuration) { [weak self] fraction in
                     guard let self else { Attachments.setFade(src, 1); return false }
                     Attachments.setFade(src, fraction)
-                    if self.isComposing() { return true }
-                    for b in self.attachmentBlocks where b.sources.contains(src) { self.restyle(lines: b.lines, selection: self.styledSelection) }
+                    self.refresh(source: src)
+                    if fraction >= 1 { self.imageFades[src] = nil }
                     return true
                 }
+                self.imageFades[src]?.cancel()
                 self.imageFades[src] = fade
                 fade.start()
             }
@@ -537,19 +554,44 @@ public final class EditorEngine: NSObject {
     private var attachmentObserver: NSObjectProtocol?
     private var imageFades: [String: MarkerFade] = [:]
 
+    /// A formula was rendered: restyle the lines that show it.
     private func observeMath() {
         mathObserver = NotificationCenter.default.addObserver(forName: MathImages.didRender, object: nil, queue: .main) { [weak self] note in
             let latex = note.userInfo?["latex"] as? String
             MainActor.assumeIsolated {
-                guard let self, let latex, !self.isComposing() else { return }
-                var lines = IndexSet()
-                for b in self.mathBlocks where b.latex == latex { lines.insert(integersIn: b.lines) }
-                for (n, line) in self.document.lines.enumerated() where line.style.runs.contains(where: { $0.style.contains(.math) && $0.payload == latex }) {
-                    lines.insert(n)
-                }
-                for r in lines.rangeView { self.restyle(lines: r, selection: self.styledSelection) }
+                guard let self, let latex else { return }
+                guard !self.isComposing() else { self.arrivedFormulas.insert(latex); return }
+                for r in self.lines(showing: latex).rangeView { self.restyle(lines: r, selection: self.styledSelection) }
             }
         }
+    }
+    private var mathObserver: NSObjectProtocol?
+
+    private func refresh(source src: String) {
+        guard !isComposing() else { arrivedSources.insert(src); return }
+        for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
+    }
+
+    private func lines(showing latex: String) -> IndexSet {
+        var lines = IndexSet()
+        for b in blocks.math where b.latex == latex { lines.insert(integersIn: b.lines) }
+        for (n, line) in document.lines.enumerated() where line.style.runs.contains(where: { $0.style.contains(.math) && $0.payload == latex }) {
+            lines.insert(n)
+        }
+        return lines
+    }
+
+    /// The lines of what arrived while composing (their restyle waited).
+    private func takeArrivals() -> IndexSet {
+        guard !arrivedSources.isEmpty || !arrivedFormulas.isEmpty || embedsChanged else { return [] }
+        var lines = IndexSet()
+        for b in blocks.attachments where !arrivedSources.isDisjoint(with: b.sources) { lines.insert(integersIn: b.lines) }
+        for latex in arrivedFormulas { lines.formUnion(self.lines(showing: latex)) }
+        if embedsChanged { for b in blocks.embeds { lines.insert(integersIn: b.lines) } }
+        arrivedSources = []
+        arrivedFormulas = []
+        embedsChanged = false
+        return lines
     }
 
     // MARK: - Internals
@@ -573,16 +615,15 @@ public final class EditorEngine: NSObject {
     private func restyle(lines: Range<Int>, selection: Range<Int>?) {
         guard !lines.isEmpty else { return }
         if isComposing() { stats.restylesWhileComposing += 1 }   // must stay 0
-        var touchedTable = false
+        var touchedOverlay = false
+        let index = blocks
         storage.beginEditing()
         for i in lines where i < document.lines.count {
-            let mode = tableMode(line: i, selection: selection)
-            if mode != nil || isTableLine(i) { touchedTable = true }
-            styler.apply(line: document.lines[i], to: storage, selection: selection, table: mode,
-                         math: mode == nil ? mathMode(line: i, selection: selection) : nil)
+            if index.isOverlay(line: i) { touchedOverlay = true }
+            styler.apply(line: document.lines[i], to: storage, selection: selection, mode: blockMode(line: i, selection: selection))
         }
         storage.endEditing()
-        if touchedTable || tablesShownChanged() { onTablesChanged?() }
+        if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }
         stats.restyles += 1
         stats.restyledLines += lines.count
     }
@@ -638,12 +679,7 @@ public final class EditorEngine: NSObject {
             d = min(d.lowerBound, document.lines[changed.lowerBound].start)..<max(d.upperBound, lastLine.end)
         }
         dirty = d
-        if let old = spellDirty {
-            let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.upperBound) }
-            spellDirty = min(shift(old.lowerBound), d.lowerBound)..<max(shift(old.upperBound), d.upperBound)
-        } else {
-            spellDirty = d
-        }
+        styler.spelling?.textChanged(old: oldRange, new: newRange, delta: delta, lines: d)
         if let s = styledSelection {
             // The styled selection is in old coordinates; shift it so flush() compares like with like.
             let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.lowerBound) }

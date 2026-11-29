@@ -30,8 +30,8 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let rules = RulesView()
     private var configuring = false
     private var resizeWrite: DispatchWorkItem?
-    private let addRow = HoverButton(symbol: "plus", label: "New Row")
-    private let addColumn = HoverButton(symbol: "plus", label: nil)
+    private let addRow = HoverButton(symbol: "plus", title: "New Row", help: "New Row")
+    private let addColumn = HoverButton(symbol: "plus", help: "Add Column")
     private var headerEditor: NSTextField?
     private var cursorTracker: OverlayCursorTracker?
 
@@ -137,7 +137,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
 
-    var padding: CGFloat { (theme.bodySize * 0.45).rounded() }
+    var padding: CGFloat { TableLook.padding(theme) }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize.width != frame.width
@@ -180,7 +180,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         return row >= 0 ? (row, field.tag, field) : nil
     }
 
-    /// Writes the table back to the text.
     private func commit(_ new: PipeTable) {
         var t = new
         t.normalize()
@@ -269,17 +268,15 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     /// Tab: the next cell, wrapping to the next row; past the last one, a new row.
     private func move(from row: Int, column c: Int, by step: Int) {
-        let n = table.columnCount
-        var index = row * n + c + step
+        let next = table.cell(after: row, column: c, step: step)
         window?.makeFirstResponder(tableView)          // commits the current cell
-        if index >= table.rows.count * n {
+        guard let next else {
             var t = table
-            t.rows.append(Array(repeating: "", count: n))
+            t.appendRow()
             commit(t)
-            index = (t.rows.count - 1) * n           // empty cells sort last: the new row is the last one shown
+            return edit(row: t.rows.count - 1, column: 0)
         }
-        index = max(0, index)
-        edit(row: index / n, column: index % n)
+        edit(row: next.displayRow, column: next.column)
     }
 
     /// Starts editing a cell on the next turn: a cell commit rewrites the
@@ -351,13 +348,13 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                               String(Character(UnicodeScalar(NSRightArrowFunctionKey)!)), [.command, .option]))
         if c >= 0 { menu.addItem(item("Rename Column") { [unowned self] in self.renameColumn(c) }) }
         menu.addItem(.separator())
-        if let storageRow, table.rows.count > 1 || !table.rows.isEmpty {
+        if let storageRow {
             menu.addItem(item("Delete Row") { [unowned self] in
                 var t = self.table; t.rows.remove(at: storageRow); self.commit(t)
             })
         }
         if c >= 0, table.columnCount > 1 {
-            menu.addItem(item("Delete Column") { [unowned self] in self.deleteColumn(c) })
+            menu.addItem(item("Delete Column") { [unowned self] in var t = self.table; t.removeColumn(at: c); self.commit(t) })
         }
         if c >= 0 {
             menu.addItem(.separator())
@@ -395,7 +392,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     private func insertRow(at index: Int, column: Int = 0) {
         var t = table
-        t.rows.insert(Array(repeating: "", count: t.columnCount), at: max(0, min(index, t.rows.count)))
+        t.insertRow(at: index)
         commit(t)
         // Rows show in storage order unless sorted; a new empty row sorts last.
         edit(row: table.sort == nil ? max(0, min(index, t.rows.count - 1)) : t.rows.count - 1, column: min(column, t.columnCount - 1))
@@ -404,31 +401,15 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private func insertColumn(at index: Int) {
         var t = table
         let i = max(0, min(index, t.columnCount))
-        t.header.insert("", at: i)
-        t.align.insert(.none, at: i)
-        for r in t.rows.indices { t.rows[r].insert("", at: i) }
-        if !t.widths.isEmpty { t.widths.insert(t.widths.min() ?? 1, at: i) }
-        if !t.types.isEmpty { t.types.insert(.auto, at: i) }
-        if let s = t.sort, s.column >= i { t.sort = .init(column: s.column + 1, descending: s.descending) }
+        t.insertColumn(at: i)
         commit(t)
         // After the table reloads (the header text must be the new, empty one).
         DispatchQueue.main.async { [weak self] in DispatchQueue.main.async { self?.renameColumn(i) } }
     }
 
-    private func deleteColumn(_ c: Int) {
-        var t = table
-        t.header.remove(at: c)
-        t.align.remove(at: c)
-        for r in t.rows.indices { t.rows[r].remove(at: c) }
-        if c < t.widths.count { t.widths.remove(at: c) }
-        if c < t.types.count { t.types.remove(at: c) }
-        if let s = t.sort { t.sort = s.column == c ? nil : s.column > c ? .init(column: s.column - 1, descending: s.descending) : s }
-        commit(t)
-    }
-
     @objc private func appendRow(_ sender: Any?) {
         var t = table
-        t.rows.append(Array(repeating: "", count: t.columnCount))
+        t.appendRow()
         commit(t)
         edit(row: t.rows.count - 1, column: 0)
     }
@@ -510,7 +491,6 @@ private final class CellTableView: NSTableView {
         if let v = responder as? NSView, owner?.shouldEditOnClick(v) == true { return true }
         return super.validateProposedFirstResponder(responder, for: event)
     }
-    // No focus ring around the whole table.
     override var focusRingType: NSFocusRingType { get { .none } set {} }
 }
 
@@ -553,126 +533,18 @@ private final class CellView: NSTableCellView {
     }
 }
 
-/// The header: no fill, no bezels; text drawn by `QuietHeaderCell`, the rules by `RulesView`.
-final class QuietHeaderView: NSTableHeaderView {
-    var sort: PipeTable.Sort?
-    override func draw(_ dirtyRect: NSRect) {
-        guard let table = tableView else { return }
-        for (i, column) in table.tableColumns.enumerated() {
-            let rect = headerRect(ofColumn: i)
-            guard rect.intersects(dirtyRect), let cell = column.headerCell as? QuietHeaderCell else { continue }
-            cell.sortIndicator = sort?.column == i ? (sort!.descending ? "chevron.down" : "chevron.up") : nil
-            cell.draw(withFrame: rect, in: self)
-        }
-    }
+/// What the app's table self-test (`-BitShow tabletest`) and cursor check look at.
+@_spi(Checks) public protocol CheckableTable: NSView {
+    var tableView: NSTableView { get }
+    var editingPosition: (row: Int, column: Int)? { get }
 }
 
-final class QuietHeaderCell: NSTableHeaderCell {
-    var sortIndicator: String?
-    /// The first column of a collection table starts on the rules' edge.
-    var leadingInset: CGFloat?
-
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        let padding = (cellFrame.height * 0.28).rounded()
-        var textRect = cellFrame.insetBy(dx: padding, dy: 0)
-        if let leadingInset { textRect.size.width += textRect.minX - cellFrame.minX - leadingInset; textRect.origin.x = cellFrame.minX + leadingInset }
-        if let symbol = sortIndicator, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-                .applying(.init(paletteColors: [.secondaryLabelColor]))) {
-            let size = image.size
-            let x = alignment == .right ? textRect.minX : textRect.maxX - size.width
-            image.draw(in: CGRect(x: x, y: (cellFrame.midY - size.height / 2).rounded(), width: size.width, height: size.height))
-            if alignment == .right { textRect.origin.x += size.width + 4 }
-            textRect.size.width -= size.width + 4
-        }
-        let text = attributedStringValue
-        let h = text.size().height
-        text.draw(with: CGRect(x: textRect.minX, y: cellFrame.midY - h / 2, width: textRect.width, height: h),
-                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-    }
+extension BitTableView: CheckableTable {
+    var editingPosition: (row: Int, column: Int)? { editingCell.map { ($0.row, $0.column) } }
 }
 
-/// Booktabs-style rules: a firm rule above the header and below the last row,
-/// a lighter one under the header, hairlines between rows.
-final class RulesView: NSView {
-    var rowHeight: CGFloat = 28
-    var rows = 0
-    var contentWidth: CGFloat = 0
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        let w = contentWidth
-        let scale = window?.backingScaleFactor ?? 2
-        let hair = 1 / scale
-        NSColor.labelColor.withAlphaComponent(0.55).setFill()
-        CGRect(x: 0, y: 0, width: w, height: 1).fill()
-        CGRect(x: 0, y: rowHeight * CGFloat(rows + 1), width: w, height: 1).fill()
-        NSColor.labelColor.withAlphaComponent(0.3).setFill()
-        CGRect(x: 0, y: rowHeight - hair, width: w, height: max(hair, 0.75)).fill()
-        NSColor.separatorColor.setFill()
-        for r in 1..<max(1, rows) {
-            CGRect(x: 0, y: rowHeight * CGFloat(r + 1) - hair, width: w, height: hair).fill()
-        }
-    }
-}
-
-/// A small borderless "+" (or "+ New Row") that appears on hover.
-final class HoverButton: NSButton {
-    convenience init(symbol: String, label: String?) {
-        self.init(frame: .zero)
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label ?? "Add Column")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-        title = label ?? ""
-        imagePosition = label == nil ? .imageOnly : .imageLeading
-        isBordered = false
-        font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        contentTintColor = .tertiaryLabelColor
-        toolTip = label ?? "Add Column"
-        setAccessibilityLabel(label ?? "Add Column")
-    }
-}
-
-/// Menu items that run a closure (kept in `representedObject`).
-final class MenuClosure: NSObject {
-    static let shared = MenuClosure()
-    final class Box: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
-    static func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
-        item.target = shared
-        item.representedObject = Box(handler)
-        return item
-    }
-    @objc func run(_ sender: NSMenuItem) { (sender.representedObject as? Box)?.run() }
-}
-#endif
-
-#if os(macOS)
-/// A soft edge where a wide table is clipped (your note): a fade on the side
-/// that has more columns, appearing only while there is something hidden
-/// there. AppKit's scroll edge effects only exist for title bars and split
-/// item accessories, so this is a gradient mask on the scroll view.
-enum EdgeFade {
-    static let width: CGFloat = 28
-
-    static func update(_ scroll: NSScrollView) {
-        guard let doc = scroll.documentView else { return }
-        let clip = scroll.contentView.bounds
-        let left = clip.minX > 0.5
-        let right = doc.frame.width - clip.maxX > 0.5
-        scroll.wantsLayer = true
-        guard left || right, scroll.bounds.width > 2 * width else { scroll.layer?.mask = nil; return }
-        let mask = (scroll.layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = scroll.bounds
-        mask.startPoint = CGPoint(x: 0, y: 0.5)
-        mask.endPoint = CGPoint(x: 1, y: 0.5)
-        let f = Double(width / scroll.bounds.width)
-        let clear = NSColor.clear.cgColor, solid = NSColor.black.cgColor
-        mask.colors = [left ? clear : solid, solid, solid, right ? clear : solid]
-        mask.locations = [0, NSNumber(value: f), NSNumber(value: 1 - f), 1]
-        scroll.layer?.mask = mask
-        CATransaction.commit()
-    }
+extension BitTextView {
+    /// The table views laid over this text, in document order.
+    @_spi(Checks) public var checkableTables: [any CheckableTable] { tableViews }
 }
 #endif

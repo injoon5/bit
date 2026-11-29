@@ -54,9 +54,6 @@ final class LibraryViewController: UICollectionViewController {
             self?.applySnapshot()
         })
         startAgenda()
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startAgenda() }
-        }
     }
 
     /// The Recent row scrolls sideways in its own scroll view, which clips to
@@ -83,7 +80,7 @@ final class LibraryViewController: UICollectionViewController {
     }
 
     private func startAgenda() {
-        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+        agendaObservation = App.store.observeTodaysAgenda { [weak self] tasks in
             guard let self else { return }
             todayTasks = (tasks.filter(\.checked).count, tasks.count)
             var snap = dataSource.snapshot()
@@ -130,9 +127,9 @@ final class LibraryViewController: UICollectionViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
     }
 
-    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
     private var templateObserver: NSObjectProtocol?
 
+    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
     func showSettings() {
         // Settings ▸ Journal ▸ Edit Daily Template: close Settings, open the template.
         if templateObserver == nil {
@@ -411,9 +408,15 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
+    func open(_ place: Place, animated: Bool) {
+        switch place {
+        case .page(let id): open(id, animated: animated)
+        case .journal: openJournal(animated: animated)
+        case .tasks: openTasks(animated: animated)
+        }
+    }
+
     func open(_ id: String, animated: Bool) {
-        if id == ":journal" { return openJournal(animated: animated) }
-        if id == ":tasks" { return openTasks(animated: animated) }
         guard let nav = navigationController else { return }
         let editor = PageRouter.controller(for: id)
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
@@ -438,30 +441,8 @@ final class LibraryViewController: UICollectionViewController {
         navigationController?.pushViewController(TasksViewController(), animated: animated)
     }
 
-    func openDetachedForBench() {
-        navigationController?.pushViewController(EditorViewController(pageId: nil), animated: false)
-    }
-
     func newPage(parent: String?) {
-        Task { @MainActor in
-            guard let page = try? await App.store.createPage(parentId: parent) else { return }
-            let editor = EditorViewController(pageId: page.id)
-            editor.startEditingTitle = true
-            navigationController?.pushViewController(editor, animated: true)
-        }
-    }
-
-    /// `-BitShow search|journal|context|icon` for screenshots.
-    func showForScreenshot(_ what: String) {
-        switch what {
-        case "search":
-            navigationItem.searchController?.isActive = true
-            let q = UserDefaults.standard.string(forKey: "BitQuery") ?? "sync"
-            navigationItem.searchController?.searchBar.text = q
-        case "journal": openJournal(animated: false)
-        case "tasks": openTasks(animated: false)
-        default: break
-        }
+        PageHost.newPage(parent: parent, from: self)
     }
 
     // MARK: - Context menus and swipe actions
@@ -501,9 +482,7 @@ final class LibraryViewController: UICollectionViewController {
             PagePreviewController(pageId: id)
         }) { [weak self] _ in
             guard let self else { return nil }
-            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip), onNewSubpage: { [weak self] in
-                self?.newPage(parent: id)
-            }, onDeleted: {})
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip), onDeleted: {})
         }
     }
 
@@ -602,12 +581,6 @@ final class RecentCardCell: UICollectionViewCell {
         date.text = r.updatedAt.formatted(.relative(presentation: .named))
         accessibilityLabel = "\(r.summary.displayTitle), edited \(date.text ?? "")"
         isAccessibilityElement = true
-    }
-}
-
-extension UIFont {
-    func withWeight(_ weight: UIFont.Weight) -> UIFont {
-        UIFont(descriptor: fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]]), size: 0)
     }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 import BitKit
 
 /// Settings ▸ Sync: sign in or out, and this account's devices (list, revoke).
@@ -12,12 +13,20 @@ final class SyncSettingsModel {
     var busy = false
     var error: String?
 
+    @ObservationIgnored private var accountObserver: NSObjectProtocol?
+
     init() {
-        SyncController.shared.onChange = { [weak self] in
-            guard let self else { return }
-            self.signedIn = SyncController.shared.isSignedIn
-            Task { await self.load() }
+        accountObserver = NotificationCenter.default.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.signedIn = SyncController.shared.isSignedIn
+                Task { await self.load() }
+            }
         }
+    }
+
+    isolated deinit {
+        if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
     }
 
     var server: String { SyncController.shared.server.host() ?? SyncController.shared.server.absoluteString }
@@ -43,7 +52,7 @@ final class SyncSettingsModel {
         do {
             try await SyncController.shared.signIn()
             error = nil
-        } catch let e as ASWebAuthenticationSessionErrorLike where e.isCancel {
+        } catch ASWebAuthenticationSessionError.canceledLogin {
             // Closed the sign-in sheet.
         } catch {
             self.error = "Couldn't sign in."
@@ -65,25 +74,6 @@ final class SyncSettingsModel {
         try? await transport.revoke(device.id)
         await load()
     }
-}
-
-/// Lets the model tell a cancelled sign-in from a failed one without importing
-/// AuthenticationServices' error domain everywhere.
-protocol ASWebAuthenticationSessionErrorLike: Error { var isCancel: Bool { get } }
-extension NSError: ASWebAuthenticationSessionErrorLike {
-    var isCancel: Bool { domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && code == 1 }
-}
-
-/// Journal preferences (your answers): the week starts on Monday unless you
-/// pick Sunday; the daily template is one click away here too.
-enum JournalSettings {
-    static let weekStartKey = "BitWeekStart"
-    /// `Calendar.firstWeekday`: 2 = Monday (the default), 1 = Sunday.
-    static var firstWeekday: Int {
-        let v = UserDefaults.standard.integer(forKey: weekStartKey)
-        return v == 1 ? 1 : 2
-    }
-    static let openTemplate = Notification.Name("bit.openDailyTemplate")
 }
 
 struct SyncSettingsView: View {

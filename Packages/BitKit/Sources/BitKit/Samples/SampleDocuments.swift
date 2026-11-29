@@ -3,9 +3,30 @@ import Foundation
 /// Fixed documents for the M0 editor spike and its benchmarks.
 public enum SampleDocuments {
 
+    /// Titles that other code finds sample pages by (`-BitPage`, `-BitShow
+    /// trash`, the demo's run-once check).
+    public enum Titles {
+        /// `editorSample` (`-BitPage sample`).
+        public static let sample = "On writing slowly"
+        /// `longDocument` (`-BitPage long`).
+        public static let long = "A very long note"
+        /// Seeded pages that `-BitShow trash` moves to the Trash.
+        public static let typography = "Typography"
+        public static let appKitNotes = "Notes on AppKit"
+        /// The demo's hub; the demo runs only while no page has this title.
+        public static let demoStart = "Start here"
+        /// `-BitSeedCollection N`: the collection the M4 benchmark opens.
+        public static let bigCollection = "Big collection"
+    }
+
+    /// The page id in `editorSample`'s link (Seed points it at a real page; benches find the link by it).
+    public static let linkId = "01JD8Y2K"
+    /// The end of the sentence with that link: screenshots put the caret there.
+    public static let caretAfter = "when they don't."
+
     public static let editorSample = """
-    # On writing slowly
-    Most of my notes apps wanted me to build a system before I could write a sentence. Blocks, databases, plugins, templates. This essay is about the opposite: tools that stay out of the way, and the [[Craft, and the cost of whimsy|p:01JD8Y2K]] when they don't.
+    # \(Titles.sample)
+    Most of my notes apps wanted me to build a system before I could write a sentence. Blocks, databases, plugins, templates. This essay is about the opposite: tools that stay out of the way, and the [[Craft, and the cost of whimsy|p:\(linkId)]] \(caretAfter)
 
     Good tools are **quiet**. 좋은 도구는 *조용하다*. 필요할 때만 나타나고, 나머지 시간에는 글이 주인공이다. Mixed lines like this one should keep **one baseline** — 한글과 English가 섞여도.
 
@@ -142,7 +163,7 @@ public enum SampleDocuments {
                       "마크다운은 평범한 텍스트이고 평범한 텍스트는 어떤 앱보다 오래 산다")
             .split(separator: " ").map(String.init)
 
-        var out = "# A very long note\n"
+        var out = "# \(Titles.long)\n"
         var words = 4
         var paragraph = 0
         while words < target {

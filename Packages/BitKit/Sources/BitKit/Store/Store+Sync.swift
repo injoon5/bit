@@ -23,13 +23,13 @@ import GRDB
 /// - Applying remote ops never creates outbox ops, except a merge result.
 extension Store {
 
-    public static let lastSeqKey = "lastSeq"
+    static let lastSeqKey = "lastSeq"
 
     // MARK: - Sending
 
     /// Outbox rows to push, oldest first. `includeInFlight` on (re)connect: rows
     /// sent before but never acked go again (the server dedupes by opId).
-    public nonisolated func pendingOps(includeInFlight: Bool, limit: Int = 200) -> [OutboxRow] {
+    nonisolated func pendingOps(includeInFlight: Bool, limit: Int = 200) -> [OutboxRow] {
         (try? pool.read { db in
             try OutboxRow.fetchAll(db, sql: """
                 SELECT * FROM outbox \(includeInFlight ? "" : "WHERE sentAt IS NULL") ORDER BY seq LIMIT ?
@@ -37,12 +37,12 @@ extension Store {
         }) ?? []
     }
 
-    public nonisolated var outboxCount: Int {
+    nonisolated var outboxCount: Int {
         (try? pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") }) ?? 0
     }
 
     /// Marks rows as in flight; they are never coalesced into again (M1-2).
-    public func markSent(_ opIds: [String]) async throws {
+    func markSent(_ opIds: [String]) async throws {
         guard !opIds.isEmpty else { return }
         try await pool.write { db in
             for id in opIds {
@@ -53,16 +53,20 @@ extension Store {
 
     /// The server has these ops (or rejected them for good): drop them. A
     /// page body op that got a seq becomes the page's `syncedBody`.
-    public func acknowledge(_ acks: [SyncAck]) async throws {
+    func acknowledge(_ acks: [SyncAck]) async throws {
         guard !acks.isEmpty else { return }
         try await pool.write { db in
-            for ack in acks {
-                guard let row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [ack.opId]) else { continue }
-                try db.execute(sql: "DELETE FROM outbox WHERE opId = ?", arguments: [ack.opId])
-                if ack.error == nil, row.entity == "page", case .string(let body)? = row.fields["body"] {
-                    try db.execute(sql: "UPDATE page SET syncedBody = ? WHERE id = ?", arguments: [body, row.entityId])
-                }
-            }
+            for ack in acks { try Self.removeFromOutbox(ack.opId, onServer: ack.error == nil, db: db) }
+        }
+    }
+
+    /// Drops an outbox row. If the server has it, a page body it carried is
+    /// now the page's `syncedBody`.
+    private static func removeFromOutbox(_ opId: String, onServer: Bool, db: Database) throws {
+        guard let row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [opId]) else { return }
+        try db.execute(sql: "DELETE FROM outbox WHERE opId = ?", arguments: [opId])
+        if onServer, row.entity == "page", case .string(let body)? = row.fields["body"] {
+            try db.execute(sql: "UPDATE page SET syncedBody = ? WHERE id = ?", arguments: [body, row.entityId])
         }
     }
 
@@ -73,45 +77,46 @@ extension Store {
         (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]) }) ?? nil
     }
 
-    /// Meta keys starting with `prefix`.
-    public nonisolated func metaKeys(prefix: String) -> [String] {
+    nonisolated func metaKeys(prefix: String) -> [String] {
         (try? pool.read { db in try String.fetchAll(db, sql: "SELECT key FROM meta WHERE key LIKE ? ESCAPE '\\'",
                                                          arguments: [prefix.replacingOccurrences(of: "_", with: "\\_") + "%"]) }) ?? []
     }
 
     public nonisolated func setMeta(_ key: String, _ value: String?) {
-        try? pool.write { db in
-            if let value {
-                try db.execute(sql: "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                               arguments: [key, value])
-            } else {
-                try db.execute(sql: "DELETE FROM meta WHERE key = ?", arguments: [key])
-            }
+        try? pool.write { db in try Self.setMeta(key, value, db: db) }
+    }
+
+    static func setMeta(_ key: String, _ value: String?, db: Database) throws {
+        if let value {
+            try db.execute(sql: "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                           arguments: [key, value])
+        } else {
+            try db.execute(sql: "DELETE FROM meta WHERE key = ?", arguments: [key])
         }
     }
 
     // MARK: - Receiving
 
-    public nonisolated var lastSeq: Int {
+    nonisolated var lastSeq: Int {
         (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.lastSeqKey]) })
             .flatMap { $0 }.flatMap(Int.init) ?? 0
     }
 
-    public struct RemoteResult: Sendable, Equatable {
-        public var applied = 0
+    struct RemoteResult: Sendable, Equatable {
+        var applied = 0
         /// Pages whose body was merged with an unsent local edit.
-        public var merged: [String] = []
+        var merged: [String] = []
         /// Paragraph conflicts (each kept a losing version as a revision).
-        public var conflicts = 0
+        var conflicts = 0
         /// Pages re-created because a tombstone arrived over an unsent edit.
-        public var recovered: [String] = []
+        var recovered: [String] = []
         /// Pages whose parent was deleted for good (here or elsewhere): moved to the top level.
-        public var rehomed: [String] = []
+        var rehomed: [String] = []
     }
 
     /// Applies remote ops (seq order) and persists `lastSeq` in the same transaction.
     @discardableResult
-    public func applyRemote(_ ops: [SyncOp], lastSeq: Int?) async throws -> RemoteResult {
+    func applyRemote(_ ops: [SyncOp], lastSeq: Int?) async throws -> RemoteResult {
         let result = try await pool.write { [self] db -> RemoteResult in
             var result = RemoteResult()
             for op in ops {
@@ -119,12 +124,7 @@ extension Store {
                 self.clock.withLock { $0.receive(hlc) }
                 if op.device == self.deviceId {
                     // Our own op, seen again (we reconnected before its ack): it is on the server.
-                    if let row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [op.opId]) {
-                        try db.execute(sql: "DELETE FROM outbox WHERE opId = ?", arguments: [op.opId])
-                        if case .string(let body)? = row.fields["body"] {
-                            try db.execute(sql: "UPDATE page SET syncedBody = ? WHERE id = ?", arguments: [body, row.entityId])
-                        }
-                    }
+                    try Self.removeFromOutbox(op.opId, onServer: true, db: db)
                     continue
                 }
                 if op.entity == "revision" {
@@ -135,12 +135,8 @@ extension Store {
                 result.applied += 1
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
-            try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('hlc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                           arguments: [self.clock.withLock { $0.last }.description])
-            if let lastSeq {
-                try db.execute(sql: "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                               arguments: [Self.lastSeqKey, String(lastSeq)])
-            }
+            try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
+            if let lastSeq { try Self.setMeta(Self.lastSeqKey, String(lastSeq), db: db) }
             return result
         }
         // A merge result is a new local op: let the engine send it.
@@ -148,20 +144,23 @@ extension Store {
         return result
     }
 
-    /// One entity of the server snapshot: its latest fields and each field's clock.
-    public struct SnapshotEntity: Codable, Sendable {
-        public var entity: String
-        public var id: String
-        public var fields: [String: JSONValue]
-        public var clocks: [String: String]
-        public var deleted: Bool
+    /// How far this device has applied the server's log (acks of our own ops
+    /// advance it too).
+    func setLastSeq(_ seq: Int) async throws {
+        try await pool.write { db in try Self.setMeta(Self.lastSeqKey, String(seq), db: db) }
+    }
+
+    /// The server compacted its log past our `lastSeq`: the next connect
+    /// bootstraps from the snapshot again (`lastSeq == 0`).
+    func resetToSnapshot() async throws {
+        try await setLastSeq(0)
     }
 
     /// Bootstraps from the server's snapshot (a new device, or one that fell
     /// behind compaction): each entity is applied as ops grouped by clock, so
     /// the same LWW and merge rules hold as for live ops.
     @discardableResult
-    public func applySnapshot(_ entities: [SnapshotEntity], seq: Int) async throws -> RemoteResult {
+    func applySnapshot(_ entities: [SyncSnapshot.Entity], seq: Int) async throws -> RemoteResult {
         var ops: [SyncOp] = []
         for e in entities {
             if e.deleted {
@@ -199,14 +198,11 @@ extension Store {
                 }
                 try Self.purge(op.id, db: db)
             }
-            try db.execute(sql: "INSERT INTO tombstone(id, hlc) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET hlc = excluded.hlc",
-                           arguments: [op.id, op.hlc])
+            try Self.setTombstone(op.id, hlc: op.hlc, db: db)
             return
         }
 
-        var page = local ?? Page(id: op.id, parentId: nil, sortKey: "", kind: .note, body: "", title: "", icon: nil,
-                                  iconColor: nil, font: nil, width: nil, printTemplate: nil, pinned: false, createdAt: hlc.date, updatedAt: hlc.date,
-                                  trashedAt: nil, dailyDate: nil, clocks: [:], syncedBody: nil)
+        var page = local ?? Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
         var stripped: [String] = []
         for (key, value) in op.fields where key != "body" && key != "deleted" {
             if let mine = page.clocks[key], mine >= op.hlc { continue }
@@ -230,9 +226,8 @@ extension Store {
                 let localNewer = page.clocks["body"].map { $0 > op.hlc } ?? false
                 let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
                 if merge.conflicts > 0 {
-                    let tick = clock.withLock { $0.tick() }
                     try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: "sync",
-                                          device: localNewer ? op.device : deviceId, tx: Tx(db: db, hlc: tick, device: deviceId, now: Date()))
+                                          device: localNewer ? op.device : deviceId, tx: tx(db))
                     result.conflicts += merge.conflicts
                 }
                 page.body = merge.text
@@ -255,10 +250,9 @@ extension Store {
 
         if let mergedBody {
             // The merge result is a new local edit, newer than both sides.
-            let tick = clock.withLock { $0.tick() }
-            let tx = Tx(db: db, hlc: tick, device: deviceId, now: Date())
+            let tx = try self.tx(db)
             try Self.enqueue(entity: "page", id: page.id, fields: ["body": .string(mergedBody)], tx: tx)
-            try db.execute(sql: "UPDATE page SET clocks = json_set(clocks, '$.body', ?) WHERE id = ?", arguments: [tick.description, page.id])
+            try db.execute(sql: "UPDATE page SET clocks = json_set(clocks, '$.body', ?) WHERE id = ?", arguments: [tx.hlc.description, page.id])
         }
     }
 
@@ -274,13 +268,12 @@ extension Store {
             ORDER BY sortKey, id
             """)
         guard !orphans.isEmpty else { return [] }
-        let tick = clock.withLock { $0.tick() }
-        let tx = Tx(db: db, hlc: tick, device: deviceId, now: Date())
+        let tx = try self.tx(db)
         for old in orphans {
             var page = old
             page.parentId = nil
             if page.kind == .note || page.kind == .collection {
-                page.sortKey = FractionalIndex.between(try Self.siblingKeys(parentId: nil, excluding: page.id, db: db).last?.key, nil)
+                page.sortKey = try Self.endOfTopLevel(excluding: page.id, db: db)
             }
             try Self.commit(&page, old: old, tx: tx)
         }
@@ -307,8 +300,7 @@ extension Store {
         switch page.kind {
         case .daily:
             guard let iso = page.dailyDate else { return "" }
-            let template = try String.fetchOne(db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
-            return PageText.normalizedBody(DailyNotes.body(for: iso, template: template ?? DailyNotes.defaultTemplate))
+            return try Self.dailyBody(iso, db: db)
         case .template:
             return DailyNotes.defaultTemplate
         default:
@@ -336,60 +328,33 @@ extension Store {
     }
 
     private static func purge(_ id: String, db: Database) throws {
-        for sql in ["DELETE FROM page WHERE id = ?", "DELETE FROM link WHERE sourceId = ?", "DELETE FROM task WHERE pageId = ?",
-                    "DELETE FROM revision WHERE pageId = ?", "DELETE FROM outbox WHERE entity = 'page' AND entityId = ?"] {
-            try db.execute(sql: sql, arguments: [id])
-        }
+        try deletePageRows(id, db: db)
+        try db.execute(sql: "DELETE FROM outbox WHERE entity = 'page' AND entityId = ?", arguments: [id])
     }
 
-    /// A page deleted elsewhere while we still had an unsent edit: keep the
-    /// text as a new top-level page (a new id, so the tombstone stays final).
+    /// A page deleted elsewhere while we still had an unsent edit: keep it
+    /// (text, icon, settings, properties) as a new top-level note with a new
+    /// id, so the tombstone stays final. Its share link stays with the old id.
     private nonisolated func recover(_ page: Page, db: Database) throws {
-        let tick = clock.withLock { $0.tick() }
-        let tx = Tx(db: db, hlc: tick, device: deviceId, now: Date())
-        let last = try String.fetchOne(db, sql: """
-            SELECT max(sortKey) FROM page WHERE parentId IS NULL AND kind IN ('note', 'collection') AND trashedAt IS NULL
-            """)
-        var copy = Page(id: PageID.make(now: tx.now), parentId: nil, sortKey: FractionalIndex.between(last, nil), kind: .note,
-                        body: page.body, title: page.title, icon: page.icon, iconColor: page.iconColor, font: page.font,
-                        width: page.width, printTemplate: page.printTemplate, pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
-                        clocks: [:], syncedBody: nil)
+        let tx = try self.tx(db)
+        var copy = page
+        try Self.moveProps(&copy, toParent: nil, db: db)
+        copy.id = PageID.make(now: tx.now)
+        copy.parentId = nil
+        copy.sortKey = try Self.endOfTopLevel(excluding: nil, db: db)
+        copy.kind = .note
+        copy.pinned = false
+        copy.createdAt = tx.now
+        copy.updatedAt = tx.now
+        copy.trashedAt = nil
+        copy.dailyDate = nil
+        copy.share = nil
+        copy.clocks = [:]
+        copy.syncedBody = nil
         try Self.commit(&copy, old: nil, tx: tx)
     }
 }
 
 extension HLC {
     var date: Date { Date(timeIntervalSince1970: Double(wallMs) / 1000) }
-}
-
-extension Page {
-    /// Sets one synced field from its op value (`syncFields()` in reverse).
-    mutating func set(_ key: String, _ value: JSONValue) {
-        func str() -> String? { if case .string(let s) = value { return s }; return nil }
-        func date() -> Date? { if case .number(let n) = value { return Date(timeIntervalSince1970: n / 1000) }; return nil }
-        switch key {
-        case "parentId": parentId = str()
-        case "sortKey": sortKey = str() ?? sortKey
-        case "kind": kind = str().flatMap(PageKind.init(rawValue:)) ?? kind
-        case "body": body = str() ?? body
-        case "icon": icon = str()
-        case "iconColor": iconColor = str()
-        case "font": font = str()
-        case "width": width = str()
-        case "printTemplate": printTemplate = str()
-        case "pinned": if case .bool(let b) = value { pinned = b }
-        case "createdAt": createdAt = date() ?? createdAt
-        case "trashedAt": trashedAt = date()
-        case "dailyDate": dailyDate = str()
-        case "schema": schema = value == .null ? nil : value.decode([PropDef].self)
-        case "views": views = value == .null ? nil : value.decode([CollectionView].self)
-        case "share": share = str()
-        case "propOrder": propOrder = value == .null ? nil : value.decode([String].self)
-        default:
-            if key.hasPrefix("props.") {
-                let k = String(key.dropFirst(6))
-                if let v = PropValue(json: value) { props[k] = v } else { props.removeValue(forKey: k) }
-            }
-        }
-    }
 }

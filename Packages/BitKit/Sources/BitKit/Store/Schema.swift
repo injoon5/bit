@@ -179,24 +179,20 @@ enum Schema {
     }
 }
 
-/// One row of the outbox.
-public struct OutboxRow: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = "outbox"
-    public var seq: Int64?
-    public var opId: String
-    public var entity: String
-    public var entityId: String
-    public var fields: [String: JSONValue]
-    public var hlc: String
-    public var device: String
-    public var createdAt: Date
-    public var sentAt: Date?
+struct OutboxRow: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "outbox"
+    var seq: Int64?
+    var opId: String
+    var entity: String
+    var entityId: String
+    var fields: [String: JSONValue]
+    var hlc: String
+    var device: String
+    var createdAt: Date
+    var sentAt: Date?
 
-    public var op: SyncOp {
-        var op = SyncOp(opId: opId, entity: entity, id: entityId, fields: fields,
-                        hlc: HLC(hlc) ?? HLC(wallMs: 0, counter: 0, node: device), device: device)
-        op.seq = nil
-        return op
+    var op: SyncOp {
+        SyncOp(opId: opId, entity: entity, id: entityId, fields: fields, hlc: HLC(hlc) ?? HLC(wallMs: 0, counter: 0, node: device), device: device)
     }
 }
 
@@ -218,23 +214,6 @@ public struct Revision: Sendable, Hashable, Identifiable {
     public var body: String
     public var at: Date
     public var reason: String
-}
-
-extension Page {
-    /// The fields that sync, as op values. `title` is derived, `updatedAt` and
-    /// `clocks` are local, so they don't travel.
-    func syncFields() -> [String: JSONValue] {
-        func s(_ v: String?) -> JSONValue { v.map(JSONValue.string) ?? .null }
-        func t(_ d: Date?) -> JSONValue { d.map { .number(($0.timeIntervalSince1970 * 1000).rounded()) } ?? .null }
-        return [
-            "parentId": s(parentId), "sortKey": .string(sortKey), "kind": .string(kind.rawValue),
-            "body": .string(body), "icon": s(icon), "iconColor": s(iconColor), "font": s(font),
-            "width": s(width), "printTemplate": s(printTemplate), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
-            "dailyDate": s(dailyDate),
-            "schema": schema.map(JSONValue.init(encoding:)) ?? .null, "views": views.map(JSONValue.init(encoding:)) ?? .null,
-            "share": s(share), "propOrder": propOrder.map(JSONValue.init(encoding:)) ?? .null,
-        ].merging(props.map { ("props." + $0.key, $0.value.json) }) { a, _ in a }
-    }
 }
 
 extension JSONValue {

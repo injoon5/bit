@@ -19,7 +19,6 @@ public struct MarkdownDocument: Sendable {
         public var style: LineStyle
 
         public var end: Int { start + length }
-        /// End including the newline.
         public var fullEnd: Int { start + length + (hasNewline ? 1 : 0) }
         public var range: Range<Int> { start..<end }
     }
@@ -75,7 +74,6 @@ public struct MarkdownDocument: Sendable {
         var replacement = Self.parseLines(text, in: regionStart..<newRegionEnd, firstIndex: first,
                                           state: lines[first].startState, isDocumentEnd: isDocumentEnd)
         var changedEnd = first + replacement.count
-        // Shift the following lines; re-parse while the incoming state differs.
         var state = replacement.last?.endState ?? .normal
         var cascading = true
         for k in (last + 1)..<lines.count {
@@ -89,7 +87,7 @@ public struct MarkdownDocument: Sendable {
                 line.endState = end
                 changedEnd = first + replacement.count + 1
             } else {
-                cascading = false  // the state matches again: the rest only shifts
+                cascading = false
             }
             state = line.endState
             replacement.append(line)
@@ -99,7 +97,6 @@ public struct MarkdownDocument: Sendable {
         return first..<changedEnd
     }
 
-    /// Splits `range` of `text` into lines and parses each one.
     static func parseLines(_ text: some UTF16Text, in range: Range<Int>, firstIndex: Int,
                            state: BlockState, isDocumentEnd: Bool) -> [Line] {
         let units = text.utf16Units(in: range)
@@ -126,14 +123,7 @@ public struct MarkdownDocument: Sendable {
         return result
     }
 
-    /// Absolute-coordinate helpers for consumers that don't want to add `start` themselves.
-    public func absoluteRuns(ofLine i: Int) -> [StyleRun] {
-        let s = lines[i].start
-        return lines[i].style.runs.map {
-            StyleRun(range: ($0.range.lowerBound + s)..<($0.range.upperBound + s), style: $0.style, payload: $0.payload)
-        }
-    }
-
+    /// A line's markers in document coordinates.
     public func absoluteMarkers(ofLine i: Int) -> [HiddenMarker] {
         let s = lines[i].start
         return lines[i].style.markers.map {

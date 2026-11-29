@@ -187,13 +187,63 @@ public struct PipeTable: Sendable, Equatable {
         let values = rows.map { $0[column] }.filter { !$0.isEmpty }
         guard !values.isEmpty else { return .text }
         if values.allSatisfy({ Self.number($0) != nil }) { return .number }
-        if values.allSatisfy({ $0.range(of: #"^@?\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }) { return .date }
+        if values.allSatisfy({ LineParser.isISODate($0.hasPrefix("@") ? $0.dropFirst() : $0[...]) }) { return .date }
         return .text
     }
 
     static func number(_ s: String) -> Double? {
         let t = s.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " $€₩£%"))
         return Double(t)
+    }
+
+    // MARK: - Editing (the Mac table, the iPhone grid and its editor)
+
+    /// A new empty column at `index`; widths, types and the sort move with the columns.
+    public mutating func insertColumn(at index: Int) {
+        let i = max(0, min(index, columnCount))
+        header.insert("", at: i)
+        align.insert(.none, at: i)
+        for r in rows.indices { rows[r].insert("", at: i) }
+        if !widths.isEmpty { widths.insert(widths.min() ?? 1, at: i) }
+        if !types.isEmpty { types.insert(.auto, at: i) }
+        if let s = sort, s.column >= i { sort = .init(column: s.column + 1, descending: s.descending) }
+    }
+
+    /// Deletes column `c`; widths, types and the sort move with the columns.
+    public mutating func removeColumn(at c: Int) {
+        guard c >= 0, c < columnCount else { return }
+        header.remove(at: c)
+        align.remove(at: c)
+        for r in rows.indices { rows[r].remove(at: c) }
+        if c < widths.count { widths.remove(at: c) }
+        if c < types.count { types.remove(at: c) }
+        if let s = sort { sort = s.column == c ? nil : s.column > c ? .init(column: s.column - 1, descending: s.descending) : s }
+    }
+
+    /// A new empty row at `index` (storage order).
+    public mutating func insertRow(at index: Int) {
+        rows.insert(Array(repeating: "", count: columnCount), at: max(0, min(index, rows.count)))
+    }
+
+    public mutating func appendRow() { insertRow(at: rows.count) }
+
+    /// Sorts by column `c`; the column it already sorts by again flips the direction.
+    public mutating func toggleSort(_ c: Int) {
+        sort = .init(column: c, descending: sort.map { $0.column == c && !$0.descending } ?? false)
+    }
+
+    public func columnTitle(_ c: Int) -> String { header[c].isEmpty ? Self.placeholder(column: c) : header[c] }
+
+    public static func placeholder(column c: Int) -> String { "Column \(c + 1)" }
+
+    /// Tab (`step` 1), ⇧Tab (-1) or Return from a cell, by display row: the
+    /// next cell, wrapping to the next row; nil past the last cell (where Tab
+    /// adds a row, whose first cell is the last row shown: empty cells sort last).
+    public func cell(after displayRow: Int, column: Int, step: Int) -> (displayRow: Int, column: Int)? {
+        let n = columnCount
+        let index = displayRow * n + column + step
+        guard index < rows.count * n else { return nil }
+        return (max(0, index) / n, max(0, index) % n)
     }
 }
 
@@ -210,34 +260,6 @@ public struct TableBlock: Sendable, Equatable {
 extension MarkdownDocument {
     public func tableBlocks(in text: some UTF16Text) -> [TableBlock] {
         Self.blocks(self, 0..<lines.count, text)
-    }
-
-    /// The table that line `index` belongs to, if any.
-    public func tableBlock(containingLine index: Int, in text: some UTF16Text) -> TableBlock? {
-        guard index < lines.count else { return nil }
-        switch lines[index].style.block {
-        case .tableRow, .tableDelimiter, .tableAttributes: break
-        default: return nil
-        }
-        var start = index
-        while start > 0 {
-            switch lines[start - 1].style.block {
-            case .tableRow, .tableDelimiter: start -= 1
-            default: return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-            }
-        }
-        return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-    }
-
-    private func tableBlocksFrom(_ start: Int, _ text: some UTF16Text) -> [TableBlock] {
-        var end = start
-        while end < lines.count {
-            switch lines[end].style.block {
-            case .tableRow, .tableDelimiter, .tableAttributes: end += 1
-            default: return Self.blocks(self, start..<end, text)
-            }
-        }
-        return Self.blocks(self, start..<end, text)
     }
 
     private static func blocks(_ doc: MarkdownDocument, _ r: Range<Int>, _ text: some UTF16Text) -> [TableBlock] {

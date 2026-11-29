@@ -7,14 +7,10 @@ import AppKit
 import UIKit
 #endif
 
-/// The one store per process.
 enum App {
     /// Nonisolated: the store is an actor with synchronous WAL reads, safe from any thread.
     nonisolated static let store: Store = {
-        // `-BitDatabase` (read directly: LaunchOptions is main-actor). A relative
-        // scratch path lives in tmp/ (the iOS container has no working directory).
-        let url = UserDefaults.standard.string(forKey: "BitDatabase").map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0)
-                                                           : FileManager.default.temporaryDirectory.appendingPathComponent($0) } ?? Store.defaultURL
+        let url = LaunchOptions.current.databaseURL ?? Store.defaultURL
         do {
             return try Store(url: url)
         } catch {
@@ -25,47 +21,64 @@ enum App {
     /// Seeds (if asked), purges old trash. Call once at launch.
     static func prepare() async {
         let store = App.store
-        if LaunchOptions.current.seed { try? await store.seedSamples() }
-        let extra = UserDefaults.standard.integer(forKey: "BitSeedExtra")
+        let options = LaunchOptions.current
+        if options.seed { try? await store.seedSamples() }
+        let extra = options.seedExtra
         if extra > 0, store.summaries().count < extra {
             for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
         }
         // A feature tour in your own vault (`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`).
-        if UserDefaults.standard.bool(forKey: "BitDemo") {
-            let dir = UserDefaults.standard.string(forKey: "BitDemoPhotos").map { URL(fileURLWithPath: $0) }
+        if options.demo {
+            let dir = options.demoPhotos.map { URL(fileURLWithPath: $0) }
             let files = (dir.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? [])
                 .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
             let photos = files.compactMap { url in
-                (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg",
-                                                                  name: url.lastPathComponent) }
+                (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) }
             }
-            let pdf = UserDefaults.standard.string(forKey: "BitDemoPDF").flatMap { path in
+            let pdf = options.demoPDF.flatMap { path in
                 (try? Data(contentsOf: URL(fileURLWithPath: path))).map { Store.DemoFile(data: $0, mime: "application/pdf", name: (path as NSString).lastPathComponent) }
             }
             let made = (try? await store.seedDemo(photos: photos, pdf: pdf)) ?? false
             print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
         }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
-        let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
-        if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
-            _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
+        let big = options.seedCollection
+        if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {
+            _ = try? await store.seedCollection(title: SampleDocuments.Titles.bigCollection, rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
-        let journal = UserDefaults.standard.integer(forKey: "BitSeedJournal")
+        let journal = options.seedJournal
         if journal > 0, store.journalDays().count < journal {
             try? await store.seedJournal(days: journal)
         }
-        try? await store.purgeTrash()
+        try? await store.purgeTrash(olderThan: Trash.retentionDays)
     }
 
-    /// The page a `-BitPage` argument names (a title prefix, `sample`, `long`, or `today`).
-    static func launchPage() async -> String? {
+    /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).
+    static func launchPage() async -> Place? {
         guard let name = LaunchOptions.current.page else { return nil }
-        let aliases = ["sample": "On writing slowly", "long": "A very long note"]
-        if name == "today" { return try? await store.dailyPage(DailyNotes.today()).id }
-        if name == "journal" || name == "tasks" { return ":" + name }   // the journal stream, Tasks (M5)
-        let title = aliases[name] ?? name
-        return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }?.id
+        let aliases = ["sample": SampleDocuments.Titles.sample, "long": SampleDocuments.Titles.long]
+        if name == "today" { return (try? await store.dailyPage(DailyNotes.today()).id).map(Place.page) }
+        if name == "journal" { return .journal }
+        if name == "tasks" { return .tasks }
+        return page(matching: aliases[name] ?? name).map { .page($0.id) }
+    }
+
+    /// The first page whose title contains `text` (the `-BitPage` and `-BitSharePage` flags).
+    static func page(matching text: String) -> PageSummary? {
+        store.summaries().first { $0.title.localizedCaseInsensitiveContains(text) }
+    }
+}
+
+/// The Trash (Q26): pages are deleted this many days after they are trashed
+/// (the launch purge, and what both Trash screens say).
+enum Trash {
+    static let retentionDays = 30
+
+    static var note: String { "Pages are deleted after \(retentionDays) days." }
+
+    static func daysLeft(trashedAt: Date) -> Int {
+        max(0, retentionDays - (Calendar.current.dateComponents([.day], from: trashedAt, to: Date()).day ?? 0))
     }
 }
 
@@ -98,6 +111,7 @@ struct PageTree {
     /// Daily notes, newest first.
     let journal: [PageSummary]
     private let parents: [String: String]
+    private let nodes: [String: Node]
     /// Rows per collection (they aren't nodes).
     let rowCounts: [String: Int]
 
@@ -114,11 +128,17 @@ struct PageTree {
         }
         // A collection's rows stay out of the tree (2-1): the collection shows them,
         // and a big one would bury the sidebar. Its row count still shows.
+        var nodes: [String: Node] = [:]
         func build(_ parent: String?, depth: Int) -> [Node] {
             guard depth < 64 else { return [] }
-            return (kids[parent] ?? []).map { Node(summary: $0, children: $0.kind == .collection ? [] : build($0.id, depth: depth + 1)) }
+            return (kids[parent] ?? []).map {
+                let node = Node(summary: $0, children: $0.kind == .collection ? [] : build($0.id, depth: depth + 1))
+                nodes[node.id] = node
+                return node
+            }
         }
         roots = build(nil, depth: 0)
+        self.nodes = nodes
         rowCounts = Dictionary(uniqueKeysWithValues: summaries.filter { $0.kind == .collection }.map { ($0.id, kids[$0.id]?.count ?? 0) })
         pinned = summaries.filter(\.pinned)
         journal = summaries.filter { $0.kind == .daily }.sorted { ($0.dailyDate ?? "") > ($1.dailyDate ?? "") }
@@ -135,17 +155,35 @@ struct PageTree {
         return result
     }
 
-    func path(of id: String) -> String {
-        ancestors(of: id).map(\.displayTitle).joined(separator: " › ")
+    /// Where a page lives, as lists show it under its title.
+    func locationLabel(of s: PageSummary) -> String {
+        Self.locationLabel(kind: s.kind, ancestors: ancestors(of: s.id))
     }
 
+    /// "Journal" for a daily note, else the path of its parents. (Trashed
+    /// pages aren't in a tree: their ancestors come from the store.)
+    static func locationLabel(kind: PageKind, ancestors: @autoclosure () -> [PageSummary]) -> String {
+        kind == .daily ? "Journal" : ancestors().map(\.displayTitle).joined(separator: " › ")
+    }
+
+    func node(_ id: String) -> Node? { nodes[id] }
+
+    /// A collection's rows, a page's subpages.
     func childCount(of id: String) -> Int {
-        func find(_ nodes: [Node]) -> Node? {
-            for n in nodes { if n.id == id { return n }; if let f = find(n.children) { return f } }
-            return nil
-        }
-        if let rows = rowCounts[id] { return rows }
-        return find(roots)?.children.count ?? 0
+        rowCounts[id] ?? nodes[id]?.children.count ?? 0
+    }
+}
+
+/// Open Quickly (Mac) and the Library's search (iPhone): fuzzy title matches
+/// first (they also catch 초성 and partial words), then full-text hits from
+/// FTS5. An empty query shows the app's own list.
+enum PageSearch {
+    static func results(query q: String, tree: PageTree, whenEmpty: () -> [PageSummary]) -> [SearchResult] {
+        guard !q.isEmpty else { return whenEmpty().map { SearchResult(summary: $0, snippet: "", titleMatch: true) } }
+        let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
+            .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
+        var seen = Set(fuzzy.map(\.id))
+        return fuzzy + App.store.search(q).filter { seen.insert($0.id).inserted }
     }
 }
 
@@ -160,24 +198,6 @@ extension Page {
 }
 
 extension IconColor {
-    nonisolated var platformColor: PlatformColor {
-        switch self {
-        case .red: .systemRed
-        case .orange: .systemOrange
-        case .yellow: .systemYellow
-        case .green: .systemGreen
-        case .mint: .systemMint
-        case .teal: .systemTeal
-        case .cyan: .systemCyan
-        case .blue: .systemBlue
-        case .indigo: .systemIndigo
-        case .purple: .systemPurple
-        case .pink: .systemPink
-        case .brown: .systemBrown
-        case .gray: .systemGray
-        }
-    }
-
     var name: String { rawValue.capitalized }
 }
 
@@ -222,7 +242,6 @@ final class PageSession {
         }
     }
 
-    /// The editor's text changed.
     func textChanged() {
         // An edit while the app isn't active (dictation, an agent, a test via
         // Accessibility) saves right away: a background app's timers are
@@ -238,22 +257,51 @@ final class PageSession {
 
     /// Saves now if there are unsaved edits (closing, switching pages, backgrounding).
     func save() {
-        saveTimer?.invalidate()
-        saveTimer = nil
-        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
-        lastSaved = PageText.normalizedBody(text)
-        let id = pageId
-        Task { try? await App.store.updateBody(id, body: text) }
+        _ = write()
     }
 
     /// Saves unsaved edits and returns once they are in the store (before a
     /// revert, so the restore is ordered after them).
     func saveAndWait() async {
+        await write()?.value
+    }
+
+    /// Every session's body writes, one after another: the last one done
+    /// means all are (quitting, going to the background).
+    private static var lastWrite: Task<Void, Never>?
+    private static var writesInFlight = 0
+
+    /// True while a save is on its way to the store.
+    static var isWriting: Bool { writesInFlight > 0 }
+
+    /// Returns once every save made so far is in the store.
+    static func writesFinished() async {
+        await lastWrite?.value
+    }
+
+    private func write() -> Task<Void, Never>? {
         saveTimer?.invalidate()
         saveTimer = nil
-        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
-        lastSaved = PageText.normalizedBody(text)
-        try? await App.store.updateBody(pageId, body: text)
+        guard let text = textView?.markdown else { return nil }
+        let body = PageText.normalizedBody(text)
+        guard body != lastSaved else { return nil }
+        let previous = lastSaved
+        lastSaved = body
+        let id = pageId, before = Self.lastWrite
+        Self.writesInFlight += 1
+        let task = Task { [weak self] in
+            defer { Self.writesInFlight -= 1 }
+            await before?.value
+            do {
+                try await App.store.updateBody(id, body: text)
+            } catch {
+                print("bit: couldn't save \(id): \(error)")
+                // Still unsaved: the next save writes it again.
+                if let self, self.lastSaved == body { self.lastSaved = previous }
+            }
+        }
+        Self.lastWrite = task
+        return task
     }
 
     /// Saves, then brings back a kept version (it arrives as a change made elsewhere).
@@ -272,10 +320,10 @@ final class PageSession {
         self.page = page
         pageChanged?(page)
         guard let page, let textView else { return }
-        let current = textView.engine.storage.string
+        let current = textView.markdown
         if page.body == lastSaved || page.body == PageText.normalizedBody(current) { return }
         // Changed elsewhere.
-        if textView.engine.isComposing() {
+        if textView.isComposing {
             pendingRemote = page
             retryTimer?.invalidate()
             retryTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -295,119 +343,6 @@ final class PageSession {
         lastSaved = page.body
         textView.applyExternalText(merged.text)
         if PageText.normalizedBody(merged.text) != page.body { textChanged() }
-    }
-}
-
-// MARK: - Completion items
-
-/// One row of `[[` / `@` completion.
-struct CompletionItem: Hashable {
-    enum Action: Hashable {
-        case page(id: String, title: String)
-        case create(title: String)
-        case date(iso: String)
-        case slash(SlashCommand)
-    }
-    var title: String
-    var subtitle: String
-    var symbol: String
-    var tint: PlatformColor?
-    var action: Action
-}
-
-enum Completion {
-
-    /// The "new page" row for a link trigger: always offered (the iPhone pins it
-    /// at the end of the suggestion row; the Mac lists it last).
-    static func createItem(for trigger: CompletionTrigger) -> CompletionItem? {
-        guard case .link(_, let query) = trigger else { return nil }
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return CompletionItem(title: q.isEmpty ? "New Page" : "Create “\(q)”", subtitle: "New page", symbol: "plus",
-                              action: .create(title: q))
-    }
-
-    /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
-    static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
-        switch trigger {
-        case .slash(_, let query):
-            return SlashCommand.matches(query, includeImage: supportsImages).prefix(12).map {
-                CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
-            }
-        case .date(_, let query):
-            return DateQuery.suggestions(for: query).prefix(8).map {
-                CompletionItem(title: $0.label, subtitle: $0.iso == $0.label ? "" : $0.detail, symbol: "calendar",
-                               action: .date(iso: $0.iso))
-            }
-        case .link(_, let query):
-            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template }
-            let tree = PageTree(summaries)
-            let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-            let q = query.trimmingCharacters(in: .whitespaces)
-            let aliases = q.isEmpty ? [:] : App.store.aliases()
-            var scored: [(PageSummary, Int)] = []
-            var viaAlias: [String: String] = [:]
-            for s in summaries {
-                let recency = recentRank[s.id].map { 30 - min(30, $0) } ?? 0
-                if q.isEmpty {
-                    if recentRank[s.id] != nil { scored.append((s, recency)) }
-                } else if let score = FuzzyMatch.score(q, s.displayTitle) {
-                    scored.append((s, score * 2 + recency))
-                } else if let (alias, score) = (aliases[s.id] ?? []).compactMap({ a in FuzzyMatch.score(q, a).map { (a, $0) } }).max(by: { $0.1 < $1.1 }) {
-                    // Found by an alias (4-3): the link shows the alias, like Obsidian.
-                    viaAlias[s.id] = alias
-                    scored.append((s, score * 2 + recency))
-                }
-            }
-            scored.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.displayTitle < $1.0.displayTitle }
-            var rows = scored.prefix(q.isEmpty ? 8 : 12).map { s, _ in
-                if let alias = viaAlias[s.id] {
-                    return CompletionItem(title: alias, subtitle: "\(s.displayTitle), alias", symbol: s.symbol, tint: s.tint,
-                                          action: .page(id: s.id, title: alias))
-                }
-                return CompletionItem(title: s.displayTitle, subtitle: s.kind == .daily ? "Journal" : tree.path(of: s.id),
-                                      symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
-            }
-            if !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
-                rows.append(CompletionItem(title: "Create page “\(q)”", subtitle: "New page", symbol: "plus",
-                                           action: .create(title: q)))
-            }
-            return Array(rows)
-        }
-    }
-
-    /// `/image` shows once pasting and picking images exist (M3 images).
-    nonisolated(unsafe) static var supportsImages = true
-
-    /// The edit a slash command makes, from the text view's current text.
-    static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
-        #if os(macOS)
-        let text = textView.string as NSString
-        #else
-        let text = textView.text as NSString
-        #endif
-        guard trigger.range.upperBound <= text.length else { return nil }
-        return EditCommands.slash(command, text: text, document: textView.engine.document, trigger: trigger.range)
-    }
-
-    /// The text that replaces the trigger when `item` is picked. Creating a page writes it first.
-    static func insertion(for item: CompletionItem, trigger: CompletionTrigger, parentId: String?) async -> String? {
-        switch item.action {
-        case .slash:
-            return nil   // handled by `slashEdit`
-        case .date(let iso):
-            return "@\(iso)"
-        case .page(let id, let title):
-            return link(id: id, title: title)
-        case .create(let title):
-            guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
-            return link(id: page.id, title: title.isEmpty ? "Untitled" : title)
-        }
-    }
-
-    static func link(id: String, title: String) -> String {
-        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
-            .replacingOccurrences(of: "[[", with: "[ [")
-        return "[[\(clean)|p:\(id)]]"
     }
 }
 
@@ -433,6 +368,14 @@ enum Export {
 /// version was kept, and why. Restoring keeps the current text as a version
 /// first, so a revert can itself be reverted (M2-9).
 enum RevisionLabels {
+    /// How many versions each app's Revert To lists.
+    #if os(macOS)
+    static let menuLimit = 30
+    #else
+    static let menuLimit = 20
+    #endif
+    static let noneTitle = "No Earlier Versions"
+
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateStyle = .medium

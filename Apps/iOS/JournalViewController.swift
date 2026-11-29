@@ -1,5 +1,4 @@
 import UIKit
-import QuickLook
 import BitKit
 import BitTextKit
 
@@ -16,36 +15,39 @@ import BitTextKit
 ///   and the day picked is made, appears in place and gets the caret.
 /// - The formatting bar floats above the keyboard, as in the editor, and the
 ///   caret line stays in view while you type.
-final class JournalViewController: UIViewController, UICollectionViewDelegate, BitTextViewCompletionDelegate {
+final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
-    nonisolated private enum Item: Hashable, Sendable {
-        case day(String)
-        /// The days strictly between two shown days, newest first.
-        case gap(newer: String, older: String)
-    }
+    private typealias Item = JournalStream.Item
 
     private var collectionView: JournalCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
     private var days: [JournalDay] = []
     private var byIso: [String: JournalDay] = [:]
+    private var stream = JournalStream(days: [], today: "", opened: [])
     private var observation: StoreObservation?
+    /// The day whose note was last made sure of.
+    private var madeToday: String?
     /// Blank days opened in this visit: they stay until you leave.
     private var opened = Set<String>()
-    /// Made on the first edit: its glass buttons cost ~230 ms the first time
-    /// (Simulator, Release), which opening the stream shouldn't pay.
-    private lazy var bar = FormattingBar()
-    private var barReady = false
+    /// The bar is made on the first edit (its glass buttons cost ~230 ms the
+    /// first time, Simulator, Release), which opening the stream shouldn't pay.
+    /// A day leaves itself out of `[[`; a page made from it goes to the top level.
+    private lazy var barHost: FormattingBarHost = {
+        let host = FormattingBarHost(screen: self, showsAttach: false) { [weak self] tv in
+            Completion.Context(pageId: self?.cells.allObjects.first { $0.textView === tv }?.session?.pageId, parentId: nil)
+        }
+        host.onComplete = { [weak self] tv in self?.activate(tv) }
+        return host
+    }()
     private weak var active: BitTextView?
-    private var completionItems: [CompletionItem] = []
-    private var trigger: CompletionTrigger?
     private let cells = NSHashTable<JournalDayCell>.weakObjects()
     private var scrolledToToday = false
     /// The day to scroll to (and unfold) once it is in the stream.
     private var pendingScroll: String?
 
-    /// Benchmarks: when the stream first laid out its days.
-    var onFirstLayout: (() -> Void)?
-    private(set) var created = CACurrentMediaTime()
+    /// The journal benchmark's one hook: when the stream first laid out its
+    /// days, with the scroll view it sweeps.
+    var onFirstLayout: ((UICollectionView) -> Void)?
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -55,8 +57,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    var scrollView: UICollectionView { collectionView }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -89,25 +89,14 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         navigationItem.rightBarButtonItem?.accessibilityLabel = "Go to Date"
 
         observation = App.store.observeJournal { [weak self] days in self?.apply(days) }
-        // Today always has a note to write in.
-        Task { try? await App.store.dailyPage(DailyNotes.today()) }
         NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveAll() }
-        }
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.observation = App.store.observeJournal { [weak self] days in self?.apply(days) }
-                Task { try? await App.store.dailyPage(DailyNotes.today()) }
-            }
         }
         NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { [weak self] note in
             let id = (note.object as AnyObject?).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self, let id, let tv = self.cells.allObjects.first(where: { ObjectIdentifier($0.textView) == id })?.textView else { return }
-                self.active = tv
-                if !self.barReady { self.configureBar() }
-                self.bar.textView = tv
+                self.activate(tv)
                 self.revealCaret(animated: true)
             }
         }
@@ -137,7 +126,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
         if !laidOutOnce, !days.isEmpty, !collectionView.visibleCells.isEmpty {
             laidOutOnce = true
-            onFirstLayout?()
+            onFirstLayout?(collectionView)
         }
     }
 
@@ -149,13 +138,11 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             cells.add(cell)
             cell.owner = self
             cell.configure(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
-            // A gap marker draws its own hairlines: no rule above it.
-            let items = dataSource.snapshot().itemIdentifiers
-            if ip.item + 1 < items.count, case .gap = items[ip.item + 1] { cell.showsRule = false } else { cell.showsRule = true }
+            cell.showsRule = !stream.isFollowedByGap(ip.item)
         }
         let gapCell = UICollectionView.CellRegistration<JournalGapCell, Item> { [weak self] cell, _, item in
             guard let self, case .gap(let newer, let older) = item else { return }
-            let skipped = Self.days(between: newer, and: older)
+            let skipped = JournalStream.skipped(newer: newer, older: older)
             cell.configure(skipped: skipped) { [weak self] iso in self?.goTo(iso) } pickDate: { [weak self] in
                 self?.showDatePicker(from: skipped.last, to: skipped.first)
             }
@@ -168,35 +155,13 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
     }
 
-    /// The days strictly between two ISO days, newest first.
-    static func days(between newer: String, and older: String) -> [String] {
-        var out: [String] = []
-        var d = DailyNotes.adding(days: -1, to: newer)
-        while d > older, out.count < 4000 {
-            out.append(d)
-            d = DailyNotes.adding(days: -1, to: d)
-        }
-        return out
-    }
-
-    /// Shown: days with writing, today, and days opened this visit.
-    private func isShown(_ day: JournalDay) -> Bool {
-        !day.isBlank || day.iso == DailyNotes.today() || opened.contains(day.iso)
-    }
-
-    private func items(for days: [JournalDay]) -> [Item] {
-        let shown = days.filter(isShown).map(\.iso)
-        var items: [Item] = []
-        for (i, iso) in shown.enumerated() {
-            if i > 0, DailyNotes.adding(days: -1, to: shown[i - 1]) != iso {
-                items.append(.gap(newer: shown[i - 1], older: iso))
-            }
-            items.append(.day(iso))
-        }
-        return items
-    }
-
     private func apply(_ new: [JournalDay]) {
+        // Today always has a note to write in: made on opening and when the day changes.
+        let today = DailyNotes.today()
+        if madeToday != today {
+            madeToday = today
+            Task { try? await App.store.dailyPage(today) }
+        }
         let old = byIso
         days = new
         byIso = Dictionary(new.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
@@ -208,9 +173,11 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     }
 
     private func reloadItems(changedFrom old: [String: JournalDay]) {
+        let shown = stream
+        stream = JournalStream(days: days, today: DailyNotes.today(), opened: opened)
         var snap = NSDiffableDataSourceSnapshot<Int, Item>()
         snap.appendSections([0])
-        snap.appendItems(items(for: days))
+        snap.appendItems(stream.items)
         // A day whose page appeared (today's, just made) gets its text.
         let changed = snap.itemIdentifiers.filter { item in
             guard case .day(let iso) = item, let o = old[iso], let n = byIso[iso] else { return false }
@@ -218,15 +185,10 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
         // ...and a day whose next item changed (a gap came or went) gets its rule right.
         let items = snap.itemIdentifiers
-        func beforeGaps(_ all: [Item]) -> Set<Item> {
-            Set(all.indices.compactMap { i -> Item? in
-                if case .gap = all[i], i > 0 { return all[i - 1] }
-                return nil
-            })
+        func beforeGaps(_ s: JournalStream) -> Set<Item> {
+            Set(s.items.indices.filter { s.isFollowedByGap($0) }.map { s.items[$0] })
         }
-        let before = beforeGaps(dataSource.snapshot().itemIdentifiers)
-        let now = beforeGaps(items)
-        let rules = before.symmetricDifference(now).filter { items.contains($0) && !changed.contains($0) }
+        let rules = beforeGaps(shown).symmetricDifference(beforeGaps(stream)).filter { items.contains($0) && !changed.contains($0) }
         snap.reconfigureItems(changed + rules)
         dataSource.apply(snap, animatingDifferences: false)
     }
@@ -305,113 +267,24 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         collectionView.revealRect(rect, animated: animated)
     }
 
-    // MARK: - Formatting bar (as in the editor)
+    // MARK: - Formatting bar and text view callbacks (as in the editor)
 
-    private func configureBar() {
-        barReady = true
-        bar.onPick = { [weak self] item in self?.accept(item) }
-        bar.showsAttach = false
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.alpha = 0
-        bar.isHidden = true
-        view.addSubview(bar)
-        NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -4),
-            bar.heightAnchor.constraint(equalToConstant: FormattingBar.height),
-        ])
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = collectionView
-        edge.edge = .bottom
-        bar.addInteraction(edge)
-        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setBarVisible(showing) }
+    /// A day's text became the one being edited: the bar (made now if needed) follows it.
+    private func activate(_ tv: BitTextView) {
+        active = tv
+        if !barHost.isMade {
+            barHost.pinAboveKeyboard(in: view, scrollView: collectionView)
+            NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revealCaret(animated: true) }
             }
         }
-        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.revealCaret(animated: true) }
-        }
+        barHost.textView = tv
     }
-
-    private func setBarVisible(_ visible: Bool) {
-        let show = visible && active?.isFirstResponder == true && view.window != nil
-        guard show != !bar.isHidden || bar.alpha != (show ? 1 : 0) else { return }
-        if show { bar.isHidden = false }
-        let inset = show ? FormattingBar.height + 4 : 0
-        collectionView.contentInset.bottom = inset
-        collectionView.verticalScrollIndicatorInsets.bottom = inset
-        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
-            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
-        }
-    }
-
-    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
-        active = textView
-        if !barReady { configureBar() }
-        bar.textView = textView
-        self.trigger = trigger
-        let pageId = (cells.allObjects.first { $0.textView === textView })?.session?.pageId
-        let all = trigger.map { Completion.items(for: $0, excluding: pageId) } ?? []
-        let suggestions = all.filter { if case .create = $0.action { return false }; return true }
-        let create = trigger.flatMap(Completion.createItem(for:))
-        completionItems = suggestions + (create.map { [$0] } ?? [])
-        bar.show(suggestions: suggestions, create: create)
-    }
-
-    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
-        guard trigger != nil, !completionItems.isEmpty else { return false }
-        switch command {
-        case .accept: accept(completionItems[0])
-        case .cancel: textView.closeCompletion()
-        case .up, .down: return false
-        }
-        return true
-    }
-
-    private func accept(_ item: CompletionItem) {
-        guard let trigger, let textView = active else { return }
-        if case .slash(let command) = item.action {
-            textView.closeCompletion()
-            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
-            return
-        }
-        textView.closeCompletion()
-        Task { @MainActor in
-            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: nil),
-                  trigger.range.upperBound <= (textView.text as NSString).length else { return }
-            let caret = trigger.range.lowerBound + (insertion as NSString).length
-            textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
-        }
-    }
-
-    // MARK: - Text view callbacks (as in the editor)
 
     func wire(_ tv: BitTextView) {
-        tv.completionDelegate = self
-        tv.callbacks.openPage = { [weak self] id in self?.openPage(id) }
-        tv.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
-        tv.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
-        tv.callbacks.openAttachment = { [weak self] src in
-            guard let self, let url = AttachmentServices.namedFile(src) else { return }
-            let ql = QLPreviewController()
-            let source = PreviewSource(url: url)
-            ql.dataSource = source
-            objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            self.present(ql, animated: true)
-        }
-        tv.callbacks.editTable = { [weak self] table, save in
-            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
-            nav.sheetPresentationController?.detents = [.medium(), .large()]
-            nav.sheetPresentationController?.prefersGrabberVisible = true
-            self?.present(nav, animated: true)
-        }
-        tv.makeEmbed = { [weak self] id, view in
-            let v = EmbeddedCollectionView(collectionId: id, view: view)
-            v.onOpen = { id in self?.openPage(id) }
-            return v
-        }
+        tv.completionDelegate = barHost
+        PageHost.wire(tv, in: self, openPage: { [weak self] id in self?.openPage(id) },
+                      openDate: { [weak self] iso in self?.openDay(iso) })
     }
 }
 
@@ -443,7 +316,12 @@ final class JournalCollectionView: UICollectionView {
 /// scroll (the stream does), sized to its text. The title line is a button
 /// to the full page, with a quiet chevron after the title.
 final class JournalDayCell: UICollectionViewCell {
-    let textView = BitTextView(theme: .iPhone)
+    let textView: BitTextView = {
+        // A day's title is a header in the stream, not a page title (your note: too big).
+        var theme = EditorTheme.iPhone
+        theme.titleScale = 22.0 / 17
+        return BitTextView(theme: theme)
+    }()
     private(set) var session: PageSession?
     private(set) var iso: String?
     weak var owner: JournalViewController? {
@@ -461,10 +339,6 @@ final class JournalDayCell: UICollectionViewCell {
         textView.automaticFullLayout = false
         textView.ownsUndo = true
         textView.isScrollEnabled = false
-        // A day's title is a header in the stream, not a page title (your note: too big).
-        var theme = textView.engine.theme
-        theme.titleScale = 22.0 / 17
-        textView.engine.theme = theme
         textView.textContainerInset = UIEdgeInsets(top: 14, left: BitLook.textMargin, bottom: 18, right: BitLook.textMargin)
         textView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(textView)
@@ -525,9 +399,7 @@ final class JournalDayCell: UICollectionViewCell {
         let key = page?.font ?? ""
         guard key != fontKey else { return }
         fontKey = key
-        var theme = textView.engine.theme
-        theme.font = page?.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro
-        if theme != textView.engine.theme { textView.engine.theme = theme }
+        textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro)
     }
 
     func focusAtEnd() {
@@ -602,7 +474,7 @@ final class JournalGapCell: UICollectionViewCell {
         for v in [left, right, label, button] as [UIView] { contentView.addSubview(v) }
         button.showsMenuAsPrimaryAction = true
         button.addAction(UIAction { [weak self] _ in
-            guard let self, self.skipped.count > 31 else { return }
+            guard let self, self.skipped.count > JournalStream.menuLimit else { return }
             self.onPickDate?()
         }, for: .primaryActionTriggered)
     }
@@ -614,30 +486,18 @@ final class JournalGapCell: UICollectionViewCell {
         self.skipped = skipped
         onPick = pick
         onPickDate = pickDate
-        label.text = skipped.count == 1 ? Self.shortName(skipped[0]) : "\(skipped.count) days"
+        label.text = DailyNotes.gapLabel(skipped)
         button.accessibilityLabel = skipped.count == 1 ? "Write on \(label.text ?? "")" : "\(skipped.count) days without notes"
-        if skipped.count <= 31 {
+        if skipped.count <= JournalStream.menuLimit {
             button.showsMenuAsPrimaryAction = true
             button.menu = UIMenu(title: skipped.count == 1 ? "" : "Write on", children: skipped.map { iso in
-                UIAction(title: Self.longName(iso), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.onPick?(iso) }
+                UIAction(title: DailyNotes.title(for: iso), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.onPick?(iso) }
             })
         } else {
             button.showsMenuAsPrimaryAction = false
             button.menu = nil
         }
         setNeedsLayout()
-    }
-
-    static func shortName(_ iso: String) -> String {
-        guard let d = DailyNotes.date(fromISO: iso) else { return iso }
-        let sameYear = iso.prefix(4) == DailyNotes.today().prefix(4)
-        return sameYear ? d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-            : d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
-    }
-
-    static func longName(_ iso: String) -> String {
-        guard let d = DailyNotes.date(fromISO: iso) else { return iso }
-        return d.formatted(.dateTime.weekday(.wide).month(.wide).day())
     }
 
     override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority h: UILayoutPriority,

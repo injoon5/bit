@@ -31,8 +31,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
             content.text = r.summary.displayTitle
             content.image = UIImage(systemName: r.summary.symbol)
             content.imageProperties.tintColor = r.summary.tint
-            let path = r.summary.kind == .daily ? "Journal" : tree.path(of: r.id)
-            content.secondaryText = r.snippet.isEmpty ? path : r.snippet
+            content.secondaryText = r.snippet.isEmpty ? tree.locationLabel(of: r.summary) : r.snippet
             content.secondaryTextProperties.color = .secondaryLabel
             content.secondaryTextProperties.numberOfLines = 2
             cell.contentConfiguration = content
@@ -83,14 +82,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     }
 
     private func run(_ q: String) {
-        if q.isEmpty {
-            results = RecentPages.ids.compactMap { tree.all[$0] }.prefix(15).map { SearchResult(summary: $0, snippet: "", titleMatch: true) }
-        } else {
-            let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
-                .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
-            var seen = Set(fuzzy.map(\.id))
-            results = fuzzy + App.store.search(q).filter { seen.insert($0.id).inserted }
-        }
+        results = PageSearch.results(query: q, tree: tree) { [tree] in Array(RecentPages.ids.compactMap { tree.all[$0] }.prefix(15)) }
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0])
         snap.appendItems(results.map(\.id))
@@ -108,15 +100,16 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
 
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
-                     onNewSubpage: @escaping () -> Void, onDeleted: @escaping () -> Void,
-                     extra: [UIMenuElement] = []) -> UIMenu {
+                     onDeleted: @escaping () -> Void, extra: [UIMenuElement] = []) -> UIMenu {
         var top: [UIMenuElement] = [
             UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
                 Task { try? await App.store.setPinned(s.id, !s.pinned) }
             },
         ]
         if s.kind != .daily && s.kind != .template {
-            top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { _ in onNewSubpage() })
+            top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { [weak vc] _ in
+                if let vc { PageHost.newPage(parent: s.id, from: vc) }
+            })
             top.append(UIAction(title: "Move…", image: UIImage(systemName: "folder")) { _ in
                 vc.present(UINavigationController(rootViewController: MovePageSheet(pageId: s.id)), animated: true)
             })
@@ -160,11 +153,7 @@ final class PagePreviewController: UIViewController {
         tv.isEditable = false
         tv.isSelectable = false
         tv.load(App.store.page(pageId)?.body ?? "")
-        if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) {
-            var theme = tv.engine.theme
-            theme.font = font
-            tv.engine.theme = theme
-        }
+        if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) { tv.setPage(font: font) }
         view = tv
     }
 }
@@ -259,7 +248,7 @@ final class TrashViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        items.isEmpty ? "The Trash is empty." : "Pages are deleted after 30 days."
+        items.isEmpty ? "The Trash is empty." : Trash.note
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -295,8 +284,6 @@ final class TrashViewController: UITableViewController {
 
 // MARK: - "Aa"
 
-/// The page's "Aa" sheet (design 03): font, width, counts. Stock inset-grouped
-/// list with segmented controls.
 /// A sheet whose medium-ish detent is exactly its content's height.
 protocol FittingSheet: UIViewController {
     var fittingHeight: CGFloat { get }
@@ -362,7 +349,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             let face = font == .newYork ? (base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 34) } ?? base) : base
             var config = UIButton.Configuration.gray()
             config.attributedTitle = AttributedString("Aa", attributes: AttributeContainer([.font: face]))
-            config.attributedSubtitle = AttributedString(font == .newYork ? "New York" : "SF Pro",
+            config.attributedSubtitle = AttributedString(font.title,
                                                          attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .footnote)]))
             config.titleAlignment = .center
             config.titlePadding = 2
@@ -380,20 +367,17 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
                 _ = self
             }
             b.tag = font == current ? 1 : 0
-            b.accessibilityLabel = font == .newYork ? "New York" : "SF Pro"
+            b.accessibilityLabel = font.title
             b.accessibilityTraits = font == current ? [.button, .selected] : .button
             fontTiles.append(b)
             tiles.addArrangedSubview(b)
         }
 
-        let width = UISegmentedControl(items: PageWidth.allCases.map { w in
-            switch w { case .narrow: "Narrow"; case .standard: "Standard"; case .wide: "Wide" }
-        })
+        let width = UISegmentedControl(items: PageWidth.allCases.map(\.title))
         width.selectedSegmentIndex = PageWidth.allCases.firstIndex { $0.rawValue == (page?.width ?? PageWidth.standard.rawValue) } ?? 1
         width.addAction(UIAction { [pageId] action in
             let c = action.sender as! UISegmentedControl
-            let font = App.store.page(pageId)?.font
-            Task { try? await App.store.setSettings(pageId, font: font, width: PageWidth.allCases[c.selectedSegmentIndex].rawValue) }
+            PageSettings.set(pageId, width: PageWidth.allCases[c.selectedSegmentIndex])
         }, for: .valueChanged)
 
         // Share (D12, M4), as one inset card: the mode (a stock pop-up), the
@@ -401,14 +385,14 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         // the mode means.
         let setting = ShareSetting(page?.share)
         let signedIn = SyncController.shared.isSignedIn
-        let shareIndex = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        let shareIndex = ShareService.modeIndex(setting)
         let share = UIButton(configuration: .plain())
         share.showsMenuAsPrimaryAction = true
         share.changesSelectionAsPrimaryAction = true
-        share.menu = UIMenu(children: ["Off", "Snapshot", "Live"].enumerated().map { i, title in
-            UIAction(title: title, state: i == shareIndex ? .on : .off) { [weak self] _ in
+        share.menu = UIMenu(children: ShareService.modes.enumerated().map { i, choice in
+            UIAction(title: choice.title, state: i == shareIndex ? .on : .off) { [weak self] _ in
                 guard let self else { return }
-                self.showLink(ShareService.shared.setMode(i == 0 ? nil : i == 1 ? .snapshot : .live, for: self.pageId))
+                self.showLink(ShareService.shared.setMode(choice.mode, for: self.pageId))
             }
         })
         share.isEnabled = signedIn
@@ -590,10 +574,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
     private func showLink(_ setting: ShareSetting?) {
         linkSection.isHidden = setting == nil
         updateButton?.isHidden = setting?.mode != .snapshot
-        if let setting {
-            let url = ShareService.shared.url(setting.slug)
-            linkLabel.text = (url.host() ?? "") + (url.port.map { ":\($0)" } ?? "") + url.path()
-        }
+        if let setting { linkLabel.text = ShareService.shared.displayLink(setting.slug) }
         let meaning: String = switch setting?.mode {
         case nil: "Only you can see this page."
         case .snapshot: "Anyone with the link sees the page as it was when you shared it. Update publishes your changes."
@@ -631,12 +612,11 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     private func pick(_ font: PageFont) {
         for b in fontTiles {
-            b.tag = b.accessibilityLabel == (font == .newYork ? "New York" : "SF Pro") ? 1 : 0
+            b.tag = b.accessibilityLabel == font.title ? 1 : 0
             b.accessibilityTraits = b.tag == 1 ? [.button, .selected] : .button
             b.setNeedsUpdateConfiguration()
         }
-        let width = App.store.page(pageId)?.width
-        Task { try? await App.store.setSettings(pageId, font: font.rawValue, width: width) }
+        PageSettings.set(pageId, font: font)
     }
 }
 

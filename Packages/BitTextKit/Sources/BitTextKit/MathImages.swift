@@ -30,14 +30,13 @@ public enum MathImages {
     public static let didRender = Notification.Name("bit.mathDidRender")
 
     nonisolated struct Key: Hashable, Sendable { let latex: String; let display: Bool; let size: CGFloat }
-    private static var cache: [Key: Image] = [:]
     private static var failed: Set<Key> = []
     private static var pending: Set<Key> = []
 
     /// The cached image, or nil (and a render is started).
-    public static func image(_ latex: String, display: Bool, size: CGFloat) -> Image? {
+    static func image(_ latex: String, display: Bool, size: CGFloat) -> Image? {
+        if let i = cachedImage(latex, display: display, size: size) { return i }
         let key = Key(latex: latex, display: display, size: size)
-        if let i = cache[key] { return i }
         guard !failed.contains(key), !pending.contains(key), let renderer else { return nil }
         pending.insert(key)
         Task.detached(priority: .userInitiated) {
@@ -45,32 +44,51 @@ public enum MathImages {
             await MainActor.run {
                 pending.remove(key)
                 if let image {
-                    cache[key] = image
-                    lock.withLock { shared[key] = image }
+                    lock.withLock {
+                        cache[key] = image
+                        if cache.count > 600 { cache.removeAll() }
+                    }
                 } else { failed.insert(key) }
-                if cache.count > 600 { cache.removeAll(); lock.withLock { shared.removeAll() } }
                 NotificationCenter.default.post(name: didRender, object: nil, userInfo: ["latex": latex])
             }
         }
         return nil
     }
 
-    /// The cached image only (no render): for drawing, off the main actor.
-    nonisolated public static func cachedImage(_ latex: String, display: Bool, size: CGFloat) -> Image? {
-        lock.withLock { shared[Key(latex: latex, display: display, size: size)] }
+    /// The cached image only (no render): drawing calls this, off the main actor.
+    nonisolated static func cachedImage(_ latex: String, display: Bool, size: CGFloat) -> Image? {
+        lock.withLock { cache[Key(latex: latex, display: display, size: size)] }
     }
-    nonisolated(unsafe) private static var shared: [Key: Image] = [:]
+    nonisolated(unsafe) private static var cache: [Key: Image] = [:]
     nonisolated private static let lock = NSLock()
 
     /// Width to reserve for an inline formula: the image's, or an estimate.
-    public static func inlineWidth(_ latex: String, size: CGFloat) -> CGFloat {
+    static func inlineWidth(_ latex: String, size: CGFloat) -> CGFloat {
         if let i = image(latex, display: false, size: size) { return i.size.width + 2 }
         return max(size, CGFloat(latex.count) * size * 0.42)
     }
 
-    /// Height a display block reserves in the text.
-    public static func blockHeight(_ latex: String, size: CGFloat) -> CGFloat {
+    static func blockHeight(_ latex: String, size: CGFloat) -> CGFloat {
         let h = image(latex, display: true, size: size)?.size.height ?? size * 2
         return (h + size * 1.2).rounded(.up)
     }
+}
+
+/// A formula the fragment draws (the value of `.bitMath` and `.bitMathBlock`):
+/// its LaTeX and the size styling asked for, so drawing finds the same image.
+nonisolated final class MathDrawing: NSObject {
+    let latex: String
+    let size: CGFloat
+
+    init(latex: String, size: CGFloat) {
+        self.latex = latex
+        self.size = size
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? MathDrawing else { return false }
+        return latex == other.latex && size == other.size
+    }
+
+    override var hash: Int { latex.hashValue ^ size.hashValue }
 }

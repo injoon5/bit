@@ -42,7 +42,6 @@ extension String {
         while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
         var s = 0
         while s < a.count - p, s < b.count - p, a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
-        // Don't split a surrogate pair.
         while p > 0, (p < a.count && UTF16.isTrailSurrogate(a[p])) || (p < b.count && UTF16.isTrailSurrogate(b[p])) { p -= 1 }
         while s > 0, a.count - s < a.count, UTF16.isTrailSurrogate(a[a.count - s]) { s -= 1 }
         return (p..<(a.count - s), String(decoding: b[p..<(b.count - s)], as: UTF16.self))

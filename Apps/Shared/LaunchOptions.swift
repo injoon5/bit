@@ -1,77 +1,131 @@
 import Foundation
+import BitKit
 import BitTextKit
 
-/// Launch arguments for benchmarks, screenshots and tests
-/// (`-BitPage "On writing" -BitFont ny -BitAppearance dark -BitBench scroll,caret,ime`).
-/// `-BitDatabase /tmp/x.sqlite -BitSeed YES` runs on a separate, seeded store,
-/// so none of this touches your real notes.
-struct LaunchOptions {
-    /// A page title (prefix) to open at launch; `today` opens today's note.
-    var page: String?
-    var database: String?
+/// Every launch argument the apps react to, read once (tools/README.md lists
+/// them with examples). `-BitDatabase /tmp/x.sqlite -BitSeed YES` runs on a
+/// separate, seeded store, so none of the test flags touch your real notes.
+/// What each test launch does is decided in one place per app
+/// (`Apps/Mac/LaunchHooks.swift`, `Apps/iOS/LaunchHooks.swift`).
+nonisolated struct LaunchOptions: Sendable {
+    // Store and sync
+    /// `-BitDatabase <path>`: a scratch store; a relative path lives in tmp/
+    /// (the iOS container has no working directory).
+    var databaseURL: URL?
+    /// `-BitServer http://127.0.0.1:8787` (or a `BitServer` default) for `wrangler dev`.
+    var server: URL?
+    /// `-BitDevSignIn YES`: sign in without a browser (wrangler dev only).
+    var devSignIn: Bool
+    /// `-BitSyncLog YES`: sync's log on stderr, and next to a scratch store (`.synclog`).
+    var syncLog: Bool
+    /// `-BitSharePage "<title>[:snapshot|live|off]"`: share a page on a scratch vault without clicks.
+    var sharePage: String?
+
+    // What the store is seeded with (`App.prepare`)
     var seed: Bool
+    /// `-BitSeedExtra N`: N extra empty pages.
+    var seedExtra: Int
+    /// `-BitSeedCollection N`: a "Big collection" with N rows (the M4 benchmark).
+    var seedCollection: Int
+    /// `-BitSeedJournal N`: N daily notes before today (the M5 benchmark).
+    var seedJournal: Int
+    /// `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`: the feature tour.
+    var demo: Bool
+    var demoPhotos: String?
+    var demoPDF: String?
+
+    // What shows at launch
+    /// A page title (prefix) to open; `sample`, `long`, `today`, `journal`, `tasks`.
+    var page: String?
+    /// `-BitFont ny|sf`: the editor's font for pages without their own.
     var font: PageFont?
+    /// `-BitAppearance dark|light`.
     var appearance: String?
+    /// `-BitBackground YES` (Mac): don't take focus from the person using the Mac.
+    var background: Bool
+    /// `-BitCollectionKind table|list|gallery|calendar`: the view every collection shows.
+    var collectionKind: CollectionView.Kind?
+    /// `-BitDelayImages N`: images decode N seconds late (to see the skeletons).
+    var delayImages: Double
+
+    // Screenshots and checks
+    /// `-BitShow <what>`: a popover, sheet or check (each app's `LaunchHooks.show`).
+    var show: String?
+    /// `-BitQuery <text>`: what Open Quickly, search or `-BitShow completion` types.
+    var query: String?
+    /// `-BitSnapshot <png>` (Mac): draws the window into a PNG.
+    var snapshot: String?
+    var quitAfterSnapshot: Bool
+    /// `-BitCaretAfter <text> [-BitSelectThrough <text>]` (Mac): the caret (or a selection) for a snapshot.
+    var caretAfter: String?
+    var selectThrough: String?
+    /// `-BitScrollFraction 0…1` (Mac): how far down the page a snapshot is taken.
+    var scrollFraction: Double
+    /// `-BitImages <dir>` (Mac): the files `-BitShow images` inserts.
+    var images: String?
+    /// `-BitInputSource <id>` (Mac): this editor's input source, for real-input tests.
+    var inputSource: String?
+    /// `-BitTripTextKit1 YES` (Mac): the TextKit 1 guard self-test.
+    var tripTextKit1: Bool
+
+    // Benchmarks and exports
+    /// `-BitBench open,scroll,…`.
     var bench: Set<String>
+    /// `-BitQuitAfterBench YES` (Mac; the iPhone app keeps running).
     var quitAfterBench: Bool
+    /// `-BitExportPDF <path> [-BitTemplate simple|…|all]`: the sample pages as PDFs.
     var exportPDF: String?
+    var template: String
+    /// `-BitExportMarkdown <zip>` (Mac): every page as markdown, then quit.
+    var exportMarkdown: String?
 
-    static let current: LaunchOptions = {
-        let d = UserDefaults.standard
-        return LaunchOptions(
-            page: d.string(forKey: "BitPage"),
-            database: d.string(forKey: "BitDatabase"),
-            seed: d.bool(forKey: "BitSeed"),
-            font: d.string(forKey: "BitFont").map { $0 == "ny" ? .newYork : .sfPro },
-            appearance: d.string(forKey: "BitAppearance"),
-            bench: Set((d.string(forKey: "BitBench") ?? "").split(separator: ",").map(String.init)),
-            quitAfterBench: d.bool(forKey: "BitQuitAfterBench"),
-            exportPDF: d.string(forKey: "BitExportPDF")
-        )
-    }()
-}
+    static let current = LaunchOptions(UserDefaults.standard)
 
-/// Progress line on stderr (unbuffered), so a hung benchmark shows where it stopped.
-func benchLog(_ message: String) {
-    FileHandle.standardError.write(Data("bench: \(message)\n".utf8))
-}
-
-/// Collects benchmark results and prints them as one JSON line (`BITBENCH {...}`),
-/// so a script can grep it out of the console.
-final class BenchReport {
-    private(set) var values: [String: Any] = [:]
-
-    func set(_ key: String, _ value: Any) { values[key] = value }
-
-    func emit() {
-        let data = (try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys, .prettyPrinted])) ?? Data()
-        let json = String(decoding: data, as: UTF8.self)
-        FileHandle.standardError.write(Data("BITBENCH-BEGIN\n\(json)\nBITBENCH-END\n".utf8))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bit-bench.json")
-        try? data.write(to: url)
-        print("BITBENCH-FILE \(url.path)")
+    init(_ d: UserDefaults) {
+        databaseURL = d.string(forKey: "BitDatabase").map {
+            $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : FileManager.default.temporaryDirectory.appendingPathComponent($0)
+        }
+        server = d.string(forKey: "BitServer").flatMap(URL.init(string:))
+        devSignIn = d.bool(forKey: "BitDevSignIn")
+        syncLog = d.bool(forKey: "BitSyncLog")
+        sharePage = d.string(forKey: "BitSharePage")
+        seed = d.bool(forKey: "BitSeed")
+        seedExtra = d.integer(forKey: "BitSeedExtra")
+        seedCollection = d.integer(forKey: "BitSeedCollection")
+        seedJournal = d.integer(forKey: "BitSeedJournal")
+        demo = d.bool(forKey: "BitDemo")
+        demoPhotos = d.string(forKey: "BitDemoPhotos")
+        demoPDF = d.string(forKey: "BitDemoPDF")
+        page = d.string(forKey: "BitPage")
+        font = d.string(forKey: "BitFont").map { $0 == "ny" ? .newYork : .sfPro }
+        appearance = d.string(forKey: "BitAppearance")
+        background = d.bool(forKey: "BitBackground")
+        collectionKind = d.string(forKey: "BitCollectionKind").flatMap(CollectionView.Kind.init(rawValue:))
+        delayImages = d.double(forKey: "BitDelayImages")
+        show = d.string(forKey: "BitShow")
+        query = d.string(forKey: "BitQuery")
+        snapshot = d.string(forKey: "BitSnapshot")
+        quitAfterSnapshot = d.bool(forKey: "BitQuitAfterSnapshot")
+        caretAfter = d.string(forKey: "BitCaretAfter")
+        selectThrough = d.string(forKey: "BitSelectThrough")
+        scrollFraction = d.double(forKey: "BitScrollFraction")
+        images = d.string(forKey: "BitImages")
+        inputSource = d.string(forKey: "BitInputSource")
+        tripTextKit1 = d.bool(forKey: "BitTripTextKit1")
+        bench = Set((d.string(forKey: "BitBench") ?? "").split(separator: ",").map(String.init))
+        quitAfterBench = d.bool(forKey: "BitQuitAfterBench")
+        exportPDF = d.string(forKey: "BitExportPDF")
+        template = d.string(forKey: "BitTemplate") ?? PrintTemplate.simple.rawValue
+        exportMarkdown = d.string(forKey: "BitExportMarkdown")
     }
-}
 
-/// Frame-time statistics from display-link timestamps.
-struct FrameStats {
-    var intervals: [Double] = []   // seconds
-    var expected: Double = 1.0 / 120
+    /// A scratch store keeps its sync token in its own `meta` table, not the Keychain (M2-14).
+    var isScratch: Bool { databaseURL != nil }
 
-    var summary: [String: Any] {
-        guard !intervals.isEmpty else { return [:] }
-        let sorted = intervals.sorted()
-        let p = { (q: Double) in sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))] * 1000 }
-        let dropped = intervals.reduce(0) { $0 + max(0, Int(($1 / expected).rounded()) - 1) }
-        return [
-            "frames": intervals.count,
-            "expectedMs": (expected * 1000 * 100).rounded() / 100,
-            "p50Ms": (p(0.5) * 100).rounded() / 100,
-            "p95Ms": (p(0.95) * 100).rounded() / 100,
-            "p99Ms": (p(0.99) * 100).rounded() / 100,
-            "maxMs": ((sorted.last ?? 0) * 1000 * 100).rounded() / 100,
-            "droppedFrames": dropped,
-            "droppedPct": (Double(dropped) / Double(intervals.count + dropped) * 1000).rounded() / 10,
-        ]
-    }
+    /// The sync log file: next to a scratch store (the Simulator's stderr isn't kept).
+    var syncLogURL: URL? { databaseURL.map { URL(fileURLWithPath: $0.path + ".synclog") } }
+
+    /// Sync and share links stay off for benchmarks and exports at launch
+    /// (clean numbers, and a run that quits soon after).
+    var startsSync: Bool { bench.isEmpty && exportPDF == nil && exportMarkdown == nil }
 }

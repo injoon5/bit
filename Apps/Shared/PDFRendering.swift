@@ -42,9 +42,8 @@ enum PDFRendering {
         return urls.filter { seen.insert($0).inserted }
     }()
 
-    /// What a page prints with: its own choice, or the default.
     static func choice(for page: Page?) -> PrintChoice {
-        PrintChoice(stored: page?.printTemplate, kind: page?.kind ?? .note)
+        PrintChoice(stored: page?.printTemplate)
     }
 
     /// The print font: the explicit choice, else the page's Aa font (SF Pro → Pretendard).
@@ -52,16 +51,30 @@ enum PDFRendering {
         choice.font ?? (pageFont == .newYork ? .serif : .sans)
     }
 
+    /// Keeps a picked choice on the page (synced): the template, and the font
+    /// only if it differs from the one the page's Aa font gives.
+    static func remember(_ choice: PrintChoice, pageId: String?, pageFont: PageFont) {
+        var stored = choice
+        if let f = choice.font, f == font(PrintChoice(template: choice.template), pageFont: pageFont) { stored.font = nil }
+        guard let pageId, App.store.page(pageId)?.printTemplate != stored.stored else { return }
+        Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
+    }
+
+    /// "3 pages, A4".
+    static func pageCount(_ pdf: Data) -> String {
+        let n = PDFDocument(data: pdf)?.pageCount ?? 0
+        return n == 1 ? "1 page, A4" : "\(n) pages, A4"
+    }
+
     static func options(for page: Page?, choice: PrintChoice, pageFont: PageFont) -> TypstRenderer.Options {
         let iso: String? = page.map { p in p.dailyDate ?? DailyNotes.isoDate(p.updatedAt) }
-        return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont) == .serif ? .newYork : .sfPro, date: iso)
+        return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont), date: iso)
     }
 
     // MARK: - Math on screen (M3)
 
     /// Formula images for the editor, from the same Typst and math font as print.
     static func installMathRenderer() {
-        AttachmentServices.install()
         let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
         MathImages.renderer = { @Sendable latex, display, size in
             let math = MathConvert.typst(latex)
@@ -104,41 +117,5 @@ enum PDFRendering {
         let bounds = page.bounds(for: .mediaBox)
         let size = CGSize(width: width, height: (width * bounds.height / bounds.width).rounded())
         return page.thumbnail(of: size, for: .mediaBox)
-    }
-
-    /// `-BitExportPDF <path> [-BitTemplate essay|…|all]`: renders the sample
-    /// pages, writes PDFs and the generated .typ next to them, prints timing.
-    static func runFromLaunchArgument(font: PageFont) async {
-        guard let path = LaunchOptions.current.exportPDF else { return }
-        let which = UserDefaults.standard.string(forKey: "BitTemplate") ?? "essay"
-        let templates = which == "all" ? PrintTemplate.allCases : [PrintTemplate(rawValue: which) ?? .simple]
-        let pages: [(String, String)] = which == "all"
-            ? [("en", SampleDocuments.printEnglish), ("ko", SampleDocuments.printKorean), ("speech", SampleDocuments.printSpeech)]
-            : [("", SampleDocuments.editorSample)]
-        // A relative path goes to the temporary folder (an iOS app can't write elsewhere).
-        let base = path.hasPrefix("/") ? URL(fileURLWithPath: path) : FileManager.default.temporaryDirectory.appendingPathComponent(path)
-        var timings: [String: Double] = [:]
-        for t in templates {
-            for (name, md) in pages where name != "speech" || t == .speech {
-              for face in (t.hasFontChoice ? [TypstRenderer.BodyFont.sfPro, .newYork] : [.newYork]) where which == "all" || face == (font == .newYork ? .newYork : .sfPro) {
-                do {
-                    let o = TypstRenderer.Options(template: t, bodyFont: face, date: "2026-11-29")
-                    let r = try await render(markdown: md, options: o)
-                    let suffix = t.hasFontChoice ? (face == .sfPro ? "-sans" : "-serif") : ""
-                    let url = which == "all"
-                        ? base.deletingLastPathComponent().appendingPathComponent("\(t.rawValue)\(suffix)-\(name).pdf") : base
-                    try r.pdf.write(to: url)
-                    try r.typstSource.write(to: url.deletingPathExtension().appendingPathExtension("typ"), atomically: true, encoding: .utf8)
-                    timings["\(t.rawValue)-\(name)"] = (r.compileMs * 10).rounded() / 10
-                    benchLog("PDF \(url.lastPathComponent) \(r.pdf.count) bytes, compile \(Int(r.compileMs)) ms")
-                } catch {
-                    benchLog("PDF export failed (\(t.rawValue) \(name)): \(error)")
-                }
-              }
-            }
-        }
-        let info: [String: Any] = ["compileMs": timings, "typst": Typst.version, "fonts": fontURLs.map(\.lastPathComponent)]
-        try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
-            .write(to: base.deletingPathExtension().appendingPathExtension("json"))
     }
 }

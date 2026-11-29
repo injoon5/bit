@@ -1,16 +1,6 @@
 import UIKit
 import BitKit
 
-extension PageTree {
-    func node(_ id: String) -> Node? {
-        func find(_ nodes: [Node]) -> Node? {
-            for n in nodes { if n.id == id { return n }; if let f = find(n.children) { return f } }
-            return nil
-        }
-        return find(roots)
-    }
-}
-
 /// A page's subpages under its text (12-1, M5-11, your call: the drill-in is
 /// the page itself), in bit's own look: the editor's dotted list (its bullet,
 /// body type and indent). A row with subpages has a count and a chevron that
@@ -71,11 +61,9 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
         }
         for (i, r) in rows.enumerated() {
             guard i < shown.count, let s = tree.all[shown[i].id] else { r.isHidden = true; continue }
-            let node = tree.node(s.id)
-            let kids = s.kind == .collection ? tree.childCount(of: s.id) : node?.children.count ?? 0
+            let kids = tree.childCount(of: s.id)
             r.isHidden = false
-            r.configure(s, depth: shown[i].depth, count: kids,
-                        expandable: s.kind == .note && !(node?.children.isEmpty ?? true), expanded: expanded.contains(s.id))
+            r.configure(s, depth: shown[i].depth, count: kids, expandable: s.kind == .note && kids > 0, expanded: expanded.contains(s.id))
         }
         newRow.isHidden = shown.isEmpty
         setNeedsLayout()
@@ -103,14 +91,7 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard let row = interaction.view as? OutlineRowView, let id = row.pageId, let s = tree.all[id], let host else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { _ in
-            PageActions.menu(for: s, from: host, sourceView: row, onNewSubpage: { [weak host] in
-                Task { @MainActor in
-                    guard let page = try? await App.store.createPage(parentId: id) else { return }
-                    let editor = EditorViewController(pageId: page.id)
-                    editor.startEditingTitle = true
-                    host?.navigationController?.pushViewController(editor, animated: true)
-                }
-            }, onDeleted: {})
+            PageActions.menu(for: s, from: host, sourceView: row, onDeleted: {})
         }
     }
 

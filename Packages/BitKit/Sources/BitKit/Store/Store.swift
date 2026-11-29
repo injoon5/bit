@@ -3,7 +3,7 @@ import GRDB
 import Synchronization
 
 public enum StoreError: Error, Sendable {
-    case notFound(String)
+    case notFound
     case invalidMove
 }
 
@@ -17,12 +17,12 @@ public enum StoreError: Error, Sendable {
 ///   the main actor.
 public actor Store {
 
-    public nonisolated let pool: DatabasePool
+    nonisolated let pool: DatabasePool
     /// This device's node id in HLCs and ops.
-    public nonisolated let deviceId: String
+    nonisolated let deviceId: String
     nonisolated let clock: Mutex<HybridClock>
     /// Yields after every local write (the sync engine sends the outbox).
-    public nonisolated let localChanges: AsyncStream<Void>
+    nonisolated let localChanges: AsyncStream<Void>
     nonisolated let localChangesContinuation: AsyncStream<Void>.Continuation
 
     public init(url: URL) throws {
@@ -67,14 +67,17 @@ public actor Store {
     }
 
     func write<T: Sendable>(_ body: @escaping @Sendable (Tx) throws -> T) async throws -> T {
-        let result = try await pool.write { [self] db in
-            let hlc = self.clock.withLock { $0.tick() }
-            try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('hlc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                           arguments: [hlc.description])
-            return try body(Tx(db: db, hlc: hlc, device: self.deviceId, now: Date()))
-        }
+        let result = try await pool.write { [self] db in try body(self.tx(db)) }
         localChangesContinuation.yield()
         return result
+    }
+
+    /// A `Tx` inside an open write transaction: the HLC ticks here and is
+    /// persisted with it (M1-1).
+    nonisolated func tx(_ db: Database) throws -> Tx {
+        let hlc = clock.withLock { $0.tick() }
+        try Self.setMeta("hlc", hlc.description, db: db)
+        return Tx(db: db, hlc: hlc, device: deviceId, now: Date())
     }
 
     /// Saves `page` (new or changed from `old`), stamps the changed fields'
@@ -146,11 +149,10 @@ public actor Store {
     }
 
     static func fetch(_ id: String, _ db: Database) throws -> Page {
-        guard let p = try Page.fetchOne(db, key: id) else { throw StoreError.notFound(id) }
+        guard let p = try Page.fetchOne(db, key: id) else { throw StoreError.notFound }
         return p
     }
 
-    /// Changes a page with `change` and commits whatever changed.
     @discardableResult
     func modify(_ id: String, _ change: @escaping @Sendable (inout Page, Tx) throws -> Void) async throws -> Page {
         try await write { tx in
@@ -177,10 +179,7 @@ public actor Store {
                 key = FractionalIndex.between(siblings.last?.key, nil)
             }
             let text = PageText.normalizedBody(body ?? (title.isEmpty ? "" : "# \(title)\n"))
-            var page = Page(id: PageID.make(now: tx.now), parentId: parentId, sortKey: key, kind: kind, body: text,
-                            title: PageText.title(fromBody: text), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
-                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
-                            clocks: [:], syncedBody: nil)
+            var page = Page(id: PageID.make(now: tx.now), parentId: parentId, sortKey: key, kind: kind, body: text, createdAt: tx.now)
             try Self.commit(&page, old: nil, tx: tx)
             return page
         }
@@ -194,16 +193,13 @@ public actor Store {
     @discardableResult
     public func updateBody(_ id: String, body: String) async throws -> Page {
         try await modify(id) { page, tx in
-            let text = PageText.normalizedBody(body)
-            guard text != page.body else { return }
+            let previous = page.body
+            guard page.setBody(body, now: tx.now) else { return }
             let lastRevision = try Date.fetchOne(tx.db, sql: "SELECT max(at) FROM revision WHERE pageId = ?", arguments: [page.id])
-            if !page.body.isEmpty, lastRevision.map({ tx.now.timeIntervalSince($0) > 30 * 60 }) ?? true {
-                var r = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: "edit")
+            if !previous.isEmpty, lastRevision.map({ tx.now.timeIntervalSince($0) > 30 * 60 }) ?? true {
+                var r = RevisionRow(id: nil, pageId: page.id, body: previous, at: tx.now, device: tx.device, reason: "edit")
                 try r.insert(tx.db)
             }
-            page.body = text
-            page.title = PageText.title(fromBody: text)
-            page.updatedAt = tx.now
         }
     }
 
@@ -235,30 +231,20 @@ public actor Store {
             guard let rev = try RevisionRow.fetchOne(tx.db, key: revision) else { return }
             var keep = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: "restore")
             try keep.insert(tx.db)
-            page.body = rev.body
-            page.title = PageText.title(fromBody: rev.body)
-            page.updatedAt = tx.now
+            page.setBody(rev.body, now: tx.now)
         }
     }
 
     /// Renames a page by rewriting its first line (the title *is* the first line).
     public func rename(_ id: String, to title: String) async throws {
-        try await modify(id) { page, tx in
-            let text = PageText.normalizedBody(PageText.body(page.body, withTitle: title))
-            guard text != page.body else { return }
-            page.body = text
-            page.title = PageText.title(fromBody: text)
-            page.updatedAt = tx.now
-        }
+        try await modify(id) { page, tx in page.setBody(PageText.body(page.body, withTitle: title), now: tx.now) }
     }
 
     /// Ticks or unticks the task on `line` (0-based) of a page's body.
     public func toggleTask(_ id: String, line: Int) async throws {
         try await modify(id) { page, tx in
             guard let edit = EditCommands.toggleTask(in: page.body, line: line) else { return }
-            page.body = edit
-            page.title = PageText.title(fromBody: edit)
-            page.updatedAt = tx.now
+            page.setBody(edit, now: tx.now)
         }
     }
 
@@ -316,24 +302,28 @@ public actor Store {
                 upper = nil
                 lower = siblings.last?.key
             }
-            // Properties follow the move (your OK): a row keys its values by its
-            // collection's columns, a loose page by name. Out of a collection,
-            // column keys become names; into one, names become its columns.
-            if page.parentId != parentId {
-                func schema(_ pid: String?) throws -> [PropDef]? {
-                    guard let pid, let p = try Page.fetchOne(tx.db, key: pid), p.kind == .collection else { return nil }
-                    return p.schema ?? []
-                }
-                let old = try schema(page.parentId)
-                page.props = Self.rekey(page.props, from: old, to: try schema(parentId))
-                // Out of a collection: the columns' order becomes the page's own (3-2).
-                if let old, try schema(parentId) == nil {
-                    let names = old.map(\.name).filter { page.props[$0] != nil }
-                    page.propOrder = names.isEmpty ? nil : names
-                }
-            }
+            try Self.moveProps(&page, toParent: parentId, db: tx.db)
             page.parentId = parentId
             page.sortKey = FractionalIndex.between(lower, upper)
+        }
+    }
+
+    /// Properties follow a move (your OK): a row keys its values by its
+    /// collection's columns, a loose page by name. Out of a collection,
+    /// column keys become names; into one, names become its columns.
+    static func moveProps(_ page: inout Page, toParent parentId: String?, db: Database) throws {
+        guard page.parentId != parentId else { return }
+        func schema(_ pid: String?) throws -> [PropDef]? {
+            guard let pid, let p = try Page.fetchOne(db, key: pid), p.kind == .collection else { return nil }
+            return p.schema ?? []
+        }
+        let old = try schema(page.parentId)
+        let new = try schema(parentId)
+        page.props = rekey(page.props, from: old, to: new)
+        // Out of a collection: the columns' order becomes the page's own (3-2).
+        if let old, new == nil {
+            let names = old.map(\.name).filter { page.props[$0] != nil }
+            page.propOrder = names.isEmpty ? nil : names
         }
     }
 
@@ -349,6 +339,11 @@ public actor Store {
             props[def.key] = props.removeValue(forKey: k)!.coerced(to: def.type)
         }
         return props
+    }
+
+    /// A sort key after every live top-level page.
+    static func endOfTopLevel(excluding id: String?, db: Database) throws -> String {
+        FractionalIndex.between(try siblingKeys(parentId: nil, excluding: id, db: db).last?.key, nil)
     }
 
     /// The page and all its descendants (ids), trashed or not.
@@ -387,7 +382,7 @@ public actor Store {
                 if pid == id, let parent = page.parentId,
                    try Page.fetchOne(tx.db, key: parent).map({ $0.trashedAt != nil }) ?? true {
                     page.parentId = nil
-                    page.sortKey = FractionalIndex.between(try Self.siblingKeys(parentId: nil, excluding: id, db: tx.db).last?.key, nil)
+                    page.sortKey = try Self.endOfTopLevel(excluding: id, db: tx.db)
                 }
                 try Self.commit(&page, old: old, tx: tx)
             }
@@ -398,18 +393,27 @@ public actor Store {
     public func deleteForever(_ id: String) async throws {
         try await write { tx in
             for pid in try Self.subtree(id, db: tx.db) {
-                try tx.db.execute(sql: "DELETE FROM page WHERE id = ?", arguments: [pid])
-                try tx.db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [pid])
-                try tx.db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [pid])
-                try tx.db.execute(sql: "DELETE FROM revision WHERE pageId = ?", arguments: [pid])
+                try Self.deletePageRows(pid, db: tx.db)
                 try Self.enqueue(entity: "page", id: pid, fields: ["deleted": .bool(true)], tx: tx)
-                try tx.db.execute(sql: "INSERT INTO tombstone(id, hlc) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET hlc = excluded.hlc",
-                                  arguments: [pid, tx.hlc.description])
+                try Self.setTombstone(pid, hlc: tx.hlc.description, db: tx.db)
             }
         }
     }
 
-    /// Deletes pages that have been in the Trash longer than `days`.
+    /// A page and what is derived from it or kept for it (links, tasks, revisions).
+    static func deletePageRows(_ id: String, db: Database) throws {
+        for sql in ["DELETE FROM page WHERE id = ?", "DELETE FROM link WHERE sourceId = ?", "DELETE FROM task WHERE pageId = ?",
+                    "DELETE FROM revision WHERE pageId = ?"] {
+            try db.execute(sql: sql, arguments: [id])
+        }
+    }
+
+    /// Deleted for good: later ops for the id are ignored (M2-15).
+    static func setTombstone(_ id: String, hlc: String, db: Database) throws {
+        try db.execute(sql: "INSERT INTO tombstone(id, hlc) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET hlc = excluded.hlc",
+                       arguments: [id, hlc])
+    }
+
     public func purgeTrash(olderThan days: Int = 30) async throws {
         let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
         let ids = try await pool.read { db in
@@ -439,12 +443,8 @@ public actor Store {
             }
             // Opened again after being deleted for good: a newer full create brings the id back.
             try tx.db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [id])
-            let template = try String.fetchOne(tx.db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
-            let body = DailyNotes.body(for: iso, template: template ?? DailyNotes.defaultTemplate, locale: locale)
-            var page = Page(id: id, parentId: nil, sortKey: iso, kind: .daily, body: body,
-                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
-                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: iso,
-                            clocks: [:], syncedBody: nil)
+            var page = Page(id: id, sortKey: iso, kind: .daily, body: try Self.dailyBody(iso, locale: locale, db: tx.db),
+                            createdAt: tx.now, dailyDate: iso)
             try Self.commit(&page, old: nil, tx: tx)
             return page
         }
@@ -455,14 +455,21 @@ public actor Store {
         if let p = page(PageID.dailyTemplate) { return p }
         return try await write { tx in
             if let p = try Page.fetchOne(tx.db, key: PageID.dailyTemplate) { return p }
-            let body = DailyNotes.defaultTemplate
-            var page = Page(id: PageID.dailyTemplate, parentId: nil, sortKey: "0", kind: .template, body: body,
-                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
-                            pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
-                            clocks: [:], syncedBody: nil)
+            var page = Page(id: PageID.dailyTemplate, sortKey: "0", kind: .template, body: DailyNotes.defaultTemplate, createdAt: tx.now)
             try Self.commit(&page, old: nil, tx: tx)
             return page
         }
+    }
+
+    /// The daily template's body (D17), when this device has the template page.
+    static func templateBody(_ db: Database) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
+    }
+
+    /// A new daily note's body. Two devices that make the same day on their
+    /// own write the same text, the base of their merge (`implicitBase`).
+    static func dailyBody(_ iso: String, locale: Locale = .current, db: Database) throws -> String {
+        PageText.normalizedBody(DailyNotes.body(for: iso, template: try templateBody(db) ?? DailyNotes.defaultTemplate, locale: locale))
     }
 
     // MARK: - Reads (synchronous, any thread)
@@ -517,7 +524,7 @@ public actor Store {
         }) ?? []
     }
 
-    public nonisolated func outbox() -> [OutboxRow] {
+    nonisolated func outbox() -> [OutboxRow] {
         (try? pool.read { db in try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox ORDER BY seq") }) ?? []
     }
 
@@ -601,21 +608,71 @@ public actor Store {
 
 /// A running observation. Cancel it (or let it go) to stop.
 public final class StoreObservation: Sendable {
-    private let cancellable: AnyDatabaseCancellable
-    init(_ c: AnyDatabaseCancellable) { cancellable = c }
-    public func cancel() { cancellable.cancel() }
+    /// Holds what runs: letting it go stops it too.
+    private let stop: @Sendable () -> Void
+    init(_ stop: @escaping @Sendable () -> Void) { self.stop = stop }
+    public func cancel() { stop() }
+}
+
+/// What `observeDaily` runs: the observation for the current day, swapped
+/// when the day changes.
+private final class DailyObservation: Sendable {
+    let running = Mutex<AnyDatabaseCancellable?>(nil)
+    let dayChanged = Mutex<Token?>(nil)
+
+    /// A NotificationCenter observer token (removable from any thread).
+    struct Token: @unchecked Sendable { let observer: any NSObjectProtocol }
+
+    func cancel() {
+        if let token = dayChanged.withLock({ $0.take() }) { NotificationCenter.default.removeObserver(token.observer) }
+        running.withLock { $0.take()?.cancel() }
+    }
+
+    deinit { cancel() }
 }
 
 extension Store {
 
+    /// `fetch` now and after every change to what it read, on the main actor.
     @MainActor
-    private func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
-                                                  onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking(fetch).removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { error in
+    func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
+                                          onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
+        let c = start(fetch, onChange: onChange)
+        return StoreObservation { c.cancel() }
+    }
+
+    /// `observe` for a fetch that depends on the day (Today, Overdue, the
+    /// journal): it runs again with the new `today` when the day changes, so
+    /// no screen has to subscribe again at midnight.
+    @MainActor
+    func observeDaily<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database, _ today: String) throws -> T,
+                                               onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
+        let daily = DailyObservation()
+        let begin: @MainActor @Sendable (DailyObservation) -> Void = { [self] daily in
+            let today = DailyNotes.today()
+            daily.running.withLock { $0 = nil }
+            let c = start({ db in try fetch(db, today) }, onChange: onChange)
+            daily.running.withLock { $0 = c }
+        }
+        begin(daily)
+        let token = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak daily] _ in
+            MainActor.assumeIsolated { if let daily { begin(daily) } }
+        }
+        daily.dayChanged.withLock { $0 = DailyObservation.Token(observer: token) }
+        return StoreObservation { daily.cancel() }
+    }
+
+    @MainActor
+    private func start<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
+                                                onChange: @escaping @MainActor (T) -> Void) -> AnyDatabaseCancellable {
+        ValueObservation.tracking(fetch).removeDuplicates().start(in: pool, scheduling: .immediate, onError: { error in
             print("bit: observation failed: \(error)")
         }, onChange: onChange)
-        return StoreObservation(c)
+    }
+
+    /// `PageSummary.columns` of a table aliased `alias` (`p.id, p.parentId, …`).
+    static func summaryColumns(_ alias: String) -> String {
+        PageSummary.columns.split(separator: ",").map { "\(alias)." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
     }
 
     /// Every live page except the template (tree, pinned, journal).
@@ -634,7 +691,7 @@ extension Store {
     public func observeBacklinks(_ id: String, date: String?, _ onChange: @escaping @MainActor ([Backlink]) -> Void) -> StoreObservation {
         observe({ db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
+                SELECT \(Self.summaryColumns("p")),
                        l.context, l.line
                 FROM link l JOIN page p ON p.id = l.sourceId
                 WHERE p.trashedAt IS NULL AND p.id != ? AND p.kind != 'template'
@@ -645,50 +702,6 @@ extension Store {
                 Backlink(source: try PageSummary(row: row), context: row["context"], line: row["line"])
             }
         }, onChange: onChange)
-    }
-
-    /// The agenda for a day: tasks due that day anywhere, plus the tasks
-    /// written in that day's own note (the Today ring, the "Due today" mirror).
-    @MainActor
-    public func observeAgenda(_ iso: String, _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
-        observe({ db in try Store.agenda(iso, today: DailyNotes.today(), db: db) }, onChange: onChange)
-    }
-
-    /// The agenda (M4 additions): task lines due that day or written in that
-    /// day's note; on today, unchecked tasks from earlier days too (overdue);
-    /// and collection rows whose date property falls on that day (or, on
-    /// today, earlier and not done). Rows come as `TaskItem`s with `line == -1`.
-    static func agenda(_ iso: String, today: String, db: Database) throws -> [TaskItem] {
-        let dailyId = PageID.daily(iso)
-        let isToday = iso == today
-        let rows = try Row.fetchAll(db, sql: """
-            SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
-                   t.line, t.text, t.due, t.checked, t.repeats
-            FROM task t JOIN page p ON p.id = t.pageId
-            WHERE p.trashedAt IS NULL AND p.kind != 'template'
-              AND (t.due = ? OR p.id = ? OR (? AND t.due < ? AND t.checked = 0))
-            ORDER BY p.id = ? DESC, t.due < ? DESC, p.updatedAt DESC, t.line
-            """, arguments: [iso, dailyId, isToday, iso, dailyId, iso])
-        var items = try rows.map { row in
-            TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"],
-                     repeats: row["repeats"])
-        }
-        // Collection rows with a date (2-10, your call); overdue only where a row can be marked done (M5).
-        for (item, canBeDone) in try datedRows(db) {
-            guard let d = item.due, d == iso || (isToday && canBeDone && d < iso && !item.checked) else { continue }
-            items.append(item)
-        }
-        return items
-    }
-
-    /// A row is done if a checkbox of it is checked, or a select says Done.
-    static func isDone(_ row: Page, schema: [PropDef]) -> Bool {
-        for def in schema {
-            guard let v = row.props[def.key]?.coerced(to: def.type) else { continue }
-            if def.type == .checkbox, v.bool { return true }
-            if def.type == .select, doneWords.contains(v.display.lowercased()) { return true }
-        }
-        return false
     }
 
     /// Recently edited pages (not daily notes), with a preview.

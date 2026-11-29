@@ -137,36 +137,40 @@ public enum ServerMessage: Sendable, Decodable {
     }
 }
 
+/// The server's snapshot (`GET /api/snapshot`): every entity's latest state
+/// and the seq it covers, for a device that starts over.
+public struct SyncSnapshot: Codable, Sendable {
+    /// One entity: its latest fields and each field's clock.
+    public struct Entity: Codable, Sendable {
+        public var entity: String
+        public var id: String
+        public var fields: [String: JSONValue]
+        public var clocks: [String: String]
+        public var deleted: Bool
+    }
+
+    public var entities: [Entity]
+    public var seq: Int
+}
+
 /// Client-side bookkeeping for the op log, independent of the transport.
 ///
 /// - `lastSeq` only advances over a contiguous run of seen seqs, so a missed
 ///   broadcast (e.g. during a reconnect) shows up as `hasGap` and the client
 ///   catches up with `?since=lastSeq`.
-/// - Pending ops stay until acked; re-sending them is safe (the server dedupes by opId).
-public struct SyncState: Sendable {
-    public private(set) var lastSeq: Int
-    public private(set) var pending: [SyncOp] = []
+struct SyncState: Sendable {
+    private(set) var lastSeq: Int
     private var ahead = Set<Int>()
 
-    public init(lastSeq: Int = 0) { self.lastSeq = lastSeq }
+    init(lastSeq: Int = 0) { self.lastSeq = lastSeq }
 
-    /// Starts over at `seq` (after a snapshot bootstrap).
-    public mutating func reset(to seq: Int) {
-        lastSeq = seq
-        ahead.removeAll()
-    }
-
-    public var hasGap: Bool { !ahead.isEmpty }
-
-    public mutating func enqueue(_ op: SyncOp) { pending.append(op) }
+    var hasGap: Bool { !ahead.isEmpty }
 
     /// Applies a server message. Returns the remote ops that are new to this
     /// device, in seq order (to merge into the local store).
-    public mutating func apply(_ message: ServerMessage) -> [SyncOp] {
+    mutating func apply(_ message: ServerMessage) -> [SyncOp] {
         switch message {
         case .ack(let acks):
-            let acked = Set(acks.map(\.opId))
-            pending.removeAll { acked.contains($0.opId) }
             acks.forEach { if let seq = $0.seq { observe(seq) } }
             return []
         case .ops(let ops, _):

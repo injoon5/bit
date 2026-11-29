@@ -1,0 +1,440 @@
+import UIKit
+import PhotosUI
+import QuickLook
+import UniformTypeIdentifiers
+import BitKit
+import BitTextKit
+
+/// What the iPhone screens with a page's text share (the editor, the
+/// journal's days, a collection's text): the text view's callbacks, new
+/// subpages, and the formatting bar (`FormattingBarHost`).
+enum PageHost {
+
+    /// The text view's callbacks, the same on every screen: links and
+    /// `bit-view` embeds open through `openPage`, dates through `openDate`,
+    /// attachments in Quick Look, tables in the table editor sheet.
+    static func wire(_ textView: BitTextView, in screen: UIViewController,
+                     openPage: @escaping (String) -> Void, openDate: @escaping (String) -> Void) {
+        textView.callbacks.openPage = openPage
+        textView.callbacks.openDate = openDate
+        textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
+        textView.callbacks.openAttachment = { [weak screen] src in
+            guard let screen, let url = AttachmentServices.namedFile(src) else { return }
+            let ql = QLPreviewController()
+            let source = PreviewSource(url: url)
+            ql.dataSource = source
+            // Quick Look holds its data source weakly.
+            objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            screen.present(ql, animated: true)
+        }
+        textView.callbacks.editTable = { [weak screen] table, save in
+            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
+            nav.sheetPresentationController?.detents = [.medium(), .large()]
+            nav.sheetPresentationController?.prefersGrabberVisible = true
+            screen?.present(nav, animated: true)
+        }
+        // bit-view blocks (M4).
+        textView.makeEmbed = { id, view in
+            let v = EmbeddedCollectionView(collectionId: id, view: view)
+            v.onOpen = openPage
+            return v
+        }
+    }
+
+    /// A new page under `parent` (nil: the top level), opened in an editor
+    /// with the caret in its title.
+    static func newPage(parent: String?, from screen: UIViewController) {
+        Task { @MainActor [weak screen] in
+            guard let page = try? await App.store.createPage(parentId: parent) else { return }
+            let editor = EditorViewController(pageId: page.id)
+            editor.startEditingTitle = true
+            screen?.navigationController?.pushViewController(editor, animated: true)
+        }
+    }
+}
+
+final class PreviewSource: NSObject, QLPreviewControllerDataSource {
+    nonisolated(unsafe) static var key = 0
+    let url: URL
+    init(url: URL) { self.url = url }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
+}
+
+// MARK: - The formatting bar
+
+/// A screen's formatting bar (Q10, M2-7) and the completion it shows: while
+/// completing, the bar is the `[[` / `@` / `/` suggestion strip; a pick goes
+/// through `Completion.accept`, and /image and /collection open their pickers
+/// here. The bar is made on first use (its glass buttons cost ~230 ms the
+/// first time, which opening a screen shouldn't pay).
+final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
+    /// The text the bar and its pickers act on (a journal's changes with the day being edited).
+    weak var textView: BitTextView? {
+        didSet { if isMade { bar.textView = textView } }
+    }
+    private weak var screen: UIViewController?
+    private let showsAttach: Bool
+    /// The page being typed in (left out of `[[`) and where a page made from it goes.
+    private let context: (BitTextView) -> Completion.Context
+    /// A text view started completing (the journal makes the bar then).
+    var onComplete: ((BitTextView) -> Void)?
+    private var items: [CompletionItem] = []
+    private var trigger: CompletionTrigger?
+    private(set) var isMade = false
+
+    private(set) lazy var bar: FormattingBar = {
+        isMade = true
+        let bar = FormattingBar()
+        bar.textView = textView
+        bar.showsAttach = showsAttach
+        bar.onPick = { [weak self] item in self?.accept(item) }
+        bar.onAttach = { [weak self] photos in if photos { self?.pickPhotos() } else { self?.pickFiles() } }
+        return bar
+    }()
+
+    init(screen: UIViewController, showsAttach: Bool, context: @escaping (BitTextView) -> Completion.Context) {
+        self.screen = screen
+        self.showsAttach = showsAttach
+        self.context = context
+        super.init()
+    }
+
+    /// The bar is not the keyboard's accessory (that draws an opaque band and
+    /// clips the text at its top edge): it's a view of the page, pinned above
+    /// the keyboard, so the text scrolls under the floating buttons with the
+    /// stock soft edge effect behind them (M2-7). It shows with the keyboard,
+    /// only while this screen's text is being edited; `scrollView` gets the
+    /// bar's height as bottom inset so the caret line never ends up under it.
+    func pinAboveKeyboard(in view: UIView, scrollView: UIScrollView) {
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.alpha = 0
+        bar.isHidden = true
+        view.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -4),
+            bar.heightAnchor.constraint(equalToConstant: FormattingBar.height),
+        ])
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = scrollView
+        edge.edge = .bottom
+        bar.addInteraction(edge)
+        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak scrollView] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scrollView else { return }
+                    self.setVisible(showing, insetting: scrollView)
+                }
+            }
+        }
+    }
+
+    private func setVisible(_ visible: Bool, insetting scrollView: UIScrollView) {
+        let show = visible && textView?.isFirstResponder == true && screen?.view.window != nil
+        guard show != !bar.isHidden || bar.alpha != (show ? 1 : 0) else { return }
+        let inset = show ? FormattingBar.height + 4 : 0
+        scrollView.contentInset.bottom = inset
+        scrollView.verticalScrollIndicatorInsets.bottom = inset
+        fade(show)
+    }
+
+    /// Fades the bar in or out (hidden once gone).
+    func fade(_ show: Bool) {
+        if show { bar.isHidden = false }
+        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
+            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
+        }
+    }
+
+    // MARK: - Completion (the bar becomes a suggestion strip)
+
+    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
+        onComplete?(textView)
+        self.textView = textView
+        self.trigger = trigger
+        // The create row lives in its own pinned button at the end of the row.
+        let (suggestions, create) = trigger.map { Completion.strip(for: $0, excluding: context(textView).pageId) } ?? ([], nil)
+        items = suggestions + (create.map { [$0] } ?? [])
+        if isMade { bar.show(suggestions: suggestions, create: create) }
+    }
+
+    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
+        guard trigger != nil, !items.isEmpty else { return false }
+        switch command {
+        case .accept: accept(items[0])
+        case .cancel: textView.closeCompletion()
+        case .up, .down: return false
+        }
+        return true
+    }
+
+    private func accept(_ item: CompletionItem) {
+        guard let trigger, let textView else { return }
+        switch Completion.accept(item, trigger: trigger, in: textView, context: context(textView)) {
+        case .pickImage: pickPhotos()
+        case .pickCollection: pickCollection()
+        case nil: break
+        }
+    }
+
+    // MARK: - Pickers (M3, M4)
+
+    /// /image: the photo picker; each photo becomes a line.
+    func pickPhotos() {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 10
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        screen?.present(picker, animated: true)
+    }
+
+    /// /collection: a stock action sheet of collections; the choice becomes a `bit-view` block.
+    func pickCollection() {
+        guard let textView else { return }
+        let choices = Completion.collectionChoices()
+        let sheet = UIAlertController(title: "Collection View", message: choices.isEmpty ? "No collections yet." : nil, preferredStyle: .actionSheet)
+        for choice in choices {
+            sheet.addAction(UIAlertAction(title: choice.title, style: .default) { [weak textView] _ in
+                textView?.insertAttachmentLines([choice.markdown])
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = textView
+        screen?.present(sheet, animated: true)
+    }
+
+    /// Choose File…: any file from Files; images show inline, the rest as chips.
+    func pickFiles() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        screen?.present(picker, animated: true)
+    }
+
+    private static func load(_ p: NSItemProvider, type: UTType) async -> Data? {
+        await withCheckedContinuation { c in
+            _ = p.loadDataRepresentation(for: type) { data, _ in c.resume(returning: data) }
+        }
+    }
+}
+
+extension FormattingBarHost: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !results.isEmpty, let textView else { return }
+        Task { @MainActor in
+            var lines: [String] = []
+            for r in results {
+                let p = r.itemProvider
+                let type = [UTType.heic, .jpeg, .png, .image].first { p.hasItemConformingToTypeIdentifier($0.identifier) } ?? .image
+                guard let data = await Self.load(p, type: type) else { continue }
+                // HEIC stays HEIC (small, and both apps read it).
+                let mime = type.preferredMIMEType ?? "image/jpeg"
+                if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
+            }
+            textView.insertAttachmentLines(lines)
+        }
+    }
+}
+
+extension FormattingBarHost: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let textView else { return }
+        Task { @MainActor in
+            var lines: [String] = []
+            for url in urls {
+                guard let data = try? Data(contentsOf: url) else { continue }
+                if let md = await AttachmentServices.store(data, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) {
+                    lines.append(md)
+                }
+            }
+            textView.insertAttachmentLines(lines)
+        }
+    }
+}
+
+/// The keyboard's tool row (Q10), reworked in M2 (M2-7): Link, Heading, Task,
+/// Bold, Indent (long-press for Outdent) and Attach on the left, Hide
+/// Keyboard on the right. It's a clear view, not a keyboard-style
+/// `UIInputView`, so the glass buttons float over the page instead of
+/// sitting on a black strip; `FormattingBarHost` places it above the
+/// keyboard, so the text scrolls under it. While completing, the row shows
+/// suggestions.
+final class FormattingBar: UIView {
+    static let height: CGFloat = 54
+    weak var textView: BitTextView?
+    var onPick: ((CompletionItem) -> Void)?
+    /// The attach button: true = photos, false = a file.
+    var onAttach: ((Bool) -> Void)?
+    private let tools = UIStackView()
+    private let strip = UIScrollView()
+    private let stack = UIStackView()
+    /// "New page" / "Create “…”", pinned at the trailing end while completing a link.
+    private let create = UIButton(configuration: .glass())
+    private var createItem: CompletionItem?
+    private var items: [CompletionItem] = []
+    private weak var attachButton: UIButton?
+    /// The photo-or-file button (the journal stream has none).
+    var showsAttach = true { didSet { attachButton?.isHidden = !showsAttach } }
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: Self.height))
+        backgroundColor = .clear
+        autoresizingMask = .flexibleWidth
+        // Every tool is the same 46 pt glass circle with its glyph centered, so
+        // symbols with uneven optical weight ([[, the checklist) still line up.
+        func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
+            var config = UIButton.Configuration.glass()
+            config.cornerStyle = .capsule
+            if let title {
+                config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+                    .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .semibold)]))
+            }
+            if let symbol {
+                config.image = UIImage(systemName: symbol)
+                config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .medium)
+            }
+            config.contentInsets = .zero
+            let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+            b.accessibilityLabel = label
+            b.contentHorizontalAlignment = .center
+            b.contentVerticalAlignment = .center
+            NSLayoutConstraint.activate([
+                b.widthAnchor.constraint(equalToConstant: 46),
+                b.heightAnchor.constraint(equalToConstant: 46),
+            ])
+            return b
+        }
+        let indent = button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) }
+        // Long-press for the opposite: a stock menu on the same button.
+        indent.menu = UIMenu(children: [
+            UIAction(title: "Outdent", image: UIImage(systemName: "decrease.indent")) { [weak self] _ in self?.textView?.indent(outdent: true) },
+            UIAction(title: "Indent", image: UIImage(systemName: "increase.indent")) { [weak self] _ in self?.textView?.indent(outdent: false) },
+        ])
+        indent.accessibilityHint = "Touch and hold to outdent"
+        // Photo or file (your note): a stock menu straight from the button.
+        let attach = button(symbol: "photo.badge.plus", label: "Add photo or file") {}
+        attachButton = attach
+        attach.showsMenuAsPrimaryAction = true
+        attach.menu = UIMenu(children: [
+            UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.onAttach?(true) },
+            UIAction(title: "Choose File…", image: UIImage(systemName: "doc")) { [weak self] _ in self?.onAttach?(false) },
+        ])
+        let left = [
+            button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
+            button(title: "#", label: "Heading") { [weak self] in self?.textView?.formatHeading() },
+            button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
+            button(symbol: "bold", label: "Bold") { [weak self] in self?.textView?.toggleBoldface(nil) },
+            indent,
+            attach,
+        ]
+        let hide = button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        for v in left + [spacer, hide] { tools.addArrangedSubview(v) }
+        tools.axis = .horizontal
+        tools.spacing = 8
+        tools.alignment = .center
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tools)
+
+        stack.axis = .horizontal
+        stack.spacing = 8
+        // Pills of one and two lines line up at the top (your note).
+        stack.alignment = .top
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        strip.showsHorizontalScrollIndicator = false
+        strip.alwaysBounceHorizontal = true
+        strip.clipsToBounds = true
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.addSubview(stack)
+        addSubview(strip)
+
+        create.configuration?.image = UIImage(systemName: "plus")
+        create.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
+        create.configuration?.imagePadding = 6
+        create.configuration?.cornerStyle = .capsule
+        create.configuration?.titleLineBreakMode = .byTruncatingTail
+        create.addAction(UIAction { [weak self] _ in
+            if let item = self?.createItem { self?.onPick?(item) }
+        }, for: .primaryActionTriggered)
+        create.translatesAutoresizingMaskIntoConstraints = false
+        create.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(create)
+
+        NSLayoutConstraint.activate([
+            tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            tools.centerYAnchor.constraint(equalTo: centerYAnchor),
+            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: create.leadingAnchor, constant: -4),
+            strip.topAnchor.constraint(equalTo: topAnchor),
+            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor, constant: 4),
+            stack.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor, constant: -8),
+            create.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            create.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            create.heightAnchor.constraint(equalToConstant: 46),
+            create.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
+        ])
+        strip.isHidden = true
+        create.isHidden = true
+    }
+
+    /// Touches between the buttons fall through to the page under the bar.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // The suggestion strip scrolls, so it takes the whole row.
+        guard strip.isHidden else { return super.point(inside: point, with: event) }
+        let p = convert(point, to: tools)
+        return tools.arrangedSubviews.contains { $0 is UIControl && $0.frame.insetBy(dx: -4, dy: -6).contains(p) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
+
+    func show(suggestions: [CompletionItem], create createItem: CompletionItem?) {
+        items = suggestions
+        self.createItem = createItem
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, item) in suggestions.enumerated() {
+            var config = i == 0 ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
+            config.title = item.title
+            config.subtitle = item.subtitle.isEmpty ? nil : item.subtitle
+            config.image = UIImage(systemName: item.symbol)
+            config.imagePadding = 6
+            config.preferredSymbolConfigurationForImage = .init(textStyle: .footnote)
+            config.cornerStyle = .capsule
+            config.titleLineBreakMode = .byTruncatingTail
+            config.subtitleLineBreakMode = .byTruncatingTail
+            config.titleTextAttributesTransformer = .init { a in
+                var a = a
+                a.font = .preferredFont(forTextStyle: .subheadline)
+                return a
+            }
+            config.subtitleTextAttributesTransformer = .init { a in
+                var a = a
+                a.font = .preferredFont(forTextStyle: .caption2)
+                return a
+            }
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
+            if let tint = item.tint, i != 0 { button.configuration?.imageColorTransformer = .init { _ in tint } }
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+            stack.addArrangedSubview(button)
+        }
+        create.configuration?.title = createItem?.title
+        create.isHidden = createItem == nil
+        let showing = !suggestions.isEmpty || createItem != nil
+        strip.isHidden = !showing
+        tools.isHidden = showing
+        strip.contentOffset = .zero
+    }
+}

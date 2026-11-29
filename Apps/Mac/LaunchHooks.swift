@@ -1,0 +1,283 @@
+import AppKit
+import BitKit
+@_spi(Checks) import BitTextKit
+
+/// What a test launch does on the Mac (screenshots, self-checks, exports,
+/// benchmarks), decided in one place from `LaunchOptions`. Every flag is in
+/// tools/README.md. Runs on scratch stores only (`-BitDatabase`).
+enum LaunchHooks {
+    private static var options: LaunchOptions { .current }
+
+    /// The one thing a launch does once the first window is up. When several
+    /// flags are given, the first case here wins.
+    enum Action {
+        /// `-BitShow cursors|hits`: the overlay self-checks, logged.
+        case overlayCheck(String)
+        /// `-BitShow propreorder|addproperty [-BitSnapshot <png>]`: the properties grid mid-drag, or
+        /// the Add Property sheet with a name completing (the sheet is drawn to `<png>-sheet.png`).
+        case properties(String, snapshot: String?)
+        /// `-BitSnapshot <png> [-BitShow …] [-BitCaretAfter … [-BitSelectThrough …]] [-BitScrollFraction f]`.
+        case snapshot(String, show: String?)
+        /// `-BitShow …` alone: opened for a real screenshot from outside (tools/macshot.sh).
+        case show(String)
+        case exportMarkdown(String)
+        case exportPDF(String)
+        case bench(Set<String>)
+    }
+
+    static var action: Action? {
+        let o = options
+        if let what = o.show, what == "cursors" || what == "hits" { return .overlayCheck(what) }
+        if let what = o.show, what == "propreorder" || what == "addproperty" { return .properties(what, snapshot: o.snapshot) }
+        if let path = o.snapshot { return .snapshot(path, show: o.show) }
+        if let what = o.show { return .show(what) }
+        if let path = o.exportMarkdown { return .exportMarkdown(path) }
+        if let path = o.exportPDF { return .exportPDF(path) }
+        if !o.bench.isEmpty { return .bench(o.bench) }
+        return nil
+    }
+
+    /// `-BitTripTextKit1 YES`, before anything else: touching `layoutManager`
+    /// must be caught (asserts in Debug). Logs, then quits. True when it ran.
+    static func runTextKit1TripTest() -> Bool {
+        guard options.tripTextKit1 else { return false }
+        let wc = AppDelegate.shared.newWindow(nil)
+        let tv = wc.editor.textView
+        benchLog("before: textKit2=\(tv.textLayoutManager != nil) fallbacks=\(BitTextView.fallbackCount)")
+        _ = tv.layoutManager
+        benchLog("after: textKit2=\(tv.textLayoutManager != nil) fallbacks=\(BitTextView.fallbackCount)")
+        NSApp.terminate(nil)
+        return true
+    }
+
+    /// Every new window, before its first page: `-BitFont` for pages without their own.
+    static func configure(_ wc: MainWindowController) {
+        if let font = options.font { wc.editor.setFont(font) }
+    }
+
+    /// After launch, with the first window up.
+    static func run(_ wc: MainWindowController) {
+        if options.startsSync, let arg = options.sharePage { LaunchShare.run(arg) }
+        // Real-input tests: this editor's own input source (e.g. 2-Set Korean),
+        // without touching the system's.
+        if let source = options.inputSource {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                wc.window?.makeFirstResponder(wc.editor.textView)
+                wc.editor.textView.inputContext?.selectedKeyboardInputSource = source
+                benchLog("input source \(wc.editor.textView.inputContext?.selectedKeyboardInputSource ?? "nil")")
+            }
+        }
+        guard let action else { return }
+        Task { @MainActor in
+            switch action {
+            case .overlayCheck(let what):
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let window = wc.window else { return }
+                let lines = what == "cursors" ? OverlayChecks.cursorReport(in: window) : await OverlayChecks.hitReport(in: window)
+                for line in lines { benchLog("\(what): \(line)") }
+
+            case .properties(let what, let path):
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let window = wc.window, let content = window.contentView,
+                      let grid = OverlayChecks.all(MacPropertiesView.self, in: content).first else { benchLog("no properties grid"); return }
+                grid.showForScreenshot(what)
+                try? await Task.sleep(for: .milliseconds(900))
+                guard let path else { return }
+                if what == "addproperty", let sheet = window.attachedSheet {
+                    let popup = OverlayChecks.all(NSPopUpButton.self, in: sheet.contentView ?? NSView()).first
+                    benchLog("addproperty: type preset to \(popup?.titleOfSelectedItem ?? "none")")
+                    snapshot(sheet, to: path.replacingOccurrences(of: ".png", with: "-sheet.png"))
+                }
+                snapshot(window, to: path)
+                if options.quitAfterSnapshot { NSApp.terminate(nil) }
+
+            case .snapshot(let path, let what):
+                try? await Task.sleep(for: .milliseconds(900))
+                if let caret = options.caretAfter { placeCaret(in: wc.editor, after: caret, selectingThrough: options.selectThrough) }
+                if let what { show(what, in: wc) }
+                let fraction = options.scrollFraction
+                if fraction > 0 {
+                    let sv = wc.editor.scrollView
+                    let maxY = (sv.documentView?.frame.height ?? 0) - sv.contentView.bounds.height
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: maxY * fraction))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+                try? await Task.sleep(for: .milliseconds(900))
+                if let window = wc.window { snapshot(window, to: path) }
+                if options.quitAfterSnapshot { NSApp.terminate(nil) }
+
+            case .show(let what):
+                try? await Task.sleep(for: .milliseconds(900))
+                show(what, in: wc)
+
+            case .exportMarkdown(let path):
+                do {
+                    let zip = try await Export.zip(pages: App.store.pagesForExport(), rootId: nil, name: "bit-export")
+                    try? FileManager.default.removeItem(atPath: path)
+                    try FileManager.default.copyItem(at: zip, to: URL(fileURLWithPath: path))
+                    benchLog("markdown export \(path)")
+                } catch { benchLog("markdown export failed: \(error)") }
+                NSApp.terminate(nil)
+
+            case .exportPDF(let path):
+                await SamplePDFs.export(to: path, template: options.template, font: options.font ?? .newYork)
+                NSApp.terminate(nil)
+
+            case .bench(let which):
+                await MacBench(window: wc).run(which)
+                if options.quitAfterBench { NSApp.terminate(nil) }
+            }
+        }
+    }
+
+    // MARK: - -BitShow
+
+    /// `-BitShow settings|quickopen|icon|trash|newpage|emptycaret|spelling|images|print|export|tabletest|completion`.
+    static func show(_ what: String, in wc: MainWindowController) {
+        let editor = wc.editor
+        switch what {
+        case "settings": wc.showPageSettings(nil)
+        case "quickopen": QuickOpenController.shared.show(for: wc, query: options.query ?? "")
+        case "icon": if let pageId = wc.pageId { wc.sidebar.showIconPicker(for: pageId) }
+        case "trash":
+            // Scratch stores only (-BitSeed): put two sample pages in the Trash first.
+            Task { @MainActor in
+                for title in [SampleDocuments.Titles.typography, SampleDocuments.Titles.appKitNotes] {
+                    if let s = App.store.summaries().first(where: { $0.title == title }) { try? await App.store.trash(s.id) }
+                }
+                AppDelegate.shared.showTrash(nil)
+            }
+        case "newpage":
+            wc.newPage(nil)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                var actual = NSRange()
+                let r = editor.textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: &actual)
+                benchLog("empty page caret rect \(r) font \(String(describing: editor.textView.typingAttributes[.font]))")
+            }
+        case "emptycaret":
+            // M2-30 check: the caret on a blank line, and whether AppKit resets
+            // the insertion indicator's frame later (blink, layout, typing).
+            placeCaret(in: editor, after: options.caretAfter ?? SampleDocuments.caretAfter)
+            Task { @MainActor in
+                let tv = editor.textView
+                @MainActor func log(_ label: String) {
+                    func find(_ v: NSView) -> NSView? {
+                        if v is NSTextInsertionIndicator { return v }
+                        for s in v.subviews { if let f = find(s) { return f } }
+                        return nil
+                    }
+                    let ind = tv.window?.contentView.flatMap(find)
+                    benchLog("emptycaret \(label): key \(tv.window?.isKeyWindow ?? false) indicator \(ind.map { "\($0.frame) in \(type(of: $0.superview!)) (tv? \($0.superview === tv))" } ?? "none") sel \(tv.selectedRange().location) emptyH \(tv.emptyLineCaretHeight(at: tv.selectedRange().location) ?? -1)")
+                }
+                // The blank line after the first paragraph.
+                tv.moveRight(nil)
+                for t in [100, 400, 900, 1500, 2500] {
+                    try? await Task.sleep(for: .milliseconds(t == 100 ? 100 : 400))
+                    log("\(t) ms")
+                }
+                tv.insertText("x", replacementRange: tv.selectedRange())
+                try? await Task.sleep(for: .milliseconds(200)); log("after typing x")
+                tv.deleteBackward(nil)
+                try? await Task.sleep(for: .milliseconds(200)); log("after delete")
+                try? await Task.sleep(for: .milliseconds(1500)); log("idle 1.5 s")
+            }
+        case "spelling":
+            // M3-1 check: bit's Korean marks next to system spelling, and the right-click menu.
+            editor.focusEnd()
+            let tv = editor.textView
+            tv.insertText("\n몇일 걸려요? 내일 할께요. 이건 할수있다. 선생님들께 드렸다. Teh typo.", replacementRange: tv.selectedRange())
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                benchLog("spelling stats \(KoreanCheckStats.shared.summary)")
+                let text = tv.string as NSString
+                for word in ["몇일", "할께요", "할수있"] {
+                    let r = text.range(of: word)
+                    guard let rect = tv.rect(for: NSRange(location: r.location + 1, length: 0)), let window = tv.window else {
+                        benchLog("spelling: no rect for \(word) at \(r)"); continue
+                    }
+                    let p = tv.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+                    let e = NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    let titles = tv.menu(for: e)?.items.prefix(9).map { $0.isSeparatorItem ? "—" : "\($0.title)[\($0.action.map(NSStringFromSelector) ?? "-")]" } ?? []
+                    benchLog("spelling menu at \(word): \(titles)")
+                }
+            }
+        case "images":
+            // M3 check: one image alone, then three as a gallery, then a PDF chip (files from -BitImages <dir>).
+            Task { @MainActor in
+                guard let dir = options.images,
+                      let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
+                        .filter({ ["png", "jpg", "pdf"].contains($0.pathExtension) }).sorted(by: { $0.path < $1.path }) else { return }
+                var lines: [String] = []
+                for f in Array(files.filter { $0.pathExtension != "pdf" }.prefix(4)) + files.filter({ $0.pathExtension == "pdf" }).prefix(1) {
+                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: AttachmentServices.mime(for: f), name: f.lastPathComponent) {
+                        lines.append(md)
+                    }
+                }
+                let tv = editor.textView
+                tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location, length: 0))
+                tv.insertAttachmentLines(Array(lines.prefix(1)))
+                tv.insertText("\nA gallery of three:", replacementRange: tv.selectedRange())
+                tv.insertAttachmentLines(Array(lines.dropFirst().prefix(3)))
+                tv.insertText("\nAnd a PDF:", replacementRange: tv.selectedRange())
+                tv.insertAttachmentLines(Array(lines.suffix(1)))
+                wc.window?.makeFirstResponder(nil)
+            }
+        case "print": editor.printPage(nil)
+        case "export": editor.exportPDF(nil)
+        case "tabletest":
+            Task { @MainActor in await TableSelfTest.run(in: editor.textView) { benchLog($0) } }
+        case "completion":
+            editor.focusEnd()
+            editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
+        default: break
+        }
+    }
+
+    /// The caret after `needle`, or a selection from there through the end of `through`.
+    private static func placeCaret(in editor: EditorViewController, after needle: String, selectingThrough through: String? = nil) {
+        let textView = editor.textView
+        let text = textView.string as NSString
+        let r = text.range(of: needle)
+        guard r.location != NSNotFound else { return }
+        editor.view.window?.makeFirstResponder(textView)
+        var end = NSMaxRange(r)
+        if let through {
+            let t = text.range(of: through, range: NSRange(location: end, length: text.length - end))
+            if t.location != NSNotFound { end = NSMaxRange(t) }
+        }
+        textView.setSelectedRange(NSRange(location: NSMaxRange(r), length: end - NSMaxRange(r)))
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    // MARK: - Snapshot
+
+    /// Draws a window into a PNG (`-BitSnapshot`; screencapture needs Screen Recording permission).
+    static func snapshot(_ window: NSWindow, to path: String) {
+        guard let root = window.contentView else { return }
+        // On macOS 27 layer contents live in the window server, so neither
+        // cacheDisplay nor CALayer.render see them. The print path draws every
+        // view (TextKit 2 included, no fallback since macOS 15) into a PDF.
+        let pdf = root.dataWithPDF(inside: root.bounds)
+        guard let rep = NSPDFImageRep(data: pdf) else { return }
+        let scale: CGFloat = 2
+        let size = root.bounds.size
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSColor.windowBackgroundColor.setFill()
+            NSRect(origin: .zero, size: size).fill()
+            rep.draw(in: NSRect(origin: .zero, size: size))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        print("BITSNAPSHOT \(path)")
+    }
+}

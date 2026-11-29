@@ -51,7 +51,6 @@ public struct EditorTheme: Sendable, Equatable {
     /// One table row (header included). Fixed, so the text can reserve the
     /// table's height before any view exists.
     public var tableRowHeight: CGFloat { (bodySize * 1.9).rounded() }
-    /// Space above and below a table.
     public var tableMargin: CGFloat { (bodySize * 0.6).rounded() }
     public var tableFontSize: CGFloat { (bodySize * 0.94).rounded() }
 
@@ -92,5 +91,63 @@ public struct EditorTheme: Sendable, Equatable {
         case .blank: return (bodySize * bodyLineHeight * 0.6).rounded()
         default: return (size * bodyLineHeight).rounded()
         }
+    }
+}
+
+/// Sizes of what the editor draws or lays over the text, in one place: the
+/// styler reserves the room, `BitLayoutFragment` draws in it, the views place
+/// overlays and hit-test over it, and the iPhone's lists outside the text
+/// (`BitLook`) draw the same marks.
+nonisolated public enum EditorMetrics {
+
+    /// The title's paragraph spacing (the properties grid's height comes on
+    /// top of it); the grid sits in its middle.
+    static func titleSpacing(bodySize: CGFloat) -> CGFloat { (bodySize * 0.6).rounded() }
+
+    /// How far code and math blocks sit inside the column; their background
+    /// reaches back out by as much.
+    static let codeInset: CGFloat = 12
+
+    /// How far left of the column a hanging heading marker may draw. Covers
+    /// `EditorTheme.hangMargin` (44 on the Mac).
+    static let hangReach: CGFloat = 64
+
+    /// A `bit-view` embed (M4): the room above and below its view inside the
+    /// reserved line, the least height of the view, and the reserved height
+    /// before the view has measured itself.
+    static let embedPadding: CGFloat = 6
+    static let embedMinHeight: CGFloat = 40
+    static let embedDefaultHeight: CGFloat = 120
+
+    static func attachmentMaxHeight(bodySize: CGFloat) -> CGFloat { (bodySize * 26).rounded() }
+
+    /// The least width of a block marker's slot at a font size: the text after
+    /// the marker starts this far in.
+    public static func bulletSlot(size: CGFloat) -> CGFloat { (size * 1.25).rounded() }
+    static func quoteSlot(size: CGFloat) -> CGFloat { (size * 1.0).rounded() }
+    static func taskSlot(size: CGFloat) -> CGFloat { (size * 1.7).rounded() }
+    static func orderedSlot(size: CGFloat) -> CGFloat { (size * 1.6).rounded() }
+
+    /// A bullet: a dot this far into its slot, on the middle of the cap height.
+    public static func bulletCenterX(size: CGFloat) -> CGFloat { size * 0.3 }
+    public static func bulletRadius(size: CGFloat) -> CGFloat { max(2.2, size * 0.15) }
+
+    /// A task's checkbox, drawn at the start of its slot (`x`), on the middle of the cap height.
+    public static func taskBoxSide(size: CGFloat) -> CGFloat { (size * 0.95).rounded() }
+    static func taskBox(x: CGFloat, centerY: CGFloat, size: CGFloat) -> CGRect {
+        let side = taskBoxSide(size: size)
+        return CGRect(x: x + 1, y: centerY - side / 2, width: side, height: side)
+    }
+
+    /// The Mac's click target over the checkbox: the marker's first characters
+    /// (`- [`), not the gap before the text, where a click places the caret.
+    static let taskClickCharacters = 3
+
+    /// The iPhone's tap target around the checkbox, from the rect of the
+    /// marker's slot: the box at its start plus some slop, not the gap before
+    /// the text, where a tap places the caret.
+    static func taskTapRect(slot: CGRect) -> CGRect {
+        let side = (slot.height * 0.7).rounded()
+        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: side + 12, height: slot.height + 12)
     }
 }

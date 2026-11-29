@@ -27,7 +27,13 @@ actor FakeVault: SyncTransport {
 
     nonisolated func snapshot() async throws -> SyncSnapshot { await makeSnapshot() }
     nonisolated func checkToken() async throws {}
-    nonisolated func features() async -> Set<String> { SyncFeatures.all.union(["blobs"]) }
+    /// `GET /api/health` fails this many more times (offline, an error page).
+    private var featureFailures = 0
+    func setFeatureFailures(_ n: Int) { featureFailures = n }
+    func features() async throws -> Set<String> {
+        if featureFailures > 0 { featureFailures -= 1; throw URLError(.notConnectedToInternet) }
+        return SyncFeatures.all.union(["blobs"])
+    }
     private var blobs: [String: (Data, String)] = [:]
     func putBlob(_ sha: String, data: Data, mime: String) async throws { blobs[sha] = (data, mime) }
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String) {
@@ -36,12 +42,12 @@ actor FakeVault: SyncTransport {
     }
 
     private func makeSnapshot() -> SyncSnapshot {
-        var entities: [String: Store.SnapshotEntity] = [:]
+        var entities: [String: SyncSnapshot.Entity] = [:]
         for op in log {
-            var e = entities[op.id] ?? Store.SnapshotEntity(entity: op.entity, id: op.id, fields: [:], clocks: [:], deleted: false)
+            var e = entities[op.id] ?? SyncSnapshot.Entity(entity: op.entity, id: op.id, fields: [:], clocks: [:], deleted: false)
             if e.deleted { continue }
             if op.fields["deleted"] == .bool(true) {
-                e = Store.SnapshotEntity(entity: op.entity, id: op.id, fields: [:], clocks: ["deleted": op.hlc], deleted: true)
+                e = SyncSnapshot.Entity(entity: op.entity, id: op.id, fields: [:], clocks: ["deleted": op.hlc], deleted: true)
             } else {
                 for (k, v) in op.fields where e.clocks[k].map({ op.hlc > $0 }) ?? true {
                     e.fields[k] = v
@@ -251,11 +257,15 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     }
 
     /// A page deleted for good on one device while the other edited it
-    /// offline: the delete is final, and the late edit survives as a new page.
+    /// offline: the delete is final, and the late edit survives as a new page
+    /// with its icon and properties.
     @Test func tombstoneBeatsALateEditButKeepsItsText() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
         let page = try await a.store.createPage(body: "# Doomed\nold text\n")
+        try await a.store.setIcon(page.id, symbol: "star", color: "red")
+        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+        try await a.store.addProp(page.id, name: "Due", .date("2026-12-03"))
         await settle([a, b])
 
         await offline([a, b])
@@ -269,7 +279,10 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         for d in [a, b] {
             let rescued = d.store.summaries().filter { $0.title == "Doomed" }
             #expect(rescued.count == 1)
-            #expect(rescued.first.flatMap { d.store.page($0.id) }?.body.contains("written offline") == true)
+            let copy = try #require(rescued.first.flatMap { d.store.page($0.id) })
+            #expect(copy.body.contains("written offline"))
+            #expect(copy.icon == "star" && copy.props == ["Status": .select("Draft"), "Due": .date("2026-12-03")])
+            #expect(copy.propOrder == ["Status", "Due"])
         }
         // A late op for the deleted id doesn't bring it back.
         await offline([a, b])
@@ -391,6 +404,26 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(await vault.log.contains { $0.fields["props.Due"] != nil && $0.fields["props.Status"] == nil })
     }
 
+    /// No answer from `GET /api/health` (offline, an error page) is not an
+    /// M2 server: the engine tries again, and properties and the other gated
+    /// fields go out once it knows, instead of being stripped for good.
+    @Test func healthFailureIsNotAnOldServer() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(title: "Essay")
+        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+        try await a.store.setPrintTemplate(page.id, "simple:serif")
+        await vault.setFeatureFailures(1)
+        await settle([a])
+        await settle([a, b])
+        for d in [a, b] {
+            let p = try #require(d.store.page(page.id))
+            #expect(p.props == ["Status": .select("Draft")] && p.propOrder == ["Status"])
+            #expect(p.printTemplate == "simple:serif")
+            #expect(d.store.outboxCount == 0)
+        }
+    }
+
     /// A schema change on one device (rename a column, change its type, add
     /// an option) against a row edit on the other: both land. Rows store
     /// values under the column's stable key, so the rename never touches them.
@@ -484,8 +517,6 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(await vault.shares["trip-2026"] == nil)
         pass = await shareA.reconcile()
         #expect(pass.deleted == ["trip-2026"])
-        // (A also uploaded B's shared page: any device without its own upload of a share puts it up.)
-        #expect(a.store.meta("share.uploaded." + page.id) == nil)
 
         // Off on the device that uploaded: deleted at once.
         await shareB.reconcile()

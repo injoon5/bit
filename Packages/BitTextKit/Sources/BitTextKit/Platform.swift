@@ -2,6 +2,7 @@
 import AppKit
 public typealias PlatformFont = NSFont
 public typealias PlatformColor = NSColor
+typealias PlatformView = NSView
 public typealias PlatformFontDescriptor = NSFontDescriptor
 public typealias PlatformFontWeight = NSFont.Weight
 public typealias TextStorageEditActions = NSTextStorageEditActions
@@ -22,6 +23,7 @@ nonisolated extension PlatformFontDescriptor {
 import UIKit
 public typealias PlatformFont = UIFont
 public typealias PlatformColor = UIColor
+typealias PlatformView = UIView
 public typealias PlatformFontDescriptor = UIFontDescriptor
 public typealias PlatformFontWeight = UIFont.Weight
 public typealias TextStorageEditActions = NSTextStorage.EditActions
@@ -43,30 +45,44 @@ nonisolated extension PlatformFontDescriptor {
 /// Custom attributes read by `BitLayoutFragment` when drawing.
 nonisolated extension NSAttributedString.Key {
     /// On a hidden block marker: what to draw in its place (`DecorationKind.rawValue`).
-    public static let bitDecoration = NSAttributedString.Key("bit.decoration")
+    static let bitDecoration = NSAttributedString.Key("bit.decoration")
     /// On a run that gets a rounded background (`ChipKind.rawValue`).
-    public static let bitChip = NSAttributedString.Key("bit.chip")
+    static let bitChip = NSAttributedString.Key("bit.chip")
     /// A Korean spelling mark bit draws itself (iPhone): round red dots like the system's.
-    public static let bitSpelling = NSAttributedString.Key("bit.spelling")
-    /// On a table's lines while its native view is showing: "t" (first line) or "c" (collapsed).
-    public static let bitTable = NSAttributedString.Key("bit.table")
-    /// Inline math shown as a formula: the LaTeX (the fragment draws it over the reserved width).
-    public static let bitMath = NSAttributedString.Key("bit.math")
-    /// The first line of a display-math block shown as a formula: the LaTeX.
-    public static let bitMathBlock = NSAttributedString.Key("bit.mathBlock")
+    static let bitSpelling = NSAttributedString.Key("bit.spelling")
+    /// On the lines of a table or a `bit-view` embed (a view lies over them): "t" (first line) or "c" (collapsed).
+    static let bitTable = NSAttributedString.Key("bit.table")
+    /// Inline math shown as a formula (a `MathDrawing`): the fragment draws it over the reserved width.
+    static let bitMath = NSAttributedString.Key("bit.math")
+    /// The first line of a display-math block shown as a formula (a `MathDrawing`).
+    static let bitMathBlock = NSAttributedString.Key("bit.mathBlock")
     /// The first line of an attachment block shown as images/chips: its sources ([String]).
-    public static let bitAttachments = NSAttributedString.Key("bit.attachments")
+    static let bitAttachments = NSAttributedString.Key("bit.attachments")
     /// On a whole line that belongs to a block with a drawn background or bar (`BlockDecoration.rawValue`).
-    public static let bitBlock = NSAttributedString.Key("bit.block")
+    static let bitBlock = NSAttributedString.Key("bit.block")
     /// On a page link's title: the link target (`p:id`).
-    public static let bitLink = NSAttributedString.Key("bit.link")
+    static let bitLink = NSAttributedString.Key("bit.link")
     /// On a revealed heading marker that hangs in the margin (Mac): the
     /// marker to draw there, as an `NSAttributedString` (font and color set).
     /// The marker's characters themselves are collapsed to zero width.
-    public static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
+    static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
     /// On a date chip's text: the ISO date it links to (the day's note).
-    public static let bitDate = NSAttributedString.Key("bit.date")
+    static let bitDate = NSAttributedString.Key("bit.date")
 }
+
+#if os(macOS)
+/// `.link` values on what the Mac editor makes clickable: page links, date
+/// chips and a task's checkbox. NSTextView needs a link for its own click
+/// handling and pointing hand (M1-16, M3-18); what a click opens is read from
+/// bit's attributes (`EditorEngine.target(at:)`), not from these URLs.
+enum EditorLinkURL {
+    private static let schemes: Set<String> = ["bit-page", "bit-date", "bit-task"]
+    static let task = URL(string: "bit-task:")!
+    static func date(_ iso: String) -> URL? { URL(string: "bit-date:" + iso) }
+    static func page(_ id: Substring) -> URL? { URL(string: "bit-page:" + id) }
+    static func isEditorLink(_ url: URL) -> Bool { url.scheme.map(schemes.contains) ?? false }
+}
+#endif
 
 nonisolated extension PlatformColor {
     /// The revealed-marker color at `fraction` of its normal opacity (the
@@ -91,6 +107,6 @@ nonisolated extension PlatformColor {
     }
 }
 
-nonisolated public enum DecorationKind: String { case bullet, task, taskDone }
-nonisolated public enum ChipKind: String { case date, code }
-nonisolated public enum BlockDecoration: String { case code, quote, rule }
+nonisolated enum DecorationKind: String { case bullet, task, taskDone }
+nonisolated enum ChipKind: String { case date, code }
+nonisolated enum BlockDecoration: String { case code, quote, rule }

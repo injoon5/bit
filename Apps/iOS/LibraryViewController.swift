@@ -411,9 +411,15 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
+    func open(_ place: Place, animated: Bool) {
+        switch place {
+        case .page(let id): open(id, animated: animated)
+        case .journal: openJournal(animated: animated)
+        case .tasks: openTasks(animated: animated)
+        }
+    }
+
     func open(_ id: String, animated: Bool) {
-        if id == ":journal" { return openJournal(animated: animated) }
-        if id == ":tasks" { return openTasks(animated: animated) }
         guard let nav = navigationController else { return }
         let editor = PageRouter.controller(for: id)
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
@@ -438,29 +444,12 @@ final class LibraryViewController: UICollectionViewController {
         navigationController?.pushViewController(TasksViewController(), animated: animated)
     }
 
-    func openDetachedForBench() {
-        navigationController?.pushViewController(EditorViewController(pageId: nil), animated: false)
-    }
-
     func newPage(parent: String?) {
         Task { @MainActor in
             guard let page = try? await App.store.createPage(parentId: parent) else { return }
             let editor = EditorViewController(pageId: page.id)
             editor.startEditingTitle = true
             navigationController?.pushViewController(editor, animated: true)
-        }
-    }
-
-    /// `-BitShow search|journal|context|icon` for screenshots.
-    func showForScreenshot(_ what: String) {
-        switch what {
-        case "search":
-            navigationItem.searchController?.isActive = true
-            let q = UserDefaults.standard.string(forKey: "BitQuery") ?? "sync"
-            navigationItem.searchController?.searchBar.text = q
-        case "journal": openJournal(animated: false)
-        case "tasks": openTasks(animated: false)
-        default: break
         }
     }
 

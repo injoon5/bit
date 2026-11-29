@@ -7,7 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     static let refreshTask = "dev.ij5.bit.refresh"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        PDFRendering.installMathRenderer()
+        AppSetup.install()
         // Background app refresh: a short catch-up when iOS allows one (no APNs, M2-13).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
             Self.scheduleRefresh()
@@ -18,6 +18,22 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             task.expirationHandler = { work.cancel() }
         }
         return true
+    }
+
+    private static var startup: Task<Void, Never>?
+
+    /// Once per process, from the first scene that connects (a second iPad
+    /// window doesn't seed, purge or start sync again): quick actions, seeding
+    /// and the trash purge, then sync and share links.
+    static func startOnce() -> Task<Void, Never> {
+        if let startup { return startup }
+        SceneDelegate.installQuickActions()
+        let task = Task { @MainActor in
+            await App.prepare()
+            if LaunchOptions.current.startsSync { SyncController.shared.launch(); ShareService.shared.start() }
+        }
+        startup = task
+        return task
     }
 
     static func scheduleRefresh() {
@@ -45,13 +61,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        let options = LaunchOptions.current
-        switch options.appearance {
+        switch LaunchOptions.current.appearance {
         case "dark": window.overrideUserInterfaceStyle = .dark
         case "light": window.overrideUserInterfaceStyle = .light
         default: break
         }
-        _ = App.store
         let library = LibraryViewController()
         self.library = library
         let nav = UINavigationController(rootViewController: library)
@@ -61,43 +75,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
 
         let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
-        Self.installQuickActions()
         let launchAction = connectionOptions.shortcutItem
+        let startup = AppDelegate.startOnce()
         Task { @MainActor in
-            await App.prepare()
-            if options.bench.isEmpty { SyncController.shared.launch(); ShareService.shared.start() }
-            // `journal` measures the journal stream (5-1).
-            if options.bench.contains("journal") {
-                await JournalBench(library: library).run()
-                return
-            }
-            // `pagescroll` measures the page `-BitPage` names; the other benchmarks use the detached sample.
-            if (!options.bench.isEmpty && !options.bench.contains("pagescroll")) || options.exportPDF != nil {
-                library.openDetachedForBench()
-                return
-            }
+            await startup.value
+            if await LaunchHooks.start(library: library) { return }
             if let launchAction {
                 self.perform(launchAction)
-            } else if let id = await App.launchPage() {
-                library.open(id, animated: false)
+            } else if let place = await App.launchPage() {
+                library.open(place, animated: false)
             } else if let restored, App.store.page(restored)?.trashedAt == nil, App.store.page(restored) != nil {
                 library.open(restored, animated: false)
             } else if Settings.openToToday {
                 if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
             }
-            if let what = UserDefaults.standard.string(forKey: "BitShow"), what == "propreorder" || what == "addproperty" {
-                // The properties grid's sheets (M5, 3-1 / 3-2), for screenshots.
-                try? await Task.sleep(for: .milliseconds(900))
-                func find(_ v: UIView) -> PropertiesGridView? {
-                    if let g = v as? PropertiesGridView { return g }
-                    for s in v.subviews { if let f = find(s) { return f } }
-                    return nil
-                }
-                window.rootViewController.flatMap { find($0.view) }?.showForScreenshot(what)
-            } else if let what = UserDefaults.standard.string(forKey: "BitShow") {
-                try? await Task.sleep(for: .milliseconds(700))
-                library.showForScreenshot(what)
-            }
+            await LaunchHooks.afterLaunch(library: library, window: window)
         }
     }
 

@@ -212,7 +212,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         let id = results[table.selectedRow].id
         close()
         if newWindow || target == nil {
-            AppDelegate.shared.newWindow(pageId: id)
+            AppDelegate.shared.newWindow(.page(id))
         } else {
             target?.open(id)
             target?.window?.makeKeyAndOrderFront(nil)

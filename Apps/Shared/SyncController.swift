@@ -32,14 +32,12 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         var device: String
     }
 
-    static let defaultServer = URL(string: "https://bit.ij5.dev")!
+    nonisolated static let defaultServer = URL(string: "https://bit.ij5.dev")!
 
     /// `-BitServer http://127.0.0.1:8787` (or the `BitServer` default) for `wrangler dev`.
     var server: URL { Self.serverURL }
 
-    nonisolated static var serverURL: URL {
-        UserDefaults.standard.string(forKey: "BitServer").flatMap(URL.init(string:)) ?? URL(string: "https://bit.ij5.dev")!
-    }
+    nonisolated static var serverURL: URL { LaunchOptions.current.server ?? defaultServer }
 
     private(set) var credentials: Credentials?
     private(set) var engine: SyncEngine?
@@ -59,7 +57,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 
     /// At launch: dev sign-in if asked (`-BitDevSignIn YES`, wrangler dev only), then start.
     func launch() {
-        if credentials == nil, UserDefaults.standard.bool(forKey: "BitDevSignIn") {
+        if credentials == nil, LaunchOptions.current.devSignIn {
             Task {
                 do {
                     let r = try await HTTPSyncTransport.devSignIn(base: server, name: Self.deviceName)
@@ -81,9 +79,9 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             self.engine = engine
             Task {
                 await engine.setOnUnauthorized { Task { @MainActor in SyncController.shared.signedOutElsewhere() } }
-                if UserDefaults.standard.bool(forKey: "BitSyncLog") {
+                if LaunchOptions.current.syncLog {
                     // stderr, and a file next to a scratch store (the Simulator's stderr isn't kept).
-                    let file = LaunchOptions.current.database.map { URL(fileURLWithPath: $0 + ".synclog") }
+                    let file = LaunchOptions.current.syncLogURL
                     if let file { FileManager.default.createFile(atPath: file.path, contents: nil) }
                     let handle = file.flatMap { try? FileHandle(forWritingTo: $0) }
                     await engine.setLog { line in
@@ -266,7 +264,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 /// Where the device token is kept: the Keychain, or a scratch store's own `meta`.
 enum TokenStore {
     private static let service = "dev.ij5.bit.sync"
-    private static var scratch: Bool { LaunchOptions.current.database != nil }
+    private static var scratch: Bool { LaunchOptions.current.isScratch }
     private static func metaKey(_ server: URL) -> String { "syncCredentials:\(server.host() ?? "")" }
 
     static func load(server: URL) -> SyncController.Credentials? {

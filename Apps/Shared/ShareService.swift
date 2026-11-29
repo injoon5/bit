@@ -36,7 +36,7 @@ final class ShareService {
             guard let self else { return }
             self.reconcile(self.latest)
             // Tests on a scratch store: `-BitSharePage "<title>[:snapshot|live|off]"`.
-            if let arg = UserDefaults.standard.string(forKey: "BitSharePage") {
+            if let arg = LaunchOptions.current.sharePage {
                 let parts = arg.split(separator: ":").map(String.init)
                 if let page = App.store.summaries().first(where: { $0.title.localizedCaseInsensitiveContains(parts[0]) }) {
                     let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live

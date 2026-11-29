@@ -10,8 +10,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                                    NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpen: ((String) -> Void)?
-    /// The journal stream or Tasks (`ContentController` ids).
-    var onOpenPlace: ((String) -> Void)?
+    /// The journal stream or Tasks.
+    var onOpenPlace: ((Place) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
     /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
@@ -23,7 +23,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Overdue and today's open tasks (the Tasks row's count).
     private var tasksDue = 0
     private var renamingId: String?
-    private var selectedId: String?
+    private var selected: Place?
     private var isReloading = false
     private var pendingReload = false
 
@@ -160,7 +160,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.reloadData()
         for r in roots where r.kind == .section { outline.expandItem(r) }
         restoreExpansion(roots)
-        if let selectedId { selectRow(for: selectedId) }
+        if let selected { selectRow(for: selected) }
         isReloading = false
         scheduleGeometryReport()
     }
@@ -207,27 +207,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
-    /// Selects the row for `id`, expanding its ancestors.
-    func reveal(_ id: String) {
+    /// Selects the row for `place`, expanding a page's ancestors.
+    func reveal(_ place: Place) {
         _ = view
-        selectedId = id
-        if id.hasPrefix(":") {
-            isReloading = true
-            let key = id == ContentController.journalId ? "journal" : "tasks"
-            if let i = cache[key] { outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false) }
-            isReloading = false
-            return
+        selected = place
+        if case .page(let id) = place {
+            for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         }
-        let summary = tree.all[id]
-        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         isReloading = true
-        selectRow(for: id)
+        selectRow(for: place)
         isReloading = false
     }
 
-    private func selectRow(for id: String) {
-        if id.hasPrefix(":") {
-            if let i = cache[id == ContentController.journalId ? "journal" : "tasks"] {
+    private func selectRow(for place: Place) {
+        guard case .page(let id) = place else {
+            if let i = cache[place == .journal ? "journal" : "tasks"] {
                 outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false)
             }
             return
@@ -319,23 +313,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isReloading, let i = outline.item(atRow: outline.selectedRow) as? Item else { return }
         // Only a real change of page navigates (reloads and reveals never do).
-        if let id = i.pageId, id == selectedId { return }
-        if i.kind == .today, let s = selectedId, tree.all[s]?.dailyDate == DailyNotes.today() { return }
+        if let id = i.pageId, .page(id) == selected { return }
+        if i.kind == .today, let s = selected?.pageId, tree.all[s]?.dailyDate == DailyNotes.today() { return }
         switch i.kind {
         case .today:
             Task { @MainActor in
-                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selectedId = page.id; onOpen?(page.id) }
+                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selected = .page(page.id); onOpen?(page.id) }
             }
         case .page, .daily:
-            if let id = i.pageId { selectedId = id; onOpen?(id) }
+            if let id = i.pageId { selected = .page(id); onOpen?(id) }
         case .journal:
-            guard selectedId != ContentController.journalId else { return }
-            selectedId = ContentController.journalId
-            onOpenPlace?(ContentController.journalId)
+            guard selected != .journal else { return }
+            selected = .journal
+            onOpenPlace?(.journal)
         case .tasks:
-            guard selectedId != ContentController.tasksId else { return }
-            selectedId = ContentController.tasksId
-            onOpenPlace?(ContentController.tasksId)
+            guard selected != .tasks else { return }
+            selected = .tasks
+            onOpenPlace?(.tasks)
         default:
             break
         }

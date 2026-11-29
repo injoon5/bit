@@ -11,10 +11,7 @@ import UIKit
 enum App {
     /// Nonisolated: the store is an actor with synchronous WAL reads, safe from any thread.
     nonisolated static let store: Store = {
-        // `-BitDatabase` (read directly: LaunchOptions is main-actor). A relative
-        // scratch path lives in tmp/ (the iOS container has no working directory).
-        let url = UserDefaults.standard.string(forKey: "BitDatabase").map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0)
-                                                           : FileManager.default.temporaryDirectory.appendingPathComponent($0) } ?? Store.defaultURL
+        let url = LaunchOptions.current.databaseURL ?? Store.defaultURL
         do {
             return try Store(url: url)
         } catch {
@@ -25,47 +22,49 @@ enum App {
     /// Seeds (if asked), purges old trash. Call once at launch.
     static func prepare() async {
         let store = App.store
-        if LaunchOptions.current.seed { try? await store.seedSamples() }
-        let extra = UserDefaults.standard.integer(forKey: "BitSeedExtra")
+        let options = LaunchOptions.current
+        if options.seed { try? await store.seedSamples() }
+        let extra = options.seedExtra
         if extra > 0, store.summaries().count < extra {
             for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
         }
         // A feature tour in your own vault (`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`).
-        if UserDefaults.standard.bool(forKey: "BitDemo") {
-            let dir = UserDefaults.standard.string(forKey: "BitDemoPhotos").map { URL(fileURLWithPath: $0) }
+        if options.demo {
+            let dir = options.demoPhotos.map { URL(fileURLWithPath: $0) }
             let files = (dir.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? [])
                 .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
             let photos = files.compactMap { url in
                 (try? Data(contentsOf: url)).map { Store.DemoFile(data: $0, mime: url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg",
                                                                   name: url.lastPathComponent) }
             }
-            let pdf = UserDefaults.standard.string(forKey: "BitDemoPDF").flatMap { path in
+            let pdf = options.demoPDF.flatMap { path in
                 (try? Data(contentsOf: URL(fileURLWithPath: path))).map { Store.DemoFile(data: $0, mime: "application/pdf", name: (path as NSString).lastPathComponent) }
             }
             let made = (try? await store.seedDemo(photos: photos, pdf: pdf)) ?? false
             print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
         }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
-        let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
+        let big = options.seedCollection
         if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
             _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
-        let journal = UserDefaults.standard.integer(forKey: "BitSeedJournal")
+        let journal = options.seedJournal
         if journal > 0, store.journalDays().count < journal {
             try? await store.seedJournal(days: journal)
         }
         try? await store.purgeTrash()
     }
 
-    /// The page a `-BitPage` argument names (a title prefix, `sample`, `long`, or `today`).
-    static func launchPage() async -> String? {
+    /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).
+    static func launchPage() async -> Place? {
         guard let name = LaunchOptions.current.page else { return nil }
         let aliases = ["sample": "On writing slowly", "long": "A very long note"]
-        if name == "today" { return try? await store.dailyPage(DailyNotes.today()).id }
-        if name == "journal" || name == "tasks" { return ":" + name }   // the journal stream, Tasks (M5)
+        if name == "today" { return (try? await store.dailyPage(DailyNotes.today()).id).map(Place.page) }
+        if name == "journal" { return .journal }
+        if name == "tasks" { return .tasks }
         let title = aliases[name] ?? name
-        return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }?.id
+        return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }.map { .page($0.id) }
     }
 }
 

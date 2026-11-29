@@ -675,4 +675,20 @@ enum EdgeFade {
         CATransaction.commit()
     }
 }
+
+/// What the app's table self-test (`-BitShow tabletest`) and cursor check look at.
+@_spi(Checks) public protocol CheckableTable: NSView {
+    var tableView: NSTableView { get }
+    /// The cell being edited.
+    var editingPosition: (row: Int, column: Int)? { get }
+}
+
+extension BitTableView: CheckableTable {
+    var editingPosition: (row: Int, column: Int)? { editingCell.map { ($0.row, $0.column) } }
+}
+
+extension BitTextView {
+    /// The table views laid over this text, in document order.
+    @_spi(Checks) public var checkableTables: [any CheckableTable] { tableViews }
+}
 #endif

@@ -43,9 +43,9 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     /// The day to scroll to (and unfold) once it is in the stream.
     private var pendingScroll: String?
 
-    /// Benchmarks: when the stream first laid out its days.
-    var onFirstLayout: (() -> Void)?
-    private(set) var created = CACurrentMediaTime()
+    /// The journal benchmark's one hook: when the stream first laid out its
+    /// days, with the scroll view it sweeps.
+    var onFirstLayout: ((UICollectionView) -> Void)?
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -55,8 +55,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    var scrollView: UICollectionView { collectionView }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -137,7 +135,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
         if !laidOutOnce, !days.isEmpty, !collectionView.visibleCells.isEmpty {
             laidOutOnce = true
-            onFirstLayout?()
+            onFirstLayout?(collectionView)
         }
     }
 

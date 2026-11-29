@@ -92,11 +92,6 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         return out
     }
 
-    /// Screenshots: `-BitShow propreorder|addproperty` on a page with properties.
-    func showForScreenshot(_ what: String) {
-        if what == "propreorder" { presentReorder() } else { presentAddSheet(typing: "Ta") }
-    }
-
     func presentAddSheet(typing: String = "") {
         let sheet = AddPropertySheet(suggestions: suggestions(), collectionTitle: collection?.displayTitle, typing: typing) { [weak self] name, type in
             self?.addProperty(name, type)
@@ -123,7 +118,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     }
 
     /// Reorder… : a stock list in edit mode (3-2).
-    private func presentReorder() {
+    func presentReorder() {
         guard let id = page?.id else { return }
         let sheet = ReorderPropertiesSheet(items: items.map { ($0.def.key, $0.def.name, $0.def.type) }) { [weak self] keys in
             guard let self else { return }

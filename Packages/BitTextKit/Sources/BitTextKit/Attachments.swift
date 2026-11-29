@@ -102,10 +102,7 @@ public enum Attachments {
         let key = Key(src: src, maxPixel: maxPixel)
         guard cachedImage(src, maxPixel: maxPixel) == nil, !pending.contains(key), let load else { return }
         pending.insert(key)
-        // `-BitDelayImages 3`: decode late, to see (and screenshot) the skeletons.
-        let delay = UserDefaults.standard.double(forKey: "BitDelayImages")
         Task.detached(priority: .userInitiated) {
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             let image = load(src, maxPixel)
             await MainActor.run {
                 pending.remove(key)

@@ -6,10 +6,6 @@ import BitKit
 final class ContentController: NSViewController {
     enum Mode: Equatable { case page, journal, tasks }
 
-    /// History and restoration use these ids for the two non-page places.
-    static let journalId = ":journal"
-    static let tasksId = ":tasks"
-
     let editor: EditorViewController
     let journal = JournalViewController()
     let tasks = TasksViewController()

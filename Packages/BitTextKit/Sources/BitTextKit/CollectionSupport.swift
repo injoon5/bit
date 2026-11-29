@@ -27,11 +27,13 @@ public enum CollectionSupport {
         UserDefaults.standard.set(id, forKey: "BitCollectionView." + collection)
     }
 
+    /// Screenshots and benchmarks (`-BitCollectionKind gallery`): every
+    /// collection that has a view of this kind shows it. Set by the app at launch.
+    public static var forcedKind: CollectionView.Kind?
+
     public static func currentView(_ snap: CollectionSnapshot) -> CollectionView {
         let views = snap.views
-        // Screenshots and benchmarks: `-BitCollectionKind gallery`.
-        if let kind = UserDefaults.standard.string(forKey: "BitCollectionKind").flatMap(CollectionView.Kind.init(rawValue:)),
-           let v = views.first(where: { $0.kind == kind }) { return v }
+        if let kind = forcedKind, let v = views.first(where: { $0.kind == kind }) { return v }
         return views.first { $0.id == currentViewId(snap.page.id) } ?? views[0]
     }
 

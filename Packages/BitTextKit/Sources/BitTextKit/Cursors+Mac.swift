@@ -22,11 +22,11 @@ final class LinkButton: NSButton, CursorProviding {
     func cursor(at point: NSPoint) -> NSCursor? { isEnabled ? .pointingHand : .arrow }
 }
 
-enum OverlayCursor {
+@_spi(Checks) public enum OverlayCursor {
 
     /// The cursor for `hit` (the deepest view under the mouse) at a window point.
     @MainActor
-    static func cursor(for hit: NSView, windowPoint: NSPoint) -> NSCursor {
+    @_spi(Checks) public static func cursor(for hit: NSView, windowPoint: NSPoint) -> NSCursor {
         var v: NSView? = hit
         while let view = v {
             if let p = view as? CursorProviding, let c = p.cursor(at: view.convert(windowPoint, from: nil)) { return c }
@@ -42,20 +42,9 @@ enum OverlayCursor {
 
     /// The deepest view under a window point.
     @MainActor
-    static func hitView(in window: NSWindow?, at windowPoint: NSPoint) -> NSView? {
+    @_spi(Checks) public static func hitView(in window: NSWindow?, at windowPoint: NSPoint) -> NSView? {
         guard let content = window?.contentView else { return nil }
         return content.hitTest(content.superview?.convert(windowPoint, from: nil) ?? windowPoint)
-    }
-
-    /// `-BitShow cursors`: what each point resolves to, for a log line.
-    @MainActor
-    static func name(_ c: NSCursor) -> String {
-        switch c {
-        case .arrow: "arrow"
-        case .iBeam: "iBeam"
-        case .pointingHand: "pointingHand"
-        default: "other"
-        }
     }
 }
 

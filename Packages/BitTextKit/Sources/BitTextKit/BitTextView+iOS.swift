@@ -24,6 +24,11 @@ public final class BitTextView: UITextView {
     public let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
     public var callbacks = BitTextViewCallbacks()
+    /// Undo of its own (journal days, M5): reusing a view for another day
+    /// clears only its history, never the window's or another day's.
+    public var ownsUndo = false { didSet { ownUndo = ownsUndo ? UndoManager() : nil } }
+    private var ownUndo: UndoManager?
+    override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
     public weak var completionDelegate: BitTextViewCompletionDelegate?
     /// Lay out the whole document after load in idle chunks (M0-4). Benchmarks turn it off.
     public var automaticFullLayout = true

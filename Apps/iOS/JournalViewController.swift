@@ -459,6 +459,7 @@ final class JournalDayCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         textView.automaticFullLayout = false
+        textView.ownsUndo = true
         textView.isScrollEnabled = false
         // A day's title is a header in the stream, not a page title (your note: too big).
         var theme = textView.engine.theme

@@ -27,6 +27,7 @@ final class MacBench {
         if which.contains("typing") { await typing() }
         if which.contains("menus") { await writingToolsMenus() }
         if which.contains("scroll") { await fullLayoutVariant() }
+        if which.contains("collection") { await collection() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
         report.emit()
@@ -64,6 +65,55 @@ final class MacBench {
                 "heightAfter": round1(tv.frame.height),
             ])
         }
+    }
+
+    // MARK: - A collection with many rows (M4)
+
+    /// `-BitSeedCollection 500 -BitBench collection [-BitCollectionKind table|list|gallery]`:
+    /// open time, a scroll sweep through the page, and sort + filter time.
+    private func collection() async {
+        benchLog("collection")
+        guard let id = App.store.summaries().first(where: { $0.title == "Big collection" })?.id else { benchLog("no Big collection"); return }
+        let rows = App.store.collectionRows(id)
+        let t0 = CACurrentMediaTime()
+        wc.open(id)
+        // Until the pane has laid out its rows.
+        while (scrollView.documentView?.frame.height ?? 0) < 2000, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        await frames(2)
+        let openMs = (CACurrentMediaTime() - t0) * 1000
+        let clip = scrollView.contentView
+        var stats = FrameStats()
+        stats.expected = 1.0 / 120
+        var y: CGFloat = 0
+        let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
+        var i = 0
+        while y < maxY {
+            y = min(maxY, y + 40)
+            let s0 = CACurrentMediaTime()
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scrollView.reflectScrolledClipView(clip)
+            tv.window?.layoutIfNeeded()
+            tv.window?.displayIfNeeded()
+            stats.intervals.append(CACurrentMediaTime() - s0)
+            i += 1
+            if i % 8 == 0 { await Task.yield() }
+        }
+        // Sorting and filtering are a pure pass over the rows (CollectionQuery).
+        let snap = CollectionSnapshot(page: App.store.page(id)!, rows: rows)
+        let status = snap.schema.first { $0.name == "Status" }!, pages = snap.schema.first { $0.name == "Pages" }!
+        let view = CollectionView(kind: .table, sort: .init(key: pages.key, descending: true), filters: [.init(key: status.key, op: .is, value: "Done")])
+        let q0 = CACurrentMediaTime()
+        var shown = 0
+        for _ in 0..<20 { shown = CollectionQuery.apply(view, schema: snap.schema, rows: rows).count }
+        let queryMs = (CACurrentMediaTime() - q0) * 1000 / 20
+        let r0 = CACurrentMediaTime()
+        for _ in 0..<5 { _ = App.store.collectionRows(id) }
+        let fetchMs = (CACurrentMediaTime() - r0) * 1000 / 5
+        report.set("collection", [
+            "rows": rows.count, "view": UserDefaults.standard.string(forKey: "BitCollectionKind") ?? "table",
+            "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
+            "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
+        ])
     }
 
     // MARK: - Scrolling

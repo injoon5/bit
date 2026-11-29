@@ -488,7 +488,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         }
         guard let def = columns.first(where: { $0.key == key }) else { return nil }
         let value = r.value(def)
-        let cell = reuse(tableView, "value") { ValueCell() }
+        // One reuse pool per type: a cell never swaps its control while scrolling.
+        let cell = reuse(tableView, "value." + def.type.rawValue) { ValueCell() }
         cell.configure(def: def, value: value, row: r.id, theme: theme, padding: padding, owner: self)
         return cell
     }
@@ -656,6 +657,7 @@ final class ValueCell: NSTableCellView {
     private var rowId = ""
     private var def: PropDef?
     private var value: PropValue?
+    private var popupOptions: [String]?
 
     func configure(def: PropDef, value: PropValue?, row: String, theme: EditorTheme, padding: CGFloat, owner: any ValueCellOwner, fontSize: CGFloat? = nil, numbersRight: Bool = true) {
         self.padding = padding
@@ -685,15 +687,20 @@ final class ValueCell: NSTableCellView {
             field.textColor = def.type == .url ? .linkColor : .labelColor
             field.delegate = owner
         case let popup as NSPopUpButton:
-            popup.font = font
-            popup.removeAllItems()
-            popup.addItem(withTitle: "—")
-            popup.lastItem?.representedObject = ""
-            for o in def.options { popup.addItem(withTitle: o); popup.lastItem?.representedObject = o }
-            if let v = value?.display, !v.isEmpty, !def.options.contains(v) { popup.addItem(withTitle: v); popup.lastItem?.representedObject = v }
-            popup.menu?.addItem(.separator())
-            popup.addItem(withTitle: "New Option…")
-            popup.lastItem?.representedObject = nil
+            // The menu is rebuilt only when the options change (it was most of a row's cost while scrolling).
+            var options = def.options
+            if let v = value?.display, !v.isEmpty, !options.contains(v) { options.append(v) }
+            if popupOptions != options || popup.font != font {
+                popupOptions = options
+                popup.font = font
+                popup.removeAllItems()
+                popup.addItem(withTitle: "—")
+                popup.lastItem?.representedObject = ""
+                for o in options { popup.addItem(withTitle: o); popup.lastItem?.representedObject = o }
+                popup.menu?.addItem(.separator())
+                popup.addItem(withTitle: "New Option…")
+                popup.lastItem?.representedObject = nil
+            }
             popup.selectItem(withTitle: value?.display.isEmpty == false ? value!.display : "—")
         case let box as NSButton where def.type == .checkbox:
             box.state = value?.bool == true ? .on : .off

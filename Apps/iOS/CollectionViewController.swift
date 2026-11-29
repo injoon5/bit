@@ -55,9 +55,18 @@ final class CollectionViewController: UICollectionViewController {
         }
     }
 
+    private let created = CACurrentMediaTime()
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(false, animated: animated)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if UserDefaults.standard.integer(forKey: "BitSeedCollection") > 0 {
+            benchLog("collection \(rows.count) rows, \(current.kind.rawValue): open to appeared \(Int((CACurrentMediaTime() - created) * 1000)) ms")
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

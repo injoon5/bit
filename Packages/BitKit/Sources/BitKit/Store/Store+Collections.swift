@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// Properties, collections and share links (M4). Every change is a normal
 /// page edit (outbox, per-field clocks); properties travel one field per key.
@@ -75,7 +76,25 @@ extension Store {
             """, arguments: [id]).map { try Self.row($0, db) }
     }
 
+    /// Preview and first image per page, by `updatedAt`: a collection
+    /// refreshes all its rows on every change, and parsing 500 bodies each
+    /// time cost ~50 ms (M4 bench).
+    private static let rowCache = Mutex<[String: (Date, String, String?)]>([:])
+
     static func row(_ p: Page, _ db: Database) throws -> CollectionRow {
+        if let hit = rowCache.withLock({ $0[p.id] }), hit.0 == p.updatedAt {
+            return CollectionRow(id: p.id, title: p.title, icon: p.icon, iconColor: p.iconColor, props: p.props, preview: hit.1, firstImage: hit.2,
+                                 createdAt: p.createdAt, updatedAt: p.updatedAt, sortKey: p.sortKey)
+        }
+        let row = try uncachedRow(p, db)
+        rowCache.withLock { cache in
+            if cache.count > 5000 { cache.removeAll() }
+            cache[p.id] = (p.updatedAt, row.preview, row.firstImage)
+        }
+        return row
+    }
+
+    static func uncachedRow(_ p: Page, _ db: Database) throws -> CollectionRow {
         // The first image: by the blob's type when this device knows it, else by its name.
         var image: String?
         for a in PageText.attachments(p.body) {

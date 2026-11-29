@@ -211,6 +211,7 @@ enum MainMenu {
 
     private static func viewMenu() -> NSMenu {
         let view = NSMenu(title: "View")
+        view.delegate = ViewMenuDelegate.shared
         // NSSplitViewController and NSWindow retitle these Show/Hide as they validate them.
         view.addItem(withTitle: "Show Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
             .keyEquivalentModifierMask = [.command, .control]
@@ -262,6 +263,17 @@ enum MainMenu {
 enum MenuKeys {
     /// ⌫ (Move to Trash is ⌘⌫, as in Finder).
     static let delete = String(Character(UnicodeScalar(NSBackspaceCharacter)!))
+}
+
+/// View: Show Toolbar / Hide Toolbar follows the window (AppKit retitles the
+/// sidebar item itself, but not this one).
+final class ViewMenuDelegate: NSObject, NSMenuDelegate {
+    static let shared = ViewMenuDelegate()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let visible = (NSApp.keyWindow ?? NSApp.mainWindow)?.toolbar?.isVisible ?? true
+        menu.items.first { $0.action == #selector(NSWindow.toggleToolbarShown(_:)) }?.title = visible ? "Hide Toolbar" : "Show Toolbar"
+    }
 }
 
 /// File ▸ Move To: the page tree (Top Level first), without the page itself,

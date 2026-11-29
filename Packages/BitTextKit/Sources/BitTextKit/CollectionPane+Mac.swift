@@ -24,6 +24,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     public let collectionId: String
     public var onOpen: ((String) -> Void)?
+    /// The app's Open in New Window, for every pane (rows' right-click menu).
+    nonisolated(unsafe) public static var openInNewWindow: ((String) -> Void)?
     /// The rows or the view changed: the host lays out again (`fittingHeight`).
     public var onHeightChange: (() -> Void)?
     /// `bit-view` blocks: the view the block names, at most `maxRows` rows.
@@ -220,6 +222,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         table.headerView?.menu = NSMenu()
         table.headerView?.menu?.delegate = self
         table.setAccessibilityLabel("Collection table")
+        table.menu = rowMenu()
         tableScroll.documentView = table
         tableScroll.drawsBackground = false
         tableScroll.hasHorizontalScroller = true
@@ -252,6 +255,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         // Anywhere on a row opens it (its labels, the space after them, the inset edges).
         list.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(listClicked(_:))))
         list.setAccessibilityLabel("Collection list")
+        list.menu = rowMenu()
         listScroll.documentView = list
         listScroll.drawsBackground = false
         listScroll.hasVerticalScroller = false
@@ -271,6 +275,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         gallery.backgroundColors = [.clear]
         gallery.register(GalleryCard.self, forItemWithIdentifier: GalleryCard.id)
         gallery.setAccessibilityLabel("Collection gallery")
+        gallery.menu = rowMenu()
         galleryScroll.documentView = gallery
         galleryScroll.drawsBackground = false
         galleryScroll.hasVerticalScroller = false
@@ -566,7 +571,61 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     // MARK: - Menus (sort, filter, header)
 
+    // MARK: - Rows' right-click menu (the sidebar's, in the same order)
+
+    private func rowMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+        rowMenus.append(menu)
+        return menu
+    }
+    private var rowMenus: [NSMenu] = []
+    private var menuRow: String?
+
+    /// The row under the right-click in whichever view shows.
+    private func clickedRowId() -> String? {
+        let i: Int
+        if current.kind == .gallery {
+            let p = gallery.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+            i = gallery.indexPathForItem(at: p)?.item ?? -1
+        } else {
+            i = current.kind == .list ? list.clickedRow : table.clickedRow
+        }
+        return i >= 0 && i < rows.count ? rows[i].id : nil
+    }
+
+    private func fillRowMenu(_ menu: NSMenu) {
+        menuRow = clickedRowId()
+        guard menuRow != nil else { return }
+        func add(_ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+        add("Open", #selector(menuOpenRow))
+        if Self.openInNewWindow != nil { add("Open in New Window", #selector(menuOpenRowInNewWindow)) }
+        menu.addItem(.separator())
+        add("Copy Link", #selector(menuCopyRowLink))
+        menu.addItem(.separator())
+        add("Move to Trash", #selector(menuTrashRow))
+    }
+
+    @objc private func menuOpenRow() { if let id = menuRow { onOpen?(id) } }
+    @objc private func menuOpenRowInNewWindow() { if let id = menuRow { Self.openInNewWindow?(id) } }
+
+    @objc private func menuCopyRowLink() {
+        guard let id = menuRow, let r = rows.first(where: { $0.id == id }) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(PageLink.markdown(id: id, title: r.displayTitle), forType: .string)
+    }
+
+    @objc private func menuTrashRow() {
+        guard let id = menuRow, let store = CollectionSupport.store else { return }
+        Task { try? await store.trash(id) }
+    }
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        if rowMenus.contains(where: { $0 === menu }) {
+            menu.removeAllItems()
+            fillRowMenu(menu)
+            return
+        }
         guard let snap else { return }
         var items: [CollectionSupport.MenuItem] = []
         if menu === bar.menu {

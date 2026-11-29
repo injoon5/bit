@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = MainMenu.build()
         AppSetup.install()
+        MacCollectionPane.openInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

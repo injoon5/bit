@@ -148,6 +148,26 @@ enum LaunchHooks {
             if let pane = SettingsPane(rawValue: String(what.dropFirst("settings:".count))) {
                 AppDelegate.shared.settingsWindowController?.show(pane, animate: false)
             }
+        case "findbar":
+            // The find bar over the editor's container view (the text isn't the scroll view's document).
+            let item = NSMenuItem(title: "Find", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
+            item.tag = NSTextFinder.Action.showFindInterface.rawValue
+            wc.window?.makeFirstResponder(editor.textView)
+            editor.textView.performTextFinderAction(item)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                benchLog("findbar visible \(editor.scrollView.isFindBarVisible) bar \(editor.scrollView.findBarView?.frame ?? .zero) clip \(editor.scrollView.contentView.frame)")
+            }
+        case "sidebarend":
+            // The sidebar scrolled to its last row: is it clear of the New Page bar?
+            wc.sidebar.outlineView.scrollRowToVisible(wc.sidebar.outlineView.numberOfRows - 1)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                let o = wc.sidebar.outlineView
+                let last = o.convert(o.rect(ofRow: o.numberOfRows - 1), to: nil)
+                let clip = o.enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? .zero
+                benchLog("sidebar last row \(last) scroll view \(clip) insets \(o.enclosingScrollView?.contentInsets.bottom ?? -1)")
+            }
         case "designcheck":
             Task { @MainActor in await DesignChecks.run(wc) }
         case "sidebarmenu":

@@ -35,6 +35,11 @@ enum DesignChecks {
         benchLog("design: Insert > Divider: ends with \((tv.string as NSString).substring(from: max(0, (tv.string as NSString).length - 8)).debugDescription), undo \(tv.undoManager?.undoMenuItemTitle ?? "-")")
         tv.undoManager?.undo()
 
+        // View: AppKit retitles Show/Hide Sidebar as it validates it (Toolbar is ViewMenuDelegate's).
+        let sidebarItem = NSMenuItem(title: "Show Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "")
+        _ = wc.splitViewController.validateUserInterfaceItem(sidebarItem)
+        benchLog("design: sidebar item with the sidebar open: \(sidebarItem.title)")
+
         // Settings panes: the window follows each form's height.
         AppDelegate.shared.showSettings(nil)
         for pane in SettingsPane.allCases {

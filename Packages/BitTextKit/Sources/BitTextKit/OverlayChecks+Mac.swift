@@ -9,7 +9,7 @@ import AppKit
 public enum OverlayChecks {
 
     @MainActor
-    static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+    public static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         var out: [T] = []
         if let v = view as? T { out.append(v) }
         for s in view.subviews where !s.isHidden { out += all(type, in: s) }

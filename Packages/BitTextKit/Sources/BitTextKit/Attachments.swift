@@ -1,6 +1,11 @@
 import Foundation
 import CoreGraphics
 import BitKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Images and files in the text (M3): `![name](blob:<sha>)` lines. The app
 /// supplies what a source is (`info`) and its pixels (`load`); this caches
@@ -145,36 +150,63 @@ extension Attachments {
 }
 
 /// A photo that isn't here yet: a quiet static card at the image's final
-/// size and shape, with a small landscape glyph. No shimmer, no animation.
+/// size and shape with the SF Symbol `photo` in the middle. No shimmer, no
+/// animation.
 nonisolated public enum Skeleton {
     public static func draw(in r: CGRect, radius: CGFloat, fill: CGColor, glyph: CGColor, in context: CGContext) {
         context.saveGState()
         context.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
         context.setFillColor(fill)
         context.fillPath()
-        // The glyph: a sun and two hills in a frame, about a sixth of the short side.
-        let side = min(30, max(14, min(r.width, r.height) / 6)).rounded()
-        guard r.width > side * 2, r.height > side * 1.6 else { context.restoreGState(); return }
-        let g = CGRect(x: r.midX - side / 2, y: r.midY - side * 0.4, width: side, height: side * 0.8)
-        context.setStrokeColor(glyph)
-        context.setFillColor(glyph)
-        context.setLineWidth(max(1.2, side / 16))
-        context.setLineJoin(.round)
-        context.addPath(CGPath(roundedRect: g, cornerWidth: side / 8, cornerHeight: side / 8, transform: nil))
-        context.strokePath()
-        // `f` is the height from the glyph's bottom, in flipped (y-down) and plain contexts alike.
-        let flipped = context.ctm.d < 0
-        func y(_ f: CGFloat) -> CGFloat { flipped ? g.maxY - f * g.height : g.minY + f * g.height }
-        context.fillEllipse(in: CGRect(x: g.minX + g.width * 0.62, y: y(0.66) - side * 0.07, width: side * 0.14, height: side * 0.14))
-        let hills = CGMutablePath()
-        hills.move(to: CGPoint(x: g.minX + g.width * 0.14, y: y(0.18)))
-        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.4, y: y(0.55)))
-        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.56, y: y(0.36)))
-        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.68, y: y(0.48)))
-        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.86, y: y(0.18)))
-        context.addPath(hills)
-        context.strokePath()
+        let points = min(28, max(14, min(r.width, r.height) / 6)).rounded()
+        let scale = max(1, abs(context.ctm.a))
+        guard r.width > points * 2, r.height > points * 1.6, let image = symbol(points: points, color: glyph, scale: scale) else {
+            context.restoreGState(); return
+        }
+        let w = CGFloat(image.width) / scale, h = CGFloat(image.height) / scale
+        let g = CGRect(x: (r.midX - w / 2).rounded(), y: (r.midY - h / 2).rounded(), width: w, height: h)
+        // Upright in flipped (y-down) contexts too: the editor's and UIKit's.
+        if context.ctm.d < 0 {
+            context.translateBy(x: 0, y: g.minY + g.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.draw(image, in: g)
         context.restoreGState()
+    }
+
+    private struct Key: Hashable { let points: CGFloat; let color: [CGFloat]; let scale: CGFloat }
+    nonisolated(unsafe) private static var cache: [Key: CGImage] = [:]
+    private static let lock = NSLock()
+
+    /// `photo`, tinted, rendered once per size, color and scale.
+    static func symbol(points: CGFloat, color: CGColor, scale: CGFloat) -> CGImage? {
+        let key = Key(points: points, color: color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components ?? [], scale: scale)
+        if let hit = lock.withLock({ cache[key] }) { return hit }
+        #if os(macOS)
+        let config = NSImage.SymbolConfiguration(pointSize: points, weight: .regular)
+            .applying(.init(paletteColors: [NSColor(cgColor: color) ?? .tertiaryLabelColor]))
+        guard let symbol = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
+        let size = symbol.size
+        let pw = Int((size.width * scale).rounded(.up)), ph = Int((size.height * scale).rounded(.up))
+        guard pw > 0, ph > 0, let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        symbol.draw(in: CGRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        let image = ctx.makeImage()
+        #else
+        let config = UIImage.SymbolConfiguration(pointSize: points, weight: .regular)
+        guard let symbol = UIImage(systemName: "photo", withConfiguration: config)?
+            .withTintColor(UIColor(cgColor: color), renderingMode: .alwaysOriginal) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let image = UIGraphicsImageRenderer(size: symbol.size, format: format).image { _ in symbol.draw(at: .zero) }.cgImage
+        #endif
+        if let image { lock.withLock { cache[key] = image } }
+        return image
     }
 }
 

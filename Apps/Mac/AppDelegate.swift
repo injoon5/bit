@@ -103,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(900))
                 if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
                     if what == "addproperty", let sheet = window.attachedSheet {
+                        let popup = OverlayChecks.all(NSPopUpButton.self, in: sheet.contentView ?? NSView()).first
+                        benchLog("addproperty: type preset to \(popup?.titleOfSelectedItem ?? "none")")
                         Snapshot.write(window: sheet, to: path.replacingOccurrences(of: ".png", with: "-sheet.png"))
                     }
                     Snapshot.write(window: window, to: path)

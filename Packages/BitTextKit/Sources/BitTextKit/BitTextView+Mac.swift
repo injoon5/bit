@@ -52,6 +52,10 @@ public final class BitTextView: NSTextView {
         backgroundColor = .textBackgroundColor
         insertionPointColor = .controlAccentColor
         textContainerInset = NSSize(width: 24, height: 36)
+        // Selection paints a background only. The default also recolors the
+        // selected text, which made hidden (clear) markers show up as soon as
+        // a selection covered them.
+        selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
     }
 
     /// PLAN §0.6: no AI in the editor. There is no global switch, so every view does this.
@@ -105,8 +109,10 @@ public final class BitTextView: NSTextView {
 
     public func updateColumnInsets() {
         let theme = engine.theme
-        let column = theme.width.columnWidth + 2 * theme.hangMargin
-        let side = max(16, ((bounds.width - column) / 2).rounded())
+        // The container is exactly the column. The inset leaves room on the
+        // left for heading markers, which hang outside it.
+        let column = theme.width.columnWidth
+        let side = max(16 + theme.hangMargin, ((bounds.width - column) / 2).rounded())
         if textContainerInset.width != side {
             textContainerInset = NSSize(width: side, height: textContainerInset.height)
         }

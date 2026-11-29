@@ -173,9 +173,11 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
   - Typing 90% into 20k words: 3 ms per keystroke (budget 8.3 ms). The incremental parse takes 0.2 ms.
 - **Live preview, as built in M0:**
   - Inline markers (`**`, `` ` ``, `[[`, `]]`, `@`) are hidden with a 0.01 pt clear font, so they have zero width. `|p:id` is always hidden.
-  - Block markers (`## `, `- `, `- [ ] `, `> `, `1. `) keep a fixed-width slot and only change color, so nothing reflows when they show. The bullet, checkbox and quote bar are drawn by `BitLayoutFragment` in the marker's place. On the Mac, heading markers hang in a 44 pt margin.
+  - List and quote markers (`- `, `- [ ] `, `> `, `1. `) keep a fixed-width slot and only change color, so nothing reflows when they show. The bullet, checkbox and quote bar are drawn by `BitLayoutFragment` in the marker's place, and hidden while the marker is revealed.
+  - On the Mac, heading markers (`## `) collapse like inline markers; when revealed, `BitLayoutFragment` draws them hanging in a 44 pt margin left of the column. The text container is exactly the column, so selection highlights line up with the text.
   - On iPhone there is no room for a margin, so heading markers sit inline and collapse.
-  - Markers reveal per span when the selection touches the span (both ends inclusive), and only while the view is first responder. They don't reveal during a drag selection (it would reflow under the mouse).
+  - Markers reveal per span when the **caret** touches the span (both ends inclusive), and only while the view is first responder. A range selection never reveals markers, so a selected page stays rendered.
+  - Selection paints a background only (`selectedTextAttributes` without a foreground color); otherwise hidden markers show through in the selection color.
   - Typing attributes never come from a hidden marker, so Korean marked text is always visible.
 - Date chips show the ISO date as typed (`2026-11-29`), always (Q-N). No friendly labels: what you see is what is stored.
 - **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items).
@@ -300,7 +302,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 |---|---|---|
 | M0-1 | Each markdown line is a paragraph, in the editor and in the HTML/Typst renderers | One Return = one paragraph, like Bear/Notion; print and screen agree |
 | M0-2 | Hide inline markers with a 0.01 pt clear font; give block markers fixed-width slots | Storage stays exact markdown (caret, undo, IME map 1:1); nothing reflows when block markers show |
-| M0-3 | Reveal markers only while editing; never during a drag selection | Read-only glance stays clean; revealing reflows the line under the mouse |
+| M0-3 | Reveal markers only while editing, and only around a caret, never for a range selection | Read-only glance stays clean; a selection stays rendered instead of turning into raw markdown (changed after M0 review) |
 | M0-4 | Lay out the whole document after open (idle chunks) | TextKit 2's estimated height makes the scroller jump; 20k words cost about 120 ms once |
 | M0-5 | Hangul scale 0.93, no baseline nudge, fixed line heights | Core Text cascade honors scale only |
 | M0-6 | Synthetic oblique for Hangul italics | Otherwise `*강조*` is invisible |
@@ -313,6 +315,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M0-13 | Bundle id `dev.ij5.bit` on both platforms | Same app for Handoff later |
 | M0-15 | Every page opens, including pages with children; its children nest under it in the sidebar (disclosure triangle on the Mac, outline disclosure with `.cell` style on iPhone, like folders in Notes: a tap on the row opens, only the chevron expands). Window subtitle shows the ancestor path | User request after M0. Matches the data model: nesting is `parentId`, not folders |
 | M0-16 | iPhone Library's Today row follows the design ("today2"): a stock subtitle list cell (Today + the date), a tasks-left ring and count as a trailing accessory, and a chevron. No icon, no Journal row; Journal opens from the bottom-bar calendar button (M1) | The M0 stub showed plain rows. The ring is a small custom view because UIKit has no circular progress control; the count is a stub until the "Due today" mirror (M1) |
+| M0-17 | Mac text container = the column; heading markers hang outside it, drawn by the layout fragment | Selections used to span both 44 pt margins and looked lopsided. Cost: the caret steps through the collapsed `## ` (M1: arrow keys skip collapsed markers) |
 | M0-14 | iOS "go to top" uses `setContentOffset`, not `scrollRangeToVisible` | The latter doesn't scroll back to the start on a TextKit 2 `UITextView` (27.3) |
 
 **Answers after M0**
@@ -342,6 +345,7 @@ Goal: both apps usable every day for local notes. No sync yet, but every write a
    - Paste as plain text.
    - Links are clickable (`textView(_:clickedOn:)` / `UITextItem`).
    - Marker fade (120 ms).
+   - Arrow keys skip collapsed markers (the Mac's hanging `## `, inline `**`) so the caret never seems stuck.
    - Then rerun the M0 benchmark suite.
 3. **`[[` and `@` completion.**
    - Mac: a child panel with a stock `NSTableView` (recents first, fuzzy, "Create page…" row).

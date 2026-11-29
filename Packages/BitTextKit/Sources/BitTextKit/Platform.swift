@@ -50,6 +50,10 @@ nonisolated extension NSAttributedString.Key {
     public static let bitBlock = NSAttributedString.Key("bit.block")
     /// On a page link's title: the link target (`p:id`).
     public static let bitLink = NSAttributedString.Key("bit.link")
+    /// On a revealed heading marker that hangs in the margin (Mac): the
+    /// marker to draw there, as an `NSAttributedString` (font and color set).
+    /// The marker's characters themselves are collapsed to zero width.
+    public static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
 }
 
 nonisolated public enum DecorationKind: String { case bullet, task, taskDone }

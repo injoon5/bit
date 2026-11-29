@@ -76,7 +76,9 @@ public final class EditorEngine: NSObject {
             stats.deferredWhileComposing += 1
             return
         }
-        let sel = selection.map { $0.location..<($0.location + $0.length) }
+        // Markers reveal around a caret only. A range selection keeps the page
+        // rendered; revealing every marker in it turned the page into raw markdown.
+        let sel = selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
         var lines = IndexSet()
         if let dirty {
             let r = document.lineIndices(touching: clamp(dirty))

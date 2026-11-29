@@ -13,10 +13,14 @@ import UIKit
 ///   attributes only, so caret, undo and IME offsets map 1:1.
 /// - Inline markers (`**`, `` ` ``, `[[`, `]]`, `@`) collapse to zero width
 ///   (a 0.01 pt clear font) when hidden and show dimmed when the caret touches their span.
-/// - Block markers (`## `, `- `, `- [ ] `, `> `) keep their width in both
-///   states and only change color, so nothing reflows when the caret arrives.
-///   Heading markers hang left of the text column; bullets, checkboxes and the
-///   quote bar are drawn by `BitLayoutFragment` in the marker's place.
+/// - Block markers (`- `, `- [ ] `, `> `) keep their width in both states and
+///   only change color, so nothing reflows when the caret arrives. Bullets,
+///   checkboxes and the quote bar are drawn by `BitLayoutFragment` in the
+///   marker's place.
+/// - Heading markers (`## `) on the Mac collapse like inline markers and, when
+///   revealed, are drawn by `BitLayoutFragment` hanging in the margin left of
+///   the column. The text container is exactly the column, so selections line
+///   up with the text. On iPhone they show inline.
 public final class MarkdownStyler {
 
     public var theme: EditorTheme { didSet { if theme != oldValue { caches.removeAll() } } }
@@ -180,10 +184,14 @@ public final class MarkdownStyler {
                 a[.font] = BitFonts.font(theme.font, size: ctx.size, weight: .medium)
                 return a
             }
-            var a = base
-            a[.font] = BitFonts.font(theme.font, size: ctx.size, weight: .medium)
-            a[.kern] = 0
-            a[.foregroundColor] = revealed ? PlatformColor.bitTertiary : PlatformColor.clear
+            var a = collapsed
+            if revealed {
+                let text = (storage.string as NSString).substring(with: absolute).trimmingCharacters(in: .whitespaces)
+                a[.bitHangingMarker] = NSAttributedString(string: text, attributes: [
+                    .font: BitFonts.font(theme.font, size: ctx.size, weight: .medium),
+                    .foregroundColor: PlatformColor.bitTertiary,
+                ])
+            }
             return a
 
         case .bullet, .task, .quote:
@@ -213,7 +221,8 @@ public final class MarkdownStyler {
                                 storage: NSTextStorage) -> (NSParagraphStyle, (Int, CGFloat)?) {
         let p = NSMutableParagraphStyle()
         var slotKern: (Int, CGFloat)? = nil
-        let m = theme.hangMargin
+        // The text container is the column itself; nothing is indented into a margin.
+        let m: CGFloat = 0
         let lh = theme.lineHeight(for: style.block, isTitle: style.isTitle)
         p.minimumLineHeight = lh
         p.maximumLineHeight = lh
@@ -230,11 +239,6 @@ public final class MarkdownStyler {
             } else {
                 p.paragraphSpacingBefore = (theme.bodySize * (level <= 1 ? 1.1 : level == 2 ? 0.9 : 0.6)).rounded()
                 p.paragraphSpacing = (theme.bodySize * 0.3).rounded()
-            }
-            if theme.hangsHeadingMarkers, let marker = style.markers.first(where: { $0.kind == .heading }) {
-                let text = substring(storage, line, marker.range)
-                let w = width(text, font: BitFonts.font(theme.font, size: ctx.size, weight: .medium))
-                p.firstLineHeadIndent = max(0, m - w)
             }
 
         case .bullet, .task, .quote:

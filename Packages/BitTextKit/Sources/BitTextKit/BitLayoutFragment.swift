@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreText
 #if os(macOS)
 import AppKit
 #else
@@ -20,6 +21,9 @@ public final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate 
 /// place of hidden list markers. Text itself is drawn by `super`.
 nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
+    /// How far left of the container a hanging heading marker may draw.
+    static let hangReach: CGFloat = 64
+
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
     }
@@ -27,8 +31,10 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         // Allow drawing across the whole container width (code block
         // background, hanging decorations), not just the glyphs.
+        // Also reach into the left margin, where heading markers hang.
         let frame = layoutFragmentFrame
-        let full = CGRect(x: -frame.minX, y: 0, width: containerWidth, height: frame.height)
+        let full = CGRect(x: -frame.minX - Self.hangReach, y: 0,
+                          width: containerWidth + Self.hangReach, height: frame.height)
         return super.renderingSurfaceBounds.union(full)
     }
 
@@ -52,6 +58,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         if length > 0 {
             context.saveGState()
             drawDecorations(text, at: point, in: context)
+            drawHangingMarker(text, at: point, in: context)
             context.restoreGState()
         }
     }
@@ -107,6 +114,35 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                 context.fillPath()
             }
         }
+    }
+
+    // MARK: - Hanging heading marker
+
+    /// Draws a revealed `##` right-aligned in the margin, a small gap before
+    /// the heading's first character, on the heading's baseline.
+    private func drawHangingMarker(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard let first = textLineFragments.first else { return }
+        var range = NSRange()
+        guard let marker = text.attribute(.bitHangingMarker, at: 0, effectiveRange: &range) as? NSAttributedString,
+              marker.length > 0,
+              let font = marker.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont,
+              let color = marker.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? PlatformColor
+        else { return }
+        let offset = text.attribute(.baselineOffset, at: NSMaxRange(range) < text.length ? NSMaxRange(range) : 0,
+                                    effectiveRange: nil) as? CGFloat ?? 0
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: marker.string, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let gap = (font.pointSize * 0.35).rounded()
+        let contentX = first.locationForCharacter(at: NSMaxRange(range)).x
+        let x = point.x + first.typographicBounds.minX + contentX - gap - width
+        let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
+        context.setFillColor(resolve(color))
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: x, y: baseline)
+        CTLineDraw(line, context)
     }
 
     // MARK: - Bullets and checkboxes

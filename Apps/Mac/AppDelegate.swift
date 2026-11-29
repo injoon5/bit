@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let caret = UserDefaults.standard.string(forKey: "BitCaretAfter")
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(800))
-                if let caret { wc.editor.placeCaret(after: caret) }
+                if let caret { wc.editor.placeCaret(after: caret, selectingThrough: UserDefaults.standard.string(forKey: "BitSelectThrough")) }
                 try? await Task.sleep(for: .milliseconds(700))
                 if let window = wc.window { Snapshot.write(window: window, to: path) }
                 NSApp.terminate(nil)

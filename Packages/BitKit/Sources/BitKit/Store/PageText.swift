@@ -141,7 +141,7 @@ public enum PageText {
                     continue
                 }
                 s.charactersWithoutSpaces += 1
-                if ch.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) || (0x1100...0x11FF).contains($0.value) || (0x3131...0x318E).contains($0.value) }) {
+                if ch.unicodeScalars.contains(where: { Hangul.syllables.contains($0.value) || Hangul.jamo.contains($0.value) || Hangul.compatibilityJamo.contains($0.value) }) {
                     s.hangul += 1
                 } else if ch.isLetter {
                     wordHasLatin = true
@@ -186,14 +186,18 @@ public enum PageText {
         return body.matches(of: re).map { (String($0.output.1), String($0.output.2)) }
     }
 
-    /// The first attachment that looks like an image (gallery cards): PDFs and
-    /// other files are named with their extension when stored.
+    /// The first attachment that looks like an image (gallery cards).
     public static func firstImage(_ body: String) -> String? {
-        let files = ["pdf", "zip", "txt", "md", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "csv", "json"]
-        return attachments(body).first { a in
-            let ext = (a.name as NSString).pathExtension.lowercased()
-            return !files.contains(ext)
-        }?.source
+        attachments(body).first { isImage(name: $0.name) }?.source
+    }
+
+    /// Extensions of attachments that are files, not images.
+    static let fileExtensions: Set<String> = ["pdf", "zip", "txt", "md", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "csv", "json"]
+
+    /// Whether an attachment shows as an image (or as a file, a chip with its
+    /// name), by its name: PDFs and other files keep their extension when stored.
+    static func isImage(name: String) -> Bool {
+        !fileExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
     /// Plain text around the first occurrence of `query` in the body (not the
@@ -214,19 +218,17 @@ public enum PageText {
 
     /// Whether a term is only 초성 (compatibility consonant jamo: ㄷㅋ).
     public static func isChoseong(_ term: String) -> Bool {
-        !term.isEmpty && term.unicodeScalars.allSatisfy { (0x3131...0x314E).contains($0.value) }
+        !term.isEmpty && term.unicodeScalars.allSatisfy { Hangul.compatibilityConsonants.contains($0.value) }
     }
 
     static func hasHangul(_ s: String) -> Bool {
-        s.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x318E).contains($0.value) }
+        s.unicodeScalars.contains { Hangul.syllables.contains($0.value) || Hangul.compatibilityJamo.contains($0.value) }
     }
-
-    private static let choseongTable: [Character] = Array("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
 
     /// A syllable's initial (도 → ㄷ); any other character as is.
     static func choseong(_ c: Character) -> Character {
-        guard let v = c.unicodeScalars.first?.value, c.unicodeScalars.count == 1, (0xAC00...0xD7A3).contains(v) else { return c }
-        return choseongTable[Int(v - 0xAC00) / 588]
+        guard c.unicodeScalars.count == 1, let initial = c.unicodeScalars.first.flatMap(Hangul.choseong(of:)) else { return c }
+        return Character(initial)
     }
 
     /// What the search shadow index stores for a body: its plain text with

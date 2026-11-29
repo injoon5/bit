@@ -26,7 +26,7 @@ public enum KoreanCheck {
     /// `accepted` says whether a flagged string was ignored or learned.
     public static func check(_ text: String, accepted: (String) -> Bool = { _ in false }) -> [Issue] {
         let units = Array(text.utf16)
-        guard units.contains(where: isHangul) else { return [] }
+        guard units.contains(where: Hangul.isSyllable) else { return [] }
         let words = hangulWords(units)
         var issues: [Issue] = []
         for (n, w) in words.enumerated() {
@@ -56,22 +56,19 @@ public enum KoreanCheck {
         var words: [Word] = []
         var i = 0
         while i < u.count {
-            guard isHangul(u[i]) else { i += 1; continue }
+            guard Hangul.isSyllable(u[i]) else { i += 1; continue }
             var j = i
-            while j < u.count, isHangul(u[j]) { j += 1 }
+            while j < u.count, Hangul.isSyllable(u[j]) { j += 1 }
             var k = j, spaces = 0
             while k < u.count, u[k] == 0x20 { k += 1; spaces += 1 }
             words.append(Word(range: i..<j, s: Array(u[i..<j]),
-                              spaceAfter: spaces == 1 && k < u.count && isHangul(u[k])))
+                              spaceAfter: spaces == 1 && k < u.count && Hangul.isSyllable(u[k])))
             i = j
         }
         return words
     }
 
-    @inline(__always) static func isHangul(_ c: UInt16) -> Bool { c >= 0xAC00 && c <= 0xD7A3 }
-
-    /// The final consonant (종성) index of a syllable, 0 when it has none. 8 = ㄹ, 4 = ㄴ.
-    @inline(__always) static func coda(_ c: UInt16) -> Int { isHangul(c) ? Int(c - 0xAC00) % 28 : -1 }
+    /// `Hangul.coda` of ㄹ and ㄴ.
     static let rieul = 8, nieun = 4
 
     // MARK: - Misspellings (a word list, matched at word starts unless noted)
@@ -133,7 +130,7 @@ public enum KoreanCheck {
         // 몇 일 (two words) → 며칠, unless 일 starts another word (몇 일본인).
         if word == "몇", w.spaceAfter, w.range.upperBound + 1 < units.count, units[w.range.upperBound + 1] == 0xC77C {   // 일
             let after = w.range.upperBound + 2
-            let tail = after < units.count && isHangul(units[after]) ? Character(Unicode.Scalar(units[after])!) : nil
+            let tail = after < units.count && Hangul.isSyllable(units[after]) ? Character(Unicode.Scalar(units[after])!) : nil
             if tail == nil || "이에은을간동째만쯤도까".contains(tail!) {
                 issues.append(Issue(range: w.range.lowerBound..<(w.range.upperBound + 2), text: "몇 일", replacements: ["며칠"]))
             }
@@ -192,10 +189,10 @@ public enum KoreanCheck {
             let stem = String(decoding: s[..<(i + 1)], as: UTF16.self)
             let before = String(decoding: s[..<i], as: UTF16.self)
             let ps = String(decoding: [p], as: UTF16.self)
-            let adnominalRieul = coda(p) == rieul && !eulNouns.contains { before.hasSuffix($0) }
+            let adnominalRieul = Hangul.coda(p) == rieul && !eulNouns.contains { before.hasSuffix($0) }
 
             // 할수있다 / 할수 있다 / 할 수있다 → 할 수 있다 (not 할수록: an ending).
-            if c == su, coda(p) == rieul {
+            if c == su, Hangul.coda(p) == rieul {
                 if i + 1 < s.count, s[i + 1] == it || s[i + 1] == eop {
                     add((base + i - 1)..<(base + i + 2), ps + " 수 " + String(decoding: [s[i + 1]], as: UTF16.self))
                 } else if i + 1 == s.count, w.spaceAfter, let n = next, n.s.first == it || n.s.first == eop {
@@ -203,17 +200,17 @@ public enum KoreanCheck {
                 }
             }
             // 하는것 / 할것 / 먹은것 → 하는 것 (날것, 별것… are one word).
-            if c == geot, coda(p) == rieul || coda(p) == nieun || p == neun || p == deon,
+            if c == geot, Hangul.coda(p) == rieul || Hangul.coda(p) == nieun || p == neun || p == deon,
                !compounds.contains(where: { stem.hasSuffix($0) }) {
                 add((base + i - 1)..<(base + i + 1), ps + " 것")
             }
             // 할거야 / 갈거예요 → 할 거야 (길거리, 알거지… are words).
-            if c == geo, coda(p) == rieul,
+            if c == geo, Hangul.coda(p) == rieul,
                ["야", "예요", "에요", "다", "라고", "든지", "면", "니까", "같"].contains(where: { rest.hasPrefix($0) }) {
                 add((base + i - 1)..<(base + i + 1), ps + " 거")
             }
             // 갈데가 없다 → 갈 데가 (-ㄹ데 is never an ending).
-            if c == de, coda(p) == rieul, ["가", "를", "도", "는", "에", "로", "까지"].contains(where: { rest.hasPrefix($0) }) {
+            if c == de, Hangul.coda(p) == rieul, ["가", "를", "도", "는", "에", "로", "까지"].contains(where: { rest.hasPrefix($0) }) {
                 add((base + i - 1)..<(base + i + 1), ps + " 데")
             }
             // 먹을만큼 / 하는만큼 → 먹을 만큼 (마을만큼, 하늘만큼 are noun + particle).
@@ -226,7 +223,7 @@ public enum KoreanCheck {
                 add((base + i - 1)..<(base + i + 1), ps + " 뿐")
             }
             // 할줄 알다 / 할줄알다 → 할 줄 알다 (물줄기, 밑줄 are words).
-            if c == jul, coda(p) == rieul {
+            if c == jul, Hangul.coda(p) == rieul {
                 if i + 1 < s.count, s[i + 1] == al || s[i + 1] == mol || s[i + 1] == mo {
                     add((base + i - 1)..<(base + i + 2), ps + " 줄 " + String(decoding: [s[i + 1]], as: UTF16.self))
                 } else if i + 1 == s.count, w.spaceAfter, let n = next, let f = n.s.first, f == al || f == mol || f == mo {
@@ -235,7 +232,7 @@ public enum KoreanCheck {
             }
         }
         // 할 수있다 → 할 수 있다
-        if s.count >= 2, s[0] == su, s[1] == it || s[1] == eop, let pr = prev, pr.spaceAfter, let last = pr.s.last, coda(last) == rieul {
+        if s.count >= 2, s[0] == su, s[1] == it || s[1] == eop, let pr = prev, pr.spaceAfter, let last = pr.s.last, Hangul.coda(last) == rieul {
             add(base..<(base + 2), "수 " + String(decoding: [s[1]], as: UTF16.self))
         }
         // 할 수 밖에 없다 → 할 수밖에 없다 (밖에 is a particle here).

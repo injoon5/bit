@@ -202,8 +202,8 @@ public enum HTMLRenderer {
 
         /// `![name](src)` → an image, or a file name for PDFs and other files.
         mutating func attachment(_ alt: String, _ src: String) -> String {
-            let ext = (alt as NSString).pathExtension.lowercased()
-            let isFile = ["pdf", "zip", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "txt", "csv"].contains(ext)
+            // Share pages have always shown `.md` and `.json` attachments as images.
+            let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {
                 if src.hasPrefix("blob:") { blobs.append(String(src.dropFirst(5))) }
                 return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\" loading=\"lazy\">"

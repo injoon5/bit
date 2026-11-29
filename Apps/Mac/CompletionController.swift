@@ -34,8 +34,8 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         let current = (textView.window?.windowController as? MainWindowController)?.pageId
         items = Completion.items(for: trigger, excluding: current)
         guard !items.isEmpty else { close(); return }
-        show(at: trigger.range.lowerBound, in: textView)
         table.reloadData()
+        show(at: trigger.range.lowerBound, in: textView)
         table.selectRowIndexes([0], byExtendingSelection: false)
         table.scrollRowToVisible(0)
     }
@@ -85,8 +85,11 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         self.panel = panel
         var actual = NSRange()
         let rect = textView.firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: &actual)
-        let rowHeight: CGFloat = 38
-        let height = min(CGFloat(items.count), 8) * rowHeight + 12
+        // Rows plus the inset table's own padding and the panel's margins.
+        table.layoutSubtreeIfNeeded()
+        let rows = min(items.count, 8)
+        let tableHeight = rows > 0 ? table.rect(ofRow: rows - 1).maxY + (table.rect(ofRow: 0).minY) : 0
+        let height = max(tableHeight, CGFloat(rows) * 38) + 14
         let width: CGFloat = 340
         var origin = NSPoint(x: rect.minX - 12, y: rect.minY - height - 4)
         if let screen = textView.window?.screen?.visibleFrame, origin.y < screen.minY {

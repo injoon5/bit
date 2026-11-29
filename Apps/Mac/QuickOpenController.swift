@@ -117,6 +117,20 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
         }
         table.reloadData()
         if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+        fitToResults()
+    }
+
+    /// The panel grows with its results (up to 8 rows), keeping its top edge.
+    private func fitToResults() {
+        guard let panel else { return }
+        table.layoutSubtreeIfNeeded()
+        let rows = min(results.count, 8)
+        let list = rows > 0 ? table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY : 0
+        let height = 14 + field.fittingSize.height + 12 + 1 + 4 + list + (rows > 0 ? 8 : 0)
+        var frame = panel.frame
+        frame.origin.y += frame.height - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
     }
 
     func controlTextDidChange(_ obj: Notification) { search() }

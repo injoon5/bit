@@ -86,10 +86,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             self?.reload()
         })
         startAgendaObservation()
-        // A new day: the Today count follows.
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startAgendaObservation() }
-        }
     }
 
     private var agendaObservation: StoreObservation?
@@ -104,7 +100,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 isReloading = false
             }
         }
-        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+        agendaObservation = App.store.observeTodaysAgenda { [weak self] tasks in
             guard let self else { return }
             todayLeft = tasks.filter { !$0.checked }.count
             if let today = cache["today"] {

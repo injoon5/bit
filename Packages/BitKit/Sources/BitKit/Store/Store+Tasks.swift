@@ -109,6 +109,12 @@ extension Store {
         observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, onChange: onChange)
     }
 
+    /// Today's agenda (the Today ring and count), the new day's after midnight.
+    @MainActor
+    public func observeTodaysAgenda(_ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
+        observeDaily({ db, today in try Store.agenda(today, today: today, db: db) }, onChange: onChange)
+    }
+
     nonisolated func agenda(_ iso: String, today: String) -> [TaskItem] {
         (try? pool.read { db in try Self.agenda(iso, today: today, db: db) }) ?? []
     }

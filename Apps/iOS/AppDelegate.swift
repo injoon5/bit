@@ -80,7 +80,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             } else if Settings.openToToday {
                 if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
             }
-            if let what = UserDefaults.standard.string(forKey: "BitShow") {
+            if let what = UserDefaults.standard.string(forKey: "BitShow"), what == "propreorder" || what == "addproperty" {
+                // The properties grid's sheets (M5, 3-1 / 3-2), for screenshots.
+                try? await Task.sleep(for: .milliseconds(900))
+                func find(_ v: UIView) -> PropertiesGridView? {
+                    if let g = v as? PropertiesGridView { return g }
+                    for s in v.subviews { if let f = find(s) { return f } }
+                    return nil
+                }
+                window.rootViewController.flatMap { find($0.view) }?.showForScreenshot(what)
+            } else if let what = UserDefaults.standard.string(forKey: "BitShow") {
                 try? await Task.sleep(for: .milliseconds(700))
                 library.showForScreenshot(what)
             }

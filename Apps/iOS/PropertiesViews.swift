@@ -92,8 +92,13 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         return out
     }
 
-    func presentAddSheet() {
-        let sheet = AddPropertySheet(suggestions: suggestions(), collectionTitle: collection?.displayTitle) { [weak self] name, type in
+    /// Screenshots: `-BitShow propreorder|addproperty` on a page with properties.
+    func showForScreenshot(_ what: String) {
+        if what == "propreorder" { presentReorder() } else { presentAddSheet(typing: "Ta") }
+    }
+
+    func presentAddSheet(typing: String = "") {
+        let sheet = AddPropertySheet(suggestions: suggestions(), collectionTitle: collection?.displayTitle, typing: typing) { [weak self] name, type in
             self?.addProperty(name, type)
         }
         let nav = UINavigationController(rootViewController: sheet)
@@ -178,7 +183,8 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             labels[i].frame = CGRect(x: 0, y: CGFloat(i) * h, width: Self.labelWidth - 8, height: h)
             values[i].frame = CGRect(x: Self.labelWidth, y: CGFloat(i) * h, width: bounds.width - Self.labelWidth, height: h)
         }
-        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h + 2, width: 140, height: 24)
+        // The whole 30 pt under the grid takes the tap, not only the label's 24.
+        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h, width: Self.labelWidth + 60, height: 30)
     }
 
     private func labelMenu(_ i: Int) -> UIMenu {
@@ -549,9 +555,12 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
     private var typeChosen = false
     private let typeButton = UIButton(type: .system)
 
-    init(suggestions: [PropertyInfo], collectionTitle: String?, done: @escaping (String, PropType) -> Void) {
+    private let typing: String
+
+    init(suggestions: [PropertyInfo], collectionTitle: String?, typing: String = "", done: @escaping (String, PropType) -> Void) {
         all = suggestions
         shown = suggestions
+        self.typing = typing
         self.collectionTitle = collectionTitle
         self.done = done
         super.init(style: .insetGrouped)
@@ -577,6 +586,7 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
         field.writingToolsBehavior = .none
         field.delegate = self
         field.addAction(UIAction { [weak self] _ in self?.nameChanged() }, for: .editingChanged)
+        if !typing.isEmpty { field.text = typing }
         typeButton.showsMenuAsPrimaryAction = true
         typeButton.changesSelectionAsPrimaryAction = true
         updateTypeMenu()
@@ -587,6 +597,7 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         field.becomeFirstResponder()
+        if !typing.isEmpty { nameChanged() }
     }
 
     private func updateTypeMenu() {

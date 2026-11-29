@@ -63,7 +63,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
         Task { @MainActor in
             await App.prepare()
-            if options.bench.isEmpty { SyncController.shared.launch() }
+            if options.bench.isEmpty { SyncController.shared.launch(); ShareService.shared.start() }
             if !options.bench.isEmpty || options.exportPDF != nil {
                 library.openDetachedForBench()
                 return

@@ -128,3 +128,23 @@ public struct CollectionSnapshot: Sendable, Equatable {
     public var schema: [PropDef] { page.schema ?? [] }
     public var views: [CollectionView] { page.views?.isEmpty == false ? page.views! : CollectionView.defaults }
 }
+
+/// A page with a share link, as the share uploader watches it.
+public struct SharedPageState: Sendable, Equatable {
+    public var id: String
+    public var share: String
+    public var updatedAt: Date
+}
+
+extension Store {
+    /// Pages with a share link and when they last changed (M4: Live re-uploads, Off deletes).
+    @MainActor
+    public func observeShared(_ onChange: @escaping @MainActor ([SharedPageState]) -> Void) -> StoreObservation {
+        let observation = ValueObservation.tracking { db in
+            try Row.fetchAll(db, sql: "SELECT id, share, updatedAt FROM page WHERE share IS NOT NULL AND trashedAt IS NULL")
+                .map { SharedPageState(id: $0["id"], share: $0["share"], updatedAt: $0["updatedAt"]) }
+        }.removeDuplicates()
+        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
+        return StoreObservation(c)
+    }
+}

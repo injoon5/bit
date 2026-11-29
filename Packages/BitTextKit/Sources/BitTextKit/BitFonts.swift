@@ -43,7 +43,7 @@ public enum BitFonts {
 
     /// Every bundled font file (print: Pretendard, Noto Serif KR, New Computer
     /// Modern + Math, DejaVu Sans Mono, Nanum Myeongjo).
-    public static var printFontURLs: [URL] {
+    nonisolated public static var printFontURLs: [URL] {
         guard let dir = Bundle.module.url(forResource: "Fonts", withExtension: nil),
               let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
         return files.filter { ["otf", "ttf"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }

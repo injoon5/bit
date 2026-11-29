@@ -59,7 +59,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     static let barHeight: CGFloat = 30
     static let listRowHeight: CGFloat = 40
-    static let card = CGSize(width: 196, height: 178)
+    static let card = CGSize(width: 176, height: 178)
 
     public init(collectionId: String, theme: EditorTheme) {
         self.collectionId = collectionId

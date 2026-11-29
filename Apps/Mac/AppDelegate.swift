@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task { @MainActor in
             await App.prepare()
-            SyncController.shared.launch()
+            SyncController.shared.launch(); ShareService.shared.start()
             let launchPage = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController

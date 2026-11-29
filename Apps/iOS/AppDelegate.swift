@@ -79,6 +79,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let startup = AppDelegate.startOnce()
         Task { @MainActor in
             await startup.value
+            EditorPrewarm.schedule()
             if await LaunchHooks.start(library: library) { return }
             if let launchAction {
                 self.perform(launchAction)

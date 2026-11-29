@@ -23,6 +23,7 @@ final class EditorViewController: UIViewController {
     private lazy var subpages = PageChildrenListView(pageId: pageId)
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
+    private var editingObserver: NSObjectProtocol?
 
     init(pageId: String) {
         self.pageId = pageId
@@ -63,7 +64,15 @@ final class EditorViewController: UIViewController {
         }
 
         barHost.textView = textView
-        barHost.pinAboveKeyboard(in: view, scrollView: textView)
+        // The bar is made on the first edit, not with the screen (its glass
+        // buttons were most of an editor's first open; reading needs none).
+        editingObserver = NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: textView,
+                                                                 queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.barHost.isPinned else { return }
+                self.barHost.pinAboveKeyboard(in: self.view, scrollView: self.textView)
+            }
+        }
         textView.completionDelegate = barHost
         // Find in page (the stock find bar; ⌘F on a hardware keyboard).
         textView.isFindInteractionEnabled = true
@@ -106,7 +115,10 @@ final class EditorViewController: UIViewController {
     }
 
     deinit {
-        MainActor.assumeIsolated { session?.close() }
+        MainActor.assumeIsolated {
+            session?.close()
+            if let editingObserver { NotificationCenter.default.removeObserver(editingObserver) }
+        }
     }
 
     // MARK: - Page

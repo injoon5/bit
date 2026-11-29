@@ -185,10 +185,12 @@ final class CollectionViewController: UICollectionViewController {
         guard let window = collectionView.window else { return }
         let frame = collectionView.convert(collectionView.bounds, to: window)
         keyboardOverlap = end == .zero ? 0 : max(0, frame.maxY - end.minY)
-        let barSpace: CGFloat = textView.isFirstResponder && keyboardOverlap > 0 ? FormattingBar.height + 4 : 0
+        // A hardware keyboard leaves only its small shortcuts row: no bar then.
+        let showsBar = textView.isFirstResponder && keyboardOverlap > 120
+        let barSpace: CGFloat = showsBar ? FormattingBar.height + 4 : 0
         // The toolbar's inset is the system's; the keyboard's covers it.
         collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace
-        setBarVisible(textView.isFirstResponder && keyboardOverlap > 0)
+        setBarVisible(showsBar)
         DispatchQueue.main.async { self.revealCaret() }
     }
 

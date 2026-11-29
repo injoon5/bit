@@ -34,6 +34,8 @@ final class LibraryViewController: UICollectionViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         collectionView.collectionViewLayout = makeLayout()
+        // The card row isn't a list section, so it doesn't paint the grouped background itself.
+        collectionView.backgroundColor = .systemGroupedBackground
         configureDataSource()
         configureBars()
         observations.append(App.store.observeSummaries { [weak self] s in
@@ -130,12 +132,12 @@ final class LibraryViewController: UICollectionViewController {
                 let s = NSCollectionLayoutSection(group: group)
                 s.orthogonalScrollingBehavior = .continuous
                 s.interGroupSpacing = 10
-                s.contentInsets = .init(top: 4, leading: env.container.effectiveContentInsets.leading + 20, bottom: 18,
-                                        trailing: env.container.effectiveContentInsets.trailing + 20)
+                // Line the cards up with the inset-grouped lists (their layout margin).
+                let margin = self.collectionView.directionalLayoutMargins
+                s.contentInsets = .init(top: 4, leading: margin.leading, bottom: 18, trailing: margin.trailing)
                 let header = NSCollectionLayoutBoundarySupplementaryItem(
                     layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)),
                     elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
-                header.contentInsets = .init(top: 0, leading: 20, bottom: 0, trailing: 20)
                 s.boundarySupplementaryItems = [header]
                 return s
             default:
@@ -447,22 +449,13 @@ extension UIFont {
 /// The tasks-left ring and count on the Today row. A ring is the one piece the
 /// SDK has no stock control for (UIProgressView is a bar only).
 final class TasksLeftView: UIView {
-    private let track = CAShapeLayer()
-    private let progress = CAShapeLayer()
-    private let ring = UIView()
+    private let ring: RingView
     private let count = UILabel()
-    private let fraction: CGFloat
 
     init(done: Int, total: Int) {
-        fraction = total > 0 ? CGFloat(done) / CGFloat(total) : 0
+        ring = RingView(fraction: total > 0 ? CGFloat(done) / CGFloat(total) : 0)
         super.init(frame: .zero)
         isAccessibilityElement = false
-        for layer in [track, progress] {
-            layer.fillColor = nil
-            layer.lineWidth = 3
-            ring.layer.addSublayer(layer)
-        }
-        progress.lineCap = .round
         count.text = String(total - done)
         count.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .regular)
         count.adjustsFontForContentSizeCategory = true
@@ -480,6 +473,27 @@ final class TasksLeftView: UIView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The ring itself: a track and the done fraction in the tint color.
+final class RingView: UIView {
+    private let track = CAShapeLayer()
+    private let progress = CAShapeLayer()
+    private let fraction: CGFloat
+
+    init(fraction: CGFloat) {
+        self.fraction = fraction
+        super.init(frame: .zero)
+        for l in [track, progress] {
+            l.fillColor = nil
+            l.lineWidth = 3
+            layer.addSublayer(l)
+        }
+        progress.lineCap = .round
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in
             self.updateColors()
         }
@@ -490,7 +504,7 @@ final class TasksLeftView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let rect = ring.bounds.insetBy(dx: 1.5, dy: 1.5)
+        let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
         let path = UIBezierPath(arcCenter: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
                                 startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true).cgPath
         track.path = path

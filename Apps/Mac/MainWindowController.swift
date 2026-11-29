@@ -117,6 +117,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         dayItem?.isHidden = page?.kind != .daily
         historyItem?.subitems.first?.isEnabled = !back.isEmpty
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
+        // Only there when there's somewhere to go.
+        historyItem?.isHidden = back.isEmpty && forward.isEmpty
     }
 
     @objc func goBack(_ sender: Any?) {

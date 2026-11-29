@@ -412,6 +412,12 @@ final class PageFooterView: UIView {
                 config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
                 config.baseForegroundColor = task.checked ? .secondaryLabel : .label
                 config.titleAlignment = .leading
+                config.subtitleTextAttributesTransformer = .init { a in
+                    var a = a
+                    a.foregroundColor = .secondaryLabel
+                    a.font = .preferredFont(forTextStyle: .footnote)
+                    return a
+                }
                 let b = UIButton(configuration: config, primaryAction: UIAction { _ in
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     Task { try? await App.store.toggleTask(task.page.id, line: task.line) }

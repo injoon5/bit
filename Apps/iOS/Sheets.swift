@@ -610,20 +610,26 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         stats.textAlignment = .center
 
         // Share (D12, M4): Off / Snapshot / Live, then the link and what to do with it.
-        let share = UISegmentedControl(items: ["Off", "Snapshot", "Live"])
+        // A stock pop-up button (the up/down chevron control; your note).
         let setting = ShareSetting(page?.share)
-        share.selectedSegmentIndex = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        let shareIndex = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        let share = UIButton(configuration: .plain())
+        share.showsMenuAsPrimaryAction = true
+        share.changesSelectionAsPrimaryAction = true
+        share.menu = UIMenu(children: ["Off", "Snapshot", "Live"].enumerated().map { i, title in
+            UIAction(title: title, state: i == shareIndex ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.showLink(ShareService.shared.setMode(i == 0 ? nil : i == 1 ? .snapshot : .live, for: self.pageId))
+            }
+        })
         share.isEnabled = SyncController.shared.isSignedIn
         share.accessibilityLabel = "Share link"
-        share.addAction(UIAction { [weak self] action in
-            guard let self else { return }
-            let i = (action.sender as! UISegmentedControl).selectedSegmentIndex
-            self.showLink(ShareService.shared.setMode(i == 0 ? nil : i == 1 ? .snapshot : .live, for: self.pageId))
-        }, for: .valueChanged)
+        share.setContentHuggingPriority(.required, for: .horizontal)
         let shareLabel = UILabel()
-        shareLabel.text = SyncController.shared.isSignedIn ? "Share Link" : "Share Link (sign in to sync first)"
-        shareLabel.font = .preferredFont(forTextStyle: .footnote).withWeight(.semibold)
-        shareLabel.textColor = .secondaryLabel
+        shareLabel.text = SyncController.shared.isSignedIn ? "Share Link" : "Share Link (sign in to sync)"
+        shareLabel.font = .preferredFont(forTextStyle: .body)
+        let shareRow = UIStackView(arrangedSubviews: [shareLabel, share])
+        shareRow.alignment = .center
         linkLabel.font = .preferredFont(forTextStyle: .footnote)
         linkLabel.textColor = .secondaryLabel
         linkLabel.lineBreakMode = .byTruncatingMiddle
@@ -664,10 +670,9 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         content.spacing = 16
         content.addArrangedSubview(tiles)
         content.addArrangedSubview(width)
-        content.addArrangedSubview(shareLabel)
-        content.addArrangedSubview(share)
+        content.addArrangedSubview(shareRow)
         content.addArrangedSubview(linkRow)
-        content.setCustomSpacing(8, after: shareLabel)
+        content.setCustomSpacing(6, after: shareRow)
         content.addArrangedSubview(stats)
         content.setCustomSpacing(14, after: width)
         content.translatesAutoresizingMaskIntoConstraints = false

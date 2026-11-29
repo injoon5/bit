@@ -100,11 +100,14 @@ final class PageSettingsViewController: FittingPopoverViewController {
         focusRow.alignment = .centerY
 
         // Share (D12, M4): Off / Snapshot / Live, the link, Copy, Edit Link…
-        let share = NSSegmentedControl(labels: ["Off", "Snapshot", "Live"], trackingMode: .selectOne,
-                                       target: self, action: #selector(shareChanged(_:)))
-        share.segmentDistribution = .fillEqually
+        // A stock pop-up button (the up/down chevron control; your note).
+        let share = NSPopUpButton(frame: .zero, pullsDown: false)
+        share.addItems(withTitles: ["Off", "Snapshot", "Live"])
+        share.target = self
+        share.action = #selector(shareChanged(_:))
+        share.setAccessibilityLabel("Share link")
         let setting = ShareSetting(page?.share)
-        share.selectedSegment = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        share.selectItem(at: setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2)
         share.isEnabled = SyncController.shared.isSignedIn
         share.toolTip = SyncController.shared.isSignedIn ? nil : "Sign in to sync (Settings) to share pages"
         linkField.isSelectable = true
@@ -138,7 +141,6 @@ final class PageSettingsViewController: FittingPopoverViewController {
         grid.rowAlignment = .firstBaseline
         width.widthAnchor.constraint(equalToConstant: 236).isActive = true
         font.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
-        share.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
         linkRow.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
 
         let stack = NSStackView(views: [grid, separator, focusRow, separator2(), stats])
@@ -203,8 +205,9 @@ final class PageSettingsViewController: FittingPopoverViewController {
         }
     }
 
-    @objc private func shareChanged(_ sender: NSSegmentedControl) {
-        let mode: ShareSetting.Mode? = sender.selectedSegment == 0 ? nil : sender.selectedSegment == 1 ? .snapshot : .live
+    @objc private func shareChanged(_ sender: NSPopUpButton) {
+        let i = sender.indexOfSelectedItem
+        let mode: ShareSetting.Mode? = i == 0 ? nil : i == 1 ? .snapshot : .live
         showLink(ShareService.shared.setMode(mode, for: pageId))
     }
 

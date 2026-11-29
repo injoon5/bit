@@ -95,7 +95,6 @@ public enum BitFonts {
                 kCTFontMatrixAttribute: matrixData(scale: 1, slant: italicSlant),
             ] as CFDictionary)
         case .newYork:
-            // New York: put the weight-matched Nanum face in front of the cascade.
             hangul = CTFontDescriptorCreateWithAttributes([
                 kCTFontNameAttribute: nanumName(for: weight),
                 kCTFontMatrixAttribute: matrixData(scale: hangulScale, slant: key.italic ? italicSlant : 0),

@@ -98,7 +98,6 @@ public final class FullLayoutScheduler {
             laidOut = end
             let before = (CACurrentMediaTime() - t0) * 1000
             if before > budgetMs { break }
-            // Adapt the slice to what fits: never more than a budget's worth in one call.
             if before < budgetMs / 4 { stride = min(stride * 3 / 2, 12_000) }
         }
         workMs += (CACurrentMediaTime() - t0) * 1000

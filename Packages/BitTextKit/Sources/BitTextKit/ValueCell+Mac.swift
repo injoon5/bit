@@ -122,7 +122,6 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
 
     // MARK: - Edits
 
-    /// A control's edit; nil clears it.
     private func set(_ new: PropValue?) {
         guard let def else { return }
         CollectionSupport.set(new, type: def.type, onLoosePage: onLoosePage, row: rowId, key: def.key)

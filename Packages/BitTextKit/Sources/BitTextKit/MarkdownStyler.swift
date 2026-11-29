@@ -172,7 +172,6 @@ final class MarkdownStyler {
             }
         default: break
         }
-        // Ordered list numbers: secondary color.
         if case .ordered = style.block {
             storage.addAttribute(.foregroundColor, value: PlatformColor.bitSecondary,
                                  range: NSRange(location: line.start, length: style.contentStart))
@@ -226,11 +225,9 @@ final class MarkdownStyler {
                                      range: NSRange(location: line.start + issue.range.lowerBound, length: issue.range.count))
             }
         }
-        // Pad the block marker's last character so its slot has a fixed width.
         if let (location, kern) = slotKern {
             storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
         }
-        // Widen leading spaces of nested list items to one slot per level.
         if let (range, kern) = indentKern(for: style, ctx: ctx, line: line, storage: storage) {
             storage.addAttribute(.kern, value: kern, range: range)
         }
@@ -270,7 +267,6 @@ final class MarkdownStyler {
             let isDefinition = whole.location == 0 && m.range(at: 2).length > 0
             let id = m.range(at: 1)
             if isDefinition {
-                // The definition line: quieter, a little smaller.
                 let rest = NSRange(location: line.start + NSMaxRange(whole), length: ns.length - NSMaxRange(whole))
                 if rest.length > 0 {
                     storage.addAttributes([.foregroundColor: PlatformColor.bitSecondary,
@@ -353,7 +349,6 @@ final class MarkdownStyler {
 
         case .inline:
             if !revealed { return collapsed }
-            // Keep the span's style, dimmed.
             var a = storage.attributes(at: absolute.location, effectiveRange: nil)
             a[.foregroundColor] = PlatformColor.bitTertiary
             a[.underlineStyle] = nil

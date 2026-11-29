@@ -271,7 +271,6 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     // MARK: - Tables (D8)
 
-    /// One table view per table, in order.
     private(set) var tableViews: [BitTableView] = []
 
     /// Puts a stock table view over each table's reserved space (its first

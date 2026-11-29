@@ -287,7 +287,6 @@ extension BitTextView {
 
     // MARK: - Styling
 
-    /// Applies pending styles and marker reveals, and the typing attributes for the caret.
     func flushStyles() {
         #if os(macOS)
         // Never style inside an editing transaction; didChangeText follows it.
@@ -367,7 +366,6 @@ extension BitTextView {
         runCommand { text, _, selection in EditCommands.link(text: text, selection: selection) }
     }
 
-    /// Turns the line into a task (or back).
     func toggleTaskLine() {
         runCommand { EditCommands.makeTask(text: $0, document: $1, selection: $2) }
     }
@@ -397,7 +395,6 @@ extension BitTextView {
 
     // MARK: - Attachments (M3)
 
-    /// A pasted or dropped file to store as a blob.
     struct IncomingFile {
         var data: Data
         var mime: String

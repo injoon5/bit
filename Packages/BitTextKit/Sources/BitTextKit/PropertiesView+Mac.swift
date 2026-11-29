@@ -45,7 +45,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
 
     public override var isFlipped: Bool { true }
 
-    /// Shows `page`'s properties; `collection` is its parent collection, if any.
     public func update(page: Page, collection: Page?) {
         switch grid.update(page: page, collection: collection) {
         case .unchanged: return
@@ -127,7 +126,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
 
     private var dragGhost: NSView?
 
-    /// The lifted row: its image on a card of the window's color, with a soft shadow.
     private func makeGhost(_ rowRect: CGRect) -> NSView {
         let card = GhostCard(frame: rowRect.insetBy(dx: -6, dy: 0))
         let image = NSImageView(frame: CGRect(x: 6, y: 0, width: rowRect.width, height: rowRect.height))
@@ -168,7 +166,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
         func track(_ e: NSEvent) {
             let y = convert(e.locationInWindow, from: nil).y
             ghost.frame.origin.y = min(max(-h / 2, y - grabOffset), CGFloat(items.count) * h - h / 2)
-            // The gap nearest the ghost's middle.
             target = min(items.count, max(0, Int(((ghost.frame.midY) / h).rounded())))
             insertionLine.frame = CGRect(x: -4, y: CGFloat(target) * h - 3, width: bounds.width + 4, height: 6)
             insertionLine.isHidden = target == index || target == index + 1
@@ -354,7 +351,6 @@ final class PropertyLabel: NSButton {
     override func mouseDown(with event: NSEvent) {
         guard let owner, let window else { return super.mouseDown(with: event) }
         let start = event.locationInWindow
-        // A click or a drag? Wait for the mouse to move a little.
         while let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if e.type == .leftMouseUp {
                 sendAction(action, to: target)
@@ -368,7 +364,6 @@ final class PropertyLabel: NSButton {
     }
 }
 
-/// The card under a dragged row.
 final class GhostCard: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

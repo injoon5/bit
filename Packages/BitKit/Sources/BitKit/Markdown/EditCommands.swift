@@ -200,7 +200,7 @@ public enum EditCommands {
         guard case .task(_, let checked) = line.style.block,
               let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }) else { return nil }
         let box = line.start + marker.range.lowerBound + 3
-        if !checked, let (run, rule) = repeatingDate(line.style, units: text.utf16Units(in: line.start..<line.end)), let iso = run.payload {
+        if !checked, let (run, rule, _) = repeatingDate(line.style, units: text.utf16Units(in: line.start..<line.end)), let iso = run.payload {
             let next = rule.next(after: iso, today: today)
             let r = (line.start + run.range.lowerBound)..<(line.start + run.range.upperBound)
             return TextEdit(range: r, replacement: next, selection: box..<box)
@@ -208,13 +208,13 @@ public enum EditCommands {
         return TextEdit(range: box..<(box + 1), replacement: checked ? " " : "x", selection: box..<box)
     }
 
-    /// The first date run on a line that a repeat rule follows (5-4), and the rule.
-    /// The rule's range starts where the date run ends.
-    public static func repeatingDate(_ style: LineStyle, units: [UInt16]) -> (StyleRun, Recurrence)? {
+    /// The first date run on a line that a repeat rule follows (5-4), the rule,
+    /// and the rule's length in UTF-16 units from where the date run ends.
+    public static func repeatingDate(_ style: LineStyle, units: [UInt16]) -> (run: StyleRun, rule: Recurrence, length: Int)? {
         for run in style.runs where run.style.contains(.date) {
             guard run.range.upperBound <= units.count else { continue }
             let after = String(decoding: units[run.range.upperBound...], as: UTF16.self)
-            if let (rule, _) = Recurrence.parse(after: after) { return (run, rule) }
+            if let (rule, length) = Recurrence.parse(after: after) { return (run, rule, length) }
         }
         return nil
     }

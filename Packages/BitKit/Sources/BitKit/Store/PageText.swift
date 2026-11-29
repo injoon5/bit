@@ -328,8 +328,7 @@ public enum PageText {
                 }
                 // A repeat rule after the date (5-4) isn't part of the text either.
                 var repeats: String?
-                if let (run, rule) = EditCommands.repeatingDate(style, units: lineUnits),
-                   let (_, length) = Recurrence.parse(after: String(decoding: lineUnits[run.range.upperBound...], as: UTF16.self)) {
+                if let (run, rule, length) = EditCommands.repeatingDate(style, units: lineUnits) {
                     drop.markers.append(HiddenMarker(range: run.range.upperBound..<(run.range.upperBound + length), kind: .inline, revealRange: nil))
                     drop.markers.sort { $0.range.lowerBound < $1.range.lowerBound }
                     due = run.payload

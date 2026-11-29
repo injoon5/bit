@@ -472,13 +472,25 @@ public enum LineParser {
 
     /// `YYYY-MM-DD` starting at `i`, not followed by an alphanumeric. Returns the end index.
     private static func dateEnd(_ line: [UInt16], at i: Int) -> Int? {
-        guard i + 10 <= line.count else { return nil }
-        for k in 0..<10 {
-            let c = line[i + k]
-            if k == 4 || k == 7 { if c != A.dash { return nil } } else if !isDigit(c) { return nil }
-        }
+        guard isISODate(line, at: i) else { return nil }
         if i + 10 < line.count, isAlnum(line[i + 10]) { return nil }
         return i + 10
+    }
+
+    /// `YYYY-MM-DD` (ASCII digits) starting at `i`.
+    static func isISODate(_ line: [UInt16], at i: Int) -> Bool {
+        guard i + 10 <= line.count else { return false }
+        for k in 0..<10 {
+            let c = line[i + k]
+            if k == 4 || k == 7 { if c != A.dash { return false } } else if !isDigit(c) { return false }
+        }
+        return true
+    }
+
+    /// The whole string is a `YYYY-MM-DD` date.
+    static func isISODate(_ s: some StringProtocol) -> Bool {
+        let u = Array(s.utf16)
+        return u.count == 10 && isISODate(u, at: 0)
     }
 
     // MARK: - Character classes

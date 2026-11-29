@@ -187,7 +187,7 @@ public struct PipeTable: Sendable, Equatable {
         let values = rows.map { $0[column] }.filter { !$0.isEmpty }
         guard !values.isEmpty else { return .text }
         if values.allSatisfy({ Self.number($0) != nil }) { return .number }
-        if values.allSatisfy({ $0.range(of: #"^@?\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }) { return .date }
+        if values.allSatisfy({ LineParser.isISODate($0.hasPrefix("@") ? $0.dropFirst() : $0[...]) }) { return .date }
         return .text
     }
 

@@ -10,6 +10,8 @@ final class LibraryViewController: UICollectionViewController {
     nonisolated private enum Section: Hashable, Sendable { case today, pinned, recent, pages }
     nonisolated private enum Item: Hashable, Sendable {
         case today
+        case tasks
+        case journal
         case pinned(String)
         case recent(String)
         case page(String)
@@ -105,10 +107,6 @@ final class LibraryViewController: UICollectionViewController {
         navigationItem.searchBarPlacementAllowsToolbarIntegration = true
         definesPresentationContext = true
 
-        let journal = UIBarButtonItem(image: UIImage(systemName: "calendar"), primaryAction: UIAction { [weak self] _ in
-            self?.showJournal()
-        })
-        journal.accessibilityLabel = "Journal"
         let compose = UIBarButtonItem(image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { [weak self] _ in
             self?.newPage(parent: nil)
         })
@@ -125,7 +123,8 @@ final class LibraryViewController: UICollectionViewController {
                 }
             },
         ])
-        toolbarItems = [journal, .flexibleSpace(), navigationItem.searchBarPlacementBarButtonItem, .flexibleSpace(), compose]
+        // Journal and Tasks are rows under Today (5-1, 5-3); the month grid is in the stream.
+        toolbarItems = [.flexibleSpace(), navigationItem.searchBarPlacementBarButtonItem, .flexibleSpace(), compose]
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
     }
@@ -240,6 +239,22 @@ final class LibraryViewController: UICollectionViewController {
             cell.accessories = accessories
             cell.accessibilityValue = todayTasks.total == 0 ? nil : (left == 1 ? "1 task left" : "\(left) tasks left")
         }
+        // Tasks (5-3): every open task and dated row, grouped.
+        let tasksCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
+            var content = UIListContentConfiguration.cell()
+            content.text = "Tasks"
+            content.image = UIImage(systemName: "checklist")
+            cell.contentConfiguration = content
+            cell.accessories = [.disclosureIndicator()]
+        }
+        // Journal (5-1): one row for the stream; its days aren't listed (your note).
+        let journalCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
+            var content = UIListContentConfiguration.cell()
+            content.text = "Journal"
+            content.image = UIImage(systemName: "calendar")
+            cell.contentConfiguration = content
+            cell.accessories = [.disclosureIndicator()]
+        }
         let pageCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
             let id: String
@@ -285,6 +300,8 @@ final class LibraryViewController: UICollectionViewController {
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
             switch item {
             case .today: cv.dequeueConfiguredReusableCell(using: todayCell, for: ip, item: item)
+            case .tasks: cv.dequeueConfiguredReusableCell(using: tasksCell, for: ip, item: item)
+            case .journal: cv.dequeueConfiguredReusableCell(using: journalCell, for: ip, item: item)
             case .recent: cv.dequeueConfiguredReusableCell(using: recentCell, for: ip, item: item)
             default: cv.dequeueConfiguredReusableCell(using: pageCell, for: ip, item: item)
             }
@@ -363,7 +380,7 @@ final class LibraryViewController: UICollectionViewController {
             s.append(items)
             dataSource.apply(s, to: section, animatingDifferences: false)
         }
-        apply([.today], to: .today)
+        apply([.today, .tasks, .journal], to: .today)
         if sections.contains(.pinned) { apply(tree.pinned.map { .pinned($0.id) }, to: .pinned) }
         if sections.contains(.recent) { apply(recent.map { .recent($0.id) }, to: .recent) }
         var pages = NSDiffableDataSourceSectionSnapshot<Item>()
@@ -387,11 +404,18 @@ final class LibraryViewController: UICollectionViewController {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         switch item {
         case .today: openToday()
+        case .tasks: openTasks()
+        case .journal: openJournal()
+        case .page(let id) where tree.childCount(of: id) > 0 && tree.all[id]?.kind == .note:
+            // A page with subpages lists them (12-1); its chevron still expands here.
+            navigationController?.pushViewController(PageChildrenViewController(pageId: id), animated: true)
         case .pinned(let id), .recent(let id), .page(let id): open(id, animated: true)
         }
     }
 
     func open(_ id: String, animated: Bool) {
+        if id == ":journal" { return openJournal(animated: animated) }
+        if id == ":tasks" { return openTasks(animated: animated) }
         guard let nav = navigationController else { return }
         let editor = PageRouter.controller(for: id)
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
@@ -402,6 +426,18 @@ final class LibraryViewController: UICollectionViewController {
         Task { @MainActor in
             if let p = try? await App.store.dailyPage(DailyNotes.today()) { open(p.id, animated: true) }
         }
+    }
+
+    /// The journal stream (5-1), today on top, ready to write.
+    func openJournal(animated: Bool = true) {
+        if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
+        navigationController?.pushViewController(JournalViewController(), animated: animated)
+    }
+
+    /// Tasks (5-3).
+    func openTasks(animated: Bool = true) {
+        if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
+        navigationController?.pushViewController(TasksViewController(), animated: animated)
     }
 
     func openDetachedForBench() {
@@ -417,16 +453,6 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
-    private func showJournal() {
-        let sheet = JournalSheet(days: Set(tree.journal.compactMap(\.dailyDate))) { [weak self] iso in
-            Task { @MainActor in
-                if let p = try? await App.store.dailyPage(iso) { self?.open(p.id, animated: true) }
-            }
-        }
-        // A sheet exactly as tall as the month (your note: tighter).
-        presentFitting(sheet)
-    }
-
     /// `-BitShow search|journal|context|icon` for screenshots.
     func showForScreenshot(_ what: String) {
         switch what {
@@ -434,7 +460,8 @@ final class LibraryViewController: UICollectionViewController {
             navigationItem.searchController?.isActive = true
             let q = UserDefaults.standard.string(forKey: "BitQuery") ?? "sync"
             navigationItem.searchController?.searchBar.text = q
-        case "journal": showJournal()
+        case "journal": openJournal(animated: false)
+        case "tasks": openTasks(animated: false)
         default: break
         }
     }

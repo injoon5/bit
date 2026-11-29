@@ -20,6 +20,8 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     private var completionItems: [CompletionItem] = []
     private var trigger: CompletionTrigger?
     var startEditingTitle = false
+    /// Opened from Tasks: the caret goes to the end of this line (0-based).
+    var startLine: Int?
     /// A collection's text (from its screen's Edit Text): not redirected to the collection.
     let textOnly: Bool
     private let properties = PropertiesGridView()
@@ -163,6 +165,22 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             textView.becomeFirstResponder()
             let end = (textView.text as NSString).range(of: "\n").location
             textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
+        }
+        if let line = startLine {
+            startLine = nil
+            let text = textView.text as NSString
+            var start = 0
+            for _ in 0..<line {
+                let nl = text.range(of: "\n", range: NSRange(location: start, length: text.length - start)).location
+                guard nl != NSNotFound else { break }
+                start = nl + 1
+            }
+            let end = text.lineRange(for: NSRange(location: min(start, text.length), length: 0))
+            let caret = NSMaxRange(end) > start && NSMaxRange(end) <= text.length && text.character(at: NSMaxRange(end) - 1) == 10
+                ? NSMaxRange(end) - 1 : NSMaxRange(end)
+            textView.becomeFirstResponder()
+            textView.selectedRange = NSRange(location: min(caret, text.length), length: 0)
+            textView.scrollRangeToVisible(textView.selectedRange)
         }
     }
 
@@ -426,6 +444,9 @@ final class FormattingBar: UIView {
     private let create = UIButton(configuration: .glass())
     private var createItem: CompletionItem?
     private var items: [CompletionItem] = []
+    private weak var attachButton: UIButton?
+    /// The photo-or-file button (the journal stream has none).
+    var showsAttach = true { didSet { attachButton?.isHidden = !showsAttach } }
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 390, height: Self.height))
@@ -464,6 +485,7 @@ final class FormattingBar: UIView {
         indent.accessibilityHint = "Touch and hold to outdent"
         // Photo or file (your note): a stock menu straight from the button.
         let attach = button(symbol: "photo.badge.plus", label: "Add photo or file") {}
+        attachButton = attach
         attach.showsMenuAsPrimaryAction = true
         attach.menu = UIMenu(children: [
             UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.onAttach?(true) },

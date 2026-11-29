@@ -76,7 +76,7 @@ final class MacBench {
     /// open time, a scroll sweep through the page, and sort + filter time.
     private func collection() async {
         benchLog("collection")
-        guard let id = App.store.summaries().first(where: { $0.title == "Big collection" })?.id else { benchLog("no Big collection"); return }
+        guard let id = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.bigCollection })?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id)
         let t0 = CACurrentMediaTime()
         wc.open(id)
@@ -523,7 +523,7 @@ final class MacBench {
             ("after closing ** (bold)", after("**quiet**"), twoSet, "한글"),
             ("inside bold", before("iet**."), twoSet, "한글"),
             ("before [[ link", before("[[Craft"), twoSet, "한글"),
-            ("after ]] link (|p:id hidden)", after("|p:01JD8Y2K]]"), threeSet, "한글"),
+            ("after ]] link (|p:id hidden)", after("|p:\(SampleDocuments.linkId)]]"), threeSet, "한글"),
             ("after @date chip", after("@2026-11-29"), twoSet, "한글"),
             ("task start (hidden - [ ])", after("- [ ] "), twoSet, "한글"),
             ("heading start (hanging ##)", after("## What"), backspace, "어"),

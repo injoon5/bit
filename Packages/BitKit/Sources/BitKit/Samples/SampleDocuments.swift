@@ -15,6 +15,8 @@ public enum SampleDocuments {
         public static let appKitNotes = "Notes on AppKit"
         /// The demo's hub; the demo runs only while no page has this title.
         public static let demoStart = "Start here"
+        /// `-BitSeedCollection N`: the collection the M4 benchmark opens.
+        public static let bigCollection = "Big collection"
     }
 
     /// The page id in `editorSample`'s link (Seed points it at a real page; benches find the link by it).

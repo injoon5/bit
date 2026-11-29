@@ -83,7 +83,7 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     /// nil = name order. Synced as one field.
     public var propOrder: [String]? = nil
 
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
 }
 
@@ -122,7 +122,7 @@ public struct PageSummary: Codable, Sendable, Hashable, Identifiable, FetchableR
     public var pinned: Bool
     public var dailyDate: String?
 
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
 
     static let columns = "id, parentId, sortKey, kind, title, icon, iconColor, pinned, dailyDate"

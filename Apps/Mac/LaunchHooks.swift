@@ -142,7 +142,7 @@ enum LaunchHooks {
         case "trash":
             // Scratch stores only (-BitSeed): put two sample pages in the Trash first.
             Task { @MainActor in
-                for title in ["Typography", "Notes on AppKit"] {
+                for title in [SampleDocuments.Titles.typography, SampleDocuments.Titles.appKitNotes] {
                     if let s = App.store.summaries().first(where: { $0.title == title }) { try? await App.store.trash(s.id) }
                 }
                 AppDelegate.shared.showTrash(nil)
@@ -158,7 +158,7 @@ enum LaunchHooks {
         case "emptycaret":
             // M2-30 check: the caret on a blank line, and whether AppKit resets
             // the insertion indicator's frame later (blink, layout, typing).
-            placeCaret(in: editor, after: options.caretAfter ?? "when they don't.")
+            placeCaret(in: editor, after: options.caretAfter ?? SampleDocuments.caretAfter)
             Task { @MainActor in
                 let tv = editor.textView
                 @MainActor func log(_ label: String) {

@@ -103,7 +103,7 @@ extension Store {
             if let info = try BlobInfo.fetchOne(db, key: String(a.source.dropFirst(5))) {
                 if info.isImage { image = a.source; break } else { continue }
             }
-            if PageText.firstImage("![\(a.name)](\(a.source))") != nil { image = a.source; break }
+            if PageText.isImage(name: a.name) { image = a.source; break }
         }
         return CollectionRow(id: p.id, title: p.title, icon: p.icon, iconColor: p.iconColor, props: p.props,
                              preview: PageText.preview(p.body, maxLength: 220), firstImage: image,

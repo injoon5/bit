@@ -45,8 +45,8 @@ enum App {
         }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = options.seedCollection
-        if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
-            _ = try? await store.seedCollection(title: "Big collection", rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
+        if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {
+            _ = try? await store.seedCollection(title: SampleDocuments.Titles.bigCollection, rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
         let journal = options.seedJournal
@@ -59,7 +59,7 @@ enum App {
     /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).
     static func launchPage() async -> Place? {
         guard let name = LaunchOptions.current.page else { return nil }
-        let aliases = ["sample": "On writing slowly", "long": "A very long note"]
+        let aliases = ["sample": SampleDocuments.Titles.sample, "long": SampleDocuments.Titles.long]
         if name == "today" { return (try? await store.dailyPage(DailyNotes.today()).id).map(Place.page) }
         if name == "journal" { return .journal }
         if name == "tasks" { return .tasks }

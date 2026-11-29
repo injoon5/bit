@@ -258,7 +258,7 @@ public struct CollectionRow: Sendable, Hashable, Identifiable {
     public var updatedAt: Date
     public var sortKey: String
 
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
 
     public init(id: String, title: String, icon: String? = nil, iconColor: String? = nil, props: [String: PropValue] = [:], preview: String = "",
                 firstImage: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date(), sortKey: String = "") {

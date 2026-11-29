@@ -101,7 +101,7 @@ extension Store {
             guard r.upperBound <= line.end,
                   String(decoding: units[r], as: UTF16.self).caseInsensitiveCompare(mention.text) == .orderedSame else { return }
             let found = String(decoding: units[r], as: UTF16.self)
-            let link = Array("[[\(found)|p:\(targetId)]]".utf16)
+            let link = Array(PageLink.markdown(id: targetId, title: found).utf16)
             page.setBody(String(decoding: units[..<r.lowerBound] + link + units[r.upperBound...], as: UTF16.self), now: tx.now)
         }
     }

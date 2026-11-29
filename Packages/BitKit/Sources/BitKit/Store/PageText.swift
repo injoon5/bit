@@ -6,11 +6,13 @@ public enum PageText {
 
     // MARK: - Title rule (Q14)
 
+    /// What lists, links and share pages show for a page with an empty title.
+    public static let untitled = "Untitled"
+
     /// The first line, without its `#` marker or inline markers. Empty if the
-    /// first line is empty (lists show "Untitled").
+    /// first line is empty (lists show `untitled`).
     public static func title(fromBody body: String) -> String {
-        let first = firstLine(body)
-        let units = Array(first.utf16)
+        let units = Array(splitTitle(body).first.utf16)
         let (style, _) = LineParser.parse(units, state: .normal, isFirstLine: true)
         return plain(units, style).trimmingCharacters(in: .whitespaces)
     }
@@ -20,8 +22,7 @@ public enum PageText {
     /// `#` comes back here. An empty first line stays empty.
     public static func normalizedBody(_ raw: String) -> String {
         let body = nfc(raw)
-        let nl = body.firstIndex(of: "\n") ?? body.endIndex
-        let first = body[..<nl]
+        let (first, rest) = splitTitle(body)
         let content = first.drop { $0 == "#" }.drop { $0 == " " || $0 == "\t" }
         // `#tag` at the start of the title is content, not a marker.
         let hashes = first.prefix { $0 == "#" }.count
@@ -29,18 +30,20 @@ public enum PageText {
         let text = isMarker ? String(content) : String(first)
         if text.trimmingCharacters(in: .whitespaces).isEmpty { return body }
         let normalized = "# " + text
-        return normalized == first ? body : normalized + body[nl...]
+        return normalized == first ? body : normalized + rest
     }
 
     /// Replaces the title line, keeping the rest of the body.
     public static func body(_ body: String, withTitle title: String) -> String {
-        let rest = body.firstIndex(of: "\n").map { String(body[$0...]) } ?? ""
+        let rest = splitTitle(body).rest
         let clean = title.replacingOccurrences(of: "\n", with: " ")
         return (clean.isEmpty ? "" : "# " + clean) + rest
     }
 
-    static func firstLine(_ s: String) -> Substring {
-        s.firstIndex(of: "\n").map { s[..<$0] } ?? s[...]
+    /// The first line, and the rest from its newline on (empty without one).
+    static func splitTitle(_ s: String) -> (first: Substring, rest: Substring) {
+        let nl = s.firstIndex(of: "\n") ?? s.endIndex
+        return (s[..<nl], s[nl...])
     }
 
     // MARK: - Plain text

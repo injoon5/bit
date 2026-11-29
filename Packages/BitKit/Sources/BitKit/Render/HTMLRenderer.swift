@@ -85,9 +85,9 @@ public enum HTMLRenderer {
             <meta name="robots" content="noindex, nofollow">
             <meta name="color-scheme" content="light dark">
             <meta name="generator" content="bit">
-            <title>\(esc(title.isEmpty ? "Untitled" : title))</title>
+            <title>\(esc(title.isEmpty ? PageText.untitled : title))</title>
             <meta property="og:type" content="article">
-            <meta property="og:title" content="\(esc(title.isEmpty ? "Untitled" : title))">
+            <meta property="og:title" content="\(esc(title.isEmpty ? PageText.untitled : title))">
             <meta name="description" content="\(esc(description))">
             <meta property="og:description" content="\(esc(description))">
             <meta property="og:site_name" content="bit">

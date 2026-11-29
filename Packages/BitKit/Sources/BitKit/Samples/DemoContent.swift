@@ -62,7 +62,7 @@ extension Store {
         // A page that shows the collection inside its text.
         let winter = try await createPage(body: """
             # Winter reading
-            A collection can show up inside any page. This one is the [[Reading log|p:\(shelf.id)]] as a gallery:
+            A collection can show up inside any page. This one is the \(PageLink.markdown(id: shelf.id, title: "Reading log")) as a gallery:
             ```bit-view collection=p:\(shelf.id) view=gallery
             ```
             And the same books as a table:
@@ -74,7 +74,7 @@ extension Store {
         // Writing: the everyday syntax.
         let writing = try await createPage(body: """
             # Writing in bit
-            Every line is its own paragraph. Markdown shows as you type and hides when you move on: **bold**, *italic*, `code`, ==highlights==, and links to other pages like [[Winter reading|p:\(winter.id)]]. Dates like @\(today) link to that day's note. Tags like #demo are searchable.
+            Every line is its own paragraph. Markdown shows as you type and hides when you move on: **bold**, *italic*, `code`, ==highlights==, and links to other pages like \(PageLink.markdown(id: winter.id, title: "Winter reading")). Dates like @\(today) link to that day's note. Tags like #demo are searchable.
 
             ## Lists and tasks
             - Bullets nest with Tab
@@ -169,13 +169,13 @@ extension Store {
         let start = try await createPage(body: """
             # Start here
             A tour of bit. Each page shows a part of it; everything here is ordinary notes, so change or delete anything.
-            - [[Writing in bit|p:\(writing.id)]]: the everyday syntax, tasks, callouts, footnotes
-            - [[Tables and math|p:\(tables.id)]]: tables you edit like a spreadsheet, formulas
-            - [[Reading log|p:\(shelf.id)]]: a collection, with properties, table / list / gallery, sort and filter
-            - [[Winter reading|p:\(winter.id)]]: a collection shown inside a page
-            - [[Kyoto in spring|p:\(trip.id)]]: properties on a page of its own, aliases
-            - [[한국어로 쓰기|p:\(korean.id)]]: Korean spelling, spacing-free search
-            - [[Who Benefits?|p:\(speech.id)]] and [[올림픽이 남긴 것|p:\(report.id)]]: print templates (⌘P on the Mac, ⋯ ▸ Print or Export on iPhone)
+            - \(PageLink.markdown(id: writing.id, title: "Writing in bit")): the everyday syntax, tasks, callouts, footnotes
+            - \(PageLink.markdown(id: tables.id, title: "Tables and math")): tables you edit like a spreadsheet, formulas
+            - \(PageLink.markdown(id: shelf.id, title: "Reading log")): a collection, with properties, table / list / gallery, sort and filter
+            - \(PageLink.markdown(id: winter.id, title: "Winter reading")): a collection shown inside a page
+            - \(PageLink.markdown(id: trip.id, title: "Kyoto in spring")): properties on a page of its own, aliases
+            - \(PageLink.markdown(id: korean.id, title: "한국어로 쓰기")): Korean spelling, spacing-free search
+            - \(PageLink.markdown(id: speech.id, title: "Who Benefits?")) and \(PageLink.markdown(id: report.id, title: "올림픽이 남긴 것")): print templates (⌘P on the Mac, ⋯ ▸ Print or Export on iPhone)
             ## Things to try
             - [ ] Open today's note: tasks due today (and overdue ones) from every page show at the bottom @\(today)
             - [ ] Aa on any page: font, width, counts, and Share (a public link, off until you turn it on)
@@ -187,7 +187,7 @@ extension Store {
 
         // Today's note says hello.
         let todayNote = try await dailyPage(today)
-        try await updateBody(todayNote.id, body: todayNote.body + "Started with bit today. Begin at [[Start here|p:\(start.id)]].\n")
+        try await updateBody(todayNote.id, body: todayNote.body + "Started with bit today. Begin at \(PageLink.markdown(id: start.id, title: "Start here")).\n")
         return true
     }
 }

@@ -52,7 +52,7 @@ extension Store {
             """)
         try await setIcon(reading.id, symbol: "books.vertical", color: IconColor.brown.rawValue)
         try await setPinned(reading.id, true)
-        let projects = try await createPage(body: "# Projects\n- [[Sync engine|p:\(sync.id)]]\n- [[bit — design notes|p:\(design.id)]]\n")
+        let projects = try await createPage(body: "# Projects\n- \(PageLink.markdown(id: sync.id, title: "Sync engine"))\n- \(PageLink.markdown(id: design.id, title: "bit — design notes"))\n")
         try await setIcon(projects.id, symbol: "hammer", color: IconColor.gray.rawValue)
         try await setPinned(projects.id, true)
 
@@ -77,7 +77,7 @@ extension Store {
         try await setPinned(shelf.id, true)
         _ = try await createPage(body: """
             # Winter reading
-            What's on the shelf this winter, from the [[Bookshelf|p:\(shelf.id)]]:
+            What's on the shelf this winter, from the \(PageLink.markdown(id: shelf.id, title: "Bookshelf")):
             ```bit-view collection=p:\(shelf.id) view=gallery
             ```
             Next: pick two for the trip.
@@ -88,7 +88,7 @@ extension Store {
             _ = try await createPage(body: SampleDocuments.longDocument(), parentId: spikes.id)
         }
         let today = try await dailyPage(DailyNotes.today())
-        try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of [[On writing slowly|p:\(slowly.id)]]\n")
+        try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of \(PageLink.markdown(id: slowly.id, title: "On writing slowly"))\n")
     }
 
     public static let books: [(String, String, String, Int, String?, [String], String)] = [

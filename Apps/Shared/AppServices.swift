@@ -394,17 +394,11 @@ enum Completion {
         case .date(let iso):
             return "@\(iso)"
         case .page(let id, let title):
-            return link(id: id, title: title)
+            return PageLink.markdown(id: id, title: title)
         case .create(let title):
             guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
-            return link(id: page.id, title: title.isEmpty ? "Untitled" : title)
+            return PageLink.markdown(id: page.id, title: title.isEmpty ? PageText.untitled : title)
         }
-    }
-
-    static func link(id: String, title: String) -> String {
-        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
-            .replacingOccurrences(of: "[[", with: "[ [")
-        return "[[\(clean)|p:\(id)]]"
     }
 }
 

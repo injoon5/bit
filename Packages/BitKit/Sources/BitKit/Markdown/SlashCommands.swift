@@ -200,6 +200,16 @@ extension EditCommands {
     }
 }
 
+/// `[[Title|p:<id>]]`: a link to a page.
+public enum PageLink {
+    /// The title can't end the link early or start another one: `|` → `-`, `]]` → `] ]`, `[[` → `[ [`.
+    public static func markdown(id: String, title: String) -> String {
+        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
+            .replacingOccurrences(of: "[[", with: "[ [")
+        return "[[\(clean)|p:\(id)]]"
+    }
+}
+
 /// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).
 public enum CollectionEmbed {
     public static func markdown(collection id: String, view: String = "table") -> String {

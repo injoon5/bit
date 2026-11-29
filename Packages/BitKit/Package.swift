@@ -16,8 +16,7 @@ let package = Package(
     targets: [
         .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
                 resources: [.copy("Resources/Print")]),
-        // GRDB: KoreanTests reads the page_search index directly.
-        .testTarget(name: "BitKitTests", dependencies: ["BitKit", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "BitKitTests", dependencies: ["BitKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

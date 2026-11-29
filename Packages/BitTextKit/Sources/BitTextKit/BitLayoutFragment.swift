@@ -8,14 +8,19 @@ import UIKit
 #endif
 
 /// Hands out `BitLayoutFragment`s, and holds what they need from their view.
-/// Set as the text layout manager's delegate (one per view).
+/// Set as the text layout manager's delegate (one per view, owned by its engine).
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
     nonisolated(unsafe) var showsSpelling = false
-    /// Where attachment blocks lay out: the engine reserved their height (and
-    /// asked for their decodes) with these same numbers.
-    nonisolated(unsafe) var attachmentWidth: CGFloat = 680
-    nonisolated(unsafe) var attachmentMaxHeight: CGFloat = 416
+    /// Where attachment blocks lay out: the engine's numbers (it reserved their
+    /// height and asked for their decodes with them), copied for drawing.
+    nonisolated(unsafe) var attachmentWidth: CGFloat
+    nonisolated(unsafe) var attachmentMaxHeight: CGFloat
+
+    init(attachmentWidth: CGFloat, attachmentMaxHeight: CGFloat) {
+        self.attachmentWidth = attachmentWidth
+        self.attachmentMaxHeight = attachmentMaxHeight
+    }
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,

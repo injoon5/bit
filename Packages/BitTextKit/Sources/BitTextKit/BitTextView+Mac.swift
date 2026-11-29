@@ -22,7 +22,6 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// turn it off, and so do views that lay out their text themselves.
     public var automaticFullLayout = true
 
-    let layoutDelegate = BitTextLayoutDelegate()
     var composing = false
     var completionActive = false
     var isLoading = false

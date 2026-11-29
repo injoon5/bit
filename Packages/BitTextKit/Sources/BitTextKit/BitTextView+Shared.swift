@@ -32,9 +32,7 @@ extension BitTextView {
 
     /// Hooks the engine, the layout delegate and the full layout to the view (after `super.init`).
     func wireEngine() {
-        textLayoutManager?.delegate = layoutDelegate
-        layoutDelegate.attachmentWidth = engine.containerWidth
-        layoutDelegate.attachmentMaxHeight = engine.attachmentMaxHeight
+        textLayoutManager?.delegate = engine.layoutDelegate
         engine.isComposing = { [unowned self] in composing || hasComposition }
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
@@ -144,9 +142,7 @@ extension BitTextView {
     /// to it and the fragments draw them with the same numbers.
     func columnWidthDidChange(_ width: CGFloat) {
         guard width > 0 else { return }
-        layoutDelegate.attachmentWidth = width
-        layoutDelegate.attachmentMaxHeight = engine.attachmentMaxHeight
-        if abs(engine.containerWidth - width) > 0.5 { engine.containerWidth = width }
+        engine.containerWidth = width
     }
 
     // MARK: - Overlays: the title accessory, embeds and tables

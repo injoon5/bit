@@ -32,7 +32,6 @@ public final class BitTextView: UITextView {
     /// turn it off, and so do views that lay out their text themselves.
     public var automaticFullLayout = true
 
-    let layoutDelegate = BitTextLayoutDelegate()
     var composing = false
     var completionActive = false
     var isLoading = false
@@ -422,8 +421,8 @@ public final class BitTextView: UITextView {
 
     /// Marks show only while editing, like the system's. Redraws the visible part only.
     fileprivate func setSpellingVisible(_ on: Bool) {
-        guard layoutDelegate.showsSpelling != on else { return }
-        layoutDelegate.showsSpelling = on
+        guard engine.layoutDelegate.showsSpelling != on else { return }
+        engine.layoutDelegate.showsSpelling = on
         guard let tlm = textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return }
         tlm.invalidateLayout(for: viewport)
         tlm.textViewportLayoutController.layoutViewport()

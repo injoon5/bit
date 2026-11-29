@@ -57,6 +57,8 @@ import UIKit
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
+        layoutDelegate = BitTextLayoutDelegate(attachmentWidth: PageWidth.standard.columnWidth,
+                                               attachmentMaxHeight: EditorMetrics.attachmentMaxHeight(bodySize: theme.bodySize))
         self.document = MarkdownDocument(text: storage.string as NSString)
         super.init()
         storage.delegate = self
@@ -69,6 +71,7 @@ import UIKit
         set {
             guard newValue != styler.theme else { return }
             styler.theme = newValue
+            layoutDelegate.attachmentMaxHeight = attachmentMaxHeight
             restyleAll(selection: styledSelection)
         }
     }
@@ -400,9 +403,15 @@ import UIKit
     // MARK: - Attachments (M3)
 
     /// The text column's width (set by the view); attachment blocks size to it.
-    var containerWidth: CGFloat = 680 {
-        didSet { if abs(containerWidth - oldValue) > 0.5, !blocks.attachments.isEmpty { restyleAttachments() } }
+    var containerWidth: CGFloat = PageWidth.standard.columnWidth {
+        didSet {
+            layoutDelegate.attachmentWidth = containerWidth
+            if abs(containerWidth - oldValue) > 0.5, !blocks.attachments.isEmpty { restyleAttachments() }
+        }
     }
+
+    /// The fragments' delegate, kept in step with `containerWidth` and the theme.
+    let layoutDelegate: BitTextLayoutDelegate
 
     var attachmentRuns: [AttachmentRun] { blocks.attachments }
 

@@ -351,8 +351,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        editor.saveNow()
-        content.journal.saveNow()
+        content.saveNow()
     }
 
     // MARK: - Toolbar

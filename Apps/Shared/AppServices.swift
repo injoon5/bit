@@ -256,22 +256,45 @@ final class PageSession {
 
     /// Saves now if there are unsaved edits (closing, switching pages, backgrounding).
     func save() {
-        saveTimer?.invalidate()
-        saveTimer = nil
-        guard let text = textView?.markdown, PageText.normalizedBody(text) != lastSaved else { return }
-        lastSaved = PageText.normalizedBody(text)
-        let id = pageId
-        Task { try? await App.store.updateBody(id, body: text) }
+        _ = write()
     }
 
     /// Saves unsaved edits and returns once they are in the store (before a
     /// revert, so the restore is ordered after them).
     func saveAndWait() async {
+        await write()?.value
+    }
+
+    /// Every session's body writes, one after another: the last one done
+    /// means all are (quitting, going to the background).
+    private static var lastWrite: Task<Void, Never>?
+
+    /// Returns once every save made so far is in the store.
+    static func writesFinished() async {
+        await lastWrite?.value
+    }
+
+    private func write() -> Task<Void, Never>? {
         saveTimer?.invalidate()
         saveTimer = nil
-        guard let text = textView?.markdown, PageText.normalizedBody(text) != lastSaved else { return }
-        lastSaved = PageText.normalizedBody(text)
-        try? await App.store.updateBody(pageId, body: text)
+        guard let text = textView?.markdown else { return nil }
+        let body = PageText.normalizedBody(text)
+        guard body != lastSaved else { return nil }
+        let previous = lastSaved
+        lastSaved = body
+        let id = pageId, before = Self.lastWrite
+        let task = Task { [weak self] in
+            await before?.value
+            do {
+                try await App.store.updateBody(id, body: text)
+            } catch {
+                print("bit: couldn't save \(id): \(error)")
+                // Still unsaved: the next save writes it again.
+                if let self, self.lastSaved == body { self.lastSaved = previous }
+            }
+        }
+        Self.lastWrite = task
+        return task
     }
 
     /// Saves, then brings back a kept version (it arrives as a change made elsewhere).

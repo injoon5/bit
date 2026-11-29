@@ -140,12 +140,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        for wc in windows { wc.editor.saveNow() }
+    /// Quitting waits for the last saves (a page's or a journal day's edit
+    /// from under half a second ago) to reach the store.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for wc in windows { wc.content.saveNow() }
+        Task { @MainActor in
+            await PageSession.writesFinished()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        for wc in windows { wc.editor.saveNow() }
+        for wc in windows { wc.content.saveNow() }
     }
 }
 

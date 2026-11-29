@@ -120,9 +120,10 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         reconnect()
     }
 
-    /// Going to the background: send what's left, then let go of the socket,
-    /// unless the app came back meanwhile (found on the phone: returning
-    /// within those seconds left sync stopped in the foreground).
+    /// Going to the background: once the editors' last saves are in the
+    /// store, send what's left, then let go of the socket, unless the app came
+    /// back meanwhile (found on the phone: returning within those seconds left
+    /// sync stopped in the foreground).
     func didEnterBackground() {
         guard let engine else { return }
         inBackground = true
@@ -131,6 +132,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             UIApplication.shared.endBackgroundTask(task)
         }
         Task {
+            await PageSession.writesFinished()
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
             // Live share pages go up before the app sleeps (10-3), not on the next launch.
             await ShareService.shared.flushNow()

@@ -36,6 +36,12 @@ final class ContentController: NSViewController {
         apply()
     }
 
+    /// Saves the page and the journal's open days (the window lost focus, the app is quitting).
+    func saveNow() {
+        editor.saveNow()
+        journal.saveNow()
+    }
+
     func show(_ mode: Mode) {
         _ = view
         guard mode != self.mode else { return }

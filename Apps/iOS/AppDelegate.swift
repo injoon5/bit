@@ -142,7 +142,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         NotificationCenter.default.post(name: .bitSaveNow, object: nil)
-        // After the editors' saves: send them, then let go of the socket.
+        // After the editors' saves (their writes are awaited there): send them, then let go of the socket.
         DispatchQueue.main.async { SyncController.shared.didEnterBackground() }
         AppDelegate.scheduleRefresh()
     }

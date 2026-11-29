@@ -269,6 +269,8 @@ enum MainMenu {
         file.addItem(withTitle: "Export as PDF…", action: #selector(EditorViewController.exportPDF(_:)), keyEquivalent: "p")
             .keyEquivalentModifierMask = [.command, .shift]
         file.addItem(.separator())
+        file.addItem(withTitle: "Print…", action: #selector(EditorViewController.printPage(_:)), keyEquivalent: "p")
+        file.addItem(.separator())
         file.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
         add(file, to: main)
 

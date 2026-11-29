@@ -1,11 +1,19 @@
 import Foundation
 import CoreText
 import QuartzCore
+import PDFKit
 import BitKit
 import BitTextKit
 import TypstKit
+#if os(macOS)
+import AppKit
+typealias PlatformImage = NSImage
+#else
+import UIKit
+typealias PlatformImage = UIImage
+#endif
 
-/// Markdown → Typst → A4 PDF, shared by both apps.
+/// Markdown → Typst → A4 PDF with a print template (M3), shared by both apps.
 enum PDFRendering {
 
     struct Result {
@@ -14,55 +22,83 @@ enum PDFRendering {
         let compileMs: Double
     }
 
-    /// Font files for Typst: the system face behind the page font (found
-    /// through Core Text, so it works on macOS and iOS), its italic, the Korean
-    /// fallback, and the bundled Nanum Myeongjo.
-    static func fontURLs(for font: PageFont) -> [URL] {
+    /// Font files for Typst: the system faces the templates use (New York and
+    /// its italic, Apple SD Gothic Neo), found through Core Text so it works on
+    /// macOS and iOS, plus every bundled print font.
+    static let fontURLs: [URL] = {
+        let size: CGFloat = 12
         // System UI fonts must be reached through descriptors (by name, Core
         // Text hands back Times New Roman).
-        let size: CGFloat = 12
-        var regular = PlatformFont.systemFont(ofSize: size).fontDescriptor
-        if font == .newYork, let serif = regular.withDesign(.serif) { regular = serif }
-        let faces = [regular, regular.withItalic()]
-        var urls = faces.compactMap { d -> URL? in
+        var serif = PlatformFont.systemFont(ofSize: size).fontDescriptor
+        if let s = serif.withDesign(.serif) { serif = s }
+        var urls = [serif, serif.withItalic()].compactMap { d -> URL? in
             let f = PlatformFont(descriptor: d, size: size) ?? PlatformFont.systemFont(ofSize: size)
             return CTFontCopyAttribute(f as CTFont, kCTFontURLAttribute) as? URL
         }
-        if font == .sfPro {
-            let korean = CTFontCreateWithName("AppleSDGothicNeo-Regular" as CFString, size, nil)
-            if let url = CTFontCopyAttribute(korean, kCTFontURLAttribute) as? URL { urls.append(url) }
-        }
-        urls.append(contentsOf: BitFonts.bundledFontURLs)
+        let gothic = CTFontCreateWithName("AppleSDGothicNeo-Regular" as CFString, size, nil)
+        if let url = CTFontCopyAttribute(gothic, kCTFontURLAttribute) as? URL { urls.append(url) }
+        urls.append(contentsOf: BitFonts.printFontURLs)
         var seen = Set<URL>()
         return urls.filter { seen.insert($0).inserted }
+    }()
+
+    /// The template a page prints with: its own choice, or the default for its kind.
+    static func template(for page: Page?) -> PrintTemplate {
+        page?.printTemplate.flatMap(PrintTemplate.init(rawValue:)) ?? .default(for: page?.kind ?? .note)
     }
 
-    static func render(markdown: String, font: PageFont) async throws -> Result {
-        let source = TypstRenderer.render(markdown, font: font == .newYork ? .newYork : .sfPro)
-        let fonts = fontURLs(for: font)
+    static func options(for page: Page?, template: PrintTemplate, font: PageFont) -> TypstRenderer.Options {
+        let iso: String? = page.map { p in
+            p.dailyDate ?? DailyNotes.isoDate(p.updatedAt)
+        }
+        return TypstRenderer.Options(template: template, bodyFont: font == .newYork ? .newYork : .sfPro, date: iso)
+    }
+
+    static func render(markdown: String, options: TypstRenderer.Options) async throws -> Result {
+        let source = TypstRenderer.render(markdown, options: options)
         let t0 = CACurrentMediaTime()
-        let pdf = try await Typst.pdf(from: source, fonts: fonts)
+        let pdf = try await Typst.pdf(from: source, fonts: fontURLs)
         return Result(pdf: pdf, typstSource: source, compileMs: (CACurrentMediaTime() - t0) * 1000)
     }
 
-    /// `-BitExportPDF <path>`: renders the sample note, writes the PDF and the
-    /// generated .typ next to it, prints timing.
+    /// The first page as an image `width` points wide (template previews).
+    static func thumbnail(_ pdf: Data, width: CGFloat) -> PlatformImage? {
+        guard let page = PDFDocument(data: pdf)?.page(at: 0) else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        let size = CGSize(width: width, height: (width * bounds.height / bounds.width).rounded())
+        return page.thumbnail(of: size, for: .mediaBox)
+    }
+
+    /// `-BitExportPDF <path> [-BitTemplate essay|…|all]`: renders the sample
+    /// pages, writes PDFs and the generated .typ next to them, prints timing.
     static func runFromLaunchArgument(font: PageFont) async {
         guard let path = LaunchOptions.current.exportPDF else { return }
-        do {
-            let r = try await render(markdown: SampleDocuments.editorSample, font: font)
-            // A relative path goes to the temporary folder (an iOS app can't write elsewhere).
-            let url = path.hasPrefix("/") ? URL(fileURLWithPath: path)
-                : FileManager.default.temporaryDirectory.appendingPathComponent(path)
-            try r.pdf.write(to: url)
-            try r.typstSource.write(to: url.deletingPathExtension().appendingPathExtension("typ"), atomically: true, encoding: .utf8)
-            let info: [String: Any] = ["bytes": r.pdf.count, "compileMs": (r.compileMs * 10).rounded() / 10,
-                                       "typst": Typst.version, "fonts": fontURLs(for: font).map(\.lastPathComponent)]
-            try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
-                .write(to: url.deletingPathExtension().appendingPathExtension("json"))
-            benchLog("PDF \(url.path) \(r.pdf.count) bytes, compile \(Int(r.compileMs)) ms, typst \(Typst.version), fonts: \(fontURLs(for: font).map(\.lastPathComponent))")
-        } catch {
-            benchLog("PDF export failed: \(error)")
+        let which = UserDefaults.standard.string(forKey: "BitTemplate") ?? "essay"
+        let templates = which == "all" ? PrintTemplate.allCases : [PrintTemplate(rawValue: which) ?? .essay]
+        let pages: [(String, String)] = which == "all"
+            ? [("en", SampleDocuments.printEnglish), ("ko", SampleDocuments.printKorean), ("speech", SampleDocuments.printSpeech)]
+            : [("", SampleDocuments.editorSample)]
+        // A relative path goes to the temporary folder (an iOS app can't write elsewhere).
+        let base = path.hasPrefix("/") ? URL(fileURLWithPath: path) : FileManager.default.temporaryDirectory.appendingPathComponent(path)
+        var timings: [String: Double] = [:]
+        for t in templates {
+            for (name, md) in pages where name != "speech" || t == .speech {
+                do {
+                    let o = TypstRenderer.Options(template: t, bodyFont: font == .newYork ? .newYork : .sfPro, date: "2026-11-29")
+                    let r = try await render(markdown: md, options: o)
+                    let url = which == "all"
+                        ? base.deletingLastPathComponent().appendingPathComponent("\(t.rawValue)-\(name).pdf") : base
+                    try r.pdf.write(to: url)
+                    try r.typstSource.write(to: url.deletingPathExtension().appendingPathExtension("typ"), atomically: true, encoding: .utf8)
+                    timings["\(t.rawValue)-\(name)"] = (r.compileMs * 10).rounded() / 10
+                    benchLog("PDF \(url.lastPathComponent) \(r.pdf.count) bytes, compile \(Int(r.compileMs)) ms")
+                } catch {
+                    benchLog("PDF export failed (\(t.rawValue) \(name)): \(error)")
+                }
+            }
         }
+        let info: [String: Any] = ["compileMs": timings, "typst": Typst.version, "fonts": fontURLs.map(\.lastPathComponent)]
+        try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+            .write(to: base.deletingPathExtension().appendingPathExtension("json"))
     }
 }

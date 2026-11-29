@@ -17,9 +17,10 @@ typedef struct {
 } BitTypstResult;
 
 /// Compiles Typst `source` (UTF-8, NUL-terminated) to a PDF.
-/// `font_paths` are extra font files (TTF/OTF/TTC) to load in addition to the
-/// bundled Typst fonts (Libertinus, New Computer Modern, DejaVu Sans Mono).
-BitTypstResult bit_typst_compile(const char *source, const char *const *font_paths, size_t font_count);
+/// `font_paths` are the font files (TTF/OTF/TTC) to use; parsed fonts are
+/// cached per path for the life of the process. `root` (nullable) is a folder
+/// the source may read files from (images), never outside it.
+BitTypstResult bit_typst_compile(const char *source, const char *const *font_paths, size_t font_count, const char *_Nullable root);
 
 void bit_typst_free(BitTypstResult result);
 

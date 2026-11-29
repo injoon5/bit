@@ -9,6 +9,13 @@ options:
   groupSortPosition: top
 
 settings:
+  configs:
+    # Symbols stripped from shipped binaries (−17 MB on the Mac app); dSYMs keep crash reports readable.
+    Release:
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_STYLE: all
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete

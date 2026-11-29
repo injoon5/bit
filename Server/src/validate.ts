@@ -25,6 +25,7 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   iconColor: (v) => v === null || (typeof v === "string" && v.length <= 40),
   font: (v) => v === null || (typeof v === "string" && v.length <= 40),
   width: (v) => v === null || (typeof v === "string" && v.length <= 40),
+  printTemplate: (v) => v === null || (typeof v === "string" && v.length <= 40),
   pinned: (v) => typeof v === "boolean",
   createdAt: (v) => v === null || (typeof v === "number" && Number.isFinite(v)),
   trashedAt: (v) => v === null || (typeof v === "number" && Number.isFinite(v)),
@@ -32,7 +33,14 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   deleted: (v) => v === true,
 };
 
-/** Returns an error string, or null if the op is fine. */
+/** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
+export const FEATURES = ["printTemplate"];
+
+/**
+ * Returns an error string, or null if the op is fine. Unknown fields are
+ * removed from the op (a newer client's extra field must not cost the whole
+ * op, e.g. a body edit coalesced with it); an op left with no fields is an error.
+ */
 export function invalid(op: unknown): string | null {
   if (typeof op !== "object" || op === null) return "not an object";
   const o = op as Partial<Op>;
@@ -42,12 +50,14 @@ export function invalid(op: unknown): string | null {
   if (typeof o.hlc !== "string" || !HLC.test(o.hlc)) return "bad hlc";
   if (typeof o.device !== "string" || o.device.length > 64) return "bad device";
   if (typeof o.fields !== "object" || o.fields === null || Array.isArray(o.fields)) return "bad fields";
-  const keys = Object.keys(o.fields);
+  const fields = o.fields as Record<string, unknown>;
+  for (const k of Object.keys(fields)) {
+    if (!PAGE_FIELDS[k]) delete fields[k];
+  }
+  const keys = Object.keys(fields);
   if (keys.length === 0) return "no fields";
   for (const k of keys) {
-    const check = PAGE_FIELDS[k];
-    if (!check) return `unknown field ${k}`;
-    if (!check((o.fields as Record<string, unknown>)[k])) return `bad value for ${k}`;
+    if (!PAGE_FIELDS[k](fields[k])) return `bad value for ${k}`;
   }
   // An HLC more than a day ahead of the server clock is a broken device clock.
   if (Number(o.hlc.slice(0, 16)) > Date.now() + 86_400_000) return "hlc from the future";

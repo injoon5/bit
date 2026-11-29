@@ -10,6 +10,26 @@ public protocol SyncTransport: Sendable {
     /// Throws `SyncError.unauthorized` if the device token is no longer valid
     /// (a WebSocket can't report the HTTP status, so the engine asks after a drop).
     func checkToken() async throws
+    /// What the server accepts beyond the M2 protocol (`GET /api/health`).
+    func features() async -> Set<String>
+}
+
+/// Fields and entities newer than the M2 server (M3). The engine sends them
+/// only when the server lists the feature, so a client that's ahead of the
+/// deployed Worker never gets its ops rejected (the M2 server rejects a whole
+/// op for one unknown field).
+public enum SyncFeatures {
+    public static let gatedFields: [String: String] = ["printTemplate": "printTemplate"]
+    public static let gatedEntities: [String: String] = ["revision": "revisions"]
+    public static let all: Set<String> = Set(gatedFields.values).union(gatedEntities.values)
+
+    /// The op as the server may see it, or nil if nothing of it is supported yet.
+    public static func filter(_ op: SyncOp, supported: Set<String>) -> SyncOp? {
+        if let f = gatedEntities[op.entity], !supported.contains(f) { return nil }
+        var op = op
+        for (field, feature) in gatedFields where !supported.contains(feature) { op.fields.removeValue(forKey: field) }
+        return op.fields.isEmpty ? nil : op
+    }
 }
 
 public protocol SyncConnection: Sendable {
@@ -81,6 +101,14 @@ public struct HTTPSyncTransport: SyncTransport {
 
     public func checkToken() async throws {
         _ = try await devices()
+    }
+
+    public func features() async -> Set<String> {
+        struct Health: Decodable { var features: [String]? }
+        guard let (data, response) = try? await session.data(for: request("api/health")),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let h = try? JSONDecoder().decode(Health.self, from: data) else { return [] }
+        return Set(h.features ?? [])
     }
 
     // MARK: Devices (Settings ▸ Devices)

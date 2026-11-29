@@ -114,7 +114,6 @@ name = "bit_typst"
 version = "0.1.0"
 dependencies = [
  "typst",
- "typst-assets",
  "typst-layout",
  "typst-pdf",
 ]

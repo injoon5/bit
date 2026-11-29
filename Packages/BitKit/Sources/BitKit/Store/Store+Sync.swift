@@ -194,7 +194,7 @@ extension Store {
         }
 
         var page = local ?? Page(id: op.id, parentId: nil, sortKey: "", kind: .note, body: "", title: "", icon: nil,
-                                  iconColor: nil, font: nil, width: nil, pinned: false, createdAt: hlc.date, updatedAt: hlc.date,
+                                  iconColor: nil, font: nil, width: nil, printTemplate: nil, pinned: false, createdAt: hlc.date, updatedAt: hlc.date,
                                   trashedAt: nil, dailyDate: nil, clocks: [:], syncedBody: nil)
         var stripped: [String] = []
         for (key, value) in op.fields where key != "body" && key != "deleted" {
@@ -327,7 +327,7 @@ extension Store {
             """)
         var copy = Page(id: PageID.make(now: tx.now), parentId: nil, sortKey: FractionalIndex.between(last, nil), kind: .note,
                         body: page.body, title: page.title, icon: page.icon, iconColor: page.iconColor, font: page.font,
-                        width: page.width, pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
+                        width: page.width, printTemplate: page.printTemplate, pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
                         clocks: [:], syncedBody: nil)
         try Self.commit(&copy, old: nil, tx: tx)
     }
@@ -351,6 +351,7 @@ extension Page {
         case "iconColor": iconColor = str()
         case "font": font = str()
         case "width": width = str()
+        case "printTemplate": printTemplate = str()
         case "pinned": if case .bool(let b) = value { pinned = b }
         case "createdAt": createdAt = date() ?? createdAt
         case "trashedAt": trashedAt = date()

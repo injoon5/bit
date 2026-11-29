@@ -238,7 +238,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     @objc func exportPDF(_ sender: Any?) {
-        PDFExport.run(markdown: textView.string, font: textView.engine.theme.font, from: view.window)
+        session?.save()
+        PDFExport.run(.export, pageId: session?.pageId, markdown: textView.string, font: textView.engine.theme.font, from: view.window)
+    }
+
+    /// ⌘P: the same template sheet, then the print panel.
+    @objc func printPage(_ sender: Any?) {
+        session?.save()
+        PDFExport.run(.print, pageId: session?.pageId, markdown: textView.string, font: textView.engine.theme.font, from: view.window)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

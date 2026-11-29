@@ -38,6 +38,8 @@ public actor SyncEngine {
     private var resendInFlight = true
     private var awaiting: [String: ContinuousClock.Instant] = [:]
     private var caughtUp = false
+    /// What the server accepts beyond M2 (asked at every connect).
+    private var serverFeatures: Set<String> = []
     private var lastAckedToServer = 0
     private var onUnauthorized: (@Sendable () -> Void)?
     public private(set) var stats = Stats()
@@ -146,6 +148,7 @@ public actor SyncEngine {
                 caughtUp = false
                 awaiting = [:]
                 resendInFlight = true
+                serverFeatures = await transport.features()
                 let c = try await transport.connect(since: state.lastSeq)
                 conn = c
                 guard current() else { await c.close(); return }
@@ -265,13 +268,19 @@ public actor SyncEngine {
             guard !rows.isEmpty else { return }
             var chunk: [SyncOp] = []
             var bytes = 0
+            var unsupported: [String] = []
             for row in rows {
-                let op = row.op
+                // Fields and entities the server doesn't know yet stay home (SyncFeatures).
+                guard let op = SyncFeatures.filter(row.op, supported: serverFeatures) else { unsupported.append(row.opId); continue }
                 let size = (try? JSONEncoder().encode(op).count) ?? 0
                 if !chunk.isEmpty && bytes + size > 700_000 { break }
                 chunk.append(op)
                 bytes += size
             }
+            if !unsupported.isEmpty {
+                try? await store.acknowledge(unsupported.map { SyncAck(opId: $0, seq: nil, error: "unsupported by the server") })
+            }
+            if chunk.isEmpty { if unsupported.count == rows.count { continue } else { return } }
             do {
                 try await store.markSent(chunk.map(\.opId))
                 let now = ContinuousClock.now
@@ -283,7 +292,7 @@ public actor SyncEngine {
                 // The socket is going away; these rows stay in flight and go again on reconnect.
                 return
             }
-            if chunk.count == rows.count { return }
+            if chunk.count + unsupported.count == rows.count { return }
         }
     }
 }

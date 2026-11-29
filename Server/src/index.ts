@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyAccessJWT } from "./access";
-import { invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
+import { FEATURES, invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
 
 /**
  * bit sync server (PLAN §4–6).
@@ -416,7 +416,7 @@ async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/api/health") return Response.json({ ok: true });
+    if (url.pathname === "/api/health") return Response.json({ ok: true, features: FEATURES });
     if (url.pathname === "/api/auth/device" && request.method === "GET") return signIn(request, env, url);
 
     if (!url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });

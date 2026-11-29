@@ -2,9 +2,12 @@
 //! Typst source in, PDF bytes out. Fonts come from the bundled Typst assets
 //! plus font files the app passes in (New York, Nanum Myeongjo, ...).
 
+use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::ptr;
+use std::sync::{Mutex, OnceLock};
 
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration};
@@ -27,21 +30,34 @@ struct BitWorld {
     fonts: Vec<Font>,
     main: FileId,
     source: Source,
+    /// Files the source may read (images), relative to this folder. None: no files.
+    root: Option<PathBuf>,
+}
+
+/// Parsed fonts by path, kept for the life of the process: template previews
+/// compile many times, and parsing ~30 MB of fonts each time is wasted work.
+fn font_cache() -> &'static Mutex<HashMap<String, Vec<Font>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<Font>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl BitWorld {
-    fn new(text: String, font_paths: Vec<String>) -> Self {
+    fn new(text: String, font_paths: Vec<String>, root: Option<PathBuf>) -> Self {
         let main = FileId::new(RootedPath::new(
             VirtualRoot::Project,
             VirtualPath::new("/main.typ").expect("valid path"),
         ));
         let mut fonts: Vec<Font> = Vec::new();
-        for data in typst_assets::fonts() {
-            fonts.extend(Font::iter(Bytes::new(data)));
-        }
-        for path in font_paths {
-            if let Ok(data) = std::fs::read(&path) {
-                fonts.extend(Font::iter(Bytes::new(data)));
+        {
+            let mut cache = font_cache().lock().unwrap_or_else(|e| e.into_inner());
+            for path in font_paths {
+                if let Some(found) = cache.get(&path) {
+                    fonts.extend(found.iter().cloned());
+                } else if let Ok(data) = std::fs::read(&path) {
+                    let parsed: Vec<Font> = Font::iter(Bytes::new(data)).collect();
+                    fonts.extend(parsed.iter().cloned());
+                    cache.insert(path, parsed);
+                }
             }
         }
         let book = FontBook::from_infos(fonts.iter().map(|f| f.info().clone()));
@@ -51,7 +67,19 @@ impl BitWorld {
             fonts,
             main,
             source: Source::new(main, text),
+            root,
         }
+    }
+
+    /// A project file under the root folder (never outside it).
+    fn read(&self, id: FileId) -> FileResult<Bytes> {
+        let root = self.root.as_ref().ok_or(FileError::AccessDenied)?;
+        let rel = id.vpath().get_without_slash();
+        if rel.split('/').any(|c| c == ".." || c.is_empty()) {
+            return Err(FileError::AccessDenied);
+        }
+        let path = root.join(rel);
+        std::fs::read(&path).map(Bytes::new).map_err(|e| FileError::from_io(e, &path))
     }
 }
 
@@ -65,7 +93,7 @@ impl World for BitWorld {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        if id == self.main { Ok(Bytes::from_string(self.source.clone())) } else { Err(FileError::AccessDenied) }
+        if id == self.main { Ok(Bytes::from_string(self.source.clone())) } else { self.read(id) }
     }
 
     fn font(&self, index: usize) -> Option<Font> { self.fonts.get(index).cloned() }
@@ -73,8 +101,8 @@ impl World for BitWorld {
     fn today(&self, _offset: Option<Duration>) -> Option<Datetime> { None }
 }
 
-fn compile(source: String, font_paths: Vec<String>) -> Result<Vec<u8>, String> {
-    let world = BitWorld::new(source, font_paths);
+fn compile(source: String, font_paths: Vec<String>, root: Option<PathBuf>) -> Result<Vec<u8>, String> {
+    let world = BitWorld::new(source, font_paths, root);
     let warned = typst::compile::<PagedDocument>(&world);
     let document = warned.output.map_err(|errors| {
         errors.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("\n")
@@ -91,12 +119,14 @@ fn error_result(message: String) -> BitTypstResult {
 
 /// # Safety
 /// `source` must be a valid NUL-terminated UTF-8 string; `font_paths` must point
-/// to `font_count` valid NUL-terminated strings (or be null when the count is 0).
+/// to `font_count` valid NUL-terminated strings (or be null when the count is 0);
+/// `root` is null or a NUL-terminated folder path the source may read files from.
 #[no_mangle]
 pub unsafe extern "C" fn bit_typst_compile(
     source: *const c_char,
     font_paths: *const *const c_char,
     font_count: usize,
+    root: *const c_char,
 ) -> BitTypstResult {
     if source.is_null() {
         return error_result("source is null".into());
@@ -109,8 +139,9 @@ pub unsafe extern "C" fn bit_typst_compile(
             paths.push(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
         }
     }
+    let root = if root.is_null() { None } else { Some(PathBuf::from(unsafe { CStr::from_ptr(root) }.to_string_lossy().into_owned())) };
     // Never let a panic cross the FFI boundary.
-    match catch_unwind(AssertUnwindSafe(|| compile(text, paths))) {
+    match catch_unwind(AssertUnwindSafe(|| compile(text, paths, root))) {
         Ok(Ok(pdf)) => {
             let mut boxed = pdf.into_boxed_slice();
             let len = boxed.len();
@@ -137,5 +168,5 @@ pub unsafe extern "C" fn bit_typst_free(result: BitTypstResult) {
 
 #[no_mangle]
 pub extern "C" fn bit_typst_version() -> *const c_char {
-    c"typst 0.15.1".as_ptr()
+    c"typst 0.15.1 (bit 2)".as_ptr()
 }

@@ -131,6 +131,9 @@ enum Schema {
                                arguments: [row["rowid"] as Int64, forms.noSpace, forms.choseong])
             }
         }
+        m.registerMigration("v4-print-template") { db in
+            try db.execute(sql: "ALTER TABLE page ADD COLUMN printTemplate TEXT")
+        }
         return m
     }
 }
@@ -183,7 +186,7 @@ extension Page {
         return [
             "parentId": s(parentId), "sortKey": .string(sortKey), "kind": .string(kind.rawValue),
             "body": .string(body), "icon": s(icon), "iconColor": s(iconColor), "font": s(font),
-            "width": s(width), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
+            "width": s(width), "printTemplate": s(printTemplate), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
             "dailyDate": s(dailyDate),
         ]
     }

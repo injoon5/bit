@@ -11,12 +11,13 @@ crate-type = ["staticlib"]
 typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
-# Fallback fonts (math, mono) so PDFs render even without system fonts.
-typst-assets = { version = "0.15.1", features = ["fonts"] }
+# No typst-assets fonts in the binary (M3): the apps ship the few fonts the
+# print templates use as resource files (New Computer Modern + Math, DejaVu
+# Sans Mono, Pretendard, Noto Serif KR, Nanum Myeongjo) and pass their paths.
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"

@@ -13,15 +13,18 @@ public enum Typst {
     /// Compiles `source` into PDF bytes. `fonts` are extra font files to load
     /// (the bundled Typst fonts are always available). Runs off the caller's actor.
     @concurrent
-    public static func pdf(from source: String, fonts: [URL]) async throws -> Data {
-        try compileSync(source, fonts: fonts)
+    public static func pdf(from source: String, fonts: [URL], root: URL? = nil) async throws -> Data {
+        try compileSync(source, fonts: fonts, root: root)
     }
 
-    public static func compileSync(_ source: String, fonts: [URL]) throws -> Data {
+    /// `root`: a folder the source may read files from (images), or nil.
+    public static func compileSync(_ source: String, fonts: [URL], root: URL? = nil) throws -> Data {
         let paths = fonts.map { strdup($0.path) }
         defer { paths.forEach { free($0) } }
+        let rootPath = root.flatMap { strdup($0.path) }
+        defer { rootPath.map { free($0) } }
         let result = paths.map { UnsafePointer($0) }.withUnsafeBufferPointer { buffer in
-            source.withCString { bit_typst_compile($0, buffer.baseAddress, buffer.count) }
+            source.withCString { bit_typst_compile($0, buffer.baseAddress, buffer.count, rootPath.map { UnsafePointer($0) }) }
         }
         defer { bit_typst_free(result) }
         if let error = result.error {

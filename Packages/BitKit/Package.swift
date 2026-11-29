@@ -14,7 +14,8 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.0"),
     ],
     targets: [
-        .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+                resources: [.copy("Resources/Print")]),
         .testTarget(name: "BitKitTests", dependencies: ["BitKit"]),
     ],
     swiftLanguageModes: [.v6]

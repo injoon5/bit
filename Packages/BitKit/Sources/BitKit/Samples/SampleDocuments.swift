@@ -30,6 +30,104 @@ public enum SampleDocuments {
     Inline `code` stays monospaced. #essay #tools
     """
 
+    /// Print previews (M3): every element a template must handle, mostly English.
+    public static let printEnglish = #"""
+    # On writing slowly
+    Most of my notes apps wanted me to build a system before I could write a sentence. This essay is about the opposite: tools that stay out of the way, and the [[Craft, and the cost of whimsy|p:x]] when they don't.[^1]
+
+    Good tools are **quiet**. They show up when you need them and *disappear* the rest of the time. 좋은 도구는 조용하다. Mixed lines like this one should keep **one baseline** — 한글과 English가 섞여도.
+
+    > [!note] Rule of thumb
+    > If a feature needs a tutorial, it probably belongs in a different app.
+
+    ## What I kept from each app
+    - Notion: calm layout, nested pages
+    - Obsidian: plain markdown and `[[links]]`
+    - Things 3: sync you never think about
+      - per-field merges, no conflict dialogs
+
+    | App | Started | Notes | Price |
+    | --- | --- | ---: | ---: |
+    | Notion | 2016 | 1,240 | $10 |
+    | Obsidian | 2020 | 860 | $0 |
+    | bit | 2026 | 214 | $0 |
+
+    ## A little arithmetic
+    If a page takes $t = \frac{w}{v}$ minutes to read at $v$ words a minute, a year of daily notes is
+    $$
+    T = \sum_{d=1}^{365} \frac{w_d}{v} \approx 365 \cdot \bar{w} / v
+    $$
+    ```swift
+    let quiet = notes.filter { $0.isQuiet }
+    ```
+    > Simplicity is not the absence of clutter; that's a consequence of simplicity.
+
+    ## Before the next draft
+    - [x] Cut the second section in half
+    - [ ] Find a closing quote @2026-11-29
+    - [ ] Read it out loud
+    ---
+    More at https://bit.ij5.dev and in ==the plan==. #essay
+    [^1]: Craft is lovely. The whimsy is the cost.
+    """#
+
+    /// Print previews (M3): a Korean-heavy page.
+    public static let printKorean = #"""
+    # 올림픽이 남긴 것
+    2026년 10월 답사 둘째 날 아침, 숙소를 나선 버스가 횡계 시가지를 지났다. 길가 1층 가게 중에는 간판은 걸려 있는데 문이 닫힌 곳이 여럿 보였다. 같은 대회의 또 다른 개최지인 강릉은 평일 낮에도 사람이 많았다. 두 곳의 차이가 *어디에서* 생겼는지 알아보려고 모둠의 이동 기록과 통계연보를 모았다.[^1]
+
+    > [!abstract]
+    > 대관령면 숙박·음식점업은 2017년보다 사업체 수가 17% 늘었지만 종사자 수는 41% 줄었다. 경기장의 위치와 크기, 유지비를 맡을 주체는 **대회가 끝난 뒤를 기준으로** 정했어야 한다.
+
+    ## 탐구 동기
+    성화대만 남아 있었고 경기장 건물이 있던 자리는 빈터였다. 우리는 KTX 강릉선(Gangneung Line)의 효과가 종착역과 사계절 관광지를 모두 갖춘 강릉에 몰렸다고 보았다.
+
+    ### 조사 방법
+    1. 이동 기록과 사진을 시간순으로 정리했다
+    2. 평창군 통계연보에서 업종별 사업체 수를 뽑았다
+    3. 경기장 운영 자료로 연간 적자를 계산했다
+
+    | 구분 | 2017년 | 2023년 | 증감 |
+    | --- | ---: | ---: | ---: |
+    | 사업체 수 | 412 | 482 | +17% |
+    | 종사자 수 | 2,310 | 1,363 | −41% |
+
+    연간 적자의 평균은 $\bar{L} = \frac{1}{n}\sum_{i=1}^{n} L_i$ 로 구했다.
+
+    > 올림픽은 2주였지만 경기장은 50년을 버텨야 한다.
+
+    ## 할 일
+    - [x] 사진 정리
+    - [ ] 결론 다시 쓰기 @2026-12-03
+    [^1]: 평창군 통계연보, 2017–2023년판.
+    """#
+
+    /// Print previews (M3): a speech with its notecards.
+    public static let printSpeech = #"""
+    # Who Benefits?
+    If the fastest runner in a race asked the referee to slow everyone down, would you trust him? That's what top AI companies just did: they asked governments to help slow down AI for everyone. Today I want to show you why we should care about who is making that choice.
+
+    ## The world
+    First, this affects the whole world. Training the best models costs more every year, so only a few companies can afford to build them, and now those same companies want to set the speed limit for everyone.
+
+    ## Korea
+    Naver and LG are building AI for the Korean language. If a few companies set the pace, Korean AI could always stay behind. Do we really want Korea's future to depend on someone else's rules?
+
+    ## Conclusion
+    AI will shape our world, so we can't ignore who controls it. Next time a big company says, "Trust us," ask one question: who benefits?
+
+    ## Notecards
+    ### Hook and problem
+    Fastest runner asks the referee to slow everyone down.
+    Why should we care who decides?
+    ### Logos · the world
+    Training costs grow every year; only a few can afford it.
+    ### Pathos · Korea
+    Naver and LG; Korea's future on someone else's rules?
+    ### Conclusion
+    "Trust us" → who benefits?
+    """#
+
     /// A deterministic ~20,000-word note with headings, inline syntax, tasks,
     /// quotes, code and Korean, for the scrolling and caret benchmarks.
     public static func longDocument(words target: Int = 20_000) -> String {

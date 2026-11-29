@@ -176,7 +176,7 @@ public actor Store {
             }
             let text = PageText.normalizedBody(body ?? (title.isEmpty ? "" : "# \(title)\n"))
             var page = Page(id: PageID.make(now: tx.now), parentId: parentId, sortKey: key, kind: kind, body: text,
-                            title: PageText.title(fromBody: text), icon: nil, iconColor: nil, font: nil, width: nil,
+                            title: PageText.title(fromBody: text), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
                             pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
                             clocks: [:], syncedBody: nil)
             try Self.commit(&page, old: nil, tx: tx)
@@ -264,6 +264,11 @@ public actor Store {
             page.font = font
             page.width = width
         }
+    }
+
+    /// The print template (M3); nil = the default for the page's kind.
+    public func setPrintTemplate(_ id: String, _ template: String?) async throws {
+        try await modify(id) { page, _ in page.printTemplate = template }
     }
 
     // MARK: - Tree
@@ -391,7 +396,7 @@ public actor Store {
             let template = try String.fetchOne(tx.db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
             let body = DailyNotes.body(for: iso, template: template ?? DailyNotes.defaultTemplate, locale: locale)
             var page = Page(id: id, parentId: nil, sortKey: iso, kind: .daily, body: body,
-                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil,
+                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
                             pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: iso,
                             clocks: [:], syncedBody: nil)
             try Self.commit(&page, old: nil, tx: tx)
@@ -406,7 +411,7 @@ public actor Store {
             if let p = try Page.fetchOne(tx.db, key: PageID.dailyTemplate) { return p }
             let body = DailyNotes.defaultTemplate
             var page = Page(id: PageID.dailyTemplate, parentId: nil, sortKey: "0", kind: .template, body: body,
-                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil,
+                            title: PageText.title(fromBody: body), icon: nil, iconColor: nil, font: nil, width: nil, printTemplate: nil,
                             pinned: false, createdAt: tx.now, updatedAt: tx.now, trashedAt: nil, dailyDate: nil,
                             clocks: [:], syncedBody: nil)
             try Self.commit(&page, old: nil, tx: tx)

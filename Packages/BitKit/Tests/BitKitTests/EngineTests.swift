@@ -27,6 +27,7 @@ actor FakeVault: SyncTransport {
 
     nonisolated func snapshot() async throws -> SyncSnapshot { await makeSnapshot() }
     nonisolated func checkToken() async throws {}
+    nonisolated func features() async -> Set<String> { SyncFeatures.all }
 
     private func makeSnapshot() -> SyncSnapshot {
         var entities: [String: Store.SnapshotEntity] = [:]

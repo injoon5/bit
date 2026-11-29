@@ -183,3 +183,19 @@ extension ParserTests {
         #expect(live.lines.map(\.style) == MarkdownDocument(ns as String).lines.map(\.style))
     }
 }
+
+extension ParserTests {
+    /// LaTeX math (as typed between `$…$`) becomes Typst math for print.
+    @Test func latexMathConvertsToTypst() {
+        #expect(MathConvert.typst(#"\frac{a+b}{2}"#) == "frac(a+b, 2)")
+        #expect(MathConvert.typst(#"x^{2} + y_1"#) == "x^2 + y_1")
+        #expect(MathConvert.typst(#"\sum_{i=1}^{n} i"#) == "sum_(i=1)^n i")
+        #expect(MathConvert.typst(#"\alpha\beta"#) == "alpha beta")
+        #expect(MathConvert.typst(#"ab"#) == "a b")
+        #expect(MathConvert.typst(#"\sqrt[3]{x}"#) == "root(3, x)")
+        #expect(MathConvert.typst(#"\mathbb{R} \to \infty"#) == "bb(R) -> infinity")
+        #expect(MathConvert.typst(#"\text{if } x \le 0"#) == "\"if \" x <= 0")
+        #expect(MathConvert.typst(#"\begin{pmatrix} a & b \\ c & d \end{pmatrix}"#) == #"mat(delim: "(", a, b; c, d)"#)
+        #expect(MathConvert.typst(#"\hat{x} + \unknown"#) == "hat(x) + \"unknown\"")
+    }
+}

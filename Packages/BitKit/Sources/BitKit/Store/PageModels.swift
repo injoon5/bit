@@ -60,6 +60,8 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     /// Per-page "Aa" settings (PLAN §1). `nil` = the default.
     public var font: String?
     public var width: String?
+    /// The print template this page uses (`PrintTemplate.rawValue`), nil = the default for its kind (M3).
+    public var printTemplate: String?
     public var pinned: Bool
     public var createdAt: Date
     public var updatedAt: Date

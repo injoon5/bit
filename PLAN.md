@@ -107,7 +107,8 @@ CommonMark + GFM, plus:
 | Task | `- [ ] text @date` | dated tasks appear in that day's note under "Due today" (read-only mirror, tick-able) |
 | Callout | `> [!note] Title` | |
 | Highlight | `==text==` | |
-| Math | `$…$`, `$$…$$` (Q22) | native rendering via SwiftMath; Typst for print; KaTeX on share pages |
+| Math | `$…$`, `$$…$$` (Q22) | rendered on screen by the embedded Typst (M3-15); Typst for print; KaTeX on share pages |
+| Image / file | `![name](blob:<sha>)` on its own line | consecutive lines = a gallery; PDFs are chips (M3-16) |
 | Table attrs | `{: widths=2,1,1 align=l,c,r sort=2d}` on the line after a table | |
 | Collection view | ` ```bit-view collection=p:… view=gallery ``` ` | |
 | Footnote | `[^1]` | |
@@ -141,6 +142,7 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 - `bit.ij5.dev/s/<slug>` — share pages (public, `noindex`)
 - `bit.ij5.dev/` — **read-only web view** of all your pages, behind Cloudflare Access (Q59)
 
+**API (M3 additions, not deployed yet):** `PUT/GET/HEAD /api/blobs/<sha256>` (R2, hash checked), a `revision` entity, `printTemplate` on pages, `/api/health` → `features`.
 **API (M2):** `GET /api/health`; `GET /api/auth/device?name=&redirect=bit://auth` (behind Access; mints a device token); with `Authorization: Bearer <token>`: `GET /api/sync?since=` (WebSocket: `push`/`ack` from the client, `ack`/`ops`/`reset` from the server), `GET /api/ops?since=`, `GET /api/snapshot`, `GET /api/devices`, `DELETE /api/devices/<id>`. The Vault DO keeps `ops`, `entities` (snapshot), `devices` (token hashes, acked seq) and the compaction floor.
 
 **Rendering:** apps render HTML **on device** with the same renderer used for export, then upload it together with the ops. The Worker only serves stored HTML; it never parses markdown. This one decision powers share pages (snapshot or live) and the read-only web view.
@@ -208,6 +210,8 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 
 ## 9. Print (Q43)
 
+**As built in M3** (M3-12…M3-14, M3-19): templates Simple (Pretendard / New York), Report, Speech, Letter, Handout, in `Packages/BitKit/Sources/BitKit/Resources/Print/*.typ` over a shared `common.typ`. Previews: [research/m3/print](research/m3/print). Fonts: `Packages/BitTextKit/Sources/BitTextKit/Resources/Fonts/README.md`.
+
 Typst, A4, themes first: **Essay** and **Report**. Content only (Q44).
 - M0: typst 0.15.1 behind a small C ABI (`Packages/TypstKit/rust`), built into an xcframework for macOS, iOS and the iOS Simulator by `build-xcframework.sh` (not committed; about 3 minutes clean).
 - `TypstRenderer` (BitKit) walks the editor's own parse, so screen and paper agree.
@@ -263,7 +267,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M0 ✓ | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo. **Done**: [results](research/m0/results.md) |
 | M1 ✓ | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. **Done**: [results](research/m1/results.md), follow-ups in §16 |
 | M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Deployed** at bit.ij5.dev: [results](research/m2/results.md) |
-| M3 | Tables, slash commands, print themes (Essay / Report), math, images + R2 attachments. Plan in §18 |
+| M3 | Tables, slash commands, print templates, math, images + R2 attachments, synced revisions, Korean writing. Built on branch `m3`: [results](research/m3/results.md), decisions in §15d |
 | M4 | Collections (table / list / gallery) + share links + read-only web view |
 | M5 | Agent API (CLI + MCP, remote) |
 | M6 | P2P sync + signals, Handoff, motion polish, iPad pass |
@@ -415,6 +419,16 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M3-8 | Tables: the pipe text is the storage; its first line reserves the table's height (fixed row height) and the rest collapse to 0.01 pt; a native view sits over that space (no attachment character in storage). Mac: a stock `NSTableView`, booktabs rules, click-to-edit cells (raw markdown while editing, rendered otherwise), Tab/Return, ⌘↩/⇧⌘↩ rows, ⌥⌘→/⌥⌘← columns, hover +, header sort (`sort=`), resize (`widths=`), rename, context menu. iPhone: a drawn grid (edge to edge, scrolls sideways when wide), tap → stock edit sheet, long-press menu. Every change is one undoable text edit; `markdown()` never pads columns, so a cell edit changes one line | D8 with your notes: beautiful and functional on both |
 | M3-9 | **Tables never show their pipes** (your call): the caret skips over a table; Backspace/Delete at its edges don't merge text into it; Delete Table / Copy as Markdown in its menus | You don't need syntax at the caret for tables; inline markers keep live preview |
 | M3-10 | iPhone edits from a sheet go to the text storage directly with our own undo | UIKit's `replace(_:withText:)` on a view that isn't first responder turned `---` into em dashes regardless of `smartDashesType` |
+| M3-11 | Korean line breaking in print: Typst's default (between syllables, justified), the book convention and what your AMS template does | Boxing each word (keep-all) left wide gaps in justified lines (your note: "looks weird") |
+| M3-12 | Print templates: **Simple** (Font: Pretendard or New York; each font has its own tuned design underneath: `minimal.typ`, `essay.typ`), **Report** (your AMS template: Computer Modern + Noto Serif KR set medium at 0.85×, abstract from `> [!abstract]` under the title, numbered small-caps sections, running header), **Speech** (your speech.typ: script, then notecards from `## Notecards` or one per section), **Letter** (Font setting; `— Name` line as signature), **Handout** (Font setting; two columns). Notebook dropped. The default is Simple; the font follows the page's Aa font unless you pick one | Your notes: combine Minimal and Essay into one with a font setting, different designs underneath; kill Notebook; a Pretendard Letter |
+| M3-13 | Print fonts bundled as resources: Pretendard 4 weights and Noto Serif KR Medium/Bold, subset to Latin + Hangul + punctuation (no Hanja: Nanum Myeongjo covers it), New Computer Modern 4 + Math, DejaVu Sans Mono 2. typst-assets fonts out of the binary, fat LTO, Release stripped (dSYMs kept). Mac app 70 → 55 MB with 27 MB of fonts inside | You asked to keep size sane; Noto Serif KR is 7.7 MB a weight unsubset |
+| M3-14 | `printTemplate` is a synced page field (`simple`, or `simple:serif` with an explicit font). Clients only send fields and entities the server lists in `GET /api/health` (`features`); the server now strips unknown fields instead of rejecting the whole op | An M2 server rejected a whole op for one unknown field, and the client then dropped it (a coalesced body edit with it) |
+| M3-15 | Math: `$…$` inline and `$$` blocks in the parser (prices like `$5 and $10` stay text); LaTeX converted to Typst math (a practical subset, unknown commands print their name). On screen, formulas are rendered by the embedded Typst with the print math font, cached as masks drawn in the text colour by the layout fragment; the source shows at the caret | One renderer for screen and paper; no SwiftMath dependency |
+| M3-16 | Images and files: `![name](blob:<sha>)` on its own line; files by SHA-256 next to the database; uploaded to R2 by the engine (`PUT /api/blobs/<sha>`, hash checked, 50 MB cap), downloaded on demand; blob GC in the hourly alarm (unreferenced, older than a week). Shown by the layout fragment: one image at its aspect (capped height), consecutive images as a gallery (rows of three, 4:3 crops), PDFs and other files as chips; click/tap → Quick Look. Paste/drop (Mac), paste and the photo picker (iPhone), `/image` | PLAN §18.5 |
+| M3-17 | Revisions sync as their own `revision` entity, conflict losers only ("sync", "conflict"); edit snapshots stay local | The losing version is on every device (M2-17); edit snapshots would fill the server |
+| M3-18 | Mac attachment clicks use a click recognizer that begins only over an attachment | Overriding `mouseDown` puts NSTextView 27's selection gestures in compatibility mode |
+| M3-19 | Print/Export: Mac File ▸ Print… (⌘P) and Export as PDF… (⇧⌘P) open one AppKit sheet (stock list of templates, live preview on paper, Font control); iPhone ⋯ ▸ Print or Export… opens a picker (live thumbnails, Font control) then the share sheet (Print, Files, AirDrop) | Your notes: no SwiftUI there |
+
 
 ## 16. M1 plan (done)
 
@@ -533,3 +547,21 @@ Goal: the rest of the writing surface. Everything stays "text is text": the stor
 7. **Exit:** tables on both platforms, print themes, math and images on device; benchmarks unchanged (typing p50 ≤ 3 ms, 0 height changes).
 
 PLAN changes this needs: §3 lists slash commands as M3 (already in §8); D8 stays unless the spike says otherwise; §9 gets the theme specs once the examples exist; §5 gets the blob endpoints.
+
+## 19. M4 plan (proposed): collections, share links, read-only web view
+
+Goal: pages as a small database, and pages you can show to someone. Storage stays text: a child page's properties travel as page fields, never inside the body.
+
+1. **Properties (Q-E, D5).** A synced `props` field on pages (JSON object, per-key LWW: each key gets its own clock in `clocks`, so two devices editing different properties never collide). Types: text, number, date, select, multi-select, checkbox, url. Shown as one quiet line under the title (Q-E default), hidden when empty; edited in a popover (Mac) / sheet (iPhone) with stock controls. Exported as YAML front matter (already the export format).
+2. **Collections (D9).** A page of kind `collection` holds the schema (`[{key, name, type, options}]`) and its views (`[{type: table|list|gallery, sort, filter, visibleProps}]`), both synced fields. Its children are the rows.
+   - **Table:** the M3 table look (booktabs, stock `NSTableView` on the Mac with sort and resize; the iPhone grid that scrolls sideways), one row per child page, a column per property; click a title to open the page.
+   - **List:** a stock list (`NSTableView` source style / `UICollectionView` list) with the title and 1–2 properties.
+   - **Gallery:** cards with the first image of each page (the M3 blob thumbnails) or its first lines; `NSCollectionView` / `UICollectionView` compositional grid.
+   - A collection can also show inside any page with ` ```bit-view collection=p:… view=gallery ``` ` (an attachment block like the M3 tables).
+   - Sorting/filtering in the view's toolbar (stock menus); no formulas, no relations (Q33).
+3. **Share links (D12).** Aa ▸ Share: Off / Snapshot / Live. The device renders the page to HTML with the same parse (a new `HTMLRenderer`: the Typst templates' structure in CSS, math as SVG from the embedded Typst, images from R2) and uploads it: `PUT /api/share/<slug>` (+ its blobs). The Worker serves `bit.ij5.dev/s/<slug>` publicly (`noindex`, no Access). Snapshot = upload once; Live = re-upload on save (debounced). Turning it off deletes it. The slug is random (22 chars).
+4. **Read-only web view (Q59).** `bit.ij5.dev/` behind Access (the existing "bit sign-in" app extended to `/`, your OIDC): every page as HTML, uploaded by devices on change (the same renderer), a sidebar tree, search over titles. No editing on the web.
+5. **Server:** R2 prefixes `html/` (pages, shares) next to `blobs`; the GC learns share and page HTML; `/api/health` lists `collections`, `shares`, `web`.
+6. **Tests:** props per-key LWW across two devices; schema change vs. row edit; HTML renderer round trip on the sample pages (structure, not pixels).
+
+**Before M4, decisions from you:** (a) the properties line vs. a labeled grid (Q-E, still open); (b) whether Live share links may include images (they're public URLs once shared); (c) whether the read-only web view should show daily notes.

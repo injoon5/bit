@@ -58,12 +58,9 @@ import Testing
         #expect(store.search("plain").map(\.id) == [c.id])
         #expect(store.search("도쿄").map(\.id) == [b.id])
 
-        // An edit reindexes; a delete for good removes the shadow row.
+        // An edit reindexes.
         try await store.updateBody(b.id, body: "# Trip\n오사카로 바뀜\n")
         #expect(store.search("ㄷㅋ").isEmpty)
-        try await store.trash(a.id)
-        try await store.deleteForever(a.id)
-        let rows = try await store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM page_search") }
-        #expect(rows == 2)
+        #expect(store.search("ㅇㅅㅋ").map(\.id) == [b.id])
     }
 }

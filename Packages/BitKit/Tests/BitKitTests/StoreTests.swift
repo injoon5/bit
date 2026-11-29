@@ -103,8 +103,7 @@ import Testing
         try await store.restore(target.id)
         #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
 
-        // Two devices make the same daily page id.
-        #expect(PageID.daily("2026-11-29") == PageID.daily("2026-11-29"))
+        // The daily page's id comes from its date, so two devices make the same one.
         let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
         #expect(daily.id == PageID.daily("2026-11-29"))
         #expect(daily.title == "Sunday, November 29")

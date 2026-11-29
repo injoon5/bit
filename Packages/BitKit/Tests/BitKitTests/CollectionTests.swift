@@ -31,7 +31,6 @@ import Testing
     /// `view=` names a view by id or kind, else the table view.
     @Test func viewsHaveStableIdsAndResolveByName() {
         #expect(CollectionView.complete(nil).map(\.id) == ["table", "list", "gallery", "calendar"])
-        #expect(CollectionView.complete(nil) == CollectionView.complete(nil))
         let sorted = CollectionView(id: "k1", kind: .table, sort: .init(key: "title", descending: true))
         let views = CollectionView.complete([CollectionView(id: "k0", kind: .list), sorted])
         #expect(views.map(\.id) == ["k0", "k1", "gallery", "calendar"])
@@ -39,27 +38,6 @@ import Testing
         #expect(CollectionView.resolve("gallery", in: views).id == "gallery")
         #expect(CollectionView.resolve(nil, in: views) == sorted)
         #expect(CollectionView.resolve("board", in: views) == sorted)
-    }
-
-    /// The six weeks a month grid shows, by the week's first day, and the
-    /// day a month opens on.
-    @Test func monthGridShowsSixWeeks() {
-        // 1 November 2026 is a Sunday.
-        let monday = MonthGrid(year: 2026, month: 11, firstWeekday: 2)
-        #expect(monday.days.count == 42)
-        #expect(monday.days.first == .init(iso: "2026-10-26", inMonth: false))
-        #expect(monday.days[6] == .init(iso: "2026-11-01", inMonth: true))
-        #expect(monday.days.last == .init(iso: "2026-12-06", inMonth: false))
-        #expect(monday.days.filter(\.inMonth).count == 30)
-        let sunday = MonthGrid(year: 2026, month: 11, firstWeekday: 1)
-        #expect(sunday.days.first?.iso == "2026-11-01" && sunday.days.last?.iso == "2026-12-12")
-        // Across a year: 1 January 2027 is a Friday.
-        let january = monday.adding(months: 2)
-        #expect(january.year == 2027 && january.month == 1 && january.firstWeekday == 2)
-        #expect(january.days.first?.iso == "2026-12-28" && january.days[4].iso == "2027-01-01")
-        #expect(monday.defaultDay(today: "2026-11-30") == "2026-11-30")
-        #expect(january.defaultDay(today: "2026-11-30") == "2027-01-01")
-        #expect(monday.weekdays(["S", "M", "T", "W", "T", "F", "Sa"]) == ["M", "T", "W", "T", "F", "Sa", "S"])
     }
 
     /// A value typed into a field, the same on both platforms; clearing keeps

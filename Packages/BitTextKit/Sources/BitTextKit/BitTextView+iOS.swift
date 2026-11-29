@@ -509,6 +509,13 @@ public final class BitTextView: UITextView {
                 commands.append(c)
             }
         }
+        // Forward delete (Fn-Delete on a hardware keyboard) right before a table
+        // would pull the table's first line up into this one: it does nothing there.
+        if forwardDeleteWouldMergeTable {
+            let c = UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(keyForwardDeleteAtTable))
+            c.wantsPriorityOverSystemBehavior = true
+            commands.append(c)
+        }
         return commands
     }
 
@@ -520,6 +527,7 @@ public final class BitTextView: UITextView {
     @objc private func keyUp() { _ = completionDelegate?.textView(self, completionCommand: .up) }
     @objc private func keyDown() { _ = completionDelegate?.textView(self, completionCommand: .down) }
     @objc private func keyEscape() { _ = completionDelegate?.textView(self, completionCommand: .cancel) }
+    @objc private func keyForwardDeleteAtTable() {}
 
     override public func paste(_ sender: Any?) {
         if insertPastedAttachments() { return }

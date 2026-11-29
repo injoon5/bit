@@ -141,20 +141,12 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     private func search() {
         let q = field.stringValue.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty {
+        // Empty: recently opened, then the newest day and the pinned pages.
+        results = PageSearch.results(query: q, tree: tree) { [tree] in
             let recents = RecentPages.ids.compactMap { tree.all[$0] }
             let fill = tree.journal.prefix(1) + tree.pinned
             var seen = Set<String>()
-            results = (recents + fill).filter { seen.insert($0.id).inserted }.prefix(20)
-                .map { SearchResult(summary: $0, snippet: "", titleMatch: true) }
-        } else {
-            // Fuzzy title matches first (they also catch 초성 and partial words),
-            // then full-text hits from FTS5.
-            let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
-                .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
-            var seen = Set(fuzzy.map(\.id))
-            let text = App.store.search(q).filter { seen.insert($0.id).inserted }
-            results = fuzzy + text
+            return Array((recents + fill).filter { seen.insert($0.id).inserted }.prefix(20))
         }
         table.reloadData()
         if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
@@ -300,7 +292,7 @@ final class TrashWindowController: NSWindowController, NSTableViewDataSource, NS
         restoreButton.keyEquivalent = "\r"
         deleteButton.target = self
         deleteButton.action = #selector(deleteNow(_:))
-        let note = NSTextField(labelWithString: "Pages are deleted after 30 days.")
+        let note = NSTextField(labelWithString: Trash.note)
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         let bar = NSStackView(views: [note, NSView(), deleteButton, restoreButton])
@@ -383,7 +375,7 @@ final class TrashWindowController: NSWindowController, NSTableViewDataSource, NS
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
         if tableColumn?.identifier.rawValue == "left" {
-            let days = max(0, 30 - (Calendar.current.dateComponents([.day], from: item.trashedAt, to: Date()).day ?? 0))
+            let days = Trash.daysLeft(trashedAt: item.trashedAt)
             let cell = NSTableCellView()
             let text = NSTextField(labelWithString: days == 1 ? "1 day" : "\(days) days")
             text.textColor = .secondaryLabelColor

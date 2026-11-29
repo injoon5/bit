@@ -24,6 +24,19 @@ final class ShareService {
     /// The public URL of a slug.
     func url(_ slug: String) -> URL { SyncController.shared.server.appendingPathComponent("s/\(slug)") }
 
+    /// A slug's link as the share controls show it: host, port and path, no scheme.
+    func displayLink(_ slug: String) -> String {
+        let url = url(slug)
+        return (url.host() ?? "") + (url.port.map { ":\($0)" } ?? "") + url.path(percentEncoded: false)
+    }
+
+    /// Aa ▸ Share's choices, in order (Off is nil).
+    static let modes: [(title: String, mode: ShareSetting.Mode?)] = [("Off", nil), ("Snapshot", .snapshot), ("Live", .live)]
+
+    static func modeIndex(_ setting: ShareSetting?) -> Int {
+        modes.firstIndex { $0.mode == setting?.mode } ?? 0
+    }
+
     func start() {
         guard observation == nil else { return }
         observation = App.store.observeShared { [weak self] pages in

@@ -52,7 +52,7 @@ enum App {
         if journal > 0, store.journalDays().count < journal {
             try? await store.seedJournal(days: journal)
         }
-        try? await store.purgeTrash()
+        try? await store.purgeTrash(olderThan: Trash.retentionDays)
     }
 
     /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).
@@ -64,6 +64,19 @@ enum App {
         if name == "tasks" { return .tasks }
         let title = aliases[name] ?? name
         return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }.map { .page($0.id) }
+    }
+}
+
+/// The Trash (Q26): pages are deleted this many days after they are trashed
+/// (the launch purge, and what both Trash screens say).
+enum Trash {
+    static let retentionDays = 30
+
+    static var note: String { "Pages are deleted after \(retentionDays) days." }
+
+    /// Days until a trashed page is deleted.
+    static func daysLeft(trashedAt: Date) -> Int {
+        max(0, retentionDays - (Calendar.current.dateComponents([.day], from: trashedAt, to: Date()).day ?? 0))
     }
 }
 
@@ -156,6 +169,19 @@ struct PageTree {
     /// A collection's rows, a page's subpages.
     func childCount(of id: String) -> Int {
         rowCounts[id] ?? nodes[id]?.children.count ?? 0
+    }
+}
+
+/// Open Quickly (Mac) and the Library's search (iPhone): fuzzy title matches
+/// first (they also catch 초성 and partial words), then full-text hits from
+/// FTS5. An empty query shows the app's own list.
+enum PageSearch {
+    static func results(query q: String, tree: PageTree, whenEmpty: () -> [PageSummary]) -> [SearchResult] {
+        guard !q.isEmpty else { return whenEmpty().map { SearchResult(summary: $0, snippet: "", titleMatch: true) } }
+        let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
+            .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
+        var seen = Set(fuzzy.map(\.id))
+        return fuzzy + App.store.search(q).filter { seen.insert($0.id).inserted }
     }
 }
 
@@ -312,6 +338,14 @@ enum Export {
 /// version was kept, and why. Restoring keeps the current text as a version
 /// first, so a revert can itself be reverted (M2-9).
 enum RevisionLabels {
+    /// How many versions each app's Revert To lists.
+    #if os(macOS)
+    static let menuLimit = 30
+    #else
+    static let menuLimit = 20
+    #endif
+    static let noneTitle = "No Earlier Versions"
+
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateStyle = .medium

@@ -52,6 +52,21 @@ enum PDFRendering {
         choice.font ?? (pageFont == .newYork ? .serif : .sans)
     }
 
+    /// Keeps a picked choice on the page (synced): the template, and the font
+    /// only if it differs from the one the page's Aa font gives.
+    static func remember(_ choice: PrintChoice, pageId: String?, pageFont: PageFont) {
+        var stored = choice
+        if let f = choice.font, f == font(PrintChoice(template: choice.template), pageFont: pageFont) { stored.font = nil }
+        guard let pageId, App.store.page(pageId)?.printTemplate != stored.stored else { return }
+        Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
+    }
+
+    /// "3 pages, A4".
+    static func pageCount(_ pdf: Data) -> String {
+        let n = PDFDocument(data: pdf)?.pageCount ?? 0
+        return n == 1 ? "1 page, A4" : "\(n) pages, A4"
+    }
+
     static func options(for page: Page?, choice: PrintChoice, pageFont: PageFont) -> TypstRenderer.Options {
         let iso: String? = page.map { p in p.dailyDate ?? DailyNotes.isoDate(p.updatedAt) }
         return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont), date: iso)

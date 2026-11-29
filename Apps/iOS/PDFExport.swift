@@ -1,5 +1,4 @@
 import UIKit
-import PDFKit
 import BitKit
 import BitTextKit
 
@@ -157,19 +156,14 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         fontControl.alpha = t.hasFontChoice ? 1 : 0.4
         guard let pdf = pdfs[key(t)] else { preview.image = nil; return }
         preview.image = PDFRendering.thumbnail(pdf, width: 600)
-        let n = PDFDocument(data: pdf)?.pageCount ?? 0
-        detail.text = "\(t.title) · \(t.summary)\n\(n == 1 ? "1 page" : "\(n) pages"), A4"
+        detail.text = "\(t.title) · \(t.summary)\n\(PDFRendering.pageCount(pdf))"
         preview.accessibilityLabel = "Preview, \(t.title)"
     }
 
     private func share() {
         let t = selected
         guard let pdf = pdfs[key(t)] else { return }
-        var stored = choice(t)
-        if let f = stored.font, f == PDFRendering.font(PrintChoice(template: t), pageFont: font) { stored.font = nil }
-        if let pageId, App.store.page(pageId)?.printTemplate != stored.stored {
-            Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
-        }
+        PDFRendering.remember(choice(t), pageId: pageId, pageFont: font)
         let name = (pageId.flatMap { App.store.page($0)?.displayTitle } ?? "Page").replacingOccurrences(of: "/", with: "-")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).pdf")
         try? pdf.write(to: url)

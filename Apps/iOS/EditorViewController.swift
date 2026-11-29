@@ -165,9 +165,9 @@ final class EditorViewController: UIViewController {
 
     /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9).
     private func revertMenu(_ pageId: String) -> UIMenu {
-        let revisions = App.store.revisions(pageId).prefix(20)
+        let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
         let children: [UIMenuElement] = revisions.isEmpty
-            ? [UIAction(title: "No Earlier Versions", attributes: .disabled) { _ in }]
+            ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
             : revisions.map { r in
                 UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
                     Task { await self?.session?.revert(to: r.id) }

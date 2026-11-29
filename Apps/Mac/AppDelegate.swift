@@ -243,11 +243,11 @@ enum MainMenu {
         format.addItem(withTitle: "Add Property", action: #selector(EditorViewController.addProperty(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Turn into Collection", action: #selector(EditorViewController.toggleCollection(_:)), keyEquivalent: "")
         format.addItem(.separator())
-        format.addItem(withTitle: "SF Pro", action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
-        format.addItem(withTitle: "New York", action: #selector(EditorViewController.useNewYork(_:)), keyEquivalent: "")
+        format.addItem(withTitle: PageFont.sfPro.title, action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
+        format.addItem(withTitle: PageFont.newYork.title, action: #selector(EditorViewController.useNewYork(_:)), keyEquivalent: "")
         format.addItem(.separator())
         for width in PageWidth.allCases {
-            let mi = format.addItem(withTitle: width.rawValue.capitalized, action: #selector(EditorViewController.setPageWidth(_:)), keyEquivalent: "")
+            let mi = format.addItem(withTitle: width.title, action: #selector(EditorViewController.setPageWidth(_:)), keyEquivalent: "")
             mi.representedObject = width.rawValue
         }
         add(format, to: main)
@@ -311,10 +311,10 @@ final class RevertMenuDelegate: NSObject, NSMenuDelegate {
         }
         let revisions = App.store.revisions(pageId)
         guard !revisions.isEmpty else {
-            menu.addItem(withTitle: "No Earlier Versions", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(withTitle: RevisionLabels.noneTitle, action: nil, keyEquivalent: "").isEnabled = false
             return
         }
-        for r in revisions.prefix(30) {
+        for r in revisions.prefix(RevisionLabels.menuLimit) {
             let item = menu.addItem(withTitle: RevisionLabels.title(r), action: #selector(MainWindowController.revertToRevision(_:)), keyEquivalent: "")
             item.subtitle = RevisionLabels.detail(r)
             item.representedObject = NSNumber(value: r.id)

@@ -284,23 +284,17 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.setPage(font: font, width: textView.engine.theme.width)
     }
 
-    private func saveSettings(font: PageFont? = nil, width: PageWidth? = nil) {
-        guard let id = session?.pageId else {
-            if let font { setFont(font) }
-            return
-        }
-        let page = session?.page
-        let f = font?.rawValue ?? page?.font
-        let w = width?.rawValue ?? page?.width
-        Task { try? await App.store.setSettings(id, font: f, width: w) }
+    private func saveFont(_ font: PageFont) {
+        guard let id = session?.pageId else { setFont(font); return }
+        PageSettings.set(id, font: font)
     }
 
-    @objc func useSFPro(_ sender: Any?) { saveSettings(font: .sfPro) }
-    @objc func useNewYork(_ sender: Any?) { saveSettings(font: .newYork) }
+    @objc func useSFPro(_ sender: Any?) { saveFont(.sfPro) }
+    @objc func useNewYork(_ sender: Any?) { saveFont(.newYork) }
 
     @objc func setPageWidth(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let width = PageWidth(rawValue: raw) else { return }
-        saveSettings(width: width)
+        guard let raw = sender.representedObject as? String, let width = PageWidth(rawValue: raw), let id = session?.pageId else { return }
+        PageSettings.set(id, width: width)
     }
 
     // MARK: - Quick Look (attachments, M3)

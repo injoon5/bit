@@ -4,12 +4,14 @@ import BitKit
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
 /// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
 ///
-/// Today · Journal (recent daily notes) · Pinned · Pages (the tree: drag to
+/// Today, Tasks, Journal (the stream), Pinned, Pages (the tree: drag to
 /// reorder or nest, rename inline, context menu).
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate,
                                    NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpen: ((String) -> Void)?
+    /// The journal stream or Tasks (`ContentController` ids).
+    var onOpenPlace: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
     /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
@@ -18,6 +20,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var tree = PageTree([])
     private var observations: [StoreObservation] = []
     private var todayLeft = 0
+    /// Overdue and today's open tasks (the Tasks row's count).
+    private var tasksDue = 0
     private var renamingId: String?
     private var selectedId: String?
     private var isReloading = false
@@ -26,7 +30,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Rows. Instances are reused across reloads (by key) so NSOutlineView
     /// keeps expansion state.
     final class Item: NSObject {
-        enum Kind: Equatable { case today, journal, daily, section, page }
+        enum Kind: Equatable { case today, journal, tasks, daily, section, page }
         let key: String
         var kind: Kind
         var title = ""
@@ -89,7 +93,17 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private var agendaObservation: StoreObservation?
+    private var tasksObservation: StoreObservation?
     private func startAgendaObservation() {
+        tasksObservation = App.store.observeTasks { [weak self] groups in
+            guard let self else { return }
+            tasksDue = groups.overdue.count + groups.today.count
+            if let tasks = cache["tasks"] {
+                isReloading = true
+                outline.reloadItem(tasks)
+                isReloading = false
+            }
+        }
         agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
             guard let self else { return }
             todayLeft = tasks.filter { !$0.checked }.count
@@ -110,13 +124,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         today.title = "Today"
         let journal = item("journal", .journal)
         journal.title = "Journal"
-        journal.children = tree.journal.prefix(30).map { s in
-            let i = item("d:" + s.id, .daily)
-            i.summary = s
-            i.title = s.displayTitle
-            return i
-        }
-        var rows: [Item] = [today, journal]
+        // The journal is the stream (5-1); its days aren't listed here (your note).
+        journal.children = []
+        let tasks = item("tasks", .tasks)
+        tasks.title = "Tasks"
+        var rows: [Item] = [today, tasks, journal]
         if !tree.pinned.isEmpty {
             let pinned = item("pinned", .section)
             pinned.title = "Pinned"
@@ -199,8 +211,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func reveal(_ id: String) {
         _ = view
         selectedId = id
+        if id.hasPrefix(":") {
+            isReloading = true
+            let key = id == ContentController.journalId ? "journal" : "tasks"
+            if let i = cache[key] { outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false) }
+            isReloading = false
+            return
+        }
         let summary = tree.all[id]
-        if summary?.kind == .daily, let journal = cache["journal"] { outline.expandItem(journal) }
         for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         isReloading = true
         selectRow(for: id)
@@ -208,10 +226,19 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func selectRow(for id: String) {
+        if id.hasPrefix(":") {
+            if let i = cache[id == ContentController.journalId ? "journal" : "tasks"] {
+                outline.selectRowIndexes([outline.row(forItem: i)], byExtendingSelection: false)
+            }
+            return
+        }
         let isToday = tree.all[id]?.dailyDate == DailyNotes.today()
+        // Another day's note: the Journal row stands for it.
+        let isOtherDay = !isToday && tree.all[id]?.kind == .daily
         for row in 0..<outline.numberOfRows {
             guard let i = outline.item(atRow: row) as? Item else { continue }
-            if (isToday && i.kind == .today) || (!isToday && i.pageId == id && !i.key.hasPrefix("pin:")) {
+            if (isToday && i.kind == .today) || (isOtherDay && i.kind == .journal)
+                || (!isToday && i.pageId == id && !i.key.hasPrefix("pin:")) {
                 outline.selectRowIndexes([row], byExtendingSelection: false)
                 outline.scrollRowToVisible(row)
                 return
@@ -242,7 +269,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         guard let i = item as? Item else { return false }
-        return i.kind == .today || i.kind == .page || i.kind == .daily
+        return i.kind != .section
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
@@ -277,13 +304,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         switch i.kind {
         case .today: symbol = "sun.max"
         case .journal: symbol = "calendar"
+        case .tasks: symbol = "checklist"
         default:
             symbol = i.summary?.symbol ?? "doc.text"
             tint = i.summary?.tint
         }
         cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         cell.imageView?.contentTintColor = tint
-        cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : ""
+        cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : i.kind == .tasks && tasksDue > 0 ? "\(tasksDue)" : ""
         cell.setAccessibilityValue(i.kind == .today && todayLeft > 0 ? "\(todayLeft) tasks left" : nil)
         return cell
     }
@@ -300,15 +328,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             }
         case .page, .daily:
             if let id = i.pageId { selectedId = id; onOpen?(id) }
+        case .journal:
+            guard selectedId != ContentController.journalId else { return }
+            selectedId = ContentController.journalId
+            onOpenPlace?(ContentController.journalId)
+        case .tasks:
+            guard selectedId != ContentController.tasksId else { return }
+            selectedId = ContentController.tasksId
+            onOpenPlace?(ContentController.tasksId)
         default:
             break
         }
     }
 
     @objc private func clicked(_ sender: Any?) {
-        // Journal is a disclosure-only row: a click expands it.
-        guard let i = outline.item(atRow: outline.clickedRow) as? Item, i.kind == .journal else { return }
-        outline.isItemExpanded(i) ? outline.collapseItem(i) : outline.expandItem(i)
+        // Journal opens the stream (5-1); its disclosure still lists recent days.
     }
 
     @objc private func doubleClicked(_ sender: Any?) {

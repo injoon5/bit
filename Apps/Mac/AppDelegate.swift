@@ -243,7 +243,7 @@ final class WindowRestorer: NSObject, NSWindowRestoration {
     static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
                               completionHandler: @escaping (NSWindow?, (any Error)?) -> Void) {
         let page = state.decodeObject(of: NSString.self, forKey: MainWindowController.pageKey) as String?
-        let wc = AppDelegate.shared.newWindow(pageId: page.flatMap { App.store.page($0) != nil ? $0 : nil }, show: false)
+        let wc = AppDelegate.shared.newWindow(pageId: page.flatMap { App.store.page($0) != nil || $0.hasPrefix(":") ? $0 : nil }, show: false)
         completionHandler(wc.window, nil)
     }
 }
@@ -357,6 +357,12 @@ enum MainMenu {
         prev.keyEquivalentModifierMask = [.command, .option]
         let next = go.addItem(withTitle: "Next Day", action: #selector(MainWindowController.nextDay(_:)), keyEquivalent: "]")
         next.keyEquivalentModifierMask = [.command, .option]
+        let journal = go.addItem(withTitle: "Journal", action: #selector(MainWindowController.showJournal(_:)), keyEquivalent: "j")
+        journal.keyEquivalentModifierMask = [.command, .shift]
+        let tasks = go.addItem(withTitle: "Tasks", action: #selector(MainWindowController.showTasks(_:)), keyEquivalent: "k")
+        tasks.keyEquivalentModifierMask = [.command, .shift]
+        let date = go.addItem(withTitle: "Go to Date…", action: #selector(MainWindowController.goToDate(_:)), keyEquivalent: "d")
+        date.keyEquivalentModifierMask = [.command, .shift]
         go.addItem(.separator())
         go.addItem(withTitle: "Edit Daily Template", action: #selector(AppDelegate.editDailyTemplate(_:)), keyEquivalent: "")
         add(go, to: main)

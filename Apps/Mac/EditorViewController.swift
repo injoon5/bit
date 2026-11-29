@@ -112,7 +112,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         session?.close()
         session = nil
         footerObservations = []
-        footer.update(backlinks: [], agenda: nil, isDaily: false)
+        footer.update(backlinks: [], agenda: nil, mentions: [], isDaily: false)
         textView.load(text)
         textView.scrollToBeginningOfDocument(nil)
         view.window?.makeFirstResponder(textView)
@@ -240,9 +240,36 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         guard let page else { return }
         var backlinks: [Backlink] = []
         var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
+        var mentions: [Mention] = []
         let refresh = { [weak self] in
-            self?.footer.update(backlinks: backlinks, agenda: agenda, isDaily: page.kind == .daily)
+            self?.footer.update(backlinks: backlinks, agenda: agenda, mentions: mentions, isDaily: page.kind == .daily)
             self?.document.layoutContents()
+        }
+        // Unlinked mentions (4-1): a scan of other pages, off the main thread;
+        // again when the title changes or a mention is linked.
+        var mentionTitle: String?
+        let scanMentions = { [weak self] in
+            let id = page.id
+            let store = App.store
+            Task { @MainActor in
+                let found = await Task.detached(priority: .utility) { store.unlinkedMentions(of: id) }.value
+                guard self?.session?.pageId == id else { return }
+                mentions = found
+                refresh()
+            }
+        }
+        footer.onLinkMention = { m in
+            Task { @MainActor in
+                try? await App.store.linkMention(m, to: page.id)
+                scanMentions()
+            }
+        }
+        if page.kind != .daily, page.kind != .template {
+            footerObservations.append(App.store.observePage(page.id) { p in
+                guard let p, p.title != mentionTitle else { return }
+                mentionTitle = p.title
+                scanMentions()
+            })
         }
         footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
             backlinks = links
@@ -452,6 +479,8 @@ final class EditorDocumentView: NSView {
 /// always open). Stock controls only: checkbox buttons and link-style buttons.
 final class PageFooterView: NSView {
     var onOpenPage: ((String) -> Void)?
+    var onLinkMention: ((Mention) -> Void)?
+    private var mentions: [Mention] = []
     private let stack = NSStackView()
     private(set) var isEmpty = true
 
@@ -481,9 +510,10 @@ final class PageFooterView: NSView {
         return stack.fittingSize.height + 8
     }
 
-    func update(backlinks: [Backlink], agenda: [TaskItem]?, isDaily: Bool) {
+    func update(backlinks: [Backlink], agenda: [TaskItem]?, mentions: [Mention], isDaily: Bool) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true)
+        self.mentions = mentions
+        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty
         guard !isEmpty else { return }
         stack.addArrangedSubview(separator())
         if let agenda, !agenda.isEmpty {
@@ -491,23 +521,33 @@ final class PageFooterView: NSView {
             stack.addArrangedSubview(header("Due today", detail: "\(done) of \(agenda.count)"))
             for task in agenda {
                 let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
-                let lead: NSView
+                var views: [NSView]
                 if task.isRow {
-                    // A dated collection row: its icon and title, a click opens it.
+                    // A dated collection row: the same checkbox (it marks the row done), its title opens it.
+                    let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRow(_:)))
+                    box.state = task.checked ? .on : .off
+                    box.identifier = NSUserInterfaceItemIdentifier(task.page.id)
                     let b = linkButton(task.text, id: task.page.id, small: false)
-                    b.image = NSImage(systemSymbolName: task.page.icon ?? "doc.text", accessibilityDescription: nil)
-                    b.imagePosition = .imageLeading
-                    b.contentTintColor = .secondaryLabelColor
-                    lead = b
+                    b.font = .systemFont(ofSize: NSFont.systemFontSize)
+                    b.attributedTitle = NSAttributedString(string: task.text, attributes: [.foregroundColor: NSColor.labelColor, .font: b.font!])
+                    let pair = NSStackView(views: [box, b])
+                    pair.spacing = 0
+                    views = [pair]
                 } else {
                     let box = NSButton(checkboxWithTitle: task.text, target: self, action: #selector(toggle(_:)))
                     box.state = task.checked ? .on : .off
                     box.identifier = NSUserInterfaceItemIdentifier("\(task.page.id)\n\(task.line)")
                     box.lineBreakMode = .byTruncatingTail
-                    lead = box
+                    views = [box]
                 }
-                let source = linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true)
-                var views: [NSView] = [lead, source]
+                if let repeats = task.repeats {
+                    let r = NSImageView(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: repeats)!)
+                    r.symbolConfiguration = .init(pointSize: NSFont.smallSystemFontSize, weight: .regular)
+                    r.contentTintColor = .tertiaryLabelColor
+                    r.toolTip = repeats.prefix(1).capitalized + repeats.dropFirst()
+                    views.append(r)
+                }
+                views.append(linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true))
                 if overdue {
                     let due = NSTextField(labelWithString: "due \(task.due!)")
                     due.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -545,6 +585,38 @@ final class PageFooterView: NSView {
                 stack.setCustomSpacing(10, after: col)
             }
         }
+        if !mentions.isEmpty {
+            if let last = stack.arrangedSubviews.last, !(last is NSBox) { stack.setCustomSpacing(18, after: last) }
+            stack.addArrangedSubview(header("Unlinked mentions", detail: "\(mentions.count)"))
+            for (i, m) in mentions.prefix(20).enumerated() {
+                let title = linkButton(m.source.displayTitle, id: m.source.id, small: false)
+                title.image = NSImage(systemSymbolName: m.source.symbol, accessibilityDescription: nil)
+                title.imagePosition = .imageLeading
+                title.contentTintColor = m.source.tint ?? .secondaryLabelColor
+                title.attributedTitle = NSAttributedString(string: m.source.displayTitle, attributes: [
+                    .foregroundColor: NSColor.labelColor, .font: title.font!,
+                ])
+                let link = NSButton(title: "Link", target: self, action: #selector(linkMention(_:)))
+                link.bezelStyle = .push
+                link.controlSize = .small
+                link.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                link.tag = i
+                let top = NSStackView(views: [title, link])
+                top.spacing = 8
+                let context = NSTextField(wrappingLabelWithString: "")
+                context.attributedStringValue = Self.highlighted(m.context, m.text)
+                context.maximumNumberOfLines = 2
+                context.lineBreakMode = .byTruncatingTail
+                let col = NSStackView(views: [top, context])
+                col.orientation = .vertical
+                col.alignment = .leading
+                col.spacing = 2
+                stack.addArrangedSubview(col)
+                context.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+                stack.setCustomSpacing(10, after: col)
+            }
+            stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
+        }
     }
 
     private func separator() -> NSView {
@@ -578,6 +650,29 @@ final class PageFooterView: NSView {
 
     @objc private func openPage(_ sender: NSButton) {
         if let id = sender.identifier?.rawValue { onOpenPage?(id) }
+    }
+
+    /// The context line with the mention in the label color, the rest secondary.
+    static func highlighted(_ context: String, _ text: String) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let out = NSMutableAttributedString(string: context, attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font])
+        let r = (context as NSString).range(of: text, options: .caseInsensitive)
+        if r.location != NSNotFound {
+            out.addAttributes([.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)], range: r)
+        }
+        return out
+    }
+
+    @objc private func linkMention(_ sender: NSButton) {
+        guard mentions.indices.contains(sender.tag) else { return }
+        sender.isEnabled = false
+        onLinkMention?(mentions[sender.tag])
+    }
+
+    @objc private func toggleRow(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        let done = sender.state == .on
+        Task { try? await App.store.setRowDone(id, done) }
     }
 
     @objc private func toggle(_ sender: NSButton) {

@@ -209,19 +209,14 @@ public enum TypstRenderer {
             let line = lines[n]
             let raw = lineText(n)
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            // Display math: `$$` … `$$` on their own lines (or `$$x$$` on one).
+            // Display math: `$$` … `$$` on their own lines (or `$$x$$` on one), as the parser marks them.
             if mathLines != nil {
-                if trimmed == "$$" {
+                if case .mathFence = line.style.block {
                     out += "$ " + MathConvert.typst(mathLines!.joined(separator: " ")) + " $\n\n"
                     mathLines = nil
                 } else {
                     mathLines!.append(raw)
                 }
-                n += 1; continue
-            }
-            if !inCode, trimmed == "$$" { mathLines = []; n += 1; continue }
-            if !inCode, trimmed.count > 4, trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$") {
-                out += "$ " + MathConvert.typst(String(trimmed.dropFirst(2).dropLast(2))) + " $\n\n"
                 n += 1; continue
             }
             if let block = tables[n] {
@@ -289,8 +284,14 @@ public enum TypstRenderer {
                 out += "#bit-task(\(checked), \(indent / 2))[" + inl(n) + "]\n"
                 if n + 1 >= lines.count || !isListLine(lines[n + 1].style.block) { out += "\n" }
                 n += 1
-            case .mathFence, .math, .mathLine:
-                n += 1      // handled above, before the switch
+            case .mathFence:
+                mathLines = []
+                n += 1
+            case .mathLine:
+                out += "$ " + MathConvert.typst(line.style.runs.first?.payload ?? "") + " $\n\n"
+                n += 1
+            case .math:
+                n += 1      // only inside `$$` … `$$`, handled above
             case .image:
                 // One image, or consecutive ones as a gallery; a PDF prints as its name.
                 var images: [String] = []

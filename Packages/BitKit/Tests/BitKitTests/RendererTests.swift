@@ -21,4 +21,11 @@ struct RendererTests {
         #expect(typst(md) == "Prices like \\$5 and \\$10 stay text, $x$ is math.\n\n")
         #expect(html(md) == "<p>Prices like $5 and $10 stay text, <span class=\"math\" role=\"math\" aria-label=\"x\"><svg>x</svg></span> is math.</p>\n")
     }
+
+    /// `$$` indented four spaces or more is text to the parser (like a fence), so it is text on paper too.
+    @Test func indentedDollarsAreText() {
+        let md = "# Math\n    $$\n    x^2\n    $$\n    $$y$$\n$$z$$"
+        #expect(typst(md) == "    \\$\\$\n\n    x^2\n\n    \\$\\$\n\n    \\$\\$y\\$\\$\n\n$ z $\n\n")
+        #expect(html(md) == "<p>    $$</p>\n<p>    x^2</p>\n<p>    $$</p>\n<p>    $$y$$</p>\n<div class=\"math display\" role=\"math\" aria-label=\"z\"><svg>z</svg></div>\n")
+    }
 }

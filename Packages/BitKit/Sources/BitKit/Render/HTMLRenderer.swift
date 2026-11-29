@@ -161,7 +161,7 @@ public enum HTMLRenderer {
                     n += 1; continue
                 }
                 if var math = mathLines {
-                    if trimmed == "$$" {
+                    if case .mathFence = line.style.block {
                         out += displayMath(math.joined(separator: " "))
                         mathLines = nil
                     } else { math.append(raw); mathLines = math }
@@ -169,10 +169,6 @@ public enum HTMLRenderer {
                 }
                 let isList: Bool = { switch line.style.block { case .bullet, .ordered, .task: true; default: false } }()
                 if !isList { closeLists(&out) }
-                if trimmed == "$$" { mathLines = []; n += 1; continue }
-                if trimmed.count > 4, trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$") {
-                    out += displayMath(String(trimmed.dropFirst(2).dropLast(2))); n += 1; continue
-                }
                 if let block = tables[n] {
                     out += table(block.table)
                     n = block.lines.upperBound; continue
@@ -182,7 +178,13 @@ public enum HTMLRenderer {
                     codeLang = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "`~ "))
                     codeLines = []
                     n += 1
-                case .code, .math, .mathFence, .mathLine, .blank:
+                case .mathFence:
+                    mathLines = []
+                    n += 1
+                case .mathLine:
+                    out += displayMath(line.style.runs.first?.payload ?? "")
+                    n += 1
+                case .code, .math, .blank:
                     n += 1
                 case .heading(let level):
                     let h = min(6, max(2, level))

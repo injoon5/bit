@@ -17,7 +17,8 @@ func find(_ e: AXUIElement, _ d: Int = 0) -> AXUIElement? {
 }
 guard let ta = find(app), let text: String = attr(ta, kAXValueAttribute) else { print("no text area"); exit(1) }
 let ns = text as NSString
-let r = ns.range(of: find)
+// An empty <find> means "the end of the text" (append).
+let r = find.isEmpty ? NSRange(location: ns.length, length: 0) : ns.range(of: find)
 guard r.location != NSNotFound else { print("not found: \(find)"); exit(1) }
 // Select the needle, then replace the selection (AXSelectedText): a normal edit.
 var range = CFRange(location: r.location, length: r.length)

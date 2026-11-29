@@ -20,7 +20,7 @@ final class TasksViewController: UICollectionViewController {
 
     init() {
         super.init(collectionViewLayout: UICollectionViewLayout())
-        title = "Tasks"
+        title = Place.tasks.title
         navigationItem.largeTitleDisplayMode = .always
     }
 

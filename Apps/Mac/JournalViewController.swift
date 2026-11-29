@@ -11,28 +11,15 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
     var onOpenPage: ((String) -> Void)?
     var onOpenDate: ((String) -> Void)?
 
-    /// A row: a day, or a marker for days skipped between two shown days (M5-8).
-    enum Row: Equatable {
-        case day(JournalDay)
-        /// The days strictly between `newer` and `older` were skipped.
-        case gap(newer: String, older: String)
-        var key: String {
-            switch self {
-            case .day(let d): d.iso
-            case .gap(let newer, _): "gap:" + newer
-            }
-        }
-    }
-
     private let scrollView = NSScrollView()
     private let table = JournalTableView()
-    /// The stream's items as rows, one for one.
-    private var rows: [Row] = []
+    /// The table's rows are the stream's items, one for one: days and gap markers (M5-8).
     private var stream = JournalStream(days: [], today: "", opened: [])
+    private var rows: [JournalStream.Item] { stream.items }
     private var all: [JournalDay] = []
+    private var byIso: [String: JournalDay] = [:]
     private var observation: StoreObservation?
-    /// The day whose note was last made sure of.
-    private var madeToday: String?
+    private var todayNote = TodayNote()
     /// Measured heights by row key; estimates until a day has been on screen.
     private var heights: [String: CGFloat] = [:]
     private var estimates: [String: CGFloat] = [:]
@@ -76,7 +63,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
     func stop() {
         observation?.cancel()
         observation = nil
-        madeToday = nil
+        todayNote.reset()
         for row in 0..<table.numberOfRows { (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? JournalDayCell)?.unbind() }
     }
 
@@ -104,28 +91,19 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     private func update(_ all: [JournalDay]) {
         self.all = all
-        // Today's note is made on start and when the day changes, so there
-        // is always a place to write.
-        let today = DailyNotes.today()
-        if madeToday != today {
-            madeToday = today
-            Task { @MainActor in _ = try? await App.store.dailyPage(today) }
-        }
+        todayNote.ensure()
         rebuild()
     }
 
     private func rebuild() {
         let today = DailyNotes.today()
+        let before = (stream, byIso)
         stream = JournalStream(days: all, today: today, opened: opened)
-        let byIso = Dictionary(all.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
-        let out = stream.items.map { item -> Row in
-            switch item {
-            case .day(let iso): .day(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
-            case .gap(let newer, let older): .gap(newer: newer, older: older)
-            }
+        byIso = Dictionary(all.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
+        // A new list, or a shown day whose note changed (made, filled, emptied).
+        let changed = stream != before.0 || rows.contains { item in
+            if case .day(let iso) = item { byIso[iso] != before.1[iso] } else { false }
         }
-        let changed = out != rows
-        rows = out
         if changed {
             estimate()
             // Keep what's on screen in place across a reload.
@@ -138,7 +116,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
             scroll(toKey: today, offset: 0)
             focus(today)
         }
-        if let iso = pendingFocus, rows.contains(where: { if case .day(let d) = $0 { d.iso == iso && d.pageId != nil } else { false } }) {
+        if let iso = pendingFocus, rows.contains(.day(iso)), byIso[iso]?.pageId != nil {
             pendingFocus = nil
             scroll(toKey: iso, offset: -24)
             focus(iso)
@@ -175,16 +153,16 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if case .gap = rows[row] { return JournalGapCell.height }
-        let key = rows[row].key
+        let key = Self.key(rows[row])
         return heights[key] ?? estimates[key] ?? 160
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
-        case .day(let day):
+        case .day(let iso):
             let cell = tableView.makeView(withIdentifier: JournalDayCell.id, owner: self) as? JournalDayCell ?? JournalDayCell()
             cell.owner = self
-            cell.bind(day)
+            cell.bind(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
             cell.showsRule = row + 1 < rows.count && !stream.isFollowedByGap(row)
             return cell
         case .gap(let newer, let older):
@@ -203,7 +181,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     /// A day's text view changed height: the row follows, without animation.
     func cell(_ cell: JournalDayCell, measured height: CGFloat) {
-        guard let iso = cell.day?.iso, let row = rows.firstIndex(where: { $0.key == iso }) else { return }
+        guard let iso = cell.day?.iso, let row = rows.firstIndex(of: .day(iso)) else { return }
         let h = height.rounded(.up)
         guard abs((heights[iso] ?? 0) - h) >= 1 else { return }
         heights[iso] = h
@@ -220,18 +198,26 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
         let visible = scrollView.contentView.bounds
         let row = table.row(at: NSPoint(x: 1, y: visible.minY + 1))
         guard row >= 0, row < rows.count else { return nil }
-        return (rows[row].key, visible.minY - table.rect(ofRow: row).minY)
+        return (Self.key(rows[row]), visible.minY - table.rect(ofRow: row).minY)
+    }
+
+    /// A row's key for heights and scroll anchors: a day's ISO date, or its gap marker's.
+    private static func key(_ item: JournalStream.Item) -> String {
+        switch item {
+        case .day(let iso): iso
+        case .gap(let newer, _): "gap:" + newer
+        }
     }
 
     func scroll(toKey key: String, offset: CGFloat) {
-        guard let row = rows.firstIndex(where: { $0.key == key }) else { return }
+        guard let row = rows.firstIndex(where: { Self.key($0) == key }) else { return }
         let y = max(0, table.rect(ofRow: row).minY + offset)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     func focus(_ iso: String) {
-        guard let row = rows.firstIndex(where: { $0.key == iso }),
+        guard let row = rows.firstIndex(of: .day(iso)),
               let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? JournalDayCell else { return }
         cell.focusEnd()
     }

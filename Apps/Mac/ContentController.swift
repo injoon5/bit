@@ -4,12 +4,11 @@ import BitKit
 /// The window's right side: a page (the editor), the journal stream or Tasks.
 /// One child shows at a time; the others keep their state but stop observing.
 final class ContentController: NSViewController {
-    enum Mode: Equatable { case page, journal, tasks }
-
     let editor: EditorViewController
     let journal = JournalViewController()
     let tasks = TasksViewController()
-    private(set) var mode: Mode = .page
+    /// What shows (nil until the first page opens: the empty editor).
+    private(set) var place: Place?
 
     init(editor: EditorViewController) {
         self.editor = editor
@@ -36,32 +35,53 @@ final class ContentController: NSViewController {
         apply()
     }
 
-    /// Saves the page and the journal's open days (the window lost focus, the app is quitting).
+    /// Saves the page and the journal's open days (the window lost focus).
     func saveNow() {
         editor.saveNow()
         journal.saveNow()
     }
 
-    func show(_ mode: Mode) {
+    func show(_ place: Place) {
         _ = view
-        guard mode != self.mode else { return }
-        switch self.mode {
-        case .page: editor.saveNow()
-        case .journal: journal.saveNow(); journal.stop()
-        case .tasks: tasks.stop()
+        guard place != self.place else { return }
+        let before = self.place
+        self.place = place
+        if child(before) !== child(place) {
+            switch before {
+            case .journal?: journal.saveNow(); journal.stop()
+            case .tasks?: tasks.stop()
+            case .page?, nil: editor.close()
+            }
+            apply()
         }
-        self.mode = mode
-        apply()
+        if case .page(let id) = place { editor.show(pageId: id) }
+    }
+
+    /// The window is closing: everything saves and stops observing.
+    func close() {
+        journal.saveNow()
+        journal.stop()
+        tasks.stop()
+        editor.close()
+    }
+
+    private func child(_ place: Place?) -> NSViewController {
+        switch place {
+        case .journal?: journal
+        case .tasks?: tasks
+        case .page?, nil: editor
+        }
     }
 
     private func apply() {
-        editor.view.isHidden = mode != .page
-        journal.view.isHidden = mode != .journal
-        tasks.view.isHidden = mode != .tasks
-        switch mode {
-        case .page: break
-        case .journal: journal.start()
-        case .tasks: tasks.start()
+        let shown = child(place)
+        editor.view.isHidden = shown !== editor
+        journal.view.isHidden = shown !== journal
+        tasks.view.isHidden = shown !== tasks
+        switch place {
+        case .journal?: journal.start()
+        case .tasks?: tasks.start()
+        case .page?, nil: break
         }
     }
 }

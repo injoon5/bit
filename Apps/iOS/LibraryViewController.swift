@@ -127,23 +127,16 @@ final class LibraryViewController: UICollectionViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
     }
 
-    private var templateObserver: NSObjectProtocol?
-
-    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
+    /// Settings ▸ Journal, Sync and Devices (a SwiftUI form in a sheet).
     func showSettings() {
-        // Settings ▸ Journal ▸ Edit Daily Template: close Settings, open the template.
-        if templateObserver == nil {
-            templateObserver = NotificationCenter.default.addObserver(forName: JournalSettings.openTemplate, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.dismiss(animated: true)
-                    Task { @MainActor in
-                        if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
-                    }
+        let host = UIHostingController(rootView: NavigationStack {
+            // Edit Daily Template: close Settings, open the template.
+            SettingsView { [weak self] in
+                self?.dismiss(animated: true)
+                Task { @MainActor in
+                    if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
                 }
             }
-        }
-        let host = UIHostingController(rootView: NavigationStack {
-            SyncSettingsView()
                 .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { [weak self] in self?.dismiss(animated: true) } } }
@@ -219,7 +212,7 @@ final class LibraryViewController: UICollectionViewController {
             guard let self else { return }
             // M0-16 ("today2"): Today + the date, the tasks-left ring and count, a chevron.
             var content = UIListContentConfiguration.subtitleCell()
-            content.text = "Today"
+            content.text = Place.todayTitle
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
             content.secondaryText = Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
             content.secondaryTextProperties.color = .secondaryLabel
@@ -240,16 +233,16 @@ final class LibraryViewController: UICollectionViewController {
         // Tasks (5-3): every open task and dated row, grouped.
         let tasksCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
-            content.text = "Tasks"
-            content.image = UIImage(systemName: "checklist")
+            content.text = Place.tasks.title
+            content.image = UIImage(systemName: Place.tasks.symbol!)
             cell.contentConfiguration = content
             cell.accessories = [.disclosureIndicator()]
         }
         // Journal (5-1): one row for the stream; its days aren't listed (your note).
         let journalCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
-            content.text = "Journal"
-            content.image = UIImage(systemName: "calendar")
+            content.text = Place.journal.title
+            content.image = UIImage(systemName: Place.journal.symbol!)
             cell.contentConfiguration = content
             cell.accessories = [.disclosureIndicator()]
         }

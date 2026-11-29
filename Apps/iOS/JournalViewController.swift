@@ -25,8 +25,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     private var byIso: [String: JournalDay] = [:]
     private var stream = JournalStream(days: [], today: "", opened: [])
     private var observation: StoreObservation?
-    /// The day whose note was last made sure of.
-    private var madeToday: String?
+    private var todayNote = TodayNote()
     /// Blank days opened in this visit: they stay until you leave.
     private var opened = Set<String>()
     /// The bar is made on the first edit (its glass buttons cost ~230 ms the
@@ -51,7 +50,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
     init() {
         super.init(nibName: nil, bundle: nil)
-        title = "Journal"
+        title = Place.journal.title
         navigationItem.largeTitleDisplayMode = .never
     }
 
@@ -153,12 +152,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     }
 
     private func apply(_ new: [JournalDay]) {
-        // Today always has a note to write in: made on opening and when the day changes.
-        let today = DailyNotes.today()
-        if madeToday != today {
-            madeToday = today
-            Task { try? await App.store.dailyPage(today) }
-        }
+        todayNote.ensure()
         let old = byIso
         days = new
         byIso = Dictionary(new.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
@@ -237,9 +231,9 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
     /// Go to Date: a stock inline date picker (bounded to a gap's days from its marker).
     private func showDatePicker(from: String?, to: String?) {
-        let sheet = DayPickerSheet(selected: to ?? DailyNotes.today(),
-                                   minimum: from.flatMap { DailyNotes.date(fromISO: $0) },
-                                   maximum: to.flatMap { DailyNotes.date(fromISO: $0) }) { [weak self] iso in
+        let sheet = DateSheet(goTo: to ?? DailyNotes.today(),
+                              minimum: from.flatMap { DailyNotes.date(fromISO: $0) },
+                              maximum: to.flatMap { DailyNotes.date(fromISO: $0) }) { [weak self] iso in
             self?.goTo(iso)
         }
         presentFitting(sheet)
@@ -518,65 +512,5 @@ final class JournalGapCell: UICollectionViewCell {
         left.frame = CGRect(x: m, y: (b.height - hair) / 2, width: max(0, label.frame.minX - 10 - m), height: hair)
         right.frame = CGRect(x: label.frame.maxX + 10, y: (b.height - hair) / 2, width: max(0, b.width - m - label.frame.maxX - 10), height: hair)
         button.frame = b
-    }
-}
-
-/// Go to Date (M5-8): the stock inline date picker in a fitting sheet.
-final class DayPickerSheet: UIViewController, FittingSheet {
-    private let picker = UIDatePicker()
-    private let onPick: (String) -> Void
-    private(set) var fittingHeight: CGFloat = 470
-
-    init(selected: String, minimum: Date?, maximum: Date?, onPick: @escaping (String) -> Void) {
-        self.onPick = onPick
-        super.init(nibName: nil, bundle: nil)
-        title = "Go to Date"
-        picker.datePickerMode = .date
-        picker.preferredDatePickerStyle = .inline
-        var calendar = Calendar.current
-        calendar.firstWeekday = JournalSettings.firstWeekday
-        picker.calendar = calendar
-        picker.minimumDate = minimum
-        picker.maximumDate = maximum
-        picker.date = DailyNotes.date(fromISO: selected) ?? Date()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.dismiss(animated: true)
-        })
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Today", primaryAction: UIAction { [weak self] _ in
-            self?.pick(DailyNotes.today())
-        })
-        if let max = picker.maximumDate, max < Calendar.current.startOfDay(for: Date()) { navigationItem.leftBarButtonItem = nil }
-        picker.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.pick(DailyNotes.isoDate(self.picker.date))
-        }, for: .valueChanged)
-        picker.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(picker)
-        NSLayoutConstraint.activate([
-            picker.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            picker.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            picker.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-        ])
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let height = picker.frame.maxY + 8
-        if picker.frame.height > 0, abs(height - fittingHeight) > 1 {
-            fittingHeight = height
-            refit()
-        }
-    }
-
-    private func pick(_ iso: String) {
-        dismiss(animated: true) { [onPick] in onPick(iso) }
     }
 }

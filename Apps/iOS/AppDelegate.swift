@@ -98,8 +98,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Touch and hold the icon: Today, New Page, Search.
     static func installQuickActions() {
         UIApplication.shared.shortcutItems = [
-            UIApplicationShortcutItem(type: "today", localizedTitle: "Today", localizedSubtitle: nil,
-                                      icon: UIApplicationShortcutIcon(systemImageName: "sun.max"), userInfo: nil),
+            UIApplicationShortcutItem(type: "today", localizedTitle: Place.todayTitle, localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: Place.todaySymbol), userInfo: nil),
             UIApplicationShortcutItem(type: "new", localizedTitle: "New Page", localizedSubtitle: nil,
                                       icon: UIApplicationShortcutIcon(systemImageName: "square.and.pencil"), userInfo: nil),
             UIApplicationShortcutItem(type: "search", localizedTitle: "Search", localizedSubtitle: nil,

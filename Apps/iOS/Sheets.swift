@@ -297,7 +297,11 @@ final class MonthGridView: UIView {
     var onPick: ((String) -> Void)?
     var onResize: (() -> Void)?
     private let days: Set<String>
-    private var calendar = Calendar.current
+    private var calendar: Calendar = {
+        var c = Calendar.current
+        c.firstWeekday = JournalSettings.firstWeekday       // Settings ▸ Journal (Monday by default)
+        return c
+    }()
     private var shown: Date
     private let title = UILabel()
     private let grid = UIStackView()

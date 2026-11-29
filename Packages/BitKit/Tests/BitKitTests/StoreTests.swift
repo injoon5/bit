@@ -115,6 +115,22 @@ import Testing
         #expect(hits.first?.snippet == "Hotel: Shinjuku Granbell")
     }
 
+    /// Moving a page out of a collection keeps its values (column keys become
+    /// names); moving it into one maps names to its columns (your OK).
+    @Test func propertiesFollowAMoveInAndOutOfACollection() async throws {
+        let store = try makeStore()
+        let shelf = try await store.createCollection(title: "Shelf")
+        let status = try #require(shelf.schema?.first { $0.name == "Status" })
+        let row = try await store.addRow(to: shelf.id, title: "Piranesi", props: [status.key: .select("Done")])
+        try await store.move(row.id, toParent: nil, index: 0)
+        #expect(store.page(row.id)?.props == ["Status": .select("Done")])
+        // A loose page with a matching name joins: its value lands in the column.
+        try await store.setProp(row.id, key: "Status", .text("In progress"))   // edited while loose (as text)
+        try await store.move(row.id, toParent: shelf.id, index: 0)
+        #expect(store.page(row.id)?.props == [status.key: .select("In progress")])
+        #expect(store.collectionRows(shelf.id).first?.value(status) == .select("In progress"))
+    }
+
     @Test func fractionalIndexOrdersAndMovesStayBetween() async throws {
         var keys = FractionalIndex.sequence(after: nil, count: 50)
         #expect(keys == keys.sorted())

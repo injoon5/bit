@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             await App.prepare()
             SyncController.shared.launch(); ShareService.shared.start()
+            observeTemplateRequests()
             let launchPage = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController
@@ -185,6 +186,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showTrash(_ sender: Any?) {
         if trashWindow == nil { trashWindow = TrashWindowController() }
         trashWindow?.showWindow(nil)
+    }
+
+    private var templateObserver: NSObjectProtocol?
+
+    /// Settings ▸ Journal ▸ Edit Daily Template.
+    func observeTemplateRequests() {
+        templateObserver = NotificationCenter.default.addObserver(forName: JournalSettings.openTemplate, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.editDailyTemplate(nil)
+                self?.current.window?.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     @objc func editDailyTemplate(_ sender: Any?) {

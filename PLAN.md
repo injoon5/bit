@@ -289,7 +289,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | Q-L Domain | `bit.ij5.dev` |
 | D14 | ij5.dev OAuth as the Access identity provider |
 
-Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-I (week start), Q-M (print examples). The component mockups suggest defaults for E–G.
+Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (print examples). Q-E: grid (M4). Q-I: Monday by default, a setting (M4-26). The component mockups suggest defaults for E–G.
 
 ## 14. Open questions (round 2, archived)
 
@@ -456,6 +456,10 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M4-21 | Image width and caption will be stored Obsidian style: `![name|320](blob:…)` and a caption line right after the image | Your call on 6-4 (built in a later milestone, §21) |
 | M4-22 | Collection rows stay out of the sidebar and the Library tree; the collection shows its row count | 2-1 / 11-1: a big collection buried the tree |
 | M4-23 | Daily R2 backups of the vault snapshot (`backup/<date>.json.gz`, 30 days) | 9-1: the vault is one Durable Object, and compaction drops old ops |
+| M4-24 | Properties follow a move: out of a collection, column keys become names; into one, names (any case) become its columns, read as the column's type (test) | Your OK: a row moved out kept its values hidden |
+| M4-25 | `#tags` stay search-only; pinned pages stay in the tree too (like Finder's Favorites); quick notes keep going into today's note | Your answers |
+| M4-26 | Settings ▸ Journal: **Week starts on** (Monday by default, or Sunday; the Journal month grid and the coming calendar views use it) and **Edit Daily Template…** | Your answers; closes Q-I |
+| M4-27 | iPhone collection table: the sideways indicator sits under the table's bottom rule, not at the bottom of the screen | Your note |
 | M4-18 | iPhone design audit: stock large title, system margins, plain row titles, Photos-style tiles in collections and in pages, "Add text…" for an empty collection text | Your notes |
 
 
@@ -626,7 +630,7 @@ Numbers are section-item of the comparison (in this session's conversation). **D
 - **5-1 Journal stream:** every day in one scroll, newest first, each day editable in place (both apps); the day stepping stays for keyboard users.
 - **5-3 Tasks view:** all open tasks and dated rows in one place, grouped Overdue / Today / Upcoming / No date (Mac sidebar item, iPhone Library row).
 - **5-4 Recurrence:** proposed syntax `@2026-12-01 every week` (or `every mon`, `every month`); checking it writes the next date into the same line.
-- **2-3 Calendar view** for collections: rows on a month grid by a date property (the Journal's month grid on iPhone); tap a day to add a row dated that day.
+- **2-3 Calendar view** for collections (weeks start per Settings ▸ Journal, M4-26): rows on a month grid by a date property (the Journal's month grid on iPhone); tap a day to add a row dated that day.
 - **3-1 Property registry:** names and types across the vault (from loose pages and schemas), name autocomplete in Add Property, shared options for a select of the same name.
 - **3-2 Manual order** for a loose page's properties (a synced `propOrder` field); drag in the grid.
 - **4-1 Unlinked mentions** in the footer, each with Link.

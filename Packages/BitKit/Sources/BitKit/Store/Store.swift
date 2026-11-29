@@ -316,9 +316,33 @@ public actor Store {
                 upper = nil
                 lower = siblings.last?.key
             }
+            // Properties follow the move (your OK): a row keys its values by its
+            // collection's columns, a loose page by name. Out of a collection,
+            // column keys become names; into one, names become its columns.
+            if page.parentId != parentId {
+                func schema(_ pid: String?) throws -> [PropDef]? {
+                    guard let pid, let p = try Page.fetchOne(tx.db, key: pid), p.kind == .collection else { return nil }
+                    return p.schema ?? []
+                }
+                page.props = Self.rekey(page.props, from: try schema(page.parentId), to: try schema(parentId))
+            }
             page.parentId = parentId
             page.sortKey = FractionalIndex.between(lower, upper)
         }
+    }
+
+    /// Property keys when a page leaves one collection and/or joins another.
+    static func rekey(_ props: [String: PropValue], from old: [PropDef]?, to new: [PropDef]?) -> [String: PropValue] {
+        var props = props
+        for def in old ?? [] {
+            guard let v = props.removeValue(forKey: def.key) else { continue }
+            if props[def.name] == nil { props[def.name] = v.coerced(to: def.type) }
+        }
+        for def in new ?? [] where props[def.key] == nil {
+            guard let k = props.keys.first(where: { $0.caseInsensitiveCompare(def.name) == .orderedSame }) else { continue }
+            props[def.key] = props.removeValue(forKey: k)!.coerced(to: def.type)
+        }
+        return props
     }
 
     /// The page and all its descendants (ids), trashed or not.

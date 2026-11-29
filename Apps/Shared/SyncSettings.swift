@@ -74,12 +74,38 @@ extension NSError: ASWebAuthenticationSessionErrorLike {
     var isCancel: Bool { domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && code == 1 }
 }
 
+/// Journal preferences (your answers): the week starts on Monday unless you
+/// pick Sunday; the daily template is one click away here too.
+enum JournalSettings {
+    static let weekStartKey = "BitWeekStart"
+    /// `Calendar.firstWeekday`: 2 = Monday (the default), 1 = Sunday.
+    static var firstWeekday: Int {
+        let v = UserDefaults.standard.integer(forKey: weekStartKey)
+        return v == 1 ? 1 : 2
+    }
+    static let openTemplate = Notification.Name("bit.openDailyTemplate")
+}
+
 struct SyncSettingsView: View {
     @State private var model = SyncSettingsModel()
     @State private var confirmRevoke: HTTPSyncTransport.Device?
+    @AppStorage(JournalSettings.weekStartKey) private var weekStart = 2
 
     var body: some View {
         Form {
+            Section {
+                Picker("Week starts on", selection: $weekStart) {
+                    Text("Monday").tag(2)
+                    Text("Sunday").tag(1)
+                }
+                Button("Edit Daily Template…") {
+                    NotificationCenter.default.post(name: JournalSettings.openTemplate, object: nil)
+                }
+            } header: {
+                Text("Journal")
+            } footer: {
+                Text("Every new daily note starts from the template.")
+            }
             Section {
                 if model.signedIn {
                     LabeledContent("Server", value: model.server)

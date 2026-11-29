@@ -381,6 +381,17 @@ final class CollectionViewController: UICollectionViewController {
         let right = show && cv.contentSize.width - b.maxX > 0.5
         let bg = UIColor.systemBackground.resolvedColor(with: traitCollection).cgColor
         let clear = UIColor.systemBackground.resolvedColor(with: traitCollection).withAlphaComponent(0).cgColor
+        // The sideways indicator sits just under the table's bottom rule (your
+        // note), not at the bottom of the screen; on a long table it reaches the
+        // usual place once the last row scrolls up.
+        if current.kind == .table {
+            let tableBottom = tableLayout.collectionViewContentSize.height - 40 - b.minY
+            // (The system adds the toolbar's inset on top of this one.)
+            let inset = max(0, b.height - tableBottom - 12 - cv.adjustedContentInset.bottom)
+            if abs(cv.horizontalScrollIndicatorInsets.bottom - inset) > 0.5 {
+                cv.horizontalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 16, bottom: inset, right: 16)
+            }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, f) in fades.enumerated() {

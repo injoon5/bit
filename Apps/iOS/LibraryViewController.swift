@@ -131,7 +131,20 @@ final class LibraryViewController: UICollectionViewController {
     }
 
     /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
+    private var templateObserver: NSObjectProtocol?
+
     func showSettings() {
+        // Settings ▸ Journal ▸ Edit Daily Template: close Settings, open the template.
+        if templateObserver == nil {
+            templateObserver = NotificationCenter.default.addObserver(forName: JournalSettings.openTemplate, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dismiss(animated: true)
+                    Task { @MainActor in
+                        if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
+                    }
+                }
+            }
+        }
         let host = UIHostingController(rootView: NavigationStack {
             SyncSettingsView()
                 .navigationTitle("Settings")

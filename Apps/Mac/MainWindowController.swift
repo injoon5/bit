@@ -189,6 +189,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if let w = wc.window { window?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil) }
     }
 
+    /// File ▸ Revert To ▸ <version>. The open text is saved first, so it is
+    /// kept as a version too, and the restored text arrives through the
+    /// normal merge path (M1-8), undoable in the editor.
+    @objc func revertToRevision(_ sender: NSMenuItem) {
+        guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
+        Task { await editor.revert(to: id) }
+    }
+
     @objc func trashPage(_ sender: Any?) {
         guard let id = sidebar.clickedPageId ?? pageId else { return }
         trash(id)

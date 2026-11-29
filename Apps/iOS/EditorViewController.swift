@@ -169,6 +169,19 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         layoutFooter()
     }
 
+    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9).
+    private func revertMenu(_ pageId: String) -> UIMenu {
+        let revisions = App.store.revisions(pageId).prefix(20)
+        let children: [UIMenuElement] = revisions.isEmpty
+            ? [UIAction(title: "No Earlier Versions", attributes: .disabled) { _ in }]
+            : revisions.map { r in
+                UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
+                    Task { await self?.session?.revert(to: r.id) }
+                }
+            }
+        return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
+    }
+
     private func configureItems(_ page: Page) {
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in
             self?.showSettings()
@@ -189,7 +202,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                    extra: [UIAction(title: "Export as PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
                        guard let self else { return }
                        PDFExport.run(markdown: textView.text, font: textView.engine.theme.font, from: self)
-                   }]).children)
+                   }, self.revertMenu(page.id)]).children)
             },
         ]))
         var items = [more, aa]

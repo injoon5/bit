@@ -236,6 +236,11 @@ enum MainMenu {
         file.addItem(withTitle: "Open in New Window", action: #selector(MainWindowController.openInNewWindow(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        // Like a document app's File ▸ Revert To: the page's kept versions (M2-9).
+        let revert = file.addItem(withTitle: "Revert To", action: nil, keyEquivalent: "")
+        let revertMenu = NSMenu(title: "Revert To")
+        revertMenu.delegate = RevertMenuDelegate.shared
+        revert.submenu = revertMenu
         file.addItem(.separator())
         file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")
@@ -319,5 +324,30 @@ enum MainMenu {
         let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
         item.submenu = menu
         main.addItem(item)
+    }
+}
+
+/// Fills File ▸ Revert To with the key window's page versions when it opens.
+final class RevertMenuDelegate: NSObject, NSMenuDelegate {
+    static let shared = RevertMenuDelegate()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController,
+              let pageId = wc.pageId else {
+            menu.addItem(withTitle: "No Page", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        let revisions = App.store.revisions(pageId)
+        guard !revisions.isEmpty else {
+            menu.addItem(withTitle: "No Earlier Versions", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        for r in revisions.prefix(30) {
+            let item = menu.addItem(withTitle: RevisionLabels.title(r), action: #selector(MainWindowController.revertToRevision(_:)), keyEquivalent: "")
+            item.subtitle = RevisionLabels.detail(r)
+            item.representedObject = NSNumber(value: r.id)
+            item.target = wc
+        }
     }
 }

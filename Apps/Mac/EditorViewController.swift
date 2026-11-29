@@ -105,6 +105,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     func saveNow() { session?.save() }
+    func revert(to revision: Int64) async { await session?.revert(to: revision) }
 
     func close() {
         session?.close()

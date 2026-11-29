@@ -205,6 +205,22 @@ final class PageSession {
         Task { try? await App.store.updateBody(id, body: text) }
     }
 
+    /// Saves unsaved edits and returns once they are in the store (before a
+    /// revert, so the restore is ordered after them).
+    func saveAndWait() async {
+        saveTimer?.invalidate()
+        saveTimer = nil
+        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
+        lastSaved = PageText.normalizedBody(text)
+        try? await App.store.updateBody(pageId, body: text)
+    }
+
+    /// Saves, then brings back a kept version (it arrives as a change made elsewhere).
+    func revert(to revision: Int64) async {
+        await saveAndWait()
+        try? await App.store.restoreRevision(pageId, revision: revision)
+    }
+
     func close() {
         save()
         observation?.cancel()
@@ -329,5 +345,32 @@ enum Export {
 
     static var allName: String {
         "bit \(DailyNotes.today())"
+    }
+}
+
+/// Labels for the "Revert To" menus (Mac File menu, iPhone ⋯ menu): when the
+/// version was kept, and why. Restoring keeps the current text as a version
+/// first, so a revert can itself be reverted (M2-9).
+enum RevisionLabels {
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        f.doesRelativeDateFormatting = true
+        return f
+    }()
+
+    static func title(_ r: Revision) -> String { formatter.string(from: r.at) }
+
+    static func detail(_ r: Revision) -> String {
+        let why = switch r.reason {
+        case "edit": "Before editing"
+        case "conflict": "Changed in another window"
+        case "sync": "Changed on another device"
+        case "restore": "Before reverting"
+        default: r.reason.capitalized
+        }
+        let words = PageText.wordCount(r.body)
+        return "\(why) · \(words == 1 ? "1 word" : "\(words.formatted()) words")"
     }
 }

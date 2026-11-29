@@ -50,13 +50,11 @@ public struct MonthGrid: Sendable, Hashable {
         return MonthGrid(year: parts.first ?? 2026, month: parts.count > 1 ? parts[1] : 1, firstWeekday: firstWeekday)
     }
 
-    /// The month's 1st.
     public var firstDay: String { Self.iso(year, month, 1) }
 
     /// Whether `iso` is a day of this month (not of the weeks around it).
     public func contains(_ iso: String) -> Bool { iso.hasPrefix(firstDay.prefix(8)) }
 
-    /// The day a month starts on when it's shown: today if it's in the month, else the 1st.
     public func defaultDay(today: String) -> String { contains(today) ? today : firstDay }
 
     /// "November 2026", in the system's language.

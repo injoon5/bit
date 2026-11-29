@@ -20,9 +20,9 @@ public enum FuzzyMatch {
                 if matches(qc, c[ci], isLast: qi == q.count - 1) {
                     if firstMatch < 0 { firstMatch = ci }
                     score += 1
-                    if ci == lastMatch + 1 { score += 5 }               // a run
-                    if ci == 0 { score += 8 }                              // prefix
-                    else if !isWordChar(c[ci - 1]) { score += 6 }          // word start
+                    if ci == lastMatch + 1 { score += 5 }
+                    if ci == 0 { score += 8 }
+                    else if !isWordChar(c[ci - 1]) { score += 6 }
                     lastMatch = ci
                     ci += 1
                     found = true
@@ -32,7 +32,6 @@ public enum FuzzyMatch {
             }
             if !found { return nil }
         }
-        // Prefer short candidates and early matches.
         score -= min(20, c.count / 4)
         score -= min(10, max(0, firstMatch))
         if candidate.lowercased().hasPrefix(query.lowercased()) { score += 20 }

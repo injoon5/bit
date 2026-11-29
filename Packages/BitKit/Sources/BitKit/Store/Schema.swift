@@ -179,7 +179,6 @@ enum Schema {
     }
 }
 
-/// One row of the outbox.
 struct OutboxRow: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "outbox"
     var seq: Int64?

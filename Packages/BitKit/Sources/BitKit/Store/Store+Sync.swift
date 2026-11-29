@@ -77,7 +77,6 @@ extension Store {
         (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]) }) ?? nil
     }
 
-    /// Meta keys starting with `prefix`.
     nonisolated func metaKeys(prefix: String) -> [String] {
         (try? pool.read { db in try String.fetchAll(db, sql: "SELECT key FROM meta WHERE key LIKE ? ESCAPE '\\'",
                                                          arguments: [prefix.replacingOccurrences(of: "_", with: "\\_") + "%"]) }) ?? []

@@ -59,7 +59,6 @@ public enum PageText {
         return String(decoding: out, as: UTF16.self)
     }
 
-    /// Every line of `body` as plain text, with its block kind.
     public static func plainLines(_ body: String) -> [(text: String, block: BlockKind)] {
         let units = Array(body.utf16)
         let doc = MarkdownDocument(text: units)
@@ -194,7 +193,6 @@ public enum PageText {
         attachments(body).first { isImage(name: $0.name) }?.source
     }
 
-    /// Extensions of attachments that are files, not images.
     static let fileExtensions: Set<String> = ["pdf", "zip", "txt", "md", "doc", "docx", "xls", "xlsx", "key", "pages", "numbers", "csv", "json"]
 
     /// Whether an attachment shows as an image (or as a file, a chip with its

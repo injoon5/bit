@@ -98,7 +98,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
-        SyncController.shared.start()
+        SyncController.shared.willEnterForeground()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

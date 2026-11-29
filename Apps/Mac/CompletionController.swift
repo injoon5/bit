@@ -54,7 +54,8 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     }
 
     private func move(_ delta: Int) {
-        let row = max(0, min(items.count - 1, table.selectedRow + delta))
+        guard !items.isEmpty else { return }
+        let row = (table.selectedRow + delta + items.count) % items.count   // wraps around
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
     }
@@ -254,7 +255,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: 7) }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: 12 - Self.inset) }   // concentric with the panel
 }
 
 /// The selected row the way menus and Spotlight draw it: an accent-colored

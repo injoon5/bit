@@ -51,7 +51,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         panel.delegate = self
 
         let glass = NSGlassEffectView()
-        glass.cornerRadius = 24
+        glass.cornerRadius = Self.panelRadius
         // A light tint keeps rows legible over busy text (Spotlight's slab is denser than clear glass).
         glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.55)
         let content = NSView()
@@ -131,6 +131,9 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     }
 
     private static let listInset: CGFloat = 8
+    private static let panelRadius: CGFloat = 24
+    /// Concentric with the panel: the selection's corners follow the slab's (your note).
+    private static let rowRadius: CGFloat = panelRadius - listInset
     private let scroll = NSScrollView()
     private let separator = NSBox()
 
@@ -183,13 +186,13 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.moveDown(_:)):
-            table.selectRowIndexes([min(results.count - 1, table.selectedRow + 1)], byExtendingSelection: false)
-            table.scrollRowToVisible(table.selectedRow)
-            return true
-        case #selector(NSResponder.moveUp(_:)):
-            table.selectRowIndexes([max(0, table.selectedRow - 1)], byExtendingSelection: false)
-            table.scrollRowToVisible(table.selectedRow)
+        // ↑ ↓ wrap around, like Spotlight (your note).
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+            guard !results.isEmpty else { return true }
+            let delta = selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1
+            let row = (table.selectedRow + delta + results.count) % results.count
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            table.scrollRowToVisible(row)
             return true
         case #selector(NSResponder.insertNewline(_:)):
             open(newWindow: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
@@ -233,7 +236,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: 10) }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: Self.rowRadius) }
 }
 
 /// A borderless panel that can take key focus (for the search field).

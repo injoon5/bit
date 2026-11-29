@@ -110,16 +110,29 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     }
 
     #if os(iOS)
-    /// Going to the background: send what's left, then let go of the socket.
+    private var inBackground = false
+
+    /// Coming back: (re)start, and skip any backoff wait (the network may
+    /// have changed while we were away).
+    func willEnterForeground() {
+        inBackground = false
+        start()
+        reconnect()
+    }
+
+    /// Going to the background: send what's left, then let go of the socket,
+    /// unless the app came back meanwhile (found on the phone: returning
+    /// within those seconds left sync stopped in the foreground).
     func didEnterBackground() {
         guard let engine else { return }
+        inBackground = true
         var task: UIBackgroundTaskIdentifier = .invalid
         task = UIApplication.shared.beginBackgroundTask(withName: "bit sync") {
             UIApplication.shared.endBackgroundTask(task)
         }
         Task {
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
-            await engine.stop()
+            if self.inBackground { await engine.stop() }
             UIApplication.shared.endBackgroundTask(task)
         }
     }

@@ -205,9 +205,10 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                         self?.navigationController?.pushViewController(editor, animated: true)
                     }
                 }, onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-                   extra: [UIAction(title: "Export as PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
+                   extra: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
                        guard let self else { return }
-                       PDFExport.run(markdown: textView.text, font: textView.engine.theme.font, from: self)
+                       self.session?.save()
+                       PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.engine.theme.font, from: self)
                    }, self.revertMenu(page.id)]).children)
             },
         ]))

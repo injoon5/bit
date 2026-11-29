@@ -50,8 +50,6 @@ public struct TaskGroups: Sendable, Equatable {
         }
     }
 
-    public var count: Int { overdue.count + today.count + upcoming.count + noDate.count }
-    public var isEmpty: Bool { count == 0 }
 }
 
 /// A property name used somewhere in the vault (3-1).
@@ -84,9 +82,7 @@ extension Store {
 
     /// Every day with a daily note, newest first; today is always there.
     static func journal(today: String, db: Database) throws -> [JournalDay] {
-        let template = try String.fetchOne(db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
-            ?? DailyNotes.defaultTemplate
-        let templateRest = Self.afterTitle(template)
+        let templateRest = Self.afterTitle(try templateBody(db) ?? DailyNotes.defaultTemplate)
         let rows = try Row.fetchAll(db, sql: """
             SELECT id, dailyDate, body FROM page
             WHERE kind = 'daily' AND trashedAt IS NULL AND dailyDate IS NOT NULL
@@ -113,9 +109,7 @@ extension Store {
     /// no parsing, so it can follow every save.
     @MainActor
     public func observeJournal(_ onChange: @escaping @MainActor ([JournalDay]) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db in try Store.journal(today: DailyNotes.today(), db: db) }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        observeDaily({ db, today in try Store.journal(today: today, db: db) }, onChange: onChange)
     }
 
     /// Characters and lines per day, for height guesses before a day is laid out.
@@ -193,16 +187,10 @@ extension Store {
         schema.contains { $0.type == .checkbox || ($0.type == .select && $0.options.contains { doneWords.contains($0.lowercased()) }) }
     }
 
-    static func summaryColumns(_ alias: String) -> String {
-        PageSummary.columns.split(separator: ",").map { "\(alias)." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
-    }
-
     /// The Tasks view's groups, kept current.
     @MainActor
     public func observeTasks(_ onChange: @escaping @MainActor (TaskGroups) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db in try Store.openTasks(today: DailyNotes.today(), db: db) }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        observeDaily({ db, today in try Store.openTasks(today: today, db: db) }, onChange: onChange)
     }
 
     public nonisolated func taskGroups(today: String = DailyNotes.today()) -> TaskGroups {
@@ -401,10 +389,7 @@ extension Store {
                   String(decoding: units[r], as: UTF16.self).caseInsensitiveCompare(mention.text) == .orderedSame else { return }
             let found = String(decoding: units[r], as: UTF16.self)
             let link = Array("[[\(found)|p:\(targetId)]]".utf16)
-            let body = String(decoding: units[..<r.lowerBound] + link + units[r.upperBound...], as: UTF16.self)
-            page.body = body
-            page.title = PageText.title(fromBody: body)
-            page.updatedAt = tx.now
+            page.setBody(String(decoding: units[..<r.lowerBound] + link + units[r.upperBound...], as: UTF16.self), now: tx.now)
         }
     }
 }

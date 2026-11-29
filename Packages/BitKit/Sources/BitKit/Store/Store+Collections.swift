@@ -113,12 +113,10 @@ extension Store {
     /// A collection and its rows, kept current (views, `bit-view` blocks).
     @MainActor
     public func observeCollection(_ id: String, _ onChange: @escaping @MainActor (CollectionSnapshot?) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db -> CollectionSnapshot? in
+        observe({ db -> CollectionSnapshot? in
             guard let p = try Page.fetchOne(db, key: id), p.trashedAt == nil else { return nil }
             return CollectionSnapshot(page: p, rows: try Self.fetchRows(id, db))
-        }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        }, onChange: onChange)
     }
 
     /// A new row: a child page with optional starting values.
@@ -154,7 +152,7 @@ extension Store {
     }
 
     /// Pages with a share link (live ones re-upload on save).
-    public nonisolated func sharedPages() -> [Page] {
+    nonisolated func sharedPages() -> [Page] {
         (try? pool.read { db in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE share IS NOT NULL AND trashedAt IS NULL") }) ?? []
     }
 }
@@ -179,11 +177,9 @@ extension Store {
     /// Pages with a share link and when they last changed (M4: Live re-uploads, Off deletes).
     @MainActor
     public func observeShared(_ onChange: @escaping @MainActor ([SharedPageState]) -> Void) -> StoreObservation {
-        let observation = ValueObservation.tracking { db in
+        observe({ db in
             try Row.fetchAll(db, sql: "SELECT id, share, updatedAt FROM page WHERE share IS NOT NULL AND trashedAt IS NULL")
                 .map { SharedPageState(id: $0["id"], share: $0["share"], updatedAt: $0["updatedAt"]) }
-        }.removeDuplicates()
-        let c = observation.start(in: pool, scheduling: .immediate, onError: { print("bit: observation failed: \($0)") }, onChange: onChange)
-        return StoreObservation(c)
+        }, onChange: onChange)
     }
 }

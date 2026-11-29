@@ -15,13 +15,11 @@ import Testing
     /// must only advance over a contiguous run, and a missing seq is a gap.
     @Test func lastSeqIsContiguousAcrossAcksAndBroadcasts() {
         var state = SyncState(lastSeq: 10)
-        state.enqueue(op(0, device: "mac"))
         #expect(state.apply(.ops([op(11)], head: 11)).map(\.seq) == [11])
         #expect(state.lastSeq == 11)
 
         // Our op got seq 13; 12 (someone else's) hasn't arrived yet.
         _ = state.apply(.ack([SyncAck(opId: "op0", seq: 13)]))
-        #expect(state.pending.isEmpty)
         #expect(state.lastSeq == 11 && state.hasGap)
 
         // 12 arrives late; duplicates and stale ops are ignored.

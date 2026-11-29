@@ -15,18 +15,17 @@ public struct BlobInfo: Codable, Sendable, Hashable, FetchableRecord, Persistabl
     public var uploaded: Bool
     public var createdAt: Date
 
-    public var isPDF: Bool { mime == "application/pdf" }
     public var isImage: Bool { mime.hasPrefix("image/") }
 }
 
 extension Store {
 
     /// `<database folder>/blobs`.
-    public nonisolated var blobFolder: URL {
+    nonisolated var blobFolder: URL {
         URL(fileURLWithPath: pool.path).deletingLastPathComponent().appendingPathComponent("blobs", isDirectory: true)
     }
 
-    public nonisolated func blobFile(_ sha: String) -> URL { blobFolder.appendingPathComponent(sha) }
+    nonisolated func blobFile(_ sha: String) -> URL { blobFolder.appendingPathComponent(sha) }
 
     /// The local file, if this device has it.
     public nonisolated func localBlob(_ sha: String) -> URL? {
@@ -38,7 +37,7 @@ extension Store {
         try? pool.read { db in try BlobInfo.fetchOne(db, key: sha) }
     }
 
-    public static func sha256(_ data: Data) -> String {
+    static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -59,18 +58,18 @@ extension Store {
         return "![\(label)](blob:\(sha))"
     }
 
-    public nonisolated func pendingBlobUploads(limit: Int = 20) -> [BlobInfo] {
+    nonisolated func pendingBlobUploads(limit: Int = 20) -> [BlobInfo] {
         (try? pool.read { db in
             try BlobInfo.fetchAll(db, sql: "SELECT * FROM blob WHERE uploaded = 0 ORDER BY createdAt LIMIT ?", arguments: [limit])
         }) ?? []
     }
 
-    public func markBlobUploaded(_ sha: String) async throws {
+    func markBlobUploaded(_ sha: String) async throws {
         try await pool.write { db in try db.execute(sql: "UPDATE blob SET uploaded = 1 WHERE sha = ?", arguments: [sha]) }
     }
 
     /// A blob downloaded from the server (it is uploaded, by definition).
-    public func saveDownloadedBlob(_ sha: String, data: Data, mime: String) async throws {
+    func saveDownloadedBlob(_ sha: String, data: Data, mime: String) async throws {
         guard Self.sha256(data) == sha else { return }
         try FileManager.default.createDirectory(at: blobFolder, withIntermediateDirectories: true)
         try data.write(to: blobFile(sha), options: .atomic)

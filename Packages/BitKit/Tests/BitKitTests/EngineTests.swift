@@ -251,11 +251,15 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     }
 
     /// A page deleted for good on one device while the other edited it
-    /// offline: the delete is final, and the late edit survives as a new page.
+    /// offline: the delete is final, and the late edit survives as a new page
+    /// with its icon and properties.
     @Test func tombstoneBeatsALateEditButKeepsItsText() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
         let page = try await a.store.createPage(body: "# Doomed\nold text\n")
+        try await a.store.setIcon(page.id, symbol: "star", color: "red")
+        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+        try await a.store.addProp(page.id, name: "Due", .date("2026-12-03"))
         await settle([a, b])
 
         await offline([a, b])
@@ -269,7 +273,10 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         for d in [a, b] {
             let rescued = d.store.summaries().filter { $0.title == "Doomed" }
             #expect(rescued.count == 1)
-            #expect(rescued.first.flatMap { d.store.page($0.id) }?.body.contains("written offline") == true)
+            let copy = try #require(rescued.first.flatMap { d.store.page($0.id) })
+            #expect(copy.body.contains("written offline"))
+            #expect(copy.icon == "star" && copy.props == ["Status": .select("Draft"), "Due": .date("2026-12-03")])
+            #expect(copy.propOrder == ["Status", "Due"])
         }
         // A late op for the deleted id doesn't bring it back.
         await offline([a, b])

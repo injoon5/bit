@@ -20,7 +20,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private static func makeRoots() -> [Box] {
         func box(_ p: SidebarPage) -> Box { Box(.page(p), p.children.map(box)) }
-        return SidebarPage.sections.map { Box(.section($0), $0.pages.map(box)) }
+        // An untitled section's pages are top-level rows, not children of an
+        // invisible parent (which would indent them one level).
+        return SidebarPage.sections.flatMap { section -> [Box] in
+            section.title == nil ? section.pages.map(box) : [Box(.section(section), section.pages.map(box))]
+        }
     }
 
     override func loadView() {

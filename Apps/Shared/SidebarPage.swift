@@ -6,9 +6,33 @@ nonisolated struct SidebarPage: Hashable, Sendable {
     let id: String
     let title: String
     let symbol: String
-    var parentTitle: String? = nil
     var children: [SidebarPage] = []
     var text: (@Sendable () -> String)? = nil
+
+    /// Every page is a page, including ones with children (PLAN §2: nesting is
+    /// `parentId`, there are no folders). Pages without sample text get their
+    /// title, plus links to their children.
+    var body: String {
+        if let text { return text() }
+        var lines = ["# \(title)"]
+        if !children.isEmpty {
+            lines.append("")
+            lines += children.map { "- [[\($0.title)|p:\($0.id)]]" }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The pages above this one, outermost first (for the window subtitle).
+    var ancestors: [SidebarPage] {
+        func find(_ pages: [SidebarPage], _ trail: [SidebarPage]) -> [SidebarPage]? {
+            for p in pages {
+                if p == self { return trail }
+                if let t = find(p.children, trail + [p]) { return t }
+            }
+            return nil
+        }
+        return find(Self.sections.flatMap(\.pages), []) ?? []
+    }
 
     static func == (a: SidebarPage, b: SidebarPage) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -22,9 +46,9 @@ nonisolated struct SidebarPage: Hashable, Sendable {
     }
 
     static let sample = SidebarPage(id: "sample", title: "On writing slowly", symbol: "doc.text",
-                                    parentTitle: "Essays", text: { SampleDocuments.editorSample })
+                                    text: { SampleDocuments.editorSample })
     static let long = SidebarPage(id: "long", title: "A very long note", symbol: "doc.text",
-                                  parentTitle: "Spikes", text: { SidebarPage.longText() })
+                                  text: { SidebarPage.longText() })
 
     struct Section: Sendable {
         let title: String?
@@ -41,11 +65,13 @@ nonisolated struct SidebarPage: Hashable, Sendable {
             SidebarPage(id: "projects", title: "Projects", symbol: "hammer"),
         ]),
         Section(title: "Pages", pages: [
-            SidebarPage(id: "essays", title: "Essays", symbol: "folder", children: [
+            SidebarPage(id: "essays", title: "Essays", symbol: "doc.text", children: [
                 sample,
-                SidebarPage(id: "native", title: "Why native still matters", symbol: "doc.text"),
+                SidebarPage(id: "native", title: "Why native still matters", symbol: "doc.text", children: [
+                    SidebarPage(id: "native-notes", title: "Notes on AppKit", symbol: "doc.text"),
+                ]),
             ]),
-            SidebarPage(id: "spikes", title: "Spikes", symbol: "folder", children: [long]),
+            SidebarPage(id: "spikes", title: "Spikes", symbol: "doc.text", children: [long]),
             SidebarPage(id: "tokyo", title: "도쿄 여행", symbol: "airplane"),
         ]),
     ]

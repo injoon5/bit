@@ -28,7 +28,7 @@ final class EditorViewController: UIViewController {
             textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         if let font = LaunchOptions.current.font { setFont(font) }
-        textView.load(page.text?() ?? "# \(page.title)\n")
+        textView.load(page.body)
 
         // M0: a stock pull-down menu. M1 replaces it with the "Aa" sheet (PLAN §1).
         let fontMenu = UIMenu(title: "Font", options: .displayInline, children: PageFont.allCases.map { font in

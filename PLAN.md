@@ -77,6 +77,8 @@ Page
   createdAt, updatedAt, trashedAt?      (trash, 30 days — Q26)
   clocks        [field: HLC]
 
+Nesting (Q-Q): **pages only, no folders.** Every item is a page with its own body, and any page can have child pages (`parentId`). A page with an empty body works as a folder. One kind of thing, one default icon.
+
 Collection schema: on the collection page → [{key, name, type, options}], views [{type: table|list|gallery, sort, filter, visibleProps}]
 Link index (derived): sourceId, targetId, range, kind
 Attachment: sha256, mime, size, state; originals kept forever; iPhone downloads on demand (Q40)
@@ -309,6 +311,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M0-11 | Window title + subtitle instead of the mockup's toolbar breadcrumb | Stock unified toolbar title; looks native on 27 |
 | M0-12 | Op log protocol: `push`/`ack`/`ops`, `seq` assigned by the DO, dedupe by `opId`, HLC as a sortable string `wallMs-counter-node` | Simple, idempotent; LWW compares strings anywhere |
 | M0-13 | Bundle id `dev.ij5.bit` on both platforms | Same app for Handoff later |
+| M0-15 | Every page opens, including pages with children; its children nest under it in the sidebar (disclosure triangle on the Mac, outline disclosure with `.cell` style on iPhone, like folders in Notes: a tap on the row opens, only the chevron expands). Window subtitle shows the ancestor path | User request after M0. Matches the data model: nesting is `parentId`, not folders |
 | M0-14 | iOS "go to top" uses `setContentOffset`, not `scrollRangeToVisible` | The latter doesn't scroll back to the start on a TextKit 2 `UITextView` (27.3) |
 
 **Answers after M0**
@@ -317,7 +320,8 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 |---|---|
 | Q-N Date chips | **ISO dates** as typed (`2026-11-29`). The chip is styled text only; no display text that differs from storage |
 | Q-O Signing | Real devices soon. Team ID goes in `Config/Local.xcconfig` (gitignored, read by `Config/Signing.xcconfig`); no team id in the repo |
-| Q-P Page icons | **SF Symbols only**: no emoji, no custom icon art (icons are hard to do well). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Notes (`doc.text`), pages with children (`folder`) and collections (`square.grid.2x2`) get a default. What you customize is mainly **color**: each page can take a system color (`.systemRed` … `.systemGray`, or the default tint), plus optionally a different symbol from a curated list. One small picker covers both, because neither SDK has a symbol picker: an `NSPopover` on the Mac, a sheet on iPhone, each with a stock color row and a stock collection-view grid. System colors keep light/dark and Increase Contrast for free |
+| Q-Q Folders vs nested pages | **Pages only.** No folder kind; any page can contain pages, and an empty page works as a folder (see §2, M0-15) |
+| Q-P Page icons | **SF Symbols only**: no emoji, no custom icon art (icons are hard to do well). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Pages (`doc.text`, with or without children: there are no folders) and collections (`square.grid.2x2`) get a default. What you customize is mainly **color**: each page can take a system color (`.systemRed` … `.systemGray`, or the default tint), plus optionally a different symbol from a curated list. One small picker covers both, because neither SDK has a symbol picker: an `NSPopover` on the Mac, a sheet on iPhone, each with a stock color row and a stock collection-view grid. System colors keep light/dark and Increase Contrast for free |
 
 ## 16. M1 plan (proposed)
 

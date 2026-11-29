@@ -12,9 +12,13 @@ final class LibraryViewController: UICollectionViewController {
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
 
     init() {
-        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        config.headerMode = .firstItemInSection
-        super.init(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        // The untitled first section (Today, Journal) has no header row.
+        let layout = UICollectionViewCompositionalLayout { section, environment in
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            config.headerMode = SidebarPage.sections[section].title == nil ? .none : .firstItemInSection
+            return .list(using: config, layoutEnvironment: environment)
+        }
+        super.init(collectionViewLayout: layout)
         title = "Library"
     }
 
@@ -33,9 +37,12 @@ final class LibraryViewController: UICollectionViewController {
             content.text = page.title
             content.image = UIImage(systemName: page.symbol)
             cell.contentConfiguration = content
+            // Like folders in Notes: a page with children shows only the
+            // outline chevron. Tapping the row opens the page; only the
+            // chevron expands it (style .cell, not .header).
             cell.accessories = page.children.isEmpty
                 ? [.disclosureIndicator()]
-                : [.outlineDisclosure(options: .init(style: .header))]
+                : [.outlineDisclosure(options: .init(style: .cell))]
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, indexPath, item in
             switch item {
@@ -45,13 +52,17 @@ final class LibraryViewController: UICollectionViewController {
         }
         for (i, section) in SidebarPage.sections.enumerated() {
             var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            let header = Item.header(section.title ?? "Today")
-            snapshot.append([header])
-            func add(_ pages: [SidebarPage], to parent: Item) {
+            func add(_ pages: [SidebarPage], to parent: Item?) {
                 snapshot.append(pages.map(Item.page), to: parent)
                 for p in pages where !p.children.isEmpty { add(p.children, to: .page(p)) }
             }
-            add(section.pages, to: header)
+            if let title = section.title {
+                let header = Item.header(title)
+                snapshot.append([header])
+                add(section.pages, to: header)
+            } else {
+                add(section.pages, to: nil)
+            }
             snapshot.expand(snapshot.items)
             dataSource.apply(snapshot, to: i, animatingDifferences: false)
         }
@@ -59,7 +70,7 @@ final class LibraryViewController: UICollectionViewController {
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .page(let page) = dataSource.itemIdentifier(for: indexPath), page.children.isEmpty else { return }
+        guard case .page(let page) = dataSource.itemIdentifier(for: indexPath) else { return }
         open(page, animated: true)
     }
 

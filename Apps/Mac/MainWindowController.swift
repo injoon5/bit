@@ -50,10 +50,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func open(_ page: SidebarPage) {
-        guard let text = page.text?() else { return }
-        editor.load(text)
+        editor.load(page.body)
         window?.title = page.title
-        window?.subtitle = page.parentTitle ?? ""
+        window?.subtitle = page.ancestors.map(\.title).joined(separator: " › ")
     }
 
     @objc func runBenchmarks(_ sender: Any?) {

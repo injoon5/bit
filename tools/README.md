@@ -21,3 +21,8 @@ front first and stop if they can't.
 
 Note: the iOS Simulator's app is also a host process named `bit`; target the
 Mac app with `pgrep -f "Release/bit.app/Contents/MacOS/bit"`.
+
+`-BitBackground YES` launches the app without activating it, so checks run
+while you use the Mac (the typing benchmark uses it). `-BitShow spelling`,
+`tabletest`, `images -BitImages <dir>`, `print`, `export` drive M3 features
+without keystrokes and log what they find.

@@ -216,6 +216,12 @@ public final class BitTextView: UITextView {
     // MARK: - Tables (D8)
 
     private var tableGrids: [BitTableGrid] = []
+    /// Set while a table cell field resigns (see `BitTableGrid.onFieldResigning`).
+    private var refusesFocus = false
+
+    override public func becomeFirstResponder() -> Bool {
+        refusesFocus ? false : super.becomeFirstResponder()
+    }
     private var tableLayoutPending = false
 
     private func setNeedsTableLayout() {
@@ -248,9 +254,15 @@ public final class BitTextView: UITextView {
             }
             grid.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
             grid.onDelete = { [weak self] in self?.deleteTable(at: n) }
-            grid.onEdit = { [weak self] in
-                guard let self else { return }
-                self.callbacks.editTable?(block.table) { [weak self] t in self?.replaceTable(at: n, with: t) }
+            grid.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
+            grid.onReveal = { [weak self, weak grid] rect in
+                guard let self, let grid else { return }
+                self.scrollRectToVisible(grid.convert(rect, to: self), animated: true)
+            }
+            grid.onEdit = { [weak self, weak grid] in
+                guard let self, let grid else { return }
+                // The grid's table, not `block.table`: a cell edit may have just landed.
+                self.callbacks.editTable?(grid.table) { [weak self] t in self?.replaceTable(at: n, with: t) }
             }
             guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
                   let fragment = tlm.textLayoutFragment(for: location) else { continue }

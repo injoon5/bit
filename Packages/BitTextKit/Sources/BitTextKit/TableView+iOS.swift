@@ -5,12 +5,26 @@ import BitKit
 /// A pipe table on iPhone (D8): a read-only grid over the space its first
 /// line reserves, in the same quiet style as the Mac and print (rules above
 /// and below, hairlines between rows, a semibold header). Wide tables scroll
-/// sideways. Tap to edit in a sheet; long-press for quick actions.
-final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
+/// sideways. A tap on a cell edits it in place (M4-1): a field over the cell,
+/// Return / Tab move on like the Mac, each committed cell is one undoable
+/// text edit of one line. A tap on the header row opens the sheet for the
+/// table's structure; long-press for quick actions.
+final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate {
 
     var onEdit: (() -> Void)?
     var onChange: ((PipeTable) -> Void)?
     var onDelete: (() -> Void)?
+    /// Asks the text view to scroll a rect (in this view's coordinates) into view.
+    var onReveal: ((CGRect) -> Void)?
+    /// Around the field's resign: UIKit's focus system (with a hardware
+    /// keyboard) hands focus to the text view, which would reveal the title's `#`.
+    var onFieldResigning: ((Bool) -> Void)?
+
+    /// The cell being edited: a storage row (not a display row) and a column.
+    private var editing: (row: Int, column: Int)?
+    private let field = GridCellField()
+    private var widths: [CGFloat] = []
+    private var keyboardObserver: NSObjectProtocol?
 
     private(set) var table: PipeTable
     private var theme: EditorTheme
@@ -31,11 +45,24 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
         scroll.clipsToBounds = true
         scroll.addSubview(content)
         addSubview(scroll)
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.delegate = self
+        addGestureRecognizer(tap)
         addInteraction(UIContextMenuInteraction(delegate: self))
+        field.delegate = self
+        field.isHidden = true
+        field.onTab = { [weak self] step in self?.move(by: step, addingRows: true) }
+        content.addSubview(field)
         isAccessibilityElement = true
         accessibilityTraits = .button
         update(table: table, theme: theme, force: true)
+        keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.revealEditingCell() }
+        }
+    }
+
+    isolated deinit {
+        if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
     }
 
     @available(*, unavailable)
@@ -46,7 +73,8 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
         table = new
         theme = newTheme
         accessibilityLabel = "Table, \(table.columnCount) columns, \(table.rows.count) rows: " + table.header.joined(separator: ", ")
-        accessibilityHint = "Opens the table editor"
+        accessibilityHint = "Tap a cell to edit it, or the header row to edit columns"
+        if let e = editing, e.row >= table.rows.count || e.column >= table.columnCount { endEditing(commit: false) }
         setNeedsLayout()
     }
 
@@ -57,6 +85,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
         let padding = (theme.bodySize * 0.5).rounded()
         let column = bounds.width - margins.left - margins.right
         let widths = TableCellText.columnWidths(table, theme: theme, available: column, padding: padding)
+        self.widths = widths
         let contentWidth = widths.reduce(0, +)
         let wasAtStart = scroll.contentOffset.x <= -scroll.contentInset.left + 0.5
         scroll.frame = CGRect(x: 0, y: m, width: bounds.width, height: h * CGFloat(table.rows.count + 1) + 1)
@@ -65,9 +94,146 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
         scroll.contentSize = content.frame.size
         if wasAtStart { scroll.contentOffset.x = -margins.left }
         content.configure(table: table, theme: theme, widths: widths, rowHeight: h, padding: padding)
+        if let e = editing, let r = cellRect(row: e.row, column: e.column) { field.frame = r.insetBy(dx: 2, dy: 2) }
     }
 
-    @objc private func tapped() { onEdit?() }
+    // MARK: - Editing in place (M4-1)
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        let p = g.location(in: content)
+        let h = theme.tableRowHeight
+        let displayRow = Int(floor(p.y / h)) - 1
+        guard p.y >= 0 else { return }
+        if displayRow < 0 {
+            // The header row: structure lives in the sheet. The cell commits
+            // first and the keyboard goes; the sheet comes up on the next turn.
+            let wasEditing = editing != nil
+            endEditing(commit: true)
+            if wasEditing { DispatchQueue.main.async { [weak self] in self?.onEdit?() } } else { onEdit?() }
+            return
+        }
+        let order = table.displayOrder()
+        guard displayRow < order.count, let c = column(at: p.x) else { return }
+        begin(row: order[displayRow], column: c)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.view !== field        // taps inside the field place its caret
+    }
+
+    private func column(at x: CGFloat) -> Int? {
+        var left: CGFloat = 0
+        for (c, w) in widths.enumerated() {
+            if x < left + w { return c }
+            left += w
+        }
+        return widths.isEmpty ? nil : widths.count - 1
+    }
+
+    /// A cell's frame in `content`, by its storage row.
+    private func cellRect(row: Int, column c: Int) -> CGRect? {
+        guard let displayRow = table.displayOrder().firstIndex(of: row), c < widths.count else { return nil }
+        let h = theme.tableRowHeight
+        let x = widths.prefix(c).reduce(0, +)
+        return CGRect(x: x, y: h * CGFloat(displayRow + 1), width: widths[c], height: h)
+    }
+
+    private func begin(row: Int, column c: Int) {
+        if let e = editing, e.row == row, e.column == c { return }
+        endEditing(commit: true, resign: false)
+        guard row < table.rows.count, c < table.columnCount else { return }
+        editing = (row, c)
+        let padding = (theme.bodySize * 0.5).rounded()
+        field.font = BitFonts.font(theme.font, size: theme.tableFontSize)
+        field.textAlignment = table.align[c] == .center ? .center : table.align[c] == .right ? .right : .natural
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: padding - 2, height: 1))
+        field.leftViewMode = .always
+        field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: padding - 2, height: 1))
+        field.rightViewMode = .always
+        field.text = table.rows[row][c]         // raw markdown while editing, like the Mac
+        field.returnKeyType = isLastCell(row: row, column: c) ? .done : .next
+        field.accessibilityLabel = table.header[c].isEmpty ? "Column \(c + 1)" : table.header[c]
+        setNeedsLayout()
+        layoutIfNeeded()
+        field.isHidden = false
+        field.becomeFirstResponder()
+        // The value is selected, like a Mac cell: typing replaces it, a tap places the caret.
+        field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+        revealEditingCell()
+    }
+
+    private func isLastCell(row: Int, column c: Int) -> Bool {
+        table.displayOrder().last == row && c == table.columnCount - 1
+    }
+
+    /// Writes the cell back (one line of text changes) and hides the field.
+    private func endEditing(commit: Bool, resign: Bool = true) {
+        guard let e = editing else { return }
+        editing = nil
+        let value = PageText.nfc(field.text ?? "")
+        if resign {
+            field.isHidden = true
+            if field.isFirstResponder {
+                onFieldResigning?(true)
+                field.resignFirstResponder()
+                DispatchQueue.main.async { [weak self] in self?.onFieldResigning?(false) }
+            }
+        }
+        guard commit, e.row < table.rows.count, e.column < table.columnCount, value != table.rows[e.row][e.column] else { return }
+        var t = table
+        t.rows[e.row][e.column] = value
+        table = t              // shown at once; the text edit comes back as the same table
+        onChange?(t)
+        setNeedsLayout()
+    }
+
+    /// Return and Tab: the next cell, wrapping to the next row. Tab past the
+    /// last cell adds a row (like the Mac); Return there ends editing.
+    private func move(by step: Int, addingRows: Bool) {
+        guard let e = editing else { return }
+        let order = table.displayOrder()
+        let n = table.columnCount
+        guard let displayRow = order.firstIndex(of: e.row) else { return endEditing(commit: true) }
+        let last = displayRow * n + e.column + step >= table.rows.count * n
+        endEditing(commit: true, resign: last && !addingRows)
+        var index = displayRow * n + e.column + step
+        if index >= table.rows.count * n {
+            guard addingRows else { return }
+            var t = table
+            t.rows.append(Array(repeating: "", count: n))
+            table = t
+            onChange?(t)
+            begin(row: t.rows.count - 1, column: 0)     // empty cells sort last: the new row is the last one shown
+            return
+        }
+        index = max(0, index)
+        let newOrder = table.displayOrder()
+        let r = index / n
+        guard r < newOrder.count else {
+            field.isHidden = true
+            onFieldResigning?(true)
+            field.resignFirstResponder()
+            DispatchQueue.main.async { [weak self] in self?.onFieldResigning?(false) }
+            return
+        }
+        begin(row: newOrder[r], column: index % n)
+    }
+
+    private func revealEditingCell() {
+        guard let e = editing, let r = cellRect(row: e.row, column: e.column) else { return }
+        scroll.scrollRectToVisible(r.insetBy(dx: -max(margins.left, margins.right), dy: 0), animated: true)
+        onReveal?(content.convert(r, to: self).insetBy(dx: 0, dy: -theme.tableRowHeight))
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        move(by: 1, addingRows: false)
+        return false
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField, reason: UITextField.DidEndEditingReason) {
+        // Focus went elsewhere (the text, another app): keep what was typed.
+        if editing != nil { endEditing(commit: true) }
+    }
 
     // MARK: - Quick actions
 
@@ -109,6 +275,48 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate {
             ])
         })
     }
+}
+
+/// The field over a cell being edited. Tab / ⇧Tab on a hardware keyboard
+/// move between cells instead of leaving the field.
+private final class GridCellField: UITextField {
+    var onTab: ((Int) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        borderStyle = .none
+        backgroundColor = .systemBackground
+        layer.cornerRadius = 6
+        layer.borderWidth = 1.5
+        layer.borderColor = UIColor.tintColor.cgColor
+        smartQuotesType = .no
+        smartDashesType = .no
+        smartInsertDeleteType = .no
+        inlinePredictionType = .no
+        writingToolsBehavior = .none
+        mathExpressionCompletionType = .no
+        autocapitalizationType = .sentences
+        clearButtonMode = .never
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        layer.borderColor = tintColor.cgColor
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(nextCell))
+        let back = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(previousCell))
+        tab.wantsPriorityOverSystemBehavior = true
+        back.wantsPriorityOverSystemBehavior = true
+        return [tab, back]
+    }
+
+    @objc private func nextCell() { onTab?(1) }
+    @objc private func previousCell() { onTab?(-1) }
 }
 
 /// Draws the grid: text per cell, rules and hairlines. One view, no per-cell

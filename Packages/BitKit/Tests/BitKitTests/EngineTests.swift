@@ -243,6 +243,33 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(a.store.page(page.id) == nil)
     }
 
+    /// One device moves a page under a parent that the other deletes for
+    /// good: the tombstone misses it (it wasn't in that subtree there), so it
+    /// must come back at the top level on both instead of dangling.
+    @Test func pageUnderADeletedParentIsRehomed() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let parent = try await a.store.createPage(title: "Parent")
+        let child = try await a.store.createPage(title: "Moved in")
+        await settle([a, b])
+
+        await offline([a, b])
+        try await a.store.move(child.id, toParent: parent.id, index: 0)
+        try await b.store.trash(parent.id)
+        try await b.store.deleteForever(parent.id)
+        await settle([b])
+        await settle([a, b])
+
+        for d in [a, b] {
+            #expect(d.store.page(parent.id) == nil)
+            let p = try #require(d.store.page(child.id))
+            #expect(p.parentId == nil)
+            #expect(d.store.summaries().contains { $0.id == child.id })
+            #expect(d.store.outboxCount == 0)
+        }
+        #expect(a.store.page(child.id)?.sortKey == b.store.page(child.id)?.sortKey)
+    }
+
     /// Both devices make today's note offline (same id, both from the
     /// template) and write in it: one page, both lines, no conflict.
     @Test func dailyNoteCreatedOnTwoDevices() async throws {

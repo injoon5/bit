@@ -278,6 +278,28 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 let r = editor.textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: &actual)
                 benchLog("empty page caret rect \(r) font \(String(describing: editor.textView.typingAttributes[.font]))")
             }
+        case "emptycaret":
+            // M2-30 check: the caret on a blank line, and whether AppKit resets
+            // the insertion indicator's frame later (blink, layout, typing).
+            editor.placeCaret(after: UserDefaults.standard.string(forKey: "BitCaretAfter") ?? "when they don't.")
+            Task { @MainActor in
+                let tv = editor.textView
+                @MainActor func log(_ label: String) {
+                    let ind = tv.subviews.first { $0 is NSTextInsertionIndicator }
+                    benchLog("emptycaret \(label): indicator \(ind.map { "\($0.frame)" } ?? "none") sel \(tv.selectedRange().location)")
+                }
+                // The blank line after the first paragraph.
+                tv.moveRight(nil)
+                for t in [100, 400, 900, 1500, 2500] {
+                    try? await Task.sleep(for: .milliseconds(t == 100 ? 100 : 400))
+                    log("\(t) ms")
+                }
+                tv.insertText("x", replacementRange: tv.selectedRange())
+                try? await Task.sleep(for: .milliseconds(200)); log("after typing x")
+                tv.deleteBackward(nil)
+                try? await Task.sleep(for: .milliseconds(200)); log("after delete")
+                try? await Task.sleep(for: .milliseconds(1500)); log("idle 1.5 s")
+            }
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())

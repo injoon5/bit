@@ -99,6 +99,8 @@ extension Store {
         public var conflicts = 0
         /// Pages re-created because a tombstone arrived over an unsent edit.
         public var recovered: [String] = []
+        /// Pages whose parent was deleted for good (here or elsewhere): moved to the top level.
+        public var rehomed: [String] = []
     }
 
     /// Applies remote ops (seq order) and persists `lastSeq` in the same transaction.
@@ -122,6 +124,7 @@ extension Store {
                 try self.applyPageOp(op, hlc: hlc, db: db, result: &result)
                 result.applied += 1
             }
+            if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
             try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('hlc', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                            arguments: [self.clock.withLock { $0.last }.description])
             if let lastSeq {
@@ -131,7 +134,7 @@ extension Store {
             return result
         }
         // A merge result is a new local op: let the engine send it.
-        if !result.merged.isEmpty || !result.recovered.isEmpty { localChangesContinuation.yield() }
+        if !result.merged.isEmpty || !result.recovered.isEmpty || !result.rehomed.isEmpty { localChangesContinuation.yield() }
         return result
     }
 
@@ -246,6 +249,31 @@ extension Store {
             try Self.enqueue(entity: "page", id: page.id, fields: ["body": .string(mergedBody)], tx: tx)
             try db.execute(sql: "UPDATE page SET clocks = json_set(clocks, '$.body', ?) WHERE id = ?", arguments: [tick.description, page.id])
         }
+    }
+
+    /// A page whose parent no longer exists: one device moved it under a page
+    /// another device deleted for good, so the tombstone missed it (it wasn't
+    /// in that subtree there). It would dangle, invisible in every tree. Move
+    /// it to the end of the top level as a normal local edit, so the server
+    /// and the other devices stop pointing at the deleted parent too. Both
+    /// devices may do this; per-field LWW settles on one sort key.
+    private nonisolated func rehomeOrphans(db: Database) throws -> [String] {
+        let orphans = try Page.fetchAll(db, sql: """
+            SELECT * FROM page WHERE parentId IS NOT NULL AND parentId NOT IN (SELECT id FROM page)
+            ORDER BY sortKey, id
+            """)
+        guard !orphans.isEmpty else { return [] }
+        let tick = clock.withLock { $0.tick() }
+        let tx = Tx(db: db, hlc: tick, device: deviceId, now: Date())
+        for old in orphans {
+            var page = old
+            page.parentId = nil
+            if page.kind == .note || page.kind == .collection {
+                page.sortKey = FractionalIndex.between(try Self.siblingKeys(parentId: nil, excluding: page.id, db: db).last?.key, nil)
+            }
+            try Self.commit(&page, old: old, tx: tx)
+        }
+        return orphans.map(\.id)
     }
 
     /// The common ancestor for a page both devices made on their own: today's

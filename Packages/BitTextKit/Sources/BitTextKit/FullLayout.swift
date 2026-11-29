@@ -34,6 +34,8 @@ public final class FullLayoutScheduler {
     public var budgetMs: Double = 6
     /// Called once the whole document is laid out (the height is now exact).
     public var onComplete: ((Report) -> Void)?
+    /// The owning view's own hook (refreshes its size); observers can't replace it.
+    var viewDidComplete: (() -> Void)?
 
     public init() {}
 
@@ -67,6 +69,7 @@ public final class FullLayoutScheduler {
         chunks += 1
         generation += 1
         isComplete = true
+        viewDidComplete?()
         onComplete?(Report(totalMs: workMs, chunks: chunks, wallMs: (CACurrentMediaTime() - started) * 1000))
     }
 
@@ -102,6 +105,7 @@ public final class FullLayoutScheduler {
         chunks += 1
         if laidOut >= total {
             isComplete = true
+            viewDidComplete?()
             onComplete?(Report(totalMs: workMs, chunks: chunks, wallMs: (CACurrentMediaTime() - started) * 1000))
         } else {
             schedule(gen)

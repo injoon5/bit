@@ -44,7 +44,11 @@ public final class BitTextView: UITextView {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
-        fullLayout.onComplete = { [weak self] _ in self?.setNeedsLayout() }
+        fullLayout.viewDidComplete = { [weak self] in
+            // The content size is the estimate until the viewport lays out again.
+            self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            self?.setNeedsLayout()
+        }
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
@@ -119,6 +123,31 @@ public final class BitTextView: UITextView {
     /// the start on a TextKit 2 `UITextView` (27.3), so set the offset.
     public func scrollToTop(animated: Bool = false) {
         setContentOffset(CGPoint(x: 0, y: -adjustedContentInset.top), animated: animated)
+    }
+
+    /// Jumps land where the text really is: past the idle layout, positions are
+    /// only estimates, so finish it first. Location 0 is "go to top" (M0-14:
+    /// the stock call doesn't scroll back to the start on TextKit 2).
+    override public func scrollRangeToVisible(_ range: NSRange) {
+        if range.location == 0 && range.length == 0 {
+            scrollToTop()
+            return
+        }
+        if NSMaxRange(range) > fullLayout.laidOutOffset {
+            fullLayout.finishNow()
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            layoutIfNeeded()
+            // UIKit's own path still works from the old content size this turn:
+            // scroll to the range's real rect instead.
+            if let r = textRange(range.location..<NSMaxRange(range)) {
+                let rect = range.length == 0 ? caretRect(for: r.start) : firstRect(for: r)
+                if !rect.isNull, !rect.isInfinite {
+                    scrollRectToVisible(rect.insetBy(dx: 0, dy: -24), animated: false)
+                    return
+                }
+            }
+        }
+        super.scrollRangeToVisible(range)
     }
 
     private func textRange(_ r: Range<Int>) -> UITextRange? {

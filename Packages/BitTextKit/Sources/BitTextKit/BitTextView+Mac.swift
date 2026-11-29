@@ -43,7 +43,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
-        fullLayout.onComplete = { [weak self] _ in self?.needsLayout = true }
+        fullLayout.viewDidComplete = { [weak self] in
+            // The height is the estimate until the viewport lays out again.
+            self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            self?.needsLayout = true
+        }
         configure()
         installFallbackGuard()
         delegate = self

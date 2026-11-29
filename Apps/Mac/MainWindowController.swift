@@ -85,7 +85,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: - Navigation
 
-    /// Where the window is.
     var location: Place? {
         switch content.mode {
         case .page: pageId.map(Place.page)

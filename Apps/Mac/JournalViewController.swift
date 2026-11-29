@@ -236,7 +236,6 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
         cell.focusEnd()
     }
 
-    /// Opens a day as its own page.
     func open(_ day: JournalDay) {
         if let id = day.pageId { onOpenPage?(id) } else { onOpenDate?(day.iso) }
     }

@@ -132,13 +132,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.textField = text
         if image {
             let iv = NSImageView()
+            // A fixed slot keeps titles aligned. Never scale the symbol to fit
+            // it: AppKit already sizes sidebar symbols (larger at the top level,
+            // smaller when nested), and shrinking wide ones (books, hammer) made
+            // them look smaller than narrow ones (page).
+            iv.imageScaling = .scaleNone
             iv.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(iv)
             cell.imageView = iv
             NSLayoutConstraint.activate([
                 iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
                 iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 18),
+                iv.widthAnchor.constraint(equalToConstant: 22),
                 text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
             ])
         } else {

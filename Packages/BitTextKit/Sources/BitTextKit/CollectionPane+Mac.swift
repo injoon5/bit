@@ -13,6 +13,8 @@ import BitKit
 /// - **List:** a stock source-style list (icon, title, two properties).
 /// - **Gallery:** an `NSCollectionView` of cards: the page's first image
 ///   (the M3 blob thumbnails) or its first lines.
+/// - **Calendar:** a drawn month grid (`CalendarGridView`) by a date property,
+///   with the month's name and back / Today / forward in the toolbar.
 ///
 /// The same view shows a whole collection page (under its text) and a
 /// ` ```bit-view ``` ` block inside any page (`embedded`, a fixed view, a
@@ -39,13 +41,26 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private var observation: StoreObservation?
 
     private let bar = NSStackView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = LinkButton()
+    private var collectionTitle = ""
     private let switcher = NSSegmentedControl()
-    private let sortButton = NSPopUpButton(frame: .zero, pullsDown: true)
-    private let filterButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let sortButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    private let filterButton = BarPopUpButton(frame: .zero, pullsDown: true)
     private let newButton = NSButton()
-    private let more = NSButton()
+    private let more = LinkButton()
     private let empty = NSTextField(labelWithString: "No pages yet")
+    private var cursorTracker: OverlayCursorTracker?
+
+    // The calendar (2-3).
+    private let calendarGrid = CalendarGridView()
+    private let monthLabel = NSTextField(labelWithString: "")
+    private let previousMonth = NSButton()
+    private let todayButton = NSButton()
+    private let nextMonth = NSButton()
+    private let dateButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    private let addDate = NSButton(title: "Add Date Property", target: nil, action: nil)
+    /// The month shown; nil = this month.
+    private var month: MonthGrid?
 
     private let tableScroll = NSScrollView()
     private let table = PaneTableView()
@@ -69,6 +84,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         buildTable()
         buildList()
         buildGallery()
+        buildCalendar()
         empty.textColor = .tertiaryLabelColor
         empty.font = .systemFont(ofSize: NSFont.systemFontSize)
         addSubview(empty)
@@ -78,6 +94,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         more.target = self
         more.action = #selector(openCollection)
         addSubview(more)
+        cursorTracker = OverlayCursorTracker(self)
         if let store = CollectionSupport.store {
             observation = store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         }
@@ -91,9 +108,15 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     // MARK: - Building
 
     private func buildBar() {
+        // A `bit-view` block's name: a link to the collection (the whole label takes the click).
+        titleLabel.isBordered = false
         titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
-        switcher.segmentCount = 3
+        titleLabel.alignment = .left
+        titleLabel.target = self
+        titleLabel.action = #selector(titleClicked)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        switcher.segmentCount = CollectionView.Kind.allCases.count
         for (i, kind) in CollectionView.Kind.allCases.enumerated() {
             switcher.setImage(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: kind.title), forSegment: i)
             switcher.setToolTip(kind.title, forSegment: i)
@@ -105,7 +128,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         switcher.target = self
         switcher.action = #selector(switchView(_:))
         switcher.setAccessibilityLabel("View")
-        for (button, symbol, label) in [(sortButton, "arrow.up.arrow.down", "Sort"), (filterButton, "line.3.horizontal.decrease", "Filter")] {
+        for (button, symbol, label) in [(sortButton, "arrow.up.arrow.down", "Sort"), (filterButton, "line.3.horizontal.decrease", "Filter"),
+                                        (dateButton, "calendar", "Date")] {
             button.isBordered = false
             button.controlSize = .small
             button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -124,19 +148,61 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         newButton.bezelStyle = .push
         newButton.controlSize = .small
         newButton.target = self
-        newButton.action = #selector(newRow)
+        newButton.action = #selector(newRow as () -> Void)
         newButton.toolTip = "New page in this collection"
+        dateButton.toolTip = "The date property the calendar uses"
+        monthLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        monthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for (button, symbol, label, action) in [(previousMonth, "chevron.left", "Previous Month", #selector(showPreviousMonth)),
+                                                (nextMonth, "chevron.right", "Next Month", #selector(showNextMonth))] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.showsBorderOnlyWhileMouseInside = true
+            button.controlSize = .small
+            button.contentTintColor = .secondaryLabelColor
+            button.toolTip = label
+            button.target = self
+            button.action = action
+            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        }
+        todayButton.title = "Today"
+        todayButton.bezelStyle = .accessoryBarAction
+        todayButton.showsBorderOnlyWhileMouseInside = true
+        todayButton.controlSize = .small
+        todayButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        todayButton.target = self
+        todayButton.action = #selector(showThisMonth)
+        todayButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for v in [titleLabel, switcher, spacer, sortButton, filterButton, newButton] { bar.addArrangedSubview(v) }
+        for v in [titleLabel, switcher, spacer, monthLabel, previousMonth, todayButton, nextMonth, dateButton, sortButton, filterButton, newButton] {
+            bar.addArrangedSubview(v)
+        }
+        bar.setCustomSpacing(10, after: monthLabel)
+        bar.setCustomSpacing(0, after: previousMonth)
+        bar.setCustomSpacing(0, after: todayButton)
+        bar.setCustomSpacing(8, after: nextMonth)
+        for v in [sortButton, filterButton, dateButton] { bar.setCustomSpacing(0, after: v) }
+        bar.setCustomSpacing(6, after: filterButton)
         bar.orientation = .horizontal
         bar.spacing = 6
         bar.alignment = .centerY
         bar.menu = NSMenu()
         bar.menu?.delegate = self
         addSubview(bar)
-        let click = NSClickGestureRecognizer(target: self, action: #selector(titleClicked))
-        titleLabel.addGestureRecognizer(click)
+    }
+
+    private func buildCalendar() {
+        calendarGrid.onOpen = { [weak self] id in self?.onOpen?(id) }
+        calendarGrid.onNew = { [weak self] iso in self?.newRow(dated: iso) }
+        addSubview(calendarGrid)
+        addDate.bezelStyle = .push
+        addDate.controlSize = .small
+        addDate.target = self
+        addDate.action = #selector(addDateProperty)
+        addSubview(addDate)
     }
 
     private func buildTable() {
@@ -232,8 +298,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         else { current = CollectionSupport.currentView(snap) }
         rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
         columns = CollectionSupport.columns(snap, view: current)
-        titleLabel.stringValue = snap.page.title.isEmpty ? "Untitled" : snap.page.title
+        collectionTitle = snap.page.title.isEmpty ? "Untitled" : snap.page.title
+        titleLabel.title = collectionTitle
+        titleLabel.toolTip = "Open \(collectionTitle)"
         titleLabel.isHidden = fixedViewId == nil
+        configureCalendar(snap)
         switcher.selectedSegment = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
         filterButton.item(at: 0)?.title = CollectionSupport.filterTitle(current)
         filterButton.contentTintColor = current.filters.isEmpty ? .secondaryLabelColor : .controlAccentColor
@@ -246,14 +315,56 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         gallery.reloadData()
         let hidden = shownRows < rows.count
         more.isHidden = !hidden
-        more.title = hidden ? "\(rows.count - shownRows) more in \(titleLabel.stringValue) →" : ""
+        more.title = hidden ? "\(rows.count - shownRows) more in \(collectionTitle) →" : ""
         empty.isHidden = !rows.isEmpty
         empty.stringValue = (snap.rows.isEmpty) ? "No pages yet. Click New to add one." : "No pages match the filters."
+        if current.kind == .calendar {
+            // The grid shows even with no rows (a day takes a new one); without a date property, say so.
+            let hasDate = CollectionQuery.calendarDate(current, schema: snap.schema) != nil
+            empty.isHidden = hasDate
+            empty.stringValue = "This collection has no date property."
+            more.isHidden = true
+        }
         needsLayout = true
         onHeightChange?()
     }
 
-    private var shownRows: Int { min(rows.count, maxRows ?? .max) }
+    private var shownRows: Int { current.kind == .calendar ? rows.count : min(rows.count, maxRows ?? .max) }
+
+    private var isCalendar: Bool { current.kind == .calendar }
+
+    private func configureCalendar(_ snap: CollectionSnapshot) {
+        let on = current.kind == .calendar
+        for v in [monthLabel, previousMonth, todayButton, nextMonth] as [NSView] { v.isHidden = !on }
+        let dates = snap.schema.filter { $0.type == .date }
+        let def = CollectionQuery.calendarDate(current, schema: snap.schema)
+        dateButton.isHidden = !on || dates.count < 2
+        dateButton.item(at: 0)?.title = def?.name ?? "Date"
+        guard on else { return }
+        let first = CollectionSupport.firstWeekday()
+        let today = DailyNotes.today()
+        let shown = month.map { MonthGrid(year: $0.year, month: $0.month, firstWeekday: first) } ?? MonthGrid.containing(today, firstWeekday: first)
+        calendarGrid.firstWeekday = first
+        calendarGrid.grid = shown
+        calendarGrid.today = today
+        calendarGrid.compact = fixedViewId != nil
+        calendarGrid.byDay = CollectionQuery.byDay(current, schema: snap.schema, rows: snap.rows)
+        monthLabel.stringValue = Self.monthTitle(shown)
+        todayButton.isEnabled = !(shown.year == MonthGrid.containing(today, firstWeekday: first).year
+                                  && shown.month == MonthGrid.containing(today, firstWeekday: first).month)
+        addDate.isHidden = def != nil
+    }
+
+    private static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMMy")
+        return f
+    }()
+
+    static func monthTitle(_ grid: MonthGrid) -> String {
+        let d = Calendar.current.date(from: DateComponents(year: grid.year, month: grid.month, day: 1, hour: 12)) ?? Date()
+        return monthFormatter.string(from: d)
+    }
 
     private func configureColumns() {
         let wanted = ["title"] + columns.map(\.key)
@@ -302,6 +413,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public func fittingHeight(width: CGFloat) -> CGFloat {
         var h = Self.barHeight + 6
         let n = shownRows
+        if isCalendar {
+            if !addDate.isHidden { return h + 64 }
+            return h + CalendarGridView.height(calendarGrid.grid, compact: calendarGrid.compact) + 6
+        }
         if rows.isEmpty { return h + 44 }
         switch current.kind {
         case .table: h += theme.tableRowHeight * CGFloat(n + 1) + 2 * theme.tableMargin + 1
@@ -323,9 +438,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         tableScroll.isHidden = current.kind != .table || rows.isEmpty
         rules.isHidden = tableScroll.isHidden
         addProperty.isHidden = current.kind != .table || fixedViewId != nil
-        listScroll.isHidden = (current.kind != .list && current.kind != .calendar) || rows.isEmpty
+        listScroll.isHidden = current.kind != .list || rows.isEmpty
         galleryScroll.isHidden = current.kind != .gallery || rows.isEmpty
+        calendarGrid.isHidden = !isCalendar || !addDate.isHidden
+        if !isCalendar { addDate.isHidden = true }
         empty.frame = CGRect(x: 0, y: top + 8, width: w, height: 20)
+        addDate.sizeToFit()
+        addDate.frame.origin = CGPoint(x: 0, y: top + 32)
         var contentBottom = top
         switch current.kind {
         case .table:
@@ -344,9 +463,12 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let s = addProperty.fittingSize
             addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: top + theme.tableMargin + (h - s.height) / 2, width: s.width, height: s.height)
             contentBottom = rules.frame.maxY + theme.tableMargin
-        case .list, .calendar:
+        case .list:
             listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
             contentBottom = listScroll.frame.maxY
+        case .calendar:
+            calendarGrid.frame = CGRect(x: 0, y: top, width: w, height: CalendarGridView.height(calendarGrid.grid, compact: calendarGrid.compact))
+            contentBottom = calendarGrid.frame.maxY
         case .gallery:
             let perRow = max(1, Int((w + 12) / (Self.card.width + 12)))
             // Cards fill the row edge to edge, 12 pt apart.
@@ -382,10 +504,23 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     @objc private func newRow() {
+        // In a calendar, New dates the row today (or the 1st of the month shown), so it lands on the grid.
+        if isCalendar, let snap, CollectionQuery.calendarDate(current, schema: snap.schema) != nil {
+            let today = DailyNotes.today()
+            let grid = calendarGrid.grid
+            return newRow(dated: grid.cells.contains(today) ? today : grid.cells.compactMap { $0 }.first ?? today)
+        }
+        newRow(dated: nil)
+    }
+
+    /// New, or a day in the calendar: a row with the active filters' values
+    /// (so it stays visible) and, from a day, that date.
+    private func newRow(dated iso: String?) {
         let id = collectionId
         guard let store = CollectionSupport.store else { return }
         // Filtered by a select value: the new row starts with it, so it shows.
         var props: [String: PropValue] = [:]
+        if let snap, let iso, let def = CollectionQuery.calendarDate(current, schema: snap.schema) { props[def.key] = .date(iso) }
         if let snap {
             for f in current.filters where f.op == .is {
                 guard let def = snap.schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
@@ -402,6 +537,33 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     @objc private func openCollection() { onOpen?(collectionId) }
     @objc private func titleClicked() { onOpen?(collectionId) }
+
+    @objc private func showPreviousMonth() { stepMonth(-1) }
+    @objc private func showNextMonth() { stepMonth(1) }
+    @objc private func showThisMonth() { month = nil; reloadCalendar() }
+
+    private func stepMonth(_ n: Int) {
+        let first = CollectionSupport.firstWeekday()
+        month = calendarGrid.grid.adding(months: n, firstWeekday: first)
+        reloadCalendar()
+    }
+
+    private func reloadCalendar() {
+        guard let snap else { return }
+        configureCalendar(snap)
+        needsLayout = true
+        onHeightChange?()
+    }
+
+    /// No date property yet: add one (the calendar then uses it).
+    @objc private func addDateProperty() {
+        guard let snap else { return }
+        var schema = snap.schema
+        let names = Set(schema.map { $0.name.lowercased() })
+        let name = ["Date", "Due", "When"].first { !names.contains($0.lowercased()) } ?? "Date \(schema.count + 1)"
+        schema.append(PropDef(name: name, type: .date))
+        CollectionSupport.saveSchema(schema, in: snap)
+    }
 
     @objc private func listClicked() {
         let r = list.clickedRow
@@ -445,10 +607,22 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         guard let snap else { return }
         var items: [CollectionSupport.MenuItem] = []
         if menu === bar.menu {
-            items = [.init("Open \(titleLabel.stringValue)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }]
+            items = [.init("Open \(collectionTitle)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }]
             if let remove = onRemove { items += [.init("", inline: true), .init("Remove from Page", symbol: "trash", destructive: true) { remove() }] }
         } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap, view: current) }
         else if menu === filterButton.menu { items = CollectionSupport.filterMenu(snap, view: current) }
+        else if menu === dateButton.menu {
+            // Several date properties: which one places rows on the calendar (the view's own `dateKey`).
+            let chosen = CollectionQuery.calendarDate(current, schema: snap.schema)?.key
+            let view = current
+            items = snap.schema.filter { $0.type == .date }.map { def in
+                .init(def.name, symbol: "calendar", checked: def.key == chosen) {
+                    var v = view
+                    v.dateKey = def.key
+                    CollectionSupport.save(v, in: snap)
+                }
+            }
+        }
         else if menu === table.headerView?.menu {
             let c = table.headerView.map { $0.column(at: $0.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) } ?? -1
             if c > 0, c < table.tableColumns.count, let def = columns.first(where: { $0.key == table.tableColumns[c].identifier.rawValue }) {
@@ -461,7 +635,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             }.map { var m = $0; m.title = "Add \($0.title) Property"; return m }
         }
         let built = CollectionSupport.nsMenu(items)
-        let keepTitle = (menu === sortButton.menu || menu === filterButton.menu) ? menu.items.first : nil
+        let keepTitle = (menu === sortButton.menu || menu === filterButton.menu || menu === dateButton.menu) ? menu.items.first : nil
         menu.removeAllItems()
         if let keepTitle { menu.addItem(keepTitle) }       // a pull-down's first item is its title
         for item in built.items { built.removeItem(item); menu.addItem(item) }
@@ -603,6 +777,91 @@ protocol ValueCellOwner: AnyObject, NSTextFieldDelegate, NSTokenFieldDelegate {
 
 extension MacCollectionPane: @MainActor ValueCellOwner {}
 
+/// A toolbar pull-down (Sort, Filter, Date) whose click area is the whole
+/// bar height and a little either side of its label, not just the glyphs:
+/// the gaps between the bar's items take the click of the item they belong to.
+final class BarPopUpButton: NSPopUpButton {
+    static let padding: CGFloat = 6
+    override var intrinsicContentSize: NSSize {
+        let s = super.intrinsicContentSize
+        return NSSize(width: s.width + 2 * Self.padding, height: max(s.height, 24))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        // The label stays where a tight button would draw it.
+        cell?.draw(withFrame: bounds.insetBy(dx: Self.padding, dy: 0), in: self)
+    }
+}
+
+extension MacCollectionPane {
+    /// `-BitShow cursors`: probes over this pane's parts (`report(name, view, point in view)`).
+    func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
+        func mid(_ v: NSView) -> NSPoint { NSPoint(x: v.bounds.midX, y: v.bounds.midY) }
+        report("bar", bar, NSPoint(x: bar.bounds.midX, y: 4))
+        for (name, v) in [("title", titleLabel as NSView), ("switcher", switcher), ("sort", sortButton), ("filter", filterButton), ("new", newButton)]
+            where !v.isHidden && v.window != nil { report(name, v, mid(v)) }
+        if !tableScroll.isHidden, table.numberOfRows > 0 {
+            let r0 = table.rect(ofRow: 0)
+            report("table.rowTitle", table, NSPoint(x: 16, y: r0.midY))
+            if table.numberOfColumns > 2 { report("table.value", table, NSPoint(x: table.rect(ofColumn: 2).minX + 12, y: r0.midY)) }
+        }
+        if !listScroll.isHidden, list.numberOfRows > 0 { let r = list.rect(ofRow: 0); report("list.row", list, NSPoint(x: r.maxX - 40, y: r.midY)) }
+        if !galleryScroll.isHidden, let item = gallery.item(at: IndexPath(item: 0, section: 0)) { report("gallery.card", item.view, NSPoint(x: 8, y: 8)) }
+        if !calendarGrid.isHidden { report("calendar", calendarGrid, NSPoint(x: calendarGrid.bounds.midX, y: calendarGrid.bounds.midY)) }
+        if !more.isHidden { report("more", more, mid(more)) }
+    }
+
+    struct HitProbe { let name: String; let view: NSView; let point: NSPoint; var clicks = 1 }
+
+    /// `-BitShow hits`: the places that should take a click, and where.
+    func hitProbes() -> [HitProbe] {
+        var out: [HitProbe] = []
+        layoutSubtreeIfNeeded()
+        if !titleLabel.isHidden {
+            out.append(HitProbe(name: "title", view: titleLabel, point: NSPoint(x: titleLabel.bounds.maxX - 2, y: titleLabel.bounds.midY)))
+        }
+        if !tableScroll.isHidden, table.numberOfRows > 0 {
+            let r = table.rect(ofRow: 0), c = table.rect(ofColumn: 0)
+            out.append(HitProbe(name: "table.title(text)", view: table, point: NSPoint(x: c.minX + 30, y: r.midY)))
+            out.append(HitProbe(name: "table.title(after text)", view: table, point: NSPoint(x: c.maxX - 6, y: r.midY)))
+        }
+        if !listScroll.isHidden, list.numberOfRows > 0 {
+            let r = list.rect(ofRow: 0)
+            out.append(HitProbe(name: "list.row(title)", view: list, point: NSPoint(x: r.minX + 60, y: r.midY - 6)))
+            out.append(HitProbe(name: "list.row(right edge)", view: list, point: NSPoint(x: r.maxX - 4, y: r.midY)))
+        }
+        if !galleryScroll.isHidden, let item = gallery.item(at: IndexPath(item: 0, section: 0)) {
+            let b = item.view.bounds
+            out.append(HitProbe(name: "gallery.card(image)", view: item.view, point: NSPoint(x: b.midX, y: b.maxY - 30)))
+            out.append(HitProbe(name: "gallery.card(empty corner)", view: item.view, point: NSPoint(x: b.maxX - 4, y: 4)))
+        }
+        if !calendarGrid.isHidden, let day = calendarGrid.byDay.keys.sorted().first(where: { calendarGrid.grid.cells.contains($0) }),
+           let i = calendarGrid.grid.cells.firstIndex(of: day) {
+            let w = calendarGrid.bounds.width / 7, h = CalendarGridView.cellHeight(compact: calendarGrid.compact)
+            let x = CGFloat(i % 7) * w, y = CalendarGridView.headerHeight + CGFloat(i / 7) * h
+            out.append(HitProbe(name: "calendar.chip(\(day))", view: calendarGrid, point: NSPoint(x: x + w / 2, y: y + CalendarGridView.dayTop + 8)))
+            if let empty = calendarGrid.grid.cells.firstIndex(where: { $0 != nil && calendarGrid.byDay[$0!] == nil }) {
+                let ex = CGFloat(empty % 7) * w, ey = CalendarGridView.headerHeight + CGFloat(empty / 7) * h
+                out.append(HitProbe(name: "calendar.day(double-click \(calendarGrid.grid.cells[empty]!))", view: calendarGrid,
+                                    point: NSPoint(x: ex + w / 2, y: ey + h - 10), clicks: 2))
+            }
+        }
+        if !more.isHidden { out.append(HitProbe(name: "more", view: more, point: NSPoint(x: more.bounds.maxX - 3, y: more.bounds.midY))) }
+        return out
+    }
+
+    /// Runs `body` with opens and new rows recorded instead of done.
+    func recording(_ body: () async -> Void) async -> [String] {
+        var log: [String] = []
+        let open = onOpen, new = calendarGrid.onNew
+        onOpen = { log.append("open \($0 == self.collectionId ? "collection" : "row \($0.prefix(6))")") }
+        calendarGrid.onNew = { log.append("new row dated \($0)") }
+        await body()
+        onOpen = open
+        calendarGrid.onNew = new
+        return log
+    }
+}
+
 /// Value cells take the first click (like the M3 table).
 private final class PaneTableView: NSTableView {
     weak var owner: MacCollectionPane?
@@ -615,7 +874,7 @@ private final class PaneTableView: NSTableView {
 
 /// The title: a link-style button with the page's icon; a click opens the page.
 private final class TitleCell: NSTableCellView {
-    let button = NSButton()
+    let button = LinkButton()
     private var padding: CGFloat = 8
 
     init() {

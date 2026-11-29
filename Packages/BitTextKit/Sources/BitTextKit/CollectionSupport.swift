@@ -13,6 +13,9 @@ public enum CollectionSupport {
 
     /// Set by the app at launch.
     nonisolated(unsafe) public static var store: Store?
+    /// The week's first day for calendar views (Settings ▸ Journal, M4-26;
+    /// `Calendar.firstWeekday`: 2 = Monday). Set by the app at launch.
+    nonisolated(unsafe) public static var firstWeekday: @MainActor () -> Int = { 2 }
 
     // MARK: - The current view (local, per device)
 

@@ -33,6 +33,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let addRow = HoverButton(symbol: "plus", label: "New Row")
     private let addColumn = HoverButton(symbol: "plus", label: nil)
     private var headerEditor: NSTextField?
+    private var cursorTracker: OverlayCursorTracker?
 
     init(table: PipeTable, theme: EditorTheme) {
         self.table = table
@@ -72,6 +73,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             b.isHidden = true
             addSubview(b)
         }
+        cursorTracker = OverlayCursorTracker(self)
         addRow.target = self
         addRow.action = #selector(appendRow(_:))
         addColumn.target = self

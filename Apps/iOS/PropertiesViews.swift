@@ -6,9 +6,15 @@ import BitTextKit
 /// title, hidden when the page has none. The label's menu renames, retypes or
 /// removes; the value is the stock control for its type (a field, a menu
 /// button, the date sheet, a checkbox). Add Property is the last row.
+///
+/// M5: Add Property opens a sheet whose name suggestions come from the
+/// vault's registry (3-1), a known name bringing its type; a loose page's
+/// select offers the options that name has anywhere; Reorder… (in a label's
+/// menu) is a stock reorder list (3-2).
 final class PropertiesGridView: UIView, UITextFieldDelegate {
     private var page: Page?
     private var collection: Page?
+    private var rawItems: [(def: PropDef, value: PropValue?)] = []
     private var items: [(def: PropDef, value: PropValue?)] = []
     private var labels: [UIButton] = []
     private var values: [UIView] = []
@@ -28,8 +34,8 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         c.contentInsets = .zero
         c.attributedTitle = AttributedString("Add Property", attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .footnote)]))
         add.configuration = c
-        add.showsMenuAsPrimaryAction = true
         add.contentHorizontalAlignment = .leading
+        add.addAction(UIAction { [weak self] _ in self?.presentAddSheet() }, for: .primaryActionTriggered)
         addSubview(add)
         accessibilityLabel = "Properties"
     }
@@ -43,32 +49,90 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
 
     func update(page: Page, collection: Page?) {
         let new = page.propertyRows(schema: collection?.schema)
-        let same = page.id == self.page?.id && new.map(\.def) == items.map(\.def) && new.map(\.value) == items.map(\.value)
+        let same = page.id == self.page?.id && new.map(\.def) == rawItems.map(\.def) && new.map(\.value) == rawItems.map(\.value)
+            && collection?.schema == self.collection?.schema
         self.page = page
         self.collection = collection
-        // A row's new property is a column of its collection: say so.
-        add.menu = CollectionSupport.uiMenu(addMenu(), title: collection.map { "Add a property to every page in \($0.displayTitle)" } ?? "Add Property")
         guard !same else { return }
-        if values.contains(where: { $0.isFirstResponder }), new.map(\.def) == items.map(\.def) { items = new; return }
-        items = new
+        rawItems = new
+        let shown = collection == nil ? Self.withRegistryOptions(new) : new
+        if values.contains(where: { $0.isFirstResponder }), shown.map(\.def) == items.map(\.def) { items = shown; return }
+        items = shown
         rebuild()
     }
 
-    /// Add Property: the collection's schema for a row; the page itself otherwise.
+    /// A loose page's select and multi-select offer the options its name has
+    /// across the vault (3-1, M5-5). Read only when the rows change.
+    static func withRegistryOptions(_ rows: [(def: PropDef, value: PropValue?)]) -> [(def: PropDef, value: PropValue?)] {
+        guard rows.contains(where: { $0.def.type == .select || $0.def.type == .multiSelect }) else { return rows }
+        let byName = Dictionary(App.store.propertyRegistry().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return rows.map { row in
+            guard row.def.type == .select || row.def.type == .multiSelect, let info = byName[row.def.name.lowercased()] else { return row }
+            var def = row.def
+            def.options = info.options
+            return (def, row.value)
+        }
+    }
+
+    /// Registry names this page (or its collection) doesn't use yet, most used first.
+    private func suggestions() -> [PropertyInfo] {
+        let have = Set(items.map { $0.def.name.lowercased() })
+        return App.store.propertyRegistry().filter { !have.contains($0.id) }
+    }
+
+    /// Add Property (the page's … menu): New Property… opens the sheet; the
+    /// vault's most used names this page lacks are one tap away.
     func addMenu() -> [CollectionSupport.MenuItem] {
+        var out: [CollectionSupport.MenuItem] = [.init("New Property…", symbol: "plus") { [weak self] in self?.presentAddSheet() }]
+        let top = suggestions().prefix(5)
+        if !top.isEmpty {
+            out.append(.init("", inline: true))
+            for info in top { out.append(.init(info.name, symbol: info.type.symbol) { [weak self] in self?.addProperty(info.name, info.type) }) }
+        }
+        return out
+    }
+
+    func presentAddSheet() {
+        let sheet = AddPropertySheet(suggestions: suggestions(), collectionTitle: collection?.displayTitle) { [weak self] name, type in
+            self?.addProperty(name, type)
+        }
+        let nav = UINavigationController(rootViewController: sheet)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        host?.present(nav, animated: true)
+    }
+
+    /// A row: a column of its collection (every page gets it). A loose page:
+    /// a property at the end. A known name brings its select options.
+    private func addProperty(_ name: String, _ type: PropType) {
+        let n = PageText.nfc(name).trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, let id = page?.id else { return }
+        let options = (type == .select || type == .multiSelect) ? (App.store.propertyRegistry().first { $0.id == n.lowercased() }?.options ?? []) : []
         if let snap = collectionSnapshot {
-            return CollectionSupport.addPropertyMenu(snap) { [weak self] type, done in self?.ask("New \(type.title) Property", type.title, done) }
+            guard !snap.schema.contains(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { return }
+            CollectionSupport.saveSchema(snap.schema + [PropDef(name: n, type: type, options: options)], in: snap)
+            return
         }
-        guard let id = page?.id else { return [] }
-        return PropType.allCases.map { type in
-            .init(type.title, symbol: type.symbol) { [weak self] in
-                self?.ask("New \(type.title) Property", type.title) { name in
-                    let n = name.trimmingCharacters(in: .whitespaces)
-                    guard !n.isEmpty else { return }
-                    CollectionSupport.setValue(PropValue(type: type, value: type == .checkbox ? .bool(false) : .null), row: id, key: n)
-                }
-            }
+        let value = PropValue(type: type, value: type == .checkbox ? .bool(false) : .null)
+        CollectionSupport.write { try await $0.addProp(id, name: n, value) }
+    }
+
+    /// Reorder… : a stock list in edit mode (3-2).
+    private func presentReorder() {
+        guard let id = page?.id else { return }
+        let sheet = ReorderPropertiesSheet(items: items.map { ($0.def.key, $0.def.name, $0.def.type) }) { [weak self] keys in
+            guard let self else { return }
+            let byKey = Dictionary(self.items.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
+            self.items = keys.compactMap { byKey[$0] }
+            let raw = Dictionary(self.rawItems.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
+            self.rawItems = keys.compactMap { raw[$0] }
+            self.rebuild()
+            CollectionSupport.write { try await $0.setPropOrder(id, keys) }
         }
+        let nav = UINavigationController(rootViewController: sheet)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        host?.present(nav, animated: true)
     }
 
     private func ask(_ title: String, _ value: String, _ done: @escaping (String) -> Void) {
@@ -138,6 +202,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
                     CollectionSupport.setValue(value?.coerced(to: t) ?? PropValue(type: t, value: .null), row: id, key: def.key)
                 }
             }),
+        ] + (items.count > 1 ? [.init("Reorder…", symbol: "arrow.up.arrow.down") { [weak self] in self?.presentReorder() }] : []) + [
             .init("", inline: true),
             .init("Remove Property", symbol: "trash", destructive: true) { CollectionSupport.setValue(nil, row: id, key: def.key) },
         ], title: def.name)
@@ -468,5 +533,194 @@ enum TagPills {
         }
         let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
         return asset.image(with: UITraitCollection(traitsFrom: [UITraitCollection.current, UITraitCollection(displayScale: scale)]))
+    }
+}
+
+/// Add Property on iPhone (3-1): the name, its type, and the vault's names
+/// as suggestions under them (filtered as you type; a tap adds one with its
+/// type). Typing a known name sets its type; Return or Add adds.
+final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
+    private let all: [PropertyInfo]
+    private var shown: [PropertyInfo]
+    private let collectionTitle: String?
+    private let done: (String, PropType) -> Void
+    private let field = UITextField()
+    private var type: PropType = .text
+    private var typeChosen = false
+    private let typeButton = UIButton(type: .system)
+
+    init(suggestions: [PropertyInfo], collectionTitle: String?, done: @escaping (String, PropType) -> Void) {
+        all = suggestions
+        shown = suggestions
+        self.collectionTitle = collectionTitle
+        self.done = done
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "New Property"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Add", primaryAction: UIAction { [weak self] _ in self?.commit() })
+        navigationItem.rightBarButtonItem?.style = .done
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        field.placeholder = "Name"
+        field.font = .preferredFont(forTextStyle: .body)
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .done
+        field.autocapitalizationType = .words
+        field.smartQuotesType = .no
+        field.inlinePredictionType = .no
+        field.writingToolsBehavior = .none
+        field.delegate = self
+        field.addAction(UIAction { [weak self] _ in self?.nameChanged() }, for: .editingChanged)
+        typeButton.showsMenuAsPrimaryAction = true
+        typeButton.changesSelectionAsPrimaryAction = true
+        updateTypeMenu()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.keyboardDismissMode = .onDrag
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        field.becomeFirstResponder()
+    }
+
+    private func updateTypeMenu() {
+        typeButton.menu = UIMenu(children: PropType.allCases.map { t in
+            UIAction(title: t.title, image: UIImage(systemName: t.symbol), state: t == type ? .on : .off) { [weak self] _ in
+                self?.type = t
+                self?.typeChosen = true
+            }
+        })
+    }
+
+    private func nameChanged() {
+        let text = (field.text ?? "").trimmingCharacters(in: .whitespaces)
+        navigationItem.rightBarButtonItem?.isEnabled = !text.isEmpty
+        // A known name brings the type the vault uses for it (unless you picked one).
+        if !typeChosen, let info = all.first(where: { $0.id == text.lowercased() }), info.type != type {
+            type = info.type
+            updateTypeMenu()
+        }
+        shown = text.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        tableView.reloadSections(IndexSet(integer: 2), with: .none)
+    }
+
+    private func commit() {
+        let text = (field.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        done(text, type)
+        dismiss(animated: true)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool { commit(); return false }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 2 ? shown.count : 1
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 2 && !shown.isEmpty ? "Used in Your Notes" : nil
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 0 ? collectionTitle.map { "Every page in \($0) gets this property." } : nil
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        cell.contentView.subviews.filter { $0 === field || $0 === typeButton }.forEach { $0.removeFromSuperview() }
+        cell.accessoryView = nil
+        cell.selectionStyle = .default
+        var c = UIListContentConfiguration.cell()
+        switch indexPath.section {
+        case 0:
+            c.text = nil
+            cell.selectionStyle = .none
+            field.translatesAutoresizingMaskIntoConstraints = false
+            cell.contentView.addSubview(field)
+            NSLayoutConstraint.activate([
+                field.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
+                field.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+                field.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+                field.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
+                field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            ])
+        case 1:
+            c.text = "Type"
+            cell.selectionStyle = .none
+            typeButton.sizeToFit()
+            cell.accessoryView = typeButton
+        default:
+            let info = shown[indexPath.row]
+            c.text = info.name
+            c.secondaryText = info.type.title
+            c.image = UIImage(systemName: info.type.symbol)
+            c.imageProperties.tintColor = .secondaryLabel
+            c.prefersSideBySideTextAndSecondaryText = true
+        }
+        cell.contentConfiguration = c
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool { indexPath.section == 2 }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard indexPath.section == 2 else { return }
+        let info = shown[indexPath.row]
+        done(info.name, info.type)
+        dismiss(animated: true)
+    }
+}
+
+/// Reorder… (3-2): a loose page's properties in a stock list in edit mode,
+/// grabbers on the right, like Reminders' lists. Each move writes the order.
+final class ReorderPropertiesSheet: UITableViewController {
+    private var items: [(key: String, name: String, type: PropType)]
+    private let onMove: ([String]) -> Void
+
+    init(items: [(key: String, name: String, type: PropType)], onMove: @escaping ([String]) -> Void) {
+        self.items = items
+        self.onMove = onMove
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Reorder Properties"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.isEditing = true
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        var c = UIListContentConfiguration.cell()
+        c.text = items[indexPath.row].name
+        c.image = UIImage(systemName: items[indexPath.row].type.symbol)
+        c.imageProperties.tintColor = .secondaryLabel
+        cell.contentConfiguration = c
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle { .none }
+    override func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool { false }
+    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { true }
+
+    override func tableView(_ tableView: UITableView, moveRowAt from: IndexPath, to: IndexPath) {
+        let item = items.remove(at: from.row)
+        items.insert(item, at: to.row)
+        onMove(items.map(\.key))
     }
 }

@@ -83,6 +83,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 benchLog("input source \(wc.editor.textView.inputContext?.selectedKeyboardInputSource ?? "nil")")
             }
         }
+        // `-BitShow cursors|hits`: the overlay self-checks (PLAN §20.6), logged.
+        if let what = UserDefaults.standard.string(forKey: "BitShow"), what == "cursors" || what == "hits" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let window = wc.window else { return }
+                let lines = what == "cursors" ? OverlayChecks.cursorReport(in: window) : await OverlayChecks.hitReport(in: window)
+                for line in lines { benchLog("\(what): \(line)") }
+            }
+            return
+        }
         // `-BitShow …` without `-BitSnapshot`: open it for a real screenshot (tools/rectshot.sh).
         if UserDefaults.standard.string(forKey: "BitSnapshot") == nil, let what = UserDefaults.standard.string(forKey: "BitShow") {
             Task { @MainActor in

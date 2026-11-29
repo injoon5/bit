@@ -227,7 +227,34 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     /// Puts a stock table view over each table's reserved space (its first
     /// line, made as tall as the table by the styler).
+    /// A view laid over the space after the title (the properties grid, M4).
+    /// Set `engine.titleAccessoryHeight` to its height to make the room.
+    public var titleAccessory: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let titleAccessory { addSubview(titleAccessory) }
+            setNeedsTableLayout()
+        }
+    }
+
+    private func layoutTitleAccessory() {
+        guard let accessory = titleAccessory, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let gap = engine.titleAccessoryHeight
+        accessory.isHidden = gap < 1 || engine.document.lines.count < 2
+        guard !accessory.isHidden else { return }
+        // Just above the second line: the title's paragraph spacing holds the grid.
+        let second = engine.document.lines[1].start
+        guard let location = cm.location(cm.documentRange.location, offsetBy: second),
+              let fragment = tlm.textLayoutFragment(for: location) else { return }
+        let origin = textContainerOrigin
+        let width = textContainer?.size.width ?? bounds.width
+        let spacing = (engine.theme.bodySize * 0.6).rounded()
+        let frame = CGRect(x: origin.x, y: origin.y + fragment.layoutFragmentFrame.minY - gap - spacing / 2, width: width, height: gap)
+        if accessory.frame != frame { accessory.frame = frame }
+    }
+
     private func layoutTables() {
+        layoutTitleAccessory()
         let shown = engine.shownTables
         while tableViews.count > shown.count { tableViews.removeLast().removeFromSuperview() }
         guard !shown.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }

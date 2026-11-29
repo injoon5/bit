@@ -30,6 +30,11 @@ enum App {
         if extra > 0, store.summaries().count < extra {
             for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
         }
+        // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
+        let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
+        if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
+            _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
+        }
         try? await store.purgeTrash()
     }
 

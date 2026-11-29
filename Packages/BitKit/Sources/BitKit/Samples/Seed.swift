@@ -64,6 +64,23 @@ extension Store {
             Day 1 — Kiyosumi, then coffee.
             """)
         try await setIcon(tokyo.id, symbol: "airplane", color: IconColor.teal.rawValue)
+        // Properties on a loose page (M4).
+        try await setProp(tokyo.id, key: "Status", .select("Booked"))
+        try await setProp(tokyo.id, key: "Leaves", .date(DailyNotes.adding(days: 11, to: DailyNotes.today())))
+        try await setProp(tokyo.id, key: "Budget", .number(1_800_000))
+        try await setProp(tokyo.id, key: "Packed", .checkbox(false))
+
+        // A collection (M4) and a page that shows it in a bit-view block.
+        let shelf = try await seedCollection(title: "Bookshelf", rows: Self.books)
+        try await setIcon(shelf.id, symbol: "books.vertical", color: IconColor.brown.rawValue)
+        try await setPinned(shelf.id, true)
+        _ = try await createPage(body: """
+            # Winter reading
+            What's on the shelf this winter, from the [[Bookshelf|p:\(shelf.id)]]:
+            ```bit-view collection=p:\(shelf.id) view=gallery
+            ```
+            Next: pick two for the trip.
+            """)
 
         if includeLongNote {
             let spikes = try await createPage(title: "Spikes")
@@ -71,5 +88,40 @@ extension Store {
         }
         let today = try await dailyPage(DailyNotes.today())
         try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of [[On writing slowly|p:\(slowly.id)]]\n")
+    }
+
+    public static let books: [(String, String, String, Int, String?, [String], String)] = [
+        ("Piranesi", "Susanna Clarke", "Reading", 272, nil, ["fantasy"], "The Beauty of the House is immeasurable; its Kindness infinite."),
+        ("The Remains of the Day", "Kazuo Ishiguro", "Done", 258, "2026-10-02", ["novel", "classic"], "Stevens drives west and looks back on a life of service."),
+        ("소년이 온다", "한강", "Done", 216, "2026-11-14", ["novel"], "1980년 5월 광주. 한 소년과 그를 둘러싼 사람들의 이야기."),
+        ("Middlemarch", "George Eliot", "To read", 880, nil, ["classic"], "A study of provincial life."),
+        ("The Dispossessed", "Ursula K. Le Guin", "To read", 387, nil, ["sci-fi", "classic"], "An ambiguous utopia."),
+        ("채식주의자", "한강", "Done", 192, "2026-08-21", ["novel"], "영혜는 어느 날 고기를 먹지 않겠다고 선언한다."),
+    ]
+
+    /// A collection with the book schema and `rows` rows (`-BitSeedCollection` makes a big one).
+    @discardableResult
+    public func seedCollection(title: String, rows: [(String, String, String, Int, String?, [String], String)], extra: Int = 0) async throws -> Page {
+        let shelf = try await createCollection(title: title)
+        let status = PropDef(name: "Status", type: .select, options: ["To read", "Reading", "Done"])
+        let author = PropDef(name: "Author", type: .text)
+        let pages = PropDef(name: "Pages", type: .number)
+        let finished = PropDef(name: "Finished", type: .date)
+        let tags = PropDef(name: "Tags", type: .multiSelect, options: ["novel", "classic", "fantasy", "sci-fi"])
+        let owned = PropDef(name: "Owned", type: .checkbox)
+        try await setSchema(shelf.id, [status, author, pages, finished, tags, owned])
+        var all = rows
+        for i in 0..<extra {
+            let b = rows[i % rows.count]
+            all.append(("\(b.0) \(i + 1)", b.1, b.2, b.3 + i, b.4, b.5, b.6))
+        }
+        for (i, b) in all.enumerated() {
+            var props: [String: PropValue] = [status.key: .select(b.2), author.key: .text(b.1), pages.key: .number(Double(b.3)),
+                                              tags.key: .multi(b.5), owned.key: .checkbox(i % 3 != 2)]
+            if let f = b.4 { props[finished.key] = .date(f) }
+            let row = try await addRow(to: shelf.id, title: b.0, props: props)
+            try await updateBody(row.id, body: "# \(b.0)\n\(b.6)\n")
+        }
+        return shelf
     }
 }

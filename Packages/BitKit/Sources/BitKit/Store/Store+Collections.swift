@@ -124,6 +124,7 @@ extension Store {
 public struct CollectionSnapshot: Sendable, Equatable {
     public var page: Page
     public var rows: [CollectionRow]
+    public init(page: Page, rows: [CollectionRow]) { self.page = page; self.rows = rows }
     public var schema: [PropDef] { page.schema ?? [] }
     public var views: [CollectionView] { page.views?.isEmpty == false ? page.views! : CollectionView.defaults }
 }

@@ -252,6 +252,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Page", action: #selector(MainWindowController.newPage(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "n")
             .keyEquivalentModifierMask = [.command, .option]
+        file.addItem(withTitle: "New Collection", action: #selector(MainWindowController.newCollection(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindowAction(_:)), keyEquivalent: "N")
         file.addItem(.separator())
         // ⌘K is Insert Link (the macOS text convention); quick open is ⌘O (M1-3).
@@ -302,6 +303,9 @@ enum MainMenu {
         format.addItem(withTitle: "Italic", action: #selector(BitTextView.formatItalic(_:)), keyEquivalent: "i")
         format.addItem(withTitle: "Link to Page…", action: #selector(BitTextView.insertPageLink(_:)), keyEquivalent: "k")
         format.addItem(withTitle: "Task", action: #selector(BitTextView.formatTask(_:)), keyEquivalent: "L")
+        format.addItem(.separator())
+        format.addItem(withTitle: "Add Property", action: #selector(EditorViewController.addProperty(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Turn into Collection", action: #selector(EditorViewController.toggleCollection(_:)), keyEquivalent: "")
         format.addItem(.separator())
         format.addItem(withTitle: "SF Pro", action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
         format.addItem(withTitle: "New York", action: #selector(EditorViewController.useNewYork(_:)), keyEquivalent: "")

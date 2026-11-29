@@ -109,8 +109,8 @@ fn compile(source: String, font_paths: Vec<String>, root: Option<PathBuf>, svg: 
     })?;
     if svg {
         // The first page only (a formula is one small page).
-        let page = document.pages.first().ok_or_else(|| "no pages".to_string())?;
-        return Ok(typst_svg::svg(page).into_bytes());
+        let page = document.pages().first().ok_or_else(|| "no pages".to_string())?;
+        return Ok(typst_svg::svg(page, &typst_svg::SvgOptions::default()).into_bytes());
     }
     typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).map_err(|errors| {
         errors.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("\n")

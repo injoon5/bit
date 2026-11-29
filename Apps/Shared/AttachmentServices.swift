@@ -11,6 +11,7 @@ enum AttachmentServices {
     static func install() {
         Attachments.info = { @Sendable src in info(src) }
         Attachments.load = { @Sendable src, maxPixel in load(src, maxPixel: maxPixel) }
+        CollectionSupport.store = App.store
     }
 
     nonisolated static func sha(_ src: String) -> String? {

@@ -198,6 +198,21 @@ public final class EditorEngine: NSObject {
         EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
     }
 
+    // MARK: - Properties grid (Q-E, M4)
+
+    /// The height of the properties grid under the title (0 = none). The
+    /// title's paragraph spacing makes the room; the view lays the grid over it.
+    public var titleAccessoryHeight: CGFloat {
+        get { styler.titleGap }
+        set {
+            guard abs(newValue - styler.titleGap) > 0.5 else { return }
+            styler.titleGap = newValue
+            guard !document.lines.isEmpty else { return }
+            restyle(lines: 0..<1, selection: styledSelection)
+            onTablesChanged?()
+        }
+    }
+
     // MARK: - Tables (D8)
 
     private var tableVersion = -1

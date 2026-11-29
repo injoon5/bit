@@ -27,6 +27,8 @@ public final class MarkdownStyler {
 
     /// iPhone: bit's own Korean spelling marks (the Mac adds them to the system checker instead).
     public var spelling: SpellingMarks?
+    /// Extra space after the title for the properties grid (M4).
+    public var titleGap: CGFloat = 0
 
     public init(theme: EditorTheme) {
         self.theme = theme
@@ -370,7 +372,8 @@ public final class MarkdownStyler {
         switch style.block {
         case .heading(let level):
             if style.isTitle {
-                p.paragraphSpacing = (theme.bodySize * 0.6).rounded()
+                // The properties grid (Q-E, M4) sits in the space after the title.
+                p.paragraphSpacing = (theme.bodySize * 0.6).rounded() + titleGap
             } else {
                 p.paragraphSpacingBefore = (theme.bodySize * (level <= 1 ? 1.1 : level == 2 ? 0.9 : 0.6)).rounded()
                 p.paragraphSpacing = (theme.bodySize * 0.3).rounded()

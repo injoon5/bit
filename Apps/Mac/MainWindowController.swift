@@ -180,6 +180,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
+    /// A new collection (M4): a page whose children are its rows.
+    @objc func newCollection(_ sender: Any?) {
+        let parent = sidebar.clickedPageId ?? pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.id : nil }
+        Task { @MainActor in
+            guard let page = try? await App.store.createCollection(title: "", parentId: parent) else { return }
+            open(page.id)
+            editor.focusTitle()
+        }
+    }
+
     @objc func openInNewWindow(_ sender: Any?) {
         AppDelegate.shared.newWindow(pageId: sidebar.clickedPageId ?? pageId)
     }

@@ -545,7 +545,7 @@ private final class CellView: NSTableCellView {
 }
 
 /// The header: no fill, no bezels; text drawn by `QuietHeaderCell`, the rules by `RulesView`.
-private final class QuietHeaderView: NSTableHeaderView {
+final class QuietHeaderView: NSTableHeaderView {
     var sort: PipeTable.Sort?
     override func draw(_ dirtyRect: NSRect) {
         guard let table = tableView else { return }
@@ -558,7 +558,7 @@ private final class QuietHeaderView: NSTableHeaderView {
     }
 }
 
-private final class QuietHeaderCell: NSTableHeaderCell {
+final class QuietHeaderCell: NSTableHeaderCell {
     var sortIndicator: String?
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
@@ -582,7 +582,7 @@ private final class QuietHeaderCell: NSTableHeaderCell {
 
 /// Booktabs-style rules: a firm rule above the header and below the last row,
 /// a lighter one under the header, hairlines between rows.
-private final class RulesView: NSView {
+final class RulesView: NSView {
     var rowHeight: CGFloat = 28
     var rows = 0
     var contentWidth: CGFloat = 0
@@ -605,7 +605,7 @@ private final class RulesView: NSView {
 }
 
 /// A small borderless "+" (or "+ New Row") that appears on hover.
-private final class HoverButton: NSButton {
+final class HoverButton: NSButton {
     convenience init(symbol: String, label: String?) {
         self.init(frame: .zero)
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: label ?? "Add Column")?
@@ -621,7 +621,7 @@ private final class HoverButton: NSButton {
 }
 
 /// Menu items that run a closure (kept in `representedObject`).
-private final class MenuClosure: NSObject {
+final class MenuClosure: NSObject {
     static let shared = MenuClosure()
     final class Box: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
     static func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {

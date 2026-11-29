@@ -11,6 +11,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     let scrollView = NSScrollView()
     private let document = EditorDocumentView()
     private let footer = PageFooterView()
+    private let properties = MacPropertiesView()
+    private var collectionPane: MacCollectionPane?
+    private var parentObservation: StoreObservation?
+    private var parentPage: Page?
     private let wordCount = NSTextField(labelWithString: "")
     private lazy var completion = CompletionController(textView: textView)
     private(set) var session: PageSession?
@@ -67,6 +71,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
+        // Properties (Q-E): a grid in the space after the title.
+        textView.titleAccessory = properties
+        properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
         // A selection shows its own count in the corner ("12 of 1,234 characters").
         NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleWordCount() }
@@ -137,6 +144,69 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private func pageChanged(_ page: Page?) {
         onPageChanged?(page)
         if let page, (page.font, page.width) != lastSettings { applySettings(page) }
+        updateProperties(page)
+        updateCollection(page)
+    }
+
+    // MARK: - Properties and collections (M4)
+
+    private func updateProperties(_ page: Page?) {
+        guard let page else { textView.engine.titleAccessoryHeight = 0; return }
+        // A row follows its collection's schema: watch the parent too.
+        if page.parentId != parentPage?.id || parentObservation == nil {
+            parentPage = page.parentId.flatMap { App.store.page($0) }
+            parentObservation = page.parentId.map { pid in
+                App.store.observePage(pid) { [weak self] parent in
+                    guard let self, let current = self.session?.page else { return }
+                    self.parentPage = parent
+                    self.properties.update(page: current, collection: parent?.kind == .collection ? parent : nil)
+                    self.updatePropertiesHeight()
+                }
+            }
+        }
+        properties.theme = textView.engine.theme
+        properties.update(page: page, collection: parentPage?.kind == .collection ? parentPage : nil)
+        updatePropertiesHeight()
+    }
+
+    private func updatePropertiesHeight() {
+        textView.engine.titleAccessoryHeight = properties.fittingHeight
+    }
+
+    private func updateCollection(_ page: Page?) {
+        guard let page, page.kind == .collection else {
+            collectionPane?.removeFromSuperview()
+            collectionPane = nil
+            document.collection = nil
+            document.layoutContents()
+            return
+        }
+        if collectionPane?.collectionId != page.id {
+            collectionPane?.removeFromSuperview()
+            let pane = MacCollectionPane(collectionId: page.id, theme: textView.engine.theme)
+            pane.onOpen = { [weak self] id in self?.onOpenPage?(id) }
+            pane.onHeightChange = { [weak self] in self?.document.layoutContents() }
+            document.addSubview(pane)
+            collectionPane = pane
+            document.collection = pane
+        }
+        collectionPane?.theme = textView.engine.theme
+        document.layoutContents()
+    }
+
+    @objc func addProperty(_ sender: Any?) {
+        guard let page = session?.page else { return }
+        properties.update(page: page, collection: parentPage?.kind == .collection ? parentPage : nil)
+        let menu = CollectionSupport.nsMenu(properties.addMenu())
+        let caret = textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+        let point = view.window.map { view.convert($0.convertPoint(fromScreen: caret.origin), from: nil) } ?? .zero
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    @objc func toggleCollection(_ sender: Any?) {
+        guard let page = session?.page else { return }
+        let on = page.kind != .collection
+        Task { try? await App.store.setCollection(page.id, on) }
     }
 
     private func applySettings(_ page: Page?) {
@@ -284,6 +354,11 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         case #selector(useSFPro(_:)): item.state = theme.font == .sfPro ? .on : .off
         case #selector(useNewYork(_:)): item.state = theme.font == .newYork ? .on : .off
         case #selector(setPageWidth(_:)): item.state = (item.representedObject as? String) == theme.width.rawValue ? .on : .off
+        case #selector(toggleCollection(_:)):
+            let kind = session?.page?.kind
+            item.title = kind == .collection ? "Turn into Page" : "Turn into Collection"
+            return kind == .note || kind == .collection
+        case #selector(addProperty(_:)): return session?.page != nil
         default: break
         }
         return true
@@ -312,6 +387,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 final class EditorDocumentView: NSView {
     weak var textView: BitTextView?
     weak var footer: PageFooterView?
+    /// A collection page's rows, between the text and the footer (M4).
+    weak var collection: MacCollectionPane?
     /// Space above the text when the page runs under the toolbar.
     var topOffset: CGFloat = 0
 
@@ -324,10 +401,22 @@ final class EditorDocumentView: NSView {
         if textView.frame.minY != topOffset { textView.setFrameOrigin(NSPoint(x: 0, y: topOffset)) }
         let column = textView.engine.theme.width.columnWidth
         let x = textView.textContainerInset.width
+        var y = textView.frame.maxY
+        if let collection {
+            // Tuck under the text's bottom inset: the pane follows the last line.
+            y -= max(0, textView.textContainerInset.height - 12)
+            // As wide as the page allows (a table may be wider than the text column).
+            // Left edge on the text's; it may run wider to the right.
+            let cx = textView.textContainerOrigin.x
+            let w = max(min(column, width - cx - x), min(width - cx - 24, max(column, 760)))
+            let h = collection.fittingHeight(width: w)
+            collection.frame = NSRect(x: cx, y: y - 8, width: w, height: h)
+            y = collection.frame.maxY + 8
+        }
         let footerHeight = footer.isEmpty ? 0 : footer.fittingHeight(width: min(column, width - 2 * x))
-        footer.frame = NSRect(x: x, y: textView.frame.maxY, width: min(column, width - 2 * x), height: footerHeight)
+        footer.frame = NSRect(x: x, y: y, width: min(column, width - 2 * x), height: footerHeight)
         footer.isHidden = footer.isEmpty
-        let height = max(clip.bounds.height, textView.frame.maxY + footerHeight + (footer.isEmpty ? 0 : 48))
+        let height = max(clip.bounds.height, y + footerHeight + (footer.isEmpty ? 0 : 48))
         if frame.size != NSSize(width: width, height: height) { setFrameSize(NSSize(width: width, height: height)) }
     }
 

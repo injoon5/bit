@@ -46,6 +46,8 @@ nonisolated extension NSAttributedString.Key {
     public static let bitDecoration = NSAttributedString.Key("bit.decoration")
     /// On a run that gets a rounded background (`ChipKind.rawValue`).
     public static let bitChip = NSAttributedString.Key("bit.chip")
+    /// A Korean spelling mark bit draws itself (iPhone): round red dots like the system's.
+    public static let bitSpelling = NSAttributedString.Key("bit.spelling")
     /// On a whole line that belongs to a block with a drawn background or bar (`BlockDecoration.rawValue`).
     public static let bitBlock = NSAttributedString.Key("bit.block")
     /// On a page link's title: the link target (`p:id`).

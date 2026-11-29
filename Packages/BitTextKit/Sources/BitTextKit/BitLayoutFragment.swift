@@ -9,6 +9,9 @@ import UIKit
 
 /// Hands out `BitLayoutFragment`s. Set as the text layout manager's delegate.
 public final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
+    /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
+    nonisolated(unsafe) public var showsSpelling = false
+
     nonisolated public func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                               textLayoutFragmentFor location: any NSTextLocation,
                                               in textElement: NSTextElement) -> NSTextLayoutFragment {
@@ -59,6 +62,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             context.saveGState()
             drawDecorations(text, at: point, in: context)
             drawHangingMarker(text, at: point, in: context)
+            drawSpellingMarks(text, at: point, in: context)
             context.restoreGState()
         }
     }
@@ -112,6 +116,37 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                 context.setFillColor(color)
                 context.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil))
                 context.fillPath()
+            }
+        }
+    }
+
+    // MARK: - Spelling marks
+
+    /// Round red dots under the flagged text, the way iOS marks a misspelling.
+    private func drawSpellingMarks(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard (textLayoutManager?.delegate as? BitTextLayoutDelegate)?.showsSpelling == true else { return }
+        text.enumerateAttribute(.bitSpelling, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard value != nil else { return }
+            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
+            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            let size = font?.pointSize ?? 17
+            let d = size * 0.16   // ≈ 2.7 pt at 17 pt, like the system's dots
+            let step = d * 1.45
+            context.setFillColor(resolve(.systemRed))
+            for line in textLineFragments {
+                let lineRange = line.characterRange
+                let a = max(range.location, lineRange.location)
+                let b = min(NSMaxRange(range), NSMaxRange(lineRange))
+                guard a < b else { continue }
+                let x0 = point.x + line.typographicBounds.minX + line.locationForCharacter(at: a).x
+                let x1 = point.x + line.typographicBounds.minX + line.locationForCharacter(at: b).x
+                let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
+                let y = baseline + max(2.5, -(font?.descender ?? -4) * 0.85)
+                let count = max(1, Int(((x1 - x0) - d) / step) + 1)
+                let start = x0 + ((x1 - x0) - (CGFloat(count - 1) * step + d)) / 2
+                for k in 0..<count {
+                    context.fillEllipse(in: CGRect(x: start + CGFloat(k) * step, y: y - d / 2, width: d, height: d))
+                }
             }
         }
     }

@@ -11,7 +11,9 @@ import UIKit
 enum App {
     static let store: Store = {
         let options = LaunchOptions.current
-        let url = options.database.map { URL(fileURLWithPath: $0) } ?? Store.defaultURL
+        // A relative scratch path lives in tmp/ (the iOS container has no working directory).
+        let url = options.database.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0)
+                                                           : FileManager.default.temporaryDirectory.appendingPathComponent($0) } ?? Store.defaultURL
         do {
             return try Store(url: url)
         } catch {

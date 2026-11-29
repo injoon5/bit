@@ -41,6 +41,8 @@ public final class EditorEngine: NSObject {
     public private(set) var stats = Stats()
 
     private var dirty: Range<Int>? = nil
+    /// Text changed since the last spelling pass (new-text coordinates).
+    public private(set) var spellDirty: Range<Int>? = nil
     private var styledSelection: Range<Int>? = nil
     /// Markers revealed by the last flush (absolute ranges), to fade in only new ones.
     private var revealed: [Range<Int>: MarkerKind] = [:]
@@ -70,7 +72,28 @@ public final class EditorEngine: NSObject {
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
+        spellDirty = 0..<storage.length
         restyleAll(selection: nil)
+    }
+
+    /// Takes up to `maxLines` lines of text that changed since the last
+    /// spelling pass; the rest stays for the next one.
+    public func takeSpellDirtyLines(maxLines: Int) -> Range<Int>? {
+        guard let d = spellDirty, !document.lines.isEmpty else { return nil }
+        let r = document.lineIndices(touching: clamp(d))
+        let end = min(r.upperBound + 1, r.lowerBound + maxLines)
+        if end <= r.upperBound {
+            spellDirty = document.lines[end].start..<min(d.upperBound, storage.length)
+        } else {
+            spellDirty = nil
+        }
+        return r.lowerBound..<end
+    }
+
+    /// Restyles lines whose look changed without a text change (spelling marks).
+    public func restyleLines(_ indices: [Int]) {
+        guard !indices.isEmpty, !isComposing() else { return }
+        for i in indices { restyle(lines: i..<(i + 1), selection: styledSelection) }
     }
 
     public func restyleAll(selection: Range<Int>?) {
@@ -224,6 +247,12 @@ public final class EditorEngine: NSObject {
             d = min(d.lowerBound, document.lines[changed.lowerBound].start)..<max(d.upperBound, lastLine.end)
         }
         dirty = d
+        if let old = spellDirty {
+            let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.upperBound) }
+            spellDirty = min(shift(old.lowerBound), d.lowerBound)..<max(shift(old.upperBound), d.upperBound)
+        } else {
+            spellDirty = d
+        }
         if let s = styledSelection {
             // The styled selection is in old coordinates; shift it so flush() compares like with like.
             let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.lowerBound) }

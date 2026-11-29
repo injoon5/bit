@@ -53,6 +53,7 @@ public final class BitTextView: UITextView {
         delegate = proxy
         tapHandler.install(on: self)
         configure()
+        installSpelling()
     }
 
     @available(*, unavailable)
@@ -117,6 +118,7 @@ public final class BitTextView: UITextView {
         undoManager?.removeAllActions()
         scrollToTop()
         isLoading = false
+        scheduleSpelling(after: 0.6)
     }
 
     /// "Go to top" (M0-14): `scrollRangeToVisible(0,0)` doesn't scroll back to
@@ -196,6 +198,7 @@ public final class BitTextView: UITextView {
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+        scheduleSpelling()
     }
 
     fileprivate func selectionDidChange() {
@@ -203,6 +206,124 @@ public final class BitTextView: UITextView {
         adjustTappedCaret()
         flushStyles()
         updateCompletion(textChanged: false)
+        showSpellingMenuIfTapped()
+    }
+
+    // MARK: - Korean spelling marks (M3-1)
+
+    /// UIKit can't take extra results into its own checker, so bit's Korean
+    /// checks are its own marks: checked when typing pauses, only for lines
+    /// that changed, drawn as the system's red dotted underline. A tap on one
+    /// opens its fixes, Ignore and Learn Spelling.
+    public let spelling = SpellingMarks()
+    private var spellingTimer: Timer?
+    private static var ignored = Set<String>()
+    private lazy var spellingMenu = UIEditMenuInteraction(delegate: spellingMenuDelegate)
+    private let spellingMenuDelegate = SpellingMenuDelegate()
+    private var menuIssue: (range: NSRange, issue: KoreanCheck.Issue)?
+
+    private func installSpelling() {
+        spelling.accepted = { word in BitTextView.ignored.contains(word) || UITextChecker.hasLearnedWord(word) }
+        engine.styler.spelling = spelling
+        spellingMenuDelegate.owner = self
+        addInteraction(spellingMenu)
+    }
+
+    private func scheduleSpelling(after delay: TimeInterval = 1.0) {
+        spellingTimer?.invalidate()
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.runSpelling() }
+        }
+        RunLoop.main.add(timer, forMode: .default)
+        spellingTimer = timer
+    }
+
+    private func runSpelling() {
+        guard markedTextRange == nil, !engine.isComposing() else { return scheduleSpelling() }
+        guard let lines = engine.takeSpellDirtyLines(maxLines: 150) else { return }
+        engine.restyleLines(spelling.check(engine, lines: lines))
+        if engine.spellDirty != nil { scheduleSpelling(after: 0.05) }   // a long page: the rest in small passes
+    }
+
+    /// The issue under a caret placed by a tap, if any.
+    private func showSpellingMenuIfTapped() {
+        let sel = selectedRange
+        guard sel.length == 0, !isLoading, !isApplying, markedTextRange == nil, tapHandler.lastTouchWasTap(),
+              !engine.document.lines.isEmpty else { return }
+        let doc = engine.document
+        let line = doc.lines[doc.lineIndex(containing: sel.location)]
+        let text = (engine.storage.string as NSString).substring(with: NSRange(location: line.start, length: line.length))
+        let rel = sel.location - line.start
+        guard let issue = spelling.issues(forLine: text)?.first(where: { $0.range.lowerBound <= rel && rel <= $0.range.upperBound }),
+              let rect = rect(for: NSRange(location: line.start + issue.range.lowerBound, length: issue.range.count)) else { return }
+        menuIssue = (NSRange(location: line.start + issue.range.lowerBound, length: issue.range.count), issue)
+        spellingMenuDelegate.targetRect = rect
+        spellingMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: "bit-spelling", sourcePoint: CGPoint(x: rect.midX, y: rect.minY)))
+    }
+
+    fileprivate func spellingMenuElements() -> [UIMenuElement] {
+        guard let (range, issue) = menuIssue else { return [] }
+        var items: [UIMenuElement] = issue.replacements.map { fix in
+            UIAction(title: fix) { [weak self] _ in
+                guard let self, NSMaxRange(range) <= self.engine.storage.length,
+                      (self.engine.storage.string as NSString).substring(with: range) == issue.text else { return }
+                let after = range.location + (fix as NSString).length
+                self.apply(TextEdit(range: range.location..<NSMaxRange(range), replacement: fix, selection: after..<after))
+            }
+        }
+        items.append(UIAction(title: "Ignore") { [weak self] _ in
+            BitTextView.ignored.insert(issue.text)
+            self?.refreshSpelling(issue.text)
+        })
+        items.append(UIAction(title: "Learn Spelling") { [weak self] _ in
+            UITextChecker.learnWord(issue.text)
+            self?.refreshSpelling(issue.text)
+        })
+        return items
+    }
+
+    /// Marks show only while editing, like the system's. Redraws the visible part only.
+    fileprivate func setSpellingVisible(_ on: Bool) {
+        guard layoutDelegate.showsSpelling != on else { return }
+        layoutDelegate.showsSpelling = on
+        guard let tlm = textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return }
+        tlm.invalidateLayout(for: viewport)
+        tlm.textViewportLayoutController.layoutViewport()
+    }
+
+    private func refreshSpelling(_ word: String) {
+        spelling.invalidate(word)
+        let doc = engine.document
+        guard !doc.lines.isEmpty else { return }
+        let text = engine.storage.string as NSString
+        let affected = doc.lines.indices.filter { text.substring(with: NSRange(location: doc.lines[$0].start, length: doc.lines[$0].length)).contains(word) }
+        engine.restyleLines(affected)
+    }
+
+    /// A text-view-relative rect for a range (TextKit 2 segments).
+    func rect(for range: NSRange) -> CGRect? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: range.location),
+              let end = cm.location(start, offsetBy: range.length),
+              let textRange = NSTextRange(location: start, end: end) else { return nil }
+        var result: CGRect?
+        tlm.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
+            result = result.map { $0.union(frame) } ?? frame
+            return true
+        }
+        return result.map { $0.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top) }
+    }
+
+    private final class SpellingMenuDelegate: NSObject, UIEditMenuInteractionDelegate {
+        weak var owner: BitTextView?
+        var targetRect: CGRect = .zero
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                                 suggestedActions: [UIMenuElement]) -> UIMenu? {
+            UIMenu(children: owner?.spellingMenuElements() ?? [])
+        }
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+            targetRect
+        }
     }
 
     fileprivate func flushStyles() {
@@ -466,10 +587,14 @@ public final class BitTextView: UITextView {
             guard let owner, !owner.isApplying else { return }
             owner.selectionDidChange()
         }
-        func textViewDidBeginEditing(_ textView: UITextView) { owner?.flushStyles() }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            owner?.flushStyles()
+            owner?.setSpellingVisible(true)
+        }
         func textViewDidEndEditing(_ textView: UITextView) {
             owner?.closeCompletion()
             owner?.flushStyles()
+            owner?.setSpellingVisible(false)
         }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             owner?.shouldChange(in: range, replacement: text) ?? true

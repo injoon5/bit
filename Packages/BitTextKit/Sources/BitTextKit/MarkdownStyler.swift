@@ -25,6 +25,9 @@ public final class MarkdownStyler {
 
     public var theme: EditorTheme { didSet { if theme != oldValue { caches.removeAll() } } }
 
+    /// iPhone: bit's own Korean spelling marks (the Mac adds them to the system checker instead).
+    public var spelling: SpellingMarks?
+
     public init(theme: EditorTheme) {
         self.theme = theme
     }
@@ -134,6 +137,13 @@ public final class MarkdownStyler {
                                  range: NSRange(location: line.start + m.range.lowerBound, length: min(3, m.range.count)))
         }
         #endif
+        if let spelling, line.length > 0,
+           let issues = spelling.issues(forLine: (storage.string as NSString).substring(with: NSRange(location: line.start, length: line.length))) {
+            for issue in issues {
+                storage.addAttribute(.bitSpelling, value: true,
+                                     range: NSRange(location: line.start + issue.range.lowerBound, length: issue.range.count))
+            }
+        }
         // Pad the block marker's last character so its slot has a fixed width.
         if let (location, kern) = slotKern {
             storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))

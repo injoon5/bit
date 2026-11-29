@@ -728,13 +728,6 @@ extension CollectionViewController: CollectionTableOwner {
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void)
 }
 
-/// Which screen a page opens in: collections in their own (iPhone, M4).
-enum PageRouter {
-    static func controller(for id: String) -> UIViewController {
-        App.store.summary(id)?.kind == .collection ? CollectionViewController(collectionId: id) : EditorViewController(pageId: id)
-    }
-}
-
 // MARK: - Table layout
 
 /// The table on iPhone: rows as wide as their columns (wider than the screen

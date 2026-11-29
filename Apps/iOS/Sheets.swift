@@ -40,7 +40,7 @@ enum PageActions {
             UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
                 ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
             },
-        ] + output)
+        ] + copyLink(s) + output)
         // Undo (shake, three fingers, ⌘Z) brings it back; no confirmation.
         let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
             PageUndo.trash(s.id, undoManager: vc?.undoManager)
@@ -51,6 +51,15 @@ enum PageActions {
         sections.append(share)
         if s.kind != .template { sections.append(UIMenu(options: .displayInline, children: [trash])) }
         return UIMenu(children: sections)
+    }
+
+    /// Copy Link, for a page that has a share link (a success tap confirms it).
+    private static func copyLink(_ s: PageSummary) -> [UIMenuElement] {
+        guard let slug = ShareSetting(App.store.page(s.id)?.share)?.slug else { return [] }
+        return [UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+            UIPasteboard.general.url = ShareService.url(slug)
+            Haptics.success()
+        }]
     }
 }
 

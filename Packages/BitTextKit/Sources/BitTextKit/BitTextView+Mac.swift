@@ -248,7 +248,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
             [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(e.type)
                 && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5   // not a stale event
         } ?? false
-        if !isMouse, !isApplyingExternal, !isLoading, selectedRange() != old {
+        // Not while composing Korean (each jamo moves the selection): the commit
+        // right after runs this check, which keeps typing ~0.5 ms cheaper (M2-8).
+        if !isMouse, !isApplyingExternal, !isLoading, !hasMarkedText(), selectedRange() != old {
             let sel = selectedRange()
             let caret = NSRange(location: sel.location + (sel.location > old.location ? sel.length : 0), length: 0)
             if let r = rect(for: caret), !visibleRect.contains(r) { scrollRangeToVisible(caret) }

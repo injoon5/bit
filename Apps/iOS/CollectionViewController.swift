@@ -942,6 +942,9 @@ final class CardCell: UICollectionViewCell {
     static let id = "card"
     private let tile = UIView()
     private let image = UIImageView()
+    private let skeleton = SkeletonGlyphView()
+    /// The photo whose skeleton is showing: it fades in once when it arrives (PLAN §20.6).
+    private var waitingFor: String?
     private let preview = UILabel()
     private let icon = UIImageView()
     private let title = UILabel()
@@ -968,7 +971,7 @@ final class CardCell: UICollectionViewCell {
         meta.textColor = .secondaryLabel
         meta.lineBreakMode = .byTruncatingTail
         contentView.addSubview(tile)
-        for v in [preview, icon, image] { tile.addSubview(v) }
+        for v in [preview, icon, skeleton, image] { tile.addSubview(v) }
         contentView.addSubview(title)
         contentView.addSubview(meta)
         isAccessibilityElement = true
@@ -990,11 +993,32 @@ final class CardCell: UICollectionViewCell {
         preview.text = r.preview
         icon.image = UIImage(systemName: r.icon ?? "doc.text")
         image.image = nil
+        image.alpha = 1
+        skeleton.isHidden = true
         if let src = r.firstImage {
             let max: CGFloat = 600
-            if let cg = Attachments.cachedImage(src, maxPixel: max) { image.image = UIImage(cgImage: cg) }
-            else { Attachments.request(src, maxPixel: max) }
+            if let cg = Attachments.cachedImage(src, maxPixel: max) {
+                image.image = UIImage(cgImage: cg)
+                if waitingFor == src, !UIAccessibility.isReduceMotionEnabled {
+                    skeleton.isHidden = false
+                    image.alpha = 0
+                    UIView.animate(withDuration: Attachments.fadeDuration, animations: { self.image.alpha = 1 }) { _ in
+                        if self.waitingFor == nil { self.skeleton.isHidden = true }
+                    }
+                }
+                waitingFor = nil
+            } else {
+                // Loading: the static skeleton over the tile (not the text preview).
+                skeleton.isHidden = false
+                waitingFor = src
+                _ = Attachments.describe(src)          // a photo another device added starts downloading
+                Attachments.request(src, maxPixel: max)
+            }
+        } else {
+            waitingFor = nil
         }
+        preview.isHidden = r.firstImage != nil
+        icon.isHidden = r.firstImage != nil
         image.isHidden = r.firstImage == nil
         accessibilityLabel = [r.displayTitle, text].filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -1008,11 +1032,31 @@ final class CardCell: UICollectionViewCell {
         let th = (w * 0.75).rounded()
         tile.frame = CGRect(x: 0, y: 0, width: w, height: th)
         image.frame = tile.bounds
+        skeleton.frame = tile.bounds
         icon.frame = CGRect(x: 10, y: 10, width: 14, height: 14)
         let size = preview.sizeThatFits(CGSize(width: w - 20, height: th - 40))
         preview.frame = CGRect(x: 10, y: 30, width: w - 20, height: min(size.height, th - 40))
         title.frame = CGRect(x: 2, y: th + 7, width: w - 4, height: 20)
         meta.frame = CGRect(x: 2, y: th + 27, width: w - 4, height: 17)
+    }
+}
+
+/// A photo still loading: the static skeleton (`Skeleton`), no shimmer.
+final class SkeletonGlyphView: UIView {
+    var radius: CGFloat = 0 { didSet { setNeedsDisplay() } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SkeletonGlyphView, _: UITraitCollection) in view.setNeedsDisplay() }
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        Skeleton.draw(in: bounds, radius: radius, fill: UIColor.tertiarySystemFill.cgColor,
+                      glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).cgColor, in: ctx)
     }
 }
 

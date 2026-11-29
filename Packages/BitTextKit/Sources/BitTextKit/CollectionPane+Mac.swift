@@ -1167,10 +1167,13 @@ final class GalleryCard: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("card")
     /// A plain layer, aspect-filled (NSImageView aspect-fits and insets).
     private let image = NSView()
+    private let skeleton = SkeletonView()
     private let preview = NSTextField(wrappingLabelWithString: "")
     private let titleField = NSTextField(labelWithString: "")
     private let meta = NSTextField(labelWithString: "")
     private var src: String?
+    /// The image whose skeleton is showing: when it arrives, it fades in once.
+    private var waitingFor: String?
 
     override func loadView() {
         let box = CardView()
@@ -1185,7 +1188,7 @@ final class GalleryCard: NSCollectionViewItem {
         meta.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         meta.textColor = .secondaryLabelColor
         meta.lineBreakMode = .byTruncatingTail
-        for v in [image, preview, titleField, meta] { box.addSubview(v) }
+        for v in [skeleton, image, preview, titleField, meta] { box.addSubview(v) }
         box.layoutHandler = { [weak self] b in self?.layoutCard(b) }
         view = box
     }
@@ -1195,14 +1198,33 @@ final class GalleryCard: NSCollectionViewItem {
         meta.stringValue = text
         src = r.firstImage
         preview.stringValue = r.preview
+        skeleton.isHidden = true
         if let src = r.firstImage {
             let max = MacCollectionPane.card.width * 2
             if let cg = Attachments.cachedImage(src, maxPixel: max) {
                 image.layer?.contents = cg
+                if waitingFor == src, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    // Over the skeleton, once, without moving anything.
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = 0
+                    fade.toValue = 1
+                    fade.duration = Attachments.fadeDuration
+                    image.layer?.add(fade, forKey: "fade")
+                    skeleton.isHidden = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Attachments.fadeDuration) { [weak self] in
+                        if self?.waitingFor == nil { self?.skeleton.isHidden = true }
+                    }
+                }
+                waitingFor = nil
             } else {
                 image.layer?.contents = nil
+                skeleton.isHidden = false
+                waitingFor = src
+                _ = Attachments.describe(src)          // a blob another device added starts downloading
                 Attachments.request(src, maxPixel: max)
             }
+        } else {
+            waitingFor = nil
         }
         image.isHidden = r.firstImage == nil
         preview.isHidden = r.firstImage != nil
@@ -1214,12 +1236,24 @@ final class GalleryCard: NSCollectionViewItem {
         let w = b.bounds.width
         let top: CGFloat = 112
         image.frame = CGRect(x: 0, y: b.bounds.height - top, width: w, height: top)
+        skeleton.frame = image.frame
         preview.frame = CGRect(x: 12, y: b.bounds.height - top + 4, width: w - 24, height: top - 12)
         titleField.frame = CGRect(x: 12, y: 30, width: w - 24, height: 18)
         meta.frame = CGRect(x: 12, y: 12, width: w - 24, height: 15)
     }
 
     override var isSelected: Bool { didSet { (view as? CardView)?.highlighted = isSelected } }
+}
+
+/// A photo still loading in a card: the skeleton (`Skeleton`), static.
+final class SkeletonView: NSView {
+    var radius: CGFloat = 0
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        Skeleton.draw(in: bounds, radius: radius, fill: NSColor.quaternarySystemFill.cgColor,
+                      glyph: NSColor.tertiaryLabelColor.withAlphaComponent(0.35).cgColor, in: ctx)
+    }
 }
 
 private final class CardView: NSView {

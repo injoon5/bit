@@ -97,7 +97,10 @@ public enum Attachments {
         let key = Key(src: src, maxPixel: maxPixel)
         guard cachedImage(src, maxPixel: maxPixel) == nil, !pending.contains(key), let load else { return }
         pending.insert(key)
+        // `-BitDelayImages 3`: decode late, to see (and screenshot) the skeletons.
+        let delay = UserDefaults.standard.double(forKey: "BitDelayImages")
         Task.detached(priority: .userInitiated) {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             let image = load(src, maxPixel)
             await MainActor.run {
                 pending.remove(key)
@@ -113,6 +116,68 @@ public enum Attachments {
     }
 }
 
+// MARK: - Skeletons (PLAN §20.6)
+
+extension Attachments {
+    /// Images whose skeleton was on screen: when they arrive, they fade in
+    /// once over it (0.2 s), never with a shimmer.
+    nonisolated(unsafe) private static var skeletonShown: Set<String> = []
+    nonisolated(unsafe) private static var fades: [String: CGFloat] = [:]
+    public static let fadeDuration: CFTimeInterval = 0.2
+
+    nonisolated static func noteSkeleton(_ src: String) { _ = lock.withLock { skeletonShown.insert(src) } }
+
+    /// 0…1 while an image fades in over its skeleton, 1 otherwise.
+    nonisolated public static func fadeFraction(_ src: String) -> CGFloat { lock.withLock { fades[src] ?? 1 } }
+
+    /// An image arrived: true if its skeleton was showing (so it should fade in).
+    nonisolated public static func beginFade(_ src: String) -> Bool {
+        lock.withLock {
+            guard skeletonShown.remove(src) != nil else { return false }
+            fades[src] = 0
+            return true
+        }
+    }
+
+    nonisolated public static func setFade(_ src: String, _ fraction: CGFloat) {
+        lock.withLock { if fraction >= 1 { fades.removeValue(forKey: src) } else { fades[src] = fraction } }
+    }
+}
+
+/// A photo that isn't here yet: a quiet static card at the image's final
+/// size and shape, with a small landscape glyph. No shimmer, no animation.
+nonisolated public enum Skeleton {
+    public static func draw(in r: CGRect, radius: CGFloat, fill: CGColor, glyph: CGColor, in context: CGContext) {
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.setFillColor(fill)
+        context.fillPath()
+        // The glyph: a sun and two hills in a frame, about a sixth of the short side.
+        let side = min(30, max(14, min(r.width, r.height) / 6)).rounded()
+        guard r.width > side * 2, r.height > side * 1.6 else { context.restoreGState(); return }
+        let g = CGRect(x: r.midX - side / 2, y: r.midY - side * 0.4, width: side, height: side * 0.8)
+        context.setStrokeColor(glyph)
+        context.setFillColor(glyph)
+        context.setLineWidth(max(1.2, side / 16))
+        context.setLineJoin(.round)
+        context.addPath(CGPath(roundedRect: g, cornerWidth: side / 8, cornerHeight: side / 8, transform: nil))
+        context.strokePath()
+        // `f` is the height from the glyph's bottom, in flipped (y-down) and plain contexts alike.
+        let flipped = context.ctm.d < 0
+        func y(_ f: CGFloat) -> CGFloat { flipped ? g.maxY - f * g.height : g.minY + f * g.height }
+        context.fillEllipse(in: CGRect(x: g.minX + g.width * 0.62, y: y(0.66) - side * 0.07, width: side * 0.14, height: side * 0.14))
+        let hills = CGMutablePath()
+        hills.move(to: CGPoint(x: g.minX + g.width * 0.14, y: y(0.18)))
+        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.4, y: y(0.55)))
+        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.56, y: y(0.36)))
+        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.68, y: y(0.48)))
+        hills.addLine(to: CGPoint(x: g.minX + g.width * 0.86, y: y(0.18)))
+        context.addPath(hills)
+        context.strokePath()
+        context.restoreGState()
+    }
+}
+
 /// Where each attachment of a block goes, for drawing and for clicks alike.
 /// One image: its own aspect, at most `maxHeight` tall, never wider than its
 /// points; several images: rows of up to three, cropped to 4:3; files (PDF):
@@ -125,9 +190,10 @@ nonisolated public enum AttachmentLayout {
     public static func layout(_ infos: [Attachments.Info], width: CGFloat, maxHeight: CGFloat) -> (rects: [CGRect], height: CGFloat) {
         var rects = [CGRect](repeating: .zero, count: infos.count)
         var y = margin
-        let images = infos.indices.filter { infos[$0].kind == .image }
+        // A blob still downloading is most likely a photo: it holds a photo's place (4:3) until it lands.
+        let images = infos.indices.filter { infos[$0].kind == .image || infos[$0].kind == .missing }
         if images.count == 1, let i = images.first {
-            let px = infos[i].pixels ?? CGSize(width: 1200, height: 800)
+            let px = infos[i].pixels ?? CGSize(width: 1200, height: 900)
             var w = min(width, max(120, px.width / 2))
             var h = w * px.height / max(1, px.width)
             if h > maxHeight { w *= maxHeight / h; h = maxHeight }
@@ -143,7 +209,7 @@ nonisolated public enum AttachmentLayout {
             let rows = (images.count + perRow - 1) / perRow
             y += CGFloat(rows) * (h + gap)
         }
-        for i in infos.indices where infos[i].kind != .image {
+        for i in infos.indices where infos[i].kind != .image && infos[i].kind != .missing {
             rects[i] = CGRect(x: 0, y: y, width: min(width, 340), height: chipHeight)
             y += chipHeight + gap
         }

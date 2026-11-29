@@ -18,17 +18,17 @@ import BitTextKit
 ///   caret line stays in view while you type.
 final class JournalViewController: UIViewController, UICollectionViewDelegate, BitTextViewCompletionDelegate {
 
-    nonisolated private enum Item: Hashable, Sendable {
-        case day(String)
-        /// The days strictly between two shown days, newest first.
-        case gap(newer: String, older: String)
-    }
+    private typealias Item = JournalStream.Item
 
     private var collectionView: JournalCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
     private var days: [JournalDay] = []
     private var byIso: [String: JournalDay] = [:]
+    /// What the collection view shows.
+    private var stream = JournalStream(days: [], today: "", opened: [])
     private var observation: StoreObservation?
+    /// The day whose note was last made sure of.
+    private var madeToday: String?
     /// Blank days opened in this visit: they stay until you leave.
     private var opened = Set<String>()
     /// Made on the first edit: its glass buttons cost ~230 ms the first time
@@ -87,17 +87,8 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         navigationItem.rightBarButtonItem?.accessibilityLabel = "Go to Date"
 
         observation = App.store.observeJournal { [weak self] days in self?.apply(days) }
-        // Today always has a note to write in.
-        Task { try? await App.store.dailyPage(DailyNotes.today()) }
         NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveAll() }
-        }
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.observation = App.store.observeJournal { [weak self] days in self?.apply(days) }
-                Task { try? await App.store.dailyPage(DailyNotes.today()) }
-            }
         }
         NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { [weak self] note in
             let id = (note.object as AnyObject?).map(ObjectIdentifier.init)
@@ -147,13 +138,11 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             cells.add(cell)
             cell.owner = self
             cell.configure(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
-            // A gap marker draws its own hairlines: no rule above it.
-            let items = dataSource.snapshot().itemIdentifiers
-            if ip.item + 1 < items.count, case .gap = items[ip.item + 1] { cell.showsRule = false } else { cell.showsRule = true }
+            cell.showsRule = !stream.isFollowedByGap(ip.item)
         }
         let gapCell = UICollectionView.CellRegistration<JournalGapCell, Item> { [weak self] cell, _, item in
             guard let self, case .gap(let newer, let older) = item else { return }
-            let skipped = Self.days(between: newer, and: older)
+            let skipped = JournalStream.skipped(newer: newer, older: older)
             cell.configure(skipped: skipped) { [weak self] iso in self?.goTo(iso) } pickDate: { [weak self] in
                 self?.showDatePicker(from: skipped.last, to: skipped.first)
             }
@@ -166,35 +155,13 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
     }
 
-    /// The days strictly between two ISO days, newest first.
-    static func days(between newer: String, and older: String) -> [String] {
-        var out: [String] = []
-        var d = DailyNotes.adding(days: -1, to: newer)
-        while d > older, out.count < 4000 {
-            out.append(d)
-            d = DailyNotes.adding(days: -1, to: d)
-        }
-        return out
-    }
-
-    /// Shown: days with writing, today, and days opened this visit.
-    private func isShown(_ day: JournalDay) -> Bool {
-        !day.isBlank || day.iso == DailyNotes.today() || opened.contains(day.iso)
-    }
-
-    private func items(for days: [JournalDay]) -> [Item] {
-        let shown = days.filter(isShown).map(\.iso)
-        var items: [Item] = []
-        for (i, iso) in shown.enumerated() {
-            if i > 0, DailyNotes.adding(days: -1, to: shown[i - 1]) != iso {
-                items.append(.gap(newer: shown[i - 1], older: iso))
-            }
-            items.append(.day(iso))
-        }
-        return items
-    }
-
     private func apply(_ new: [JournalDay]) {
+        // Today always has a note to write in: made on opening and when the day changes.
+        let today = DailyNotes.today()
+        if madeToday != today {
+            madeToday = today
+            Task { try? await App.store.dailyPage(today) }
+        }
         let old = byIso
         days = new
         byIso = Dictionary(new.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
@@ -206,9 +173,11 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     }
 
     private func reloadItems(changedFrom old: [String: JournalDay]) {
+        let shown = stream
+        stream = JournalStream(days: days, today: DailyNotes.today(), opened: opened)
         var snap = NSDiffableDataSourceSnapshot<Int, Item>()
         snap.appendSections([0])
-        snap.appendItems(items(for: days))
+        snap.appendItems(stream.items)
         // A day whose page appeared (today's, just made) gets its text.
         let changed = snap.itemIdentifiers.filter { item in
             guard case .day(let iso) = item, let o = old[iso], let n = byIso[iso] else { return false }
@@ -216,15 +185,10 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
         }
         // ...and a day whose next item changed (a gap came or went) gets its rule right.
         let items = snap.itemIdentifiers
-        func beforeGaps(_ all: [Item]) -> Set<Item> {
-            Set(all.indices.compactMap { i -> Item? in
-                if case .gap = all[i], i > 0 { return all[i - 1] }
-                return nil
-            })
+        func beforeGaps(_ s: JournalStream) -> Set<Item> {
+            Set(s.items.indices.filter { s.isFollowedByGap($0) }.map { s.items[$0] })
         }
-        let before = beforeGaps(dataSource.snapshot().itemIdentifiers)
-        let now = beforeGaps(items)
-        let rules = before.symmetricDifference(now).filter { items.contains($0) && !changed.contains($0) }
+        let rules = beforeGaps(shown).symmetricDifference(beforeGaps(stream)).filter { items.contains($0) && !changed.contains($0) }
         snap.reconfigureItems(changed + rules)
         dataSource.apply(snap, animatingDifferences: false)
     }
@@ -600,7 +564,7 @@ final class JournalGapCell: UICollectionViewCell {
         for v in [left, right, label, button] as [UIView] { contentView.addSubview(v) }
         button.showsMenuAsPrimaryAction = true
         button.addAction(UIAction { [weak self] _ in
-            guard let self, self.skipped.count > 31 else { return }
+            guard let self, self.skipped.count > JournalStream.menuLimit else { return }
             self.onPickDate?()
         }, for: .primaryActionTriggered)
     }
@@ -614,7 +578,7 @@ final class JournalGapCell: UICollectionViewCell {
         onPickDate = pickDate
         label.text = DailyNotes.gapLabel(skipped)
         button.accessibilityLabel = skipped.count == 1 ? "Write on \(label.text ?? "")" : "\(skipped.count) days without notes"
-        if skipped.count <= 31 {
+        if skipped.count <= JournalStream.menuLimit {
             button.showsMenuAsPrimaryAction = true
             button.menu = UIMenu(title: skipped.count == 1 ? "" : "Write on", children: skipped.map { iso in
                 UIAction(title: DailyNotes.title(for: iso), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.onPick?(iso) }

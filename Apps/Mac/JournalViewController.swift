@@ -14,21 +14,25 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
     /// A row: a day, or a marker for days skipped between two shown days (M5-8).
     enum Row: Equatable {
         case day(JournalDay)
-        /// The skipped days, newest first.
-        case gap([String])
+        /// The days strictly between `newer` and `older` were skipped.
+        case gap(newer: String, older: String)
         var key: String {
             switch self {
             case .day(let d): d.iso
-            case .gap(let days): "gap:" + (days.first ?? "")
+            case .gap(let newer, _): "gap:" + newer
             }
         }
     }
 
     private let scrollView = NSScrollView()
     private let table = JournalTableView()
+    /// The stream's items as rows, one for one.
     private var rows: [Row] = []
+    private var stream = JournalStream(days: [], today: "", opened: [])
     private var all: [JournalDay] = []
     private var observation: StoreObservation?
+    /// The day whose note was last made sure of.
+    private var madeToday: String?
     /// Measured heights by row key; estimates until a day has been on screen.
     private var heights: [String: CGFloat] = [:]
     private var estimates: [String: CGFloat] = [:]
@@ -62,18 +66,17 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
         scrollView.contentView.postsFrameChangedNotifications = true
     }
 
-    /// Starts following the store. Today's note is made if it doesn't exist,
-    /// so there is always a place to write.
+    /// Starts following the store.
     func start() {
         _ = view
         guard observation == nil else { return }
-        Task { @MainActor in _ = try? await App.store.dailyPage(DailyNotes.today()) }
         observation = App.store.observeJournal { [weak self] all in self?.update(all) }
     }
 
     func stop() {
         observation?.cancel()
         observation = nil
+        madeToday = nil
         for row in 0..<table.numberOfRows { (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? JournalDayCell)?.unbind() }
     }
 
@@ -101,25 +104,25 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     private func update(_ all: [JournalDay]) {
         self.all = all
+        // Today's note is made on start and when the day changes, so there
+        // is always a place to write.
+        let today = DailyNotes.today()
+        if madeToday != today {
+            madeToday = today
+            Task { @MainActor in _ = try? await App.store.dailyPage(today) }
+        }
         rebuild()
     }
 
     private func rebuild() {
         let today = DailyNotes.today()
-        // Days with nothing written are folded away (M5-3); today always
-        // stays, and so does a day opened here.
-        let shown = all.filter { !$0.isBlank || $0.iso == today || opened.contains($0.iso) }
-        var out: [Row] = []
-        for (i, day) in shown.enumerated() {
-            out.append(.day(day))
-            guard i + 1 < shown.count else { continue }
-            var skipped: [String] = []
-            var d = DailyNotes.adding(days: -1, to: day.iso)
-            while d > shown[i + 1].iso, skipped.count < 4000 {
-                skipped.append(d)
-                d = DailyNotes.adding(days: -1, to: d)
+        stream = JournalStream(days: all, today: today, opened: opened)
+        let byIso = Dictionary(all.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
+        let out = stream.items.map { item -> Row in
+            switch item {
+            case .day(let iso): .day(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
+            case .gap(let newer, let older): .gap(newer: newer, older: older)
             }
-            if !skipped.isEmpty { out.append(.gap(skipped)) }
         }
         let changed = out != rows
         rows = out
@@ -130,7 +133,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
             table.reloadData()
             if let anchor { scroll(toKey: anchor.key, offset: anchor.offset) }
         }
-        if !scrolledToToday, shown.contains(where: { $0.iso == today }) {
+        if !scrolledToToday, stream.items.contains(.day(today)) {
             scrolledToToday = true
             scroll(toKey: today, offset: 0)
             focus(today)
@@ -182,12 +185,11 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
             let cell = tableView.makeView(withIdentifier: JournalDayCell.id, owner: self) as? JournalDayCell ?? JournalDayCell()
             cell.owner = self
             cell.bind(day)
-            // A gap marker draws its own line: no rule above it.
-            if row + 1 < rows.count, case .gap = rows[row + 1] { cell.showsRule = false } else { cell.showsRule = row + 1 < rows.count }
+            cell.showsRule = row + 1 < rows.count && !stream.isFollowedByGap(row)
             return cell
-        case .gap(let days):
+        case .gap(let newer, let older):
             let cell = tableView.makeView(withIdentifier: JournalGapCell.id, owner: self) as? JournalGapCell ?? JournalGapCell()
-            cell.configure(days) { [weak self] iso in self?.reveal(iso) }
+            cell.configure(JournalStream.skipped(newer: newer, older: older)) { [weak self] iso in self?.reveal(iso) }
             return cell
         }
     }
@@ -297,13 +299,13 @@ final class JournalGapCell: NSTableCellView {
     @objc private func pick() {
         guard days.count > 1 else { if let d = days.first { onPick?(d) }; return }
         let menu = NSMenu()
-        for iso in days.prefix(31) {
+        for iso in days.prefix(JournalStream.menuLimit) {
             let item = NSMenuItem(title: DailyNotes.title(for: iso), action: #selector(chose(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = iso
             menu.addItem(item)
         }
-        if days.count > 31 {
+        if days.count > JournalStream.menuLimit {
             menu.addItem(.separator())
             let other = NSMenuItem(title: "Go to Date…", action: #selector(MainWindowController.goToDate(_:)), keyEquivalent: "")
             menu.addItem(other)
@@ -377,7 +379,7 @@ final class JournalDayCell: NSTableCellView {
         unbind()
         self.day = day
         guard let id = day.pageId else {
-            text.load("# \(DailyNotes.title(for: day.iso))\n")
+            text.load(DailyNotes.body(for: day.iso, template: nil))
             return
         }
         session = PageSession(pageId: id, textView: text, touchRecent: false)

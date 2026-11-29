@@ -170,4 +170,51 @@ Writing Tools stripping (M0-8); Korean exception tables (M3-1); 50 ms first-fram
 IME 0.25 s save retry; skeleton fade (M5-15); the share/blob grace periods on the server.
 
 ## 4. Outcome
-(filled in at the end: what landed, what was not fixed and why, bugs fixed, numbers.)
+
+Six rounds, 85 commits from be67f54, merged into `m5`. Round 6 per-item notes: [round6-packages.md](round6-packages.md),
+[round6-apps.md](round6-apps.md); the two check reports it worked from: [checks/](checks/).
+
+**What landed.** F1 to F15 as planned, then the check reports' leftovers: one `BlobRef`, one prose rule (`BlockKind.isProse`),
+one ISO date check, `Revision.Reason` with one revision op codec, the Mac probe API in `Checks+Mac.swift` behind `@_spi(Checks)`,
+`EditorMetrics.textMargin`, shared place titles and symbols, one attachment-lines helper, `PageSession` and the old AppServices
+grab-bag split into their own files, and per-field `Store.setFont` / `setWidth`.
+
+**Bugs fixed along the way** (the only intended behavior changes):
+- Sync: a transient `/api/health` failure no longer strips gated fields from pushed ops for good.
+- Print and share pages: "$5 and $10" stays text, as in the editor.
+- Mac: clearing a checkbox, select or date keeps a loose page's property (typed, empty), as on iPhone.
+- iPhone tables: deleting a column keeps the other columns' types; a tap edits the tapped checkbox or date column, not the first.
+- Journal, Tasks and both Due today footers roll over at midnight.
+- iPhone: a repeating task no longer shows twice for a second after it's checked.
+- Mac journal: `[[` completion no longer offers the day itself, and Create gets the right parent.
+- iPhone collection screen opens attachments; a journal day's pending edit is saved on ⌘Q and on resign.
+- Word count, stats and search skip the lines inside code fences; only real ISO dates reach the agenda and calendar.
+- Changing the font no longer rewrites a width synced in between (and the reverse).
+- iPhone date pickers follow the week start; the iPhone reports the real version (0.0.1, from `MARKETING_VERSION`).
+- PDF export file names follow the Markdown/CSV rule on both apps; Mac back/forward to a deleted page stays put;
+  Settings › Edit Daily Template works right after launch.
+- Middle dots out of UI text (Trash subtitle, print caption, Aa stats, Revert To detail).
+- Found while checking the result: the new quit handler hung any quit made from inside a main-actor task (bench, export,
+  snapshot). It now waits only while a save is in flight.
+
+**Not changed, on purpose.** Mac journal days ignore each day's Aa font while iPhone days follow it (an open product question).
+Previews still show the LaTeX of display-math lines (changing it would change Recent cards and share `og:description`).
+The background-refresh task id stays written in both `project.yml` and AppDelegate.
+
+**Numbers** (Mac, Release, same machine, before at be67f54 / after at the merge):
+
+| | Before | After |
+|---|---|---|
+| Typing p50, Latin / Korean / structural (3 runs) | 2.8–3.1 / 2.4–2.5 / 3.1–3.4 | 2.8–2.9 / 2.3 / 3.1–3.3 |
+| Long note scroll: p99, dropped, height changes | 1.02 ms, 0 of 1,032, 0 | 1.06 ms, 0 of 1,032, 0 |
+| 500-row table: open, p50 / p99, dropped, fetch | 279 ms, 2.8 / 8.0, 4, 22 ms | 271 ms, 2.7 / 8.6, 4, 21 ms |
+| Journal, 366 days: open, scroll p50 / p99, dropped | 41 ms, 1.42 / 4.09, 0 | 46 ms, 1.42 / 4.17, 0 |
+
+| Code (Swift, apps and packages, tests apart) | Before | After |
+|---|---|---|
+| Files | 96 | 146 |
+| Code lines (non-blank, non-comment) | 25,767 | 25,584 |
+| Comment lines | 2,750 | 3,249 (doc comments on the 50 new shared types; restating ones removed) |
+| Launch-flag reads outside `LaunchOptions` | 46 | 0 (6 reads left are real preferences) |
+| Timed waits / `try?` | 38 / 207 | 35 / 178 |
+| Tests | 38 | 52 |

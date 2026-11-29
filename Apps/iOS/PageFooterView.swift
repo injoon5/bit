@@ -4,6 +4,8 @@ import BitKit
 /// Under the text: "Due today" (daily notes), "Linked from N pages" and
 /// "Unlinked Mentions" (4-1), each with its own rows.
 final class PageFooterView: UIView {
+    /// Mentions listed; the header counts them all.
+    static let mentionRows = 30
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private let stack = UIStackView()
@@ -27,31 +29,30 @@ final class PageFooterView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func update(backlinks: [Backlink], agenda: [TaskItem]?, mentions: [Mention] = []) {
+    func show(_ content: PageFooterModel.Content) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty
+        isEmpty = content.isEmpty
         guard !isEmpty else { return }
         let line = UIView()
         line.backgroundColor = .separator
         line.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true
         stack.addArrangedSubview(line)
-        if let agenda, !agenda.isEmpty {
-            stack.addArrangedSubview(header("Due today", detail: "\(agenda.filter(\.checked).count) of \(agenda.count)"))
+        if let agenda = content.agenda, !agenda.isEmpty {
+            stack.addArrangedSubview(header(PageFooterModel.Content.agendaTitle, detail: content.agendaProgress))
             for task in agenda { stack.addArrangedSubview(agendaRow(task)) }
         }
-        if !backlinks.isEmpty {
-            let pages = Set(backlinks.map(\.source.id)).count
+        if !content.backlinks.isEmpty {
             if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
-            stack.addArrangedSubview(header(pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages", detail: nil))
-            for link in backlinks.prefix(30) {
+            stack.addArrangedSubview(header(content.backlinksTitle, detail: nil))
+            for link in content.backlinks.prefix(PageFooterModel.Content.backlinkRows) {
                 let b = sourceButton(link.source, context: NSAttributedString(string: link.context, attributes: [.foregroundColor: UIColor.secondaryLabel]))
                 stack.addArrangedSubview(b)
             }
         }
-        if !mentions.isEmpty {
+        if !content.mentions.isEmpty {
             if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
-            stack.addArrangedSubview(header("Unlinked Mentions", detail: "\(mentions.count)"))
-            for m in mentions.prefix(30) { stack.addArrangedSubview(mentionRow(m)) }
+            stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(content.mentions.count)"))
+            for m in content.mentions.prefix(Self.mentionRows) { stack.addArrangedSubview(mentionRow(m)) }
         }
     }
 
@@ -60,15 +61,14 @@ final class PageFooterView: UIView {
     /// collection row shows its page icon and opens on a tap.
     private func agendaRow(_ task: TaskItem) -> UIView {
         var config = UIButton.Configuration.plain()
-        let overdue = task.isOverdue(today: DailyNotes.today())
         config.image = task.isRow ? UIImage(systemName: task.page.icon ?? "doc.text") : BitLook.taskBox(checked: task.checked)
         config.imagePadding = 10
         config.title = task.text
         let source = task.isRow ? task.collection ?? "" : task.page.displayTitle
         let sub = NSMutableAttributedString(string: source, attributes: [.foregroundColor: UIColor.secondaryLabel])
-        if overdue, let due = task.due {
+        if let note = PageFooterModel.Content.overdueNote(task) {
             sub.append(NSAttributedString(string: source.isEmpty ? "" : ", ", attributes: [.foregroundColor: UIColor.secondaryLabel]))
-            sub.append(NSAttributedString(string: "due \(DailyNotes.dueWords(due, midSentence: true))", attributes: [.foregroundColor: UIColor.systemRed]))
+            sub.append(NSAttributedString(string: note, attributes: [.foregroundColor: UIColor.systemRed]))
         }
         sub.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .footnote), range: NSRange(location: 0, length: sub.length))
         config.attributedSubtitle = sub.length > 0 ? AttributedString(sub) : nil
@@ -118,17 +118,17 @@ final class PageFooterView: UIView {
     private func mentionRow(_ m: Mention) -> UIView {
         let context = NSMutableAttributedString(string: m.context, attributes: [
             .foregroundColor: UIColor.secondaryLabel, .font: UIFont.preferredFont(forTextStyle: .body)])
-        let r = (m.context as NSString).range(of: m.text, options: .caseInsensitive)
-        if r.location != NSNotFound {
-            context.addAttributes([.foregroundColor: UIColor.label,
-                                   .font: UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)], range: r)
-        }
+        context.addAttributes([.foregroundColor: UIColor.label,
+                               .font: UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)], range: NSRange(m.contextRange))
         let open = sourceButton(m.source, context: context)
         var lc = UIButton.Configuration.gray()
         lc.title = "Link"
         lc.cornerStyle = .capsule
         lc.buttonSize = .small
-        let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in self?.onLinkMention?(m) })
+        let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            self?.onLinkMention?(m)
+        })
         link.accessibilityLabel = "Link “\(m.text)” in \(m.source.displayTitle)"
         link.setContentHuggingPriority(.required, for: .horizontal)
         link.setContentCompressionResistancePriority(.required, for: .horizontal)

@@ -1,9 +1,12 @@
 import AppKit
 import BitKit
 
-/// Under the text: "Due today" (daily notes) and "Linked from N pages" (Q-G:
-/// always open). Stock controls only: checkbox buttons and link-style buttons.
+/// Under the text: "Due today" (daily notes), "Linked from N pages" (Q-G:
+/// always open) and unlinked mentions, as `PageFooterModel` has them. Stock
+/// controls only: checkbox buttons and link-style buttons.
 final class PageFooterView: NSView {
+    /// Mentions listed; the header counts them all.
+    static let mentionRows = 20
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private var agenda: [TaskItem] = []
@@ -37,16 +40,15 @@ final class PageFooterView: NSView {
         return stack.fittingSize.height + 8
     }
 
-    func update(backlinks: [Backlink], agenda: [TaskItem]?, mentions: [Mention], isDaily: Bool) {
+    func show(_ content: PageFooterModel.Content) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        self.agenda = agenda ?? []
-        self.mentions = mentions
-        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty
+        agenda = content.agenda ?? []
+        mentions = content.mentions
+        isEmpty = content.isEmpty
         guard !isEmpty else { return }
         stack.addArrangedSubview(separator())
-        if let agenda, !agenda.isEmpty {
-            let done = agenda.filter(\.checked).count
-            stack.addArrangedSubview(header("Due today", detail: "\(done) of \(agenda.count)"))
+        if !agenda.isEmpty {
+            stack.addArrangedSubview(header(PageFooterModel.Content.agendaTitle, detail: content.agendaProgress))
             for (i, task) in agenda.enumerated() {
                 var views: [NSView]
                 if task.isRow {
@@ -75,8 +77,8 @@ final class PageFooterView: NSView {
                     views.append(r)
                 }
                 views.append(linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true))
-                if task.isOverdue(today: DailyNotes.today()) {
-                    let due = NSTextField(labelWithString: "due \(DailyNotes.dueWords(task.due!, midSentence: true))")
+                if let note = PageFooterModel.Content.overdueNote(task) {
+                    let due = NSTextField(labelWithString: note)
                     due.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
                     due.textColor = .systemRed
                     views.append(due)
@@ -87,10 +89,9 @@ final class PageFooterView: NSView {
             }
             stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
         }
-        if !backlinks.isEmpty {
-            let pages = Set(backlinks.map(\.source.id)).count
-            stack.addArrangedSubview(header(pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages", detail: nil))
-            for link in backlinks.prefix(30) {
+        if !content.backlinks.isEmpty {
+            stack.addArrangedSubview(header(content.backlinksTitle, detail: nil))
+            for link in content.backlinks.prefix(PageFooterModel.Content.backlinkRows) {
                 let title = linkButton(link.source.displayTitle, id: link.source.id, small: false)
                 title.image = NSImage(systemSymbolName: link.source.symbol, accessibilityDescription: nil)
                 title.imagePosition = .imageLeading
@@ -114,8 +115,8 @@ final class PageFooterView: NSView {
         }
         if !mentions.isEmpty {
             if let last = stack.arrangedSubviews.last, !(last is NSBox) { stack.setCustomSpacing(18, after: last) }
-            stack.addArrangedSubview(header("Unlinked mentions", detail: "\(mentions.count)"))
-            for (i, m) in mentions.prefix(20).enumerated() {
+            stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(mentions.count)"))
+            for (i, m) in mentions.prefix(Self.mentionRows).enumerated() {
                 let title = linkButton(m.source.displayTitle, id: m.source.id, small: false)
                 title.image = NSImage(systemSymbolName: m.source.symbol, accessibilityDescription: nil)
                 title.imagePosition = .imageLeading
@@ -131,7 +132,7 @@ final class PageFooterView: NSView {
                 let top = NSStackView(views: [title, link])
                 top.spacing = 8
                 let context = NSTextField(wrappingLabelWithString: "")
-                context.attributedStringValue = Self.highlighted(m.context, m.text)
+                context.attributedStringValue = Self.highlighted(m)
                 context.maximumNumberOfLines = 2
                 context.lineBreakMode = .byTruncatingTail
                 let col = NSStackView(views: [top, context])
@@ -180,13 +181,11 @@ final class PageFooterView: NSView {
     }
 
     /// The context line with the mention in the label color, the rest secondary.
-    static func highlighted(_ context: String, _ text: String) -> NSAttributedString {
+    static func highlighted(_ m: Mention) -> NSAttributedString {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let out = NSMutableAttributedString(string: context, attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font])
-        let r = (context as NSString).range(of: text, options: .caseInsensitive)
-        if r.location != NSNotFound {
-            out.addAttributes([.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)], range: r)
-        }
+        let out = NSMutableAttributedString(string: m.context, attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font])
+        out.addAttributes([.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)],
+                          range: NSRange(m.contextRange))
         return out
     }
 

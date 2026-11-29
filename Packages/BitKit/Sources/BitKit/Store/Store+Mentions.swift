@@ -11,6 +11,8 @@ public struct Mention: Sendable, Hashable, Identifiable {
     /// The matched text and where it is (UTF-16, relative to the line's start in the body).
     public var text: String
     public var range: Range<Int>
+    /// Where `text` is in `context` (UTF-16), for highlighting it there.
+    public var contextRange: Range<Int>
     public var id: String { "\(source.id):\(line):\(range.lowerBound)" }
 }
 
@@ -69,8 +71,15 @@ extension Store {
                           !blocked.contains(where: { $0.overlaps(range) }),
                           !taken.contains(where: { $0.overlaps(range) }) else { continue }
                     taken.append(range)
-                    let context = PageText.plain(lineUnits, line.style).trimmingCharacters(in: .whitespaces)
-                    out.append(Mention(source: source, line: n, context: context, text: ns.substring(with: r), range: range))
+                    let plain = PageText.plain(lineUnits, line.style)
+                    let context = plain.trimmingCharacters(in: .whitespaces)
+                    // The context has no markers and no leading spaces.
+                    let lead = plain.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }.reduce(0) { $0 + $1.utf16.count }
+                    let start = PageText.plain(Array(lineUnits[..<range.lowerBound]), line.style).utf16.count - lead
+                    let length = context.utf16.count
+                    let lower = max(0, min(start, length))
+                    out.append(Mention(source: source, line: n, context: context, text: ns.substring(with: r), range: range,
+                                       contextRange: lower..<min(lower + range.count, length)))
                 }
             }
         }

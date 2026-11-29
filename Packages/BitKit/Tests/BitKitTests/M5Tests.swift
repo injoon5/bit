@@ -185,6 +185,9 @@ import Testing
         let p = store.unlinkedMentions(of: paris.id)
         #expect(p.map(\.text) == ["paris", "Paris", "city of light"])
         #expect(p.allSatisfy { $0.source.id == a.id })
+        // Each one where it is in the shown line: past the code's markers, the second "Paris" itself.
+        #expect(p.allSatisfy { ($0.context as NSString).substring(with: NSRange($0.contextRange)) == $0.text })
+        #expect(p[1].contextRange.lowerBound > p[0].contextRange.upperBound)
 
         try await store.linkMention(try #require(m.first), to: tokyo.id)
         #expect(store.page(a.id)?.body.contains("[[도쿄|p:\(tokyo.id)]]에서 사흘.") == true)

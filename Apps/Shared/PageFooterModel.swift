@@ -1,0 +1,103 @@
+import Foundation
+import BitKit
+
+/// What a page's footer shows, on both platforms (Q-G, 4-1, M5-10): a daily
+/// note's "Due today", the pages linking here, and where this page is
+/// mentioned without a link. The footer views only draw `Content`.
+@MainActor
+final class PageFooterModel {
+    struct Content: Equatable {
+        /// A daily note's agenda without the tasks written in the note itself
+        /// (they're on the page already); nil on other pages.
+        var agenda: [TaskItem]?
+        var backlinks: [Backlink] = []
+        var mentions: [Mention] = []
+
+        var isEmpty: Bool { backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty }
+
+        static let agendaTitle = "Due today"
+        static let mentionsTitle = "Unlinked mentions"
+        /// Backlinks listed; the header counts the pages.
+        static let backlinkRows = 30
+
+        /// "2 of 5": the agenda's tasks done.
+        var agendaProgress: String {
+            "\(agenda?.filter(\.checked).count ?? 0) of \(agenda?.count ?? 0)"
+        }
+
+        /// "Linked from 3 pages": pages, not links.
+        var backlinksTitle: String {
+            let pages = Set(backlinks.map(\.source.id)).count
+            return pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages"
+        }
+
+        /// "due yesterday" after an overdue task; nil when it isn't overdue.
+        static func overdueNote(_ task: TaskItem, today: String = DailyNotes.today()) -> String? {
+            guard task.isOverdue(today: today), let due = task.due else { return nil }
+            return "due \(DailyNotes.dueWords(due, today: today, midSentence: true))"
+        }
+    }
+
+    private(set) var content: Content
+    private let pageId: String
+    private let onChange: (Content) -> Void
+    private var observations: [StoreObservation] = []
+    private var mentionsTask: Task<Void, Never>?
+    private var mentionsTimer: Timer?
+
+    /// Follows `page`'s footer; `onChange` gets every new content (the first
+    /// right away).
+    init(page: Page, onChange: @escaping (Content) -> Void) {
+        pageId = page.id
+        self.onChange = onChange
+        content = Content(agenda: page.kind == .daily ? [] : nil)
+        observations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { [weak self] links in
+            self?.content.backlinks = links
+            self?.publish()
+        })
+        // Unlinked mentions (4-1): not for daily notes or templates. A scan of
+        // the other pages off the main thread, again a second after the
+        // vault's pages change (a new page, a title).
+        if page.kind != .daily, page.kind != .template {
+            observations.append(App.store.observeSummaries { [weak self] _ in
+                guard let self else { return }
+                if mentionsTask == nil { scanMentions() } else { scheduleMentions() }
+            })
+        }
+        if let date = page.dailyDate {
+            observations.append(App.store.observeAgenda(date) { [weak self] tasks in
+                self?.content.agenda = tasks.filter { $0.page.id != page.id }
+                self?.publish()
+            })
+        }
+    }
+
+    /// Links a mention (`[[text|p:id]]`, M5-6); it leaves the list right away.
+    func link(_ mention: Mention) {
+        content.mentions.removeAll { $0.id == mention.id }
+        publish()
+        let id = pageId
+        Task { try? await App.store.linkMention(mention, to: id) }
+    }
+
+    private func publish() { onChange(content) }
+
+    private func scheduleMentions() {
+        mentionsTimer?.invalidate()
+        mentionsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scanMentions() }
+        }
+    }
+
+    private func scanMentions() {
+        mentionsTask?.cancel()
+        let id = pageId
+        let store = App.store
+        mentionsTask = Task { [weak self] in
+            let found = await Task.detached(priority: .utility) { store.unlinkedMentions(of: id) }.value
+            guard !Task.isCancelled, let self, found != content.mentions else { return }
+            content.mentions = found
+            publish()
+        }
+    }
+}

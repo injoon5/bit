@@ -18,7 +18,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private let wordCount = NSTextField(labelWithString: "")
     private lazy var completion = CompletionController(textView: textView)
     private(set) var session: PageSession?
-    private var footerObservations: [StoreObservation] = []
+    private var footerModel: PageFooterModel?
     private var wordCountTimer: Timer?
     private var defaultTheme = EditorTheme.mac
 
@@ -71,6 +71,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
+        footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
         // Properties (Q-E): a grid in the space after the title.
         textView.titleAccessory = properties
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
@@ -111,8 +112,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         _ = view
         session?.close()
         session = nil
-        footerObservations = []
-        footer.update(backlinks: [], agenda: nil, mentions: [], isDaily: false)
+        footerModel = nil
+        footer.show(PageFooterModel.Content())
         textView.load(text)
         textView.scrollToBeginningOfDocument(nil)
         view.window?.makeFirstResponder(textView)
@@ -236,51 +237,11 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     private func observeFooter(_ page: Page?) {
-        footerObservations = []
+        footerModel = nil
         guard let page else { return }
-        var backlinks: [Backlink] = []
-        var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
-        var mentions: [Mention] = []
-        let refresh = { [weak self] in
-            self?.footer.update(backlinks: backlinks, agenda: agenda, mentions: mentions, isDaily: page.kind == .daily)
+        footerModel = PageFooterModel(page: page) { [weak self] content in
+            self?.footer.show(content)
             self?.document.layoutContents()
-        }
-        // Unlinked mentions (4-1): a scan of other pages, off the main thread;
-        // again when the title changes or a mention is linked.
-        var mentionTitle: String?
-        let scanMentions = { [weak self] in
-            let id = page.id
-            let store = App.store
-            Task { @MainActor in
-                let found = await Task.detached(priority: .utility) { store.unlinkedMentions(of: id) }.value
-                guard self?.session?.pageId == id else { return }
-                mentions = found
-                refresh()
-            }
-        }
-        footer.onLinkMention = { m in
-            Task { @MainActor in
-                try? await App.store.linkMention(m, to: page.id)
-                scanMentions()
-            }
-        }
-        if page.kind != .daily, page.kind != .template {
-            footerObservations.append(App.store.observePage(page.id) { p in
-                guard let p, p.title != mentionTitle else { return }
-                mentionTitle = p.title
-                scanMentions()
-            })
-        }
-        footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
-            backlinks = links
-            refresh()
-        })
-        if let date = page.dailyDate {
-            footerObservations.append(App.store.observeAgenda(date) { tasks in
-                // Tasks written in this note are already on the page; mirror the rest.
-                agenda = tasks.filter { $0.page.id != page.id }
-                refresh()
-            })
         }
     }
 

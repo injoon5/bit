@@ -15,7 +15,8 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     private var session: PageSession?
     private let bar = FormattingBar()
     private let footer = PageFooterView()
-    private var footerObservations: [StoreObservation] = []
+    private var footerModel: PageFooterModel?
+    private var subpagesObservation: StoreObservation?
     private var contentObservation: NSKeyValueObservation?
     private var completionItems: [CompletionItem] = []
     private var trigger: CompletionTrigger?
@@ -56,6 +57,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         ])
         textView.addSubview(footer)
         footer.onOpenPage = { [weak self] id in self?.openPage(id) }
+        footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
         if pageId != nil {
             textView.addSubview(subpages)
             subpages.host = self
@@ -319,64 +321,15 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         navigationItem.rightBarButtonItems = items
     }
 
-    private var mentions: [Mention] = []
-    private var footerRefresh: (() -> Void)?
-    private var mentionsTask: Task<Void, Never>?
-    private var mentionsTimer: Timer?
-
     private func observeFooter(_ page: Page?) {
         guard let page else { return }
-        var backlinks: [Backlink] = []
-        var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
-        let refresh = { [weak self] in
-            guard let self else { return }
-            self.footer.update(backlinks: backlinks, agenda: agenda, mentions: self.mentions)
-            self.layoutFooter()
+        footerModel = PageFooterModel(page: page) { [weak self] content in
+            self?.footer.show(content)
+            self?.layoutFooter()
         }
-        footerRefresh = refresh
-        footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
-            backlinks = links
-            refresh()
-        })
-        // Unlinked mentions (4-1): not for daily notes; read off the main thread,
-        // again whenever the vault changes (debounced).
-        if page.kind != .daily && page.kind != .template {
-            footer.onLinkMention = { [weak self] m in
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                self?.mentions.removeAll { $0.id == m.id }
-                self?.footerRefresh?()
-                Task { try? await App.store.linkMention(m, to: page.id) }
-            }
-            footerObservations.append(App.store.observeSummaries { [weak self] s in
-                self?.subpages.update(PageTree(s))
-                self?.scheduleMentions()
-            })
-            refreshMentions()
-        }
-        if let date = page.dailyDate {
-            footerObservations.append(App.store.observeAgenda(date) { tasks in
-                agenda = tasks.filter { $0.page.id != page.id }
-                refresh()
-            })
-        }
-    }
-
-    private func scheduleMentions() {
-        mentionsTimer?.invalidate()
-        mentionsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshMentions() }
-        }
-    }
-
-    private func refreshMentions() {
-        guard let id = pageId else { return }
-        mentionsTask?.cancel()
-        let store = App.store
-        mentionsTask = Task { [weak self] in
-            let found = await Task.detached(priority: .utility) { store.unlinkedMentions(of: id) }.value
-            guard !Task.isCancelled, let self, found != self.mentions else { return }
-            self.mentions = found
-            self.footerRefresh?()
+        // Subpages (M5-11): daily notes and templates list none.
+        if page.kind != .daily, page.kind != .template {
+            subpagesObservation = App.store.observeSummaries { [weak self] s in self?.subpages.update(PageTree(s)) }
         }
     }
 

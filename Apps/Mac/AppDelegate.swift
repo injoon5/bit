@@ -150,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openQuickly(_ sender: Any?) {
-        QuickOpenController.shared.show(for: current)
+        let wc = current
+        QuickOpenController.shared.show(for: wc, anchor: wc.isSidebarVisible ? wc.searchAccessory?.field : nil)
     }
 
     @objc func showTrash(_ sender: Any?) {

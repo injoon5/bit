@@ -15,14 +15,19 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
     private weak var target: MainWindowController?
     private var tree = PageTree([])
 
-    func show(for window: MainWindowController, query: String = "") {
+    /// With an `anchor` (the sidebar's search field) the panel opens right over
+    /// it, so the field seems to grow into the panel; otherwise it is centered.
+    func show(for window: MainWindowController, query: String = "", anchor: NSView? = nil) {
         target = window
         tree = PageTree(App.store.summaries())
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        if let frame = window.window?.frame {
-            let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - frame.height * 0.18))
+        anchorTop = nil
+        if let anchor, let anchorWindow = anchor.window {
+            let rect = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+            anchorTop = NSPoint(x: rect.minX - 14, y: rect.maxY + 14)
+        } else if let frame = window.window?.frame {
+            anchorTop = NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.maxY - frame.height * 0.18)
         }
         field.stringValue = query
         search()
@@ -50,8 +55,7 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
         effect.layer?.masksToBounds = true
 
         field.placeholderString = "Open a page"
-        field.font = .systemFont(ofSize: 20)
-        field.controlSize = .large
+        field.controlSize = .regular
         field.delegate = self
         field.sendsSearchStringImmediately = true
         field.focusRingType = .none
@@ -121,6 +125,8 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
     }
 
     /// The panel grows with its results (up to 8 rows), keeping its top edge.
+    private var anchorTop: NSPoint?
+
     private func fitToResults() {
         guard let panel else { return }
         table.layoutSubtreeIfNeeded()
@@ -128,7 +134,11 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
         let list = rows > 0 ? table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY : 0
         let height = 14 + field.fittingSize.height + 12 + 1 + 4 + list + (rows > 0 ? 8 : 0)
         var frame = panel.frame
-        frame.origin.y += frame.height - height
+        if let top = anchorTop {
+            frame.origin = NSPoint(x: top.x, y: top.y - height)
+        } else {
+            frame.origin.y += frame.height - height
+        }
         frame.size.height = height
         panel.setFrame(frame, display: true)
     }

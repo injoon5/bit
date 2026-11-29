@@ -20,6 +20,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private weak var dayItem: NSToolbarItem?
     private weak var historyItem: NSToolbarItemGroup?
     private weak var settingsItem: NSToolbarItem?
+    private(set) weak var searchAccessory: SidebarSearchController?
 
     init(pageId: String?) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -41,6 +42,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.minimumThickness = 210
         sidebarItem.maximumThickness = 340
         sidebarItem.allowsFullHeightLayout = true
+        // Search sits at the top of the sidebar (a stock accessory, like System
+        // Settings); clicking it opens the Open Quickly panel over it.
+        let searchAccessory = SidebarSearchController()
+        sidebarItem.addTopAlignedAccessoryViewController(searchAccessory)
+        self.searchAccessory = searchAccessory
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
         sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
@@ -219,6 +225,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     var isFocusMode: Bool { focusMode }
+    var isSidebarVisible: Bool { !sidebarItem.isCollapsed }
 
     @objc func showPageSettings(_ sender: Any?) {
         guard let pageId else { return }
@@ -245,7 +252,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func showForScreenshot(_ what: String) {
         switch what {
         case "settings": showPageSettings(nil)
-        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "")
+        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "",
+                                                          anchor: searchAccessory?.field)
         case "icon": if let pageId { sidebar.showIconPicker(for: pageId) }
         case "newpage":
             newPage(nil)
@@ -286,7 +294,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
-         Self.settingsItemID, Self.searchItemID]
+         Self.settingsItemID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -463,4 +471,41 @@ final class SoftEdgeAccessory: NSSplitViewItemAccessoryViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The search field at the top of the sidebar. It is a launcher: clicking it
+/// (or ⌘O) opens the Open Quickly panel right over it, where typing happens.
+final class SidebarSearchController: NSSplitViewItemAccessoryViewController {
+    let field = LauncherSearchField()
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        field.placeholderString = "Search"
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.onActivate = { [weak self] in
+            guard let self, let wc = self.view.window?.windowController as? MainWindowController else { return }
+            QuickOpenController.shared.show(for: wc, anchor: self.field)
+        }
+        let root = NSView()
+        root.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            field.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
+            field.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+        ])
+        view = root
+        automaticallyAppliesContentInsets = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// A stock search field that never takes focus itself: a click opens the panel.
+final class LauncherSearchField: NSSearchField {
+    var onActivate: (() -> Void)?
+    override func mouseDown(with event: NSEvent) { onActivate?() }
+    override var acceptsFirstResponder: Bool { false }
+    override func accessibilityPerformPress() -> Bool { onActivate?(); return true }
 }

@@ -6,7 +6,13 @@ import BitKit
 /// each column. Done writes the table back as markdown; Cancel leaves it.
 final class TableEditorController: UITableViewController, UITextFieldDelegate {
 
-    private var table: PipeTable
+    /// Once changed, a swipe down no longer drops the edits (Cancel or Done decide, B5).
+    private var table: PipeTable {
+        didSet {
+            isModalInPresentation = true
+            navigationController?.isModalInPresentation = true
+        }
+    }
     private let save: (PipeTable) -> Void
 
     init(table: PipeTable, save: @escaping (PipeTable) -> Void) {

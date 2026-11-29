@@ -258,7 +258,7 @@ final class EditorViewController: UIViewController {
         let todayItem = UIBarButtonItem(title: Place.todayTitle, primaryAction: UIAction { [weak self] _ in
             self?.openDay(today, replace: true)
         })
-        todayItem.isEnabled = date != today
+        todayItem.isHidden = date == today
         toolbarItems = [prev, .flexibleSpace(), todayItem, .flexibleSpace(), next]
         if view.window != nil { navigationController?.setToolbarHidden(false, animated: false) }
     }

@@ -475,7 +475,7 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
         title = "New Property"
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Add", primaryAction: UIAction { [weak self] _ in self?.commit() })
-        navigationItem.rightBarButtonItem?.style = .done
+        navigationItem.rightBarButtonItem?.style = .prominent
         navigationItem.rightBarButtonItem?.isEnabled = false
         field.placeholder = "Name"
         field.font = .preferredFont(forTextStyle: .body)
@@ -513,6 +513,9 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
     private func nameChanged() {
         let text = (field.text ?? "").trimmingCharacters(in: .whitespaces)
         navigationItem.rightBarButtonItem?.isEnabled = !text.isEmpty
+        // A typed name isn't dropped by a swipe down (Cancel or Add decide).
+        isModalInPresentation = !text.isEmpty
+        navigationController?.isModalInPresentation = !text.isEmpty
         // A known name brings the type the vault uses for it (unless you picked one).
         if !typeChosen, let info = all.first(where: { $0.id == text.lowercased() }), info.type != type {
             type = info.type
@@ -610,6 +613,7 @@ final class ReorderPropertiesSheet: UITableViewController {
         super.viewDidLoad()
         title = "Reorder Properties"
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        navigationItem.rightBarButtonItem?.style = .prominent
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
         tableView.isEditing = true
     }

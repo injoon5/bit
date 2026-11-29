@@ -18,11 +18,20 @@ enum PageHost {
         textView.callbacks.openPage = openPage
         textView.callbacks.openDate = openDate
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
-        textView.callbacks.openAttachment = { [weak screen] src in
-            guard let screen, let url = AttachmentServices.namedFile(src) else { return }
+        textView.callbacks.openAttachment = { [weak screen, weak textView] src in
+            guard let screen, let textView else { return }
+            // Every attachment of the page, in order: swipe through them (B3, 18).
+            var seen = Set<String>()
+            let sources = PageText.attachments(textView.text).map(\.source).filter { seen.insert($0).inserted }
+            let items = (sources.contains(src) ? sources : [src]).compactMap { s in AttachmentServices.namedFile(s).map { (s, $0) } }
+            guard let index = items.firstIndex(where: { $0.0 == src }) else { return }
             let ql = QLPreviewController()
-            let source = PreviewSource(url: url)
+            let source = PreviewSource(items: items, textView: textView)
             ql.dataSource = source
+            ql.delegate = source
+            ql.currentPreviewItemIndex = index
+            // Full screen: Quick Look zooms out of the image (as a sheet it slides up).
+            ql.modalPresentationStyle = .fullScreen
             // Quick Look holds its data source weakly.
             objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             screen.present(ql, animated: true)
@@ -53,12 +62,38 @@ enum PageHost {
     }
 }
 
-final class PreviewSource: NSObject, QLPreviewControllerDataSource {
+/// A page's attachments for Quick Look, and where each is drawn: the
+/// preview zooms out of the image you tapped and back into the one you
+/// end on (a stand-in snapshot of it, removed once Quick Look is gone).
+final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
     nonisolated(unsafe) static var key = 0
-    let url: URL
-    init(url: URL) { self.url = url }
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
+    private let items: [(src: String, url: URL)]
+    private weak var textView: BitTextView?
+    private var standIns: [UIView] = []
+
+    init(items: [(String, URL)], textView: BitTextView?) {
+        self.items = items.map { (src: $0.0, url: $0.1) }
+        self.textView = textView
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { items.count }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { items[index].url as NSURL }
+
+    func previewController(_ controller: QLPreviewController, transitionViewFor item: any QLPreviewItem) -> UIView? {
+        guard let textView, let url = (item as? NSURL) as URL?, let src = items.first(where: { $0.url == url })?.src,
+              let rect = textView.attachmentRect(src), textView.bounds.intersects(rect),
+              let snap = textView.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        snap.frame = rect
+        snap.isUserInteractionEnabled = false
+        textView.addSubview(snap)
+        standIns.append(snap)
+        return snap
+    }
+
+    func previewControllerDidDismiss(_ controller: QLPreviewController) {
+        standIns.forEach { $0.removeFromSuperview() }
+        standIns = []
+    }
 }
 
 // MARK: - The formatting bar

@@ -71,9 +71,14 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     }
 
     private func toggle(_ id: String) {
-        if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+        let wasExpanded = expanded.contains(id)
+        if wasExpanded { expanded.remove(id) } else { expanded.insert(id) }
         UISelectionFeedbackGenerator().selectionChanged()
         rebuild()
+        // The chevron turns (critically damped, wave.md candidate 3); the rows
+        // and the text's room for them change at once, so nothing under the
+        // caret moves while it animates.
+        rows.first { $0.pageId == id && !$0.isHidden }?.turnChevron(from: wasExpanded)
     }
 
     override func layoutSubviews() {
@@ -164,6 +169,16 @@ final class OutlineRowView: UIControl {
             self?.onToggle?(); return true
         }] : nil
         setNeedsLayout()
+    }
+
+    /// From its old angle to the one `configure` set.
+    func turnChevron(from wasExpanded: Bool) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let end = chevron.transform
+        chevron.transform = wasExpanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        UIView.animate(springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) {
+            self.chevron.transform = end
+        }
     }
 
     /// The last row: New Page, a plus where the dot goes.

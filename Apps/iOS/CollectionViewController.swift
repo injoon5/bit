@@ -619,7 +619,16 @@ final class CollectionViewController: UICollectionViewController {
             return
         }
         guard current.kind != .table, ip.item < rows.count else { return }
-        open(rows[ip.item].id)
+        let id = rows[ip.item].id
+        guard current.kind == .gallery else { return open(id) }
+        // A card opens into its page and the back swipe shrinks it into the
+        // card again, with the finger's speed (stock zoom, wave.md candidate 7).
+        let vc = PageRouter.controller(for: id)
+        vc.preferredTransition = .zoom { [weak self] _ in
+            guard let self, self.current.kind == .gallery, let i = self.rows.firstIndex(where: { $0.id == id }) else { return nil }
+            return self.collectionView.cellForItem(at: IndexPath(item: i, section: 1))
+        }
+        navigationController?.pushViewController(vc, animated: true)
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {

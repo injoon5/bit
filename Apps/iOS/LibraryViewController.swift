@@ -150,6 +150,11 @@ final class LibraryViewController: UICollectionViewController {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { [weak self] in self?.dismiss(animated: true) } } }
         })
+        // A short form: half height first (the Library stays in view), the grabber pulls it up.
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
         present(host, animated: true)
     }
 
@@ -666,6 +671,15 @@ extension LibraryViewController: UICollectionViewDragDelegate, UICollectionViewD
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = id
         return [item]
+    }
+
+    /// A lifted row keeps a rounded shape on the row's own background (B2).
+    func collectionView(_ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath) -> UIDragPreviewParameters? {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        let p = UIDragPreviewParameters()
+        p.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 16)
+        p.backgroundColor = .secondarySystemGroupedBackground
+        return p
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession,

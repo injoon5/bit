@@ -185,6 +185,37 @@ public actor Store {
         }
     }
 
+    /// File ▸ Duplicate: a copy of a page (or a collection's definition) right
+    /// after it, titled "<title> copy", with its properties, icon and Aa
+    /// settings. Not its subpages or rows, not its pin, share link or history.
+    /// Daily notes and the template can't be duplicated (nil).
+    @discardableResult
+    public func duplicate(_ id: String) async throws -> Page? {
+        try await write { tx in
+            let original = try Self.fetch(id, tx.db)
+            guard original.kind == .note || original.kind == .collection else { return nil }
+            let siblings = try Self.siblingKeys(parentId: original.parentId, excluding: nil, db: tx.db)
+            let i = siblings.firstIndex { $0.id == id }
+            let key = FractionalIndex.between(i.map { siblings[$0].key } ?? siblings.last?.key,
+                                              i.flatMap { $0 + 1 < siblings.count ? siblings[$0 + 1].key : nil })
+            let title = original.title.isEmpty ? "" : original.title + " copy"
+            let body = PageText.normalizedBody(PageText.body(original.body, withTitle: title))
+            var page = Page(id: PageID.make(now: tx.now), parentId: original.parentId, sortKey: key, kind: original.kind,
+                            body: body, createdAt: tx.now)
+            page.icon = original.icon
+            page.iconColor = original.iconColor
+            page.font = original.font
+            page.width = original.width
+            page.printTemplate = original.printTemplate
+            page.props = original.props
+            page.propOrder = original.propOrder
+            page.schema = original.schema
+            page.views = original.views
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
     // MARK: - Editing
 
     /// Saves an edited body (debounced by the editor). Derives the title,
@@ -428,7 +459,7 @@ public actor Store {
     /// Today's (or any day's) note, created from the template if it doesn't exist.
     /// Its id is derived from the date, so creating it on two devices is a no-op merge.
     @discardableResult
-    public func dailyPage(_ iso: String, locale: Locale = .current) async throws -> Page {
+    public func dailyPage(_ iso: String, locale: Locale = DailyNotes.titleLocale) async throws -> Page {
         let id = PageID.daily(iso)
         if let p = page(id), p.trashedAt == nil { return p }
         return try await write { tx in
@@ -466,7 +497,7 @@ public actor Store {
 
     /// A new daily note's body. Two devices that make the same day on their
     /// own write the same text, the base of their merge (`implicitBase`).
-    static func dailyBody(_ iso: String, locale: Locale = .current, db: Database) throws -> String {
+    static func dailyBody(_ iso: String, locale: Locale = DailyNotes.titleLocale, db: Database) throws -> String {
         PageText.normalizedBody(DailyNotes.body(for: iso, template: try templateBody(db) ?? DailyNotes.defaultTemplate, locale: locale))
     }
 

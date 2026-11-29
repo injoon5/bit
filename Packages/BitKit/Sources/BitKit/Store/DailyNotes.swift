@@ -48,6 +48,20 @@ public enum DailyNotes {
 
     // MARK: - Words
 
+    /// Settings ▸ Journal ▸ Daily Note Titles (PLAN §8): `en`, `ko`, or unset
+    /// for the system language. A per-device preference; it names new daily
+    /// notes only (a title is text once it's written).
+    public static let titleLanguageKey = "BitDailyTitleLanguage"
+
+    /// The language new daily notes are titled in.
+    public static var titleLocale: Locale {
+        switch UserDefaults.standard.string(forKey: titleLanguageKey) {
+        case "en": Locale(identifier: "en_US")
+        case "ko": Locale(identifier: "ko_KR")
+        default: .current
+        }
+    }
+
     /// "Saturday, November 29" / "11월 29일 토요일" (Q-H: system language).
     public static func title(for iso: String, locale: Locale = .current, calendar: Calendar = .current) -> String {
         format(iso, locale, calendar) { $0.weekday(.wide).month(.wide).day() }
@@ -96,7 +110,7 @@ public enum DailyNotes {
     /// own title; a daily note takes everything after it.
     public static let defaultTemplate = "# Daily template\n\n"
 
-    public static func body(for iso: String, template: String?, locale: Locale = .current) -> String {
+    public static func body(for iso: String, template: String?, locale: Locale = DailyNotes.titleLocale) -> String {
         let rest = template.map { PageText.splitTitle($0).rest } ?? ""
         return "# \(title(for: iso, locale: locale))\n" + (rest.isEmpty ? "\n" : rest.dropFirst())
     }

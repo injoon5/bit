@@ -43,8 +43,8 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     private(set) var engine: SyncEngine?
     private var pathMonitor: NWPathMonitor?
     private var authSession: ASWebAuthenticationSession?
-    /// Settings listens to this.
-    var onChange: (() -> Void)?
+    /// Posted when this device signs in or out (Settings and share links follow it).
+    static let accountChanged = Notification.Name("bit.syncAccountChanged")
 
     var isSignedIn: Bool { credentials != nil }
 
@@ -96,11 +96,6 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         } else if let engine {
             Task { await engine.start() }
         }
-    }
-
-    func stop() {
-        guard let engine else { return }
-        Task { await engine.stop() }
     }
 
     /// Reconnect now instead of waiting out the backoff (wake, network back).
@@ -238,14 +233,14 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     private func save(_ c: Credentials) {
         credentials = c
         TokenStore.save(c, server: server)
-        onChange?()
+        NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     private func clear() {
         engine = nil
         credentials = nil
         TokenStore.delete(server: server)
-        onChange?()
+        NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     func transport() -> HTTPSyncTransport? {

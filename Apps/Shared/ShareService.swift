@@ -39,28 +39,24 @@ final class ShareService {
 
     func start() {
         guard observation == nil else { return }
-        observation = App.store.observeShared { [weak self] pages in
-            self?.latest = pages
-            self?.reconcile(pages)
+        observation = App.store.observeShared { [weak self] _ in self?.reconcile() }
+        // Sign-in may finish after launch (a dev sign-in, Settings): the passes
+        // before it had no server, so one runs then.
+        accountObserver = NotificationCenter.default.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcile() }
         }
-        // Sign-in may finish after launch (and the first pass skipped everything).
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard let self else { return }
-            self.reconcile(self.latest)
-            // Tests on a scratch store: `-BitSharePage "<title>[:snapshot|live|off]"`.
-            if let arg = LaunchOptions.current.sharePage {
-                let parts = arg.split(separator: ":").map(String.init)
-                if let page = App.store.summaries().first(where: { $0.title.localizedCaseInsensitiveContains(parts[0]) }) {
-                    let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
-                    let s = self.setMode(mode, for: page.id)
-                    print("BITSHARE \(page.title) \(s.map { self.url($0.slug).absoluteString } ?? "off")")
-                }
+        // Tests on a scratch store: `-BitSharePage "<title>[:snapshot|live|off]"`.
+        if let arg = LaunchOptions.current.sharePage {
+            let parts = arg.split(separator: ":").map(String.init)
+            if let page = App.store.summaries().first(where: { $0.title.localizedCaseInsensitiveContains(parts[0]) }) {
+                let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
+                let s = setMode(mode, for: page.id)
+                print("BITSHARE \(page.title) \(s.map { url($0.slug).absoluteString } ?? "off")")
             }
         }
     }
 
-    private var latest: [SharedPageState] = []
+    private var accountObserver: NSObjectProtocol?
 
     /// The uploader for the signed-in server (BitKit's `ShareSync`).
     private var sync: ShareSync? {
@@ -74,8 +70,8 @@ final class ShareService {
     private var cached: (token: String, sync: ShareSync)?
     private var pass: Task<Void, Never>?
 
-    /// A change to a shared page: one pass after the edits settle (Live), or at once.
-    private func reconcile(_ pages: [SharedPageState]) {
+    /// A change to a shared page (or the account): one pass after the edits settle.
+    private func reconcile() {
         pass?.cancel()
         pass = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))

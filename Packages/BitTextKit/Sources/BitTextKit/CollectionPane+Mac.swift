@@ -73,6 +73,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private var configuring = false
 
     static let barHeight: CGFloat = 30
+    /// Between the bar's bottom and a table's top rule.
+    static let tableGap: CGFloat = 2
     static let listRowHeight: CGFloat = 40
     static let card = CGSize(width: 176, height: 178)
 
@@ -382,6 +384,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let name = key == "title" ? "Name" : def?.name ?? key
             column.headerCell.attributedStringValue = TableCellText.attributed(name, theme: theme, header: true, align: def?.type == .number ? .right : .left)
             column.headerCell.alignment = def?.type == .number ? .right : .natural
+            (column.headerCell as? QuietHeaderCell)?.leadingInset = key == "title" ? 0 : nil
             column.headerToolTip = def.map { "\($0.name) (\($0.type.title))" } ?? "Name"
         }
         table.rowHeight = theme.tableRowHeight
@@ -415,7 +418,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         }
         if rows.isEmpty { return h + 44 }
         switch current.kind {
-        case .table: h += theme.tableRowHeight * CGFloat(n + 1) + 2 * theme.tableMargin + 1
+        // The table's top rule sits just under the bar (your note: the gap was far too tall).
+        case .table: h += Self.tableGap - 6 + theme.tableRowHeight * CGFloat(n + 1) + theme.tableMargin + 1
         case .list, .calendar: h += Self.listRowHeight * CGFloat(n) + 12
         case .gallery:
             let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
@@ -448,16 +452,19 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let tableHeight = h * CGFloat(n + 1)
             table.headerView?.frame.size.height = h
             // The sideways scroller sits in the margin under the bottom rule (small, never over a row).
-            tableScroll.frame = CGRect(x: 0, y: top + theme.tableMargin, width: w, height: tableHeight + 1 + theme.tableMargin)
+            let ruleTop = Self.barHeight + Self.tableGap
+            tableScroll.frame = CGRect(x: 0, y: ruleTop, width: w, height: tableHeight + 1 + theme.tableMargin)
             let contentWidth = table.tableColumns.reduce(0) { $0 + $1.width }
-            rules.frame = CGRect(x: 0, y: top + theme.tableMargin, width: w, height: tableHeight + 1)
+            rules.frame = CGRect(x: 0, y: ruleTop, width: w, height: tableHeight + 1)
+            // Sort and Filter end on the table's right edge, not the page's.
+            bar.frame.size.width = min(w, max(bar.fittingSize.width, contentWidth))
             rules.rowHeight = h
             rules.rows = n
             rules.contentWidth = min(w, contentWidth)
             rules.needsDisplay = true
             EdgeFade.update(tableScroll)
             let s = addProperty.fittingSize
-            addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: top + theme.tableMargin + (h - s.height) / 2, width: s.width, height: s.height)
+            addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: ruleTop + (h - s.height) / 2, width: s.width, height: s.height)
             contentBottom = rules.frame.maxY + theme.tableMargin
         case .list:
             listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
@@ -666,7 +673,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         let padding = (theme.bodySize * 0.45).rounded()
         if key == "title" {
             let cell = reuse(tableView, "title") { TitleCell() }
-            cell.configure(r, theme: theme, padding: padding)
+            // The names start on the rules' leading edge (and the block's title's).
+            cell.configure(r, theme: theme, padding: padding, leading: 0)
             cell.button.target = self
             cell.button.action = #selector(openRow(_:))
             return cell
@@ -897,8 +905,11 @@ private final class TitleCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ r: CollectionRow, theme: EditorTheme, padding: CGFloat) {
+    private var leading: CGFloat = 8
+
+    func configure(_ r: CollectionRow, theme: EditorTheme, padding: CGFloat, leading: CGFloat) {
         self.padding = padding
+        self.leading = leading
         button.identifier = .init(r.id)
         let font = BitFonts.font(theme.font, size: theme.tableFontSize, weight: .medium)
         button.attributedTitle = NSAttributedString(string: r.displayTitle, attributes: [
@@ -915,7 +926,7 @@ private final class TitleCell: NSTableCellView {
     override func layout() {
         super.layout()
         // The whole cell opens the row, not only the title's glyphs (PLAN §20.6).
-        button.frame = CGRect(x: padding - 2, y: 0, width: max(10, bounds.width - 2 * padding + 4), height: bounds.height)
+        button.frame = CGRect(x: leading, y: 0, width: max(10, bounds.width - leading - padding + 2), height: bounds.height)
     }
 }
 

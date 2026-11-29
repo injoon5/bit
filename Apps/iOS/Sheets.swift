@@ -6,7 +6,7 @@ import BitTextKit
 
 /// Results for the toolbar search field (design 07): recents when empty, then
 /// fuzzy title matches (with 초성) and full-text hits with a snippet.
-final class SearchResultsViewController: UICollectionViewController, UISearchResultsUpdating {
+final class SearchResultsViewController: UICollectionViewController, UISearchResultsUpdating, UISearchControllerDelegate {
     private let onOpen: (String) -> Void
     private var results: [SearchResult] = []
     private var tree = PageTree([])
@@ -42,9 +42,32 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         }
     }
 
-    func updateSearchResults(for searchController: UISearchController) {
+    private var debounce: Timer?
+    private var lastQuery: String?
+
+    /// The tree is read once per search session, not per keystroke.
+    func willPresentSearchController(_ searchController: UISearchController) {
         tree = PageTree(App.store.summaries())
+        lastQuery = nil
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
         let q = searchController.searchBar.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard q != lastQuery else { return }
+        lastQuery = q
+        debounce?.invalidate()
+        if q.isEmpty || tree.all.isEmpty {
+            if tree.all.isEmpty { tree = PageTree(App.store.summaries()) }
+            run(q)
+        } else {
+            // Typing doesn't wait on full-text search: run it when the keys pause.
+            debounce = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.run(q) }
+            }
+        }
+    }
+
+    private func run(_ q: String) {
         if q.isEmpty {
             results = RecentPages.ids.compactMap { tree.all[$0] }.prefix(15).map { SearchResult(summary: $0, snippet: "", titleMatch: true) }
         } else {
@@ -207,7 +230,6 @@ final class JournalSheet: UIViewController, UICalendarSelectionSingleDateDelegat
         self.onPick = onPick
         super.init(nibName: nil, bundle: nil)
         title = "Journal"
-        sheetPresentationController?.detents = [.medium(), .large()]
     }
 
     @available(*, unavailable)
@@ -229,7 +251,7 @@ final class JournalSheet: UIViewController, UICalendarSelectionSingleDateDelegat
         calendar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(calendar)
         NSLayoutConstraint.activate([
-            calendar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            calendar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: -8),
             calendar.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             calendar.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
         ])

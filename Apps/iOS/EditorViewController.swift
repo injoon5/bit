@@ -32,6 +32,9 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         view.backgroundColor = .systemBackground
         textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
+        // Without the keyboard, run to the bottom edge (the text scrolls under the
+        // home indicator) instead of stopping at the safe area with a bare band.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
         NSLayoutConstraint.activate([
             textView.topAnchor.constraint(equalTo: view.topAnchor),
             textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
@@ -137,7 +140,8 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self, let s = App.store.summary(page.id) else { return completion([]) }
-                completion([PageActions.menu(for: s, from: self, sourceView: nil, onNewSubpage: { [weak self] in
+                // Its sections inline (as a submenu it showed as an empty first row with a chevron).
+                completion(PageActions.menu(for: s, from: self, sourceView: nil, onNewSubpage: { [weak self] in
                     Task { @MainActor in
                         guard let p = try? await App.store.createPage(parentId: s.id) else { return }
                         let editor = EditorViewController(pageId: p.id)
@@ -148,7 +152,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                    extra: [UIAction(title: "Export as PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
                        guard let self else { return }
                        PDFExport.run(markdown: textView.text, font: textView.engine.theme.font, from: self)
-                   }])])
+                   }]).children)
             },
         ]))
         var items = [more, aa]

@@ -92,12 +92,20 @@ public final class MarkdownStyler {
         }
         storage.setAttributes(base, range: full)
 
-        // Checked tasks: strike through the content.
+        // Checked tasks: strike through the words, up to the last one before a date
+        // (not the space before the date chip, not the chip).
         if case .task(_, true) = style.block, style.contentStart < line.length {
-            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                                   .strikethroughColor: PlatformColor.bitTertiary],
-                                  range: NSRange(location: line.start + style.contentStart,
-                                                 length: line.length - style.contentStart))
+            var end = line.length
+            if let date = style.runs.first(where: { $0.style.contains(.date) }) {
+                end = style.markers.first(where: { $0.range.upperBound == date.range.lowerBound })?.range.lowerBound ?? date.range.lowerBound
+            }
+            let text = (storage.string as NSString).substring(with: NSRange(location: line.start, length: end))
+            end = (text as NSString).length - (text.reversed().prefix { $0 == " " || $0 == "\t" }.count)
+            if end > style.contentStart {
+                storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                       .strikethroughColor: PlatformColor.bitTertiary],
+                                      range: NSRange(location: line.start + style.contentStart, length: end - style.contentStart))
+            }
         }
         // Ordered list numbers: secondary color.
         if case .ordered = style.block {

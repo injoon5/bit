@@ -70,8 +70,11 @@ final class LibraryViewController: UICollectionViewController {
     // MARK: - Bars
 
     private func configureBars() {
+        // Build the results list now, not in the middle of the search bar's animation.
+        results.loadViewIfNeeded()
         let search = UISearchController(searchResultsController: results)
         search.searchResultsUpdater = results
+        search.delegate = results
         search.searchBar.placeholder = "Search"
         search.searchBar.scopeButtonTitles = nil
         navigationItem.searchController = search
@@ -306,7 +309,13 @@ final class LibraryViewController: UICollectionViewController {
                 if let p = try? await App.store.dailyPage(iso) { self?.open(p.id, animated: true) }
             }
         }
-        present(UINavigationController(rootViewController: sheet), animated: true)
+        let nav = UINavigationController(rootViewController: sheet)
+        // A short sheet that fits the month (the detents belong to the presented controller).
+        if let sheetController = nav.sheetPresentationController {
+            sheetController.detents = [.custom(identifier: .init("calendar")) { ctx in min(ctx.maximumDetentValue, 486) }, .large()]
+            sheetController.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
     }
 
     /// `-BitShow search|journal|context|icon` for screenshots.

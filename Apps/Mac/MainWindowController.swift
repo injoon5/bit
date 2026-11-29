@@ -12,12 +12,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let splitViewController = NSSplitViewController()
     let sidebar = SidebarViewController()
     let editor = EditorViewController()
+    private(set) lazy var content = ContentController(editor: editor)
     private var sidebarItem: NSSplitViewItem!
     private(set) var pageId: String?
     private var back: [String] = []
     private var forward: [String] = []
     private var focusMode = false
     private weak var dayItem: NSToolbarItem?
+    private weak var dateItem: NSToolbarItem?
     private weak var historyItem: NSToolbarItemGroup?
     private weak var settingsItem: NSToolbarItem?
     private(set) weak var searchAccessory: SidebarSearchController?
@@ -50,7 +52,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
         sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
-        let editorItem = NSSplitViewItem(viewController: editor)
+        let editorItem = NSSplitViewItem(viewController: content)
         editorItem.minimumThickness = 420
         // The editor never slides under the sidebar (research §2, option A).
         editorItem.automaticallyAdjustsSafeAreaInsets = false
@@ -71,6 +73,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         window.toolbar = toolbar
 
         sidebar.onOpen = { [weak self] id in self?.open(id) }
+        sidebar.onOpenPlace = { [weak self] id in self?.open(id) }
+        content.journal.onOpenPage = { [weak self] id in self?.open(id) }
+        content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
         sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(pageId: id) }
         editor.onOpenPage = { [weak self] id in self?.open(id) }
         editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
@@ -84,19 +90,88 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: - Navigation
 
+    /// Where the window is: a page id, or the journal / Tasks (`ContentController` ids).
+    var location: String? {
+        switch content.mode {
+        case .page: pageId
+        case .journal: ContentController.journalId
+        case .tasks: ContentController.tasksId
+        }
+    }
+
     func open(_ id: String, recordHistory: Bool = true) {
+        if id == ContentController.journalId || id == ContentController.tasksId {
+            guard id != location else { return }
+            if recordHistory, let current = location { back.append(current); forward.removeAll() }
+            editor.close()
+            pageId = nil
+            content.show(id == ContentController.journalId ? .journal : .tasks)
+            sidebar.reveal(id)
+            window?.title = id == ContentController.journalId ? "Journal" : "Tasks"
+            window?.subtitle = ""
+            window?.invalidateRestorableState()
+            updateToolbar()
+            return
+        }
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
-        guard id != pageId, App.store.page(id) != nil else { return }
-        if recordHistory, let current = pageId {
+        guard id != location, App.store.page(id) != nil else { return }
+        if recordHistory, let current = location {
             back.append(current)
             forward.removeAll()
         }
+        content.show(.page)
         pageId = id
         editor.show(pageId: id)
         sidebar.reveal(id)
         window?.invalidateRestorableState()
         updateToolbar()
     }
+
+    @objc func showJournal(_ sender: Any?) { open(ContentController.journalId) }
+
+    /// Go ▸ Go to Date… (M5-8): a stock calendar; the day opens in the journal stream.
+    @objc func goToDate(_ sender: Any?) {
+        let picker = NSDatePicker()
+        picker.datePickerStyle = .clockAndCalendar
+        picker.datePickerElements = .yearMonthDay
+        picker.isBezeled = false
+        picker.drawsBackground = false
+        picker.dateValue = Date()
+        var calendar = Calendar.current
+        calendar.firstWeekday = JournalSettings.firstWeekday
+        picker.calendar = calendar
+        picker.target = self
+        picker.action = #selector(datePicked(_:))
+        picker.sizeToFit()
+        let vc = NSViewController()
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: picker.frame.width + 24, height: picker.frame.height + 24))
+        picker.frame.origin = NSPoint(x: 12, y: 12)
+        box.addSubview(picker)
+        vc.view = box
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = vc
+        datePopover = popover
+        if let button = dateItemButton() {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        } else if let view = window?.contentView {
+            popover.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1), of: view, preferredEdge: .minY)
+        }
+    }
+    private var datePopover: NSPopover?
+
+    private func dateItemButton() -> NSView? {
+        guard content.mode == .journal, let item = dateItem, !item.isHidden else { return nil }
+        return item.view
+    }
+
+    @objc private func datePicked(_ sender: NSDatePicker) {
+        datePopover?.close()
+        let iso = DailyNotes.isoDate(sender.dateValue)
+        open(ContentController.journalId)
+        content.journal.reveal(iso)
+    }
+    @objc func showTasks(_ sender: Any?) { open(ContentController.tasksId) }
 
     func openDay(_ iso: String) {
         Task { @MainActor in
@@ -122,6 +197,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func updateToolbar() {
         let page = pageId.flatMap { App.store.summary($0) }
         dayItem?.isHidden = page?.kind != .daily
+        dateItem?.isHidden = content.mode != .journal
+        settingsItem?.isHidden = content.mode != .page
         historyItem?.subitems.first?.isEnabled = !back.isEmpty
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
         // Only there when there's somewhere to go.
@@ -130,14 +207,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func goBack(_ sender: Any?) {
         guard let previous = back.popLast() else { return }
-        if let pageId { forward.append(pageId) }
+        if let location { forward.append(location) }
         pageId = nil
         open(previous, recordHistory: false)
     }
 
     @objc func goForward(_ sender: Any?) {
         guard let next = forward.popLast() else { return }
-        if let pageId { back.append(pageId) }
+        if let location { back.append(location) }
         pageId = nil
         open(next, recordHistory: false)
     }
@@ -371,16 +448,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: - Window delegate
 
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
-        if let pageId { state.encode(pageId as NSString, forKey: Self.pageKey) }
+        if let location { state.encode(location as NSString, forKey: Self.pageKey) }
     }
 
     func windowWillClose(_ notification: Notification) {
+        content.show(.page)
         editor.close()
         AppDelegate.shared.windowClosed(self)
     }
 
     func windowDidResignKey(_ notification: Notification) {
         editor.saveNow()
+        content.journal.saveNow()
     }
 
     // MARK: - Toolbar
@@ -388,11 +467,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let settingsItemID = NSToolbarItem.Identifier("bit.settings")
     private static let historyItemID = NSToolbarItem.Identifier("bit.history")
     private static let dayItemID = NSToolbarItem.Identifier("bit.day")
+    private static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
     private static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
-         Self.settingsItemID]
+         Self.dateItemID, Self.settingsItemID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -424,6 +504,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.label = "Day"
             item.toolTip = "Previous day, today, next day"
             dayItem = item
+            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
+            return item
+        case Self.dateItemID:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Go to Date"
+            item.toolTip = "Go to a day in the journal"
+            // A button of its own, so the calendar can hang from it.
+            let button = NSButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Go to Date")!,
+                                  target: self, action: #selector(goToDate(_:)))
+            button.bezelStyle = .toolbar
+            item.view = button
+            dateItem = item
             DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
             return item
         case Self.settingsItemID:

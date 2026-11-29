@@ -63,6 +63,7 @@ enum App {
         guard let name = LaunchOptions.current.page else { return nil }
         let aliases = ["sample": "On writing slowly", "long": "A very long note"]
         if name == "today" { return try? await store.dailyPage(DailyNotes.today()).id }
+        if name == "journal" || name == "tasks" { return ":" + name }   // the journal stream, Tasks (M5)
         let title = aliases[name] ?? name
         return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }?.id
     }
@@ -204,13 +205,13 @@ final class PageSession {
     /// Called when the page row changes (title, icon, settings…).
     var pageChanged: ((Page?) -> Void)?
 
-    init(pageId: String, textView: BitTextView) {
+    init(pageId: String, textView: BitTextView, touchRecent: Bool = true) {
         self.pageId = pageId
         self.textView = textView
         page = App.store.page(pageId)
         lastSaved = page?.body ?? ""
         textView.load(lastSaved)
-        RecentPages.touch(pageId)
+        if touchRecent { RecentPages.touch(pageId) }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
     }
 

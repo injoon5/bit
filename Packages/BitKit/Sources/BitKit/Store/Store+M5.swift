@@ -118,6 +118,17 @@ extension Store {
         return StoreObservation(c)
     }
 
+    /// Characters and lines per day, for height guesses before a day is laid out.
+    public nonisolated func journalSizes() -> [String: (chars: Int, lines: Int)] {
+        let rows = (try? pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT dailyDate, length(body) AS chars, length(body) - length(replace(body, char(10), '')) AS lines
+                FROM page WHERE kind = 'daily' AND trashedAt IS NULL AND dailyDate IS NOT NULL
+                """).map { ($0["dailyDate"] as String, $0["chars"] as Int, $0["lines"] as Int) }
+        }) ?? []
+        return Dictionary(rows.map { ($0.0, (chars: $0.1, lines: $0.2)) }, uniquingKeysWith: { a, _ in a })
+    }
+
     public nonisolated func journalDays(today: String = DailyNotes.today()) -> [JournalDay] {
         (try? pool.read { db in try Self.journal(today: today, db: db) }) ?? []
     }

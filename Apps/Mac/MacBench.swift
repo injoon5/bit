@@ -28,6 +28,7 @@ final class MacBench {
         if which.contains("menus") { await writingToolsMenus() }
         if which.contains("scroll") { await fullLayoutVariant() }
         if which.contains("collection") { await collection() }
+        if which.contains("journal") { await journal() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
         report.emit()
@@ -113,6 +114,45 @@ final class MacBench {
             "rows": rows.count, "view": UserDefaults.standard.string(forKey: "BitCollectionKind") ?? "table",
             "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
             "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
+        ])
+    }
+
+    // MARK: - The journal stream (M5)
+
+    /// `-BitSeedJournal 365 -BitBench journal`: open the stream, then a scroll
+    /// sweep from today to the oldest day (each step lays out and draws).
+    private func journal() async {
+        benchLog("journal")
+        let journal = wc.content.journal
+        let t0 = CACurrentMediaTime()
+        wc.open(ContentController.journalId)
+        while journal.table.numberOfRows < 2, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        journal.view.window?.layoutIfNeeded()
+        journal.view.window?.displayIfNeeded()
+        let openMs = (CACurrentMediaTime() - t0) * 1000
+        await frames(3)
+        let sv = journal.scrollView
+        let clip = sv.contentView
+        var stats = FrameStats()
+        stats.expected = 1.0 / 120
+        var y: CGFloat = 0
+        var i = 0
+        while true {
+            let maxY = max(0, journal.table.frame.height - clip.bounds.height)
+            guard y < maxY else { break }
+            y = min(maxY, y + 40)
+            let s0 = CACurrentMediaTime()
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            sv.reflectScrolledClipView(clip)
+            sv.window?.layoutIfNeeded()
+            sv.window?.displayIfNeeded()
+            stats.intervals.append(CACurrentMediaTime() - s0)
+            i += 1
+            if i % 8 == 0 { await Task.yield() }
+        }
+        report.set("journal", [
+            "days": journal.rows.filter { if case .day = $0 { true } else { false } }.count,
+            "openToDrawnMs": round1(openMs), "height": round1(journal.table.frame.height), "scroll": stats.summary,
         ])
     }
 

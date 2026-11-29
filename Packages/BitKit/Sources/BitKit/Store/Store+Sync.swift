@@ -384,6 +384,7 @@ extension Page {
         case "schema": schema = value == .null ? nil : value.decode([PropDef].self)
         case "views": views = value == .null ? nil : value.decode([CollectionView].self)
         case "share": share = str()
+        case "propOrder": propOrder = value == .null ? nil : value.decode([String].self)
         default:
             if key.hasPrefix("props.") {
                 let k = String(key.dropFirst(6))

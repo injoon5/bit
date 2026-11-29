@@ -79,6 +79,9 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     public var views: [CollectionView]? = nil
     /// The share link (`ShareSetting.field`), nil = off (M4).
     public var share: String? = nil
+    /// A loose page's property keys in the order you dragged them (3-2);
+    /// nil = name order. Synced as one field.
+    public var propOrder: [String]? = nil
 
     public var displayTitle: String { title.isEmpty ? "Untitled" : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
@@ -129,6 +132,8 @@ public struct TaskItem: Sendable, Hashable, Identifiable {
     public var checked: Bool
     /// For a collection row (`line == -1`): its collection's title.
     public var collection: String? = nil
+    /// A repeating task's rule (5-4), e.g. "every week".
+    public var repeats: String? = nil
     public var isRow: Bool { line < 0 }
     public var id: String { "\(page.id):\(line)" }
 }

@@ -27,7 +27,8 @@ public protocol SyncTransport: Sendable {
 /// op for one unknown field).
 public enum SyncFeatures {
     public static let gatedFields: [String: String] = ["printTemplate": "printTemplate", "schema": "collections",
-                                                        "views": "collections", "share": "shares"]
+                                                        "views": "collections", "share": "shares",
+                                                        "propOrder": "propOrder"]
     /// Field prefixes (M4: `props.<key>`, one field per property).
     public static let gatedPrefixes: [String: String] = ["props.": "props"]
     public static let gatedEntities: [String: String] = ["revision": "revisions"]

@@ -126,3 +126,25 @@ extension Store {
         return shelf
     }
 }
+
+extension Store {
+    /// A journal of `days` daily notes before today (`-BitSeedJournal 365`, the
+    /// M5 benchmark): a few lines each, some tasks, a dated mention now and then.
+    public func seedJournal(days: Int, locale: Locale = Locale(identifier: "en_US")) async throws {
+        let today = DailyNotes.today()
+        let lines = [
+            "Slow morning. Coffee, then the sync notes.", "도서관에서 두 시간. 생각보다 많이 읽었다.",
+            "Walked to the river; the light was flat and grey.", "Fixed the table scroller. Felt good.",
+            "회의 세 개. 하나는 없어도 됐다.", "Read forty pages of Piranesi.", "Cooked 된장찌개 for the first time in months.",
+        ]
+        for i in 1...max(1, days) {
+            let iso = DailyNotes.adding(days: -i, to: today)
+            let page = try await dailyPage(iso, locale: locale)
+            var body = page.body
+            for k in 0..<(2 + i % 4) { body += lines[(i * 3 + k) % lines.count] + "\n" }
+            if i % 3 == 0 { body += "- [\(i % 2 == 0 ? "x" : " ")] Errand number \(i) @\(DailyNotes.adding(days: 2, to: iso))\n" }
+            if i % 7 == 0 { body += "- [ ] Water the plants @\(iso) every week\n" }
+            _ = try await updateBody(page.id, body: body)
+        }
+    }
+}

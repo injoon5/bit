@@ -195,20 +195,39 @@ public enum EditCommands {
     // MARK: - Tasks
 
     /// Flips `[ ]` ↔ `[x]` on a task line (absolute offset of the box character).
-    public static func toggleTask(text: NSString, document doc: MarkdownDocument, line index: Int) -> TextEdit? {
+    /// Checks or unchecks a task. Checking a repeating task (`@2026-12-01
+    /// every week`, 5-4) writes its next date instead and leaves it unchecked.
+    public static func toggleTask(text: NSString, document doc: MarkdownDocument, line index: Int,
+                                  today: String = DailyNotes.today()) -> TextEdit? {
         guard index < doc.lines.count else { return nil }
         let line = doc.lines[index]
         guard case .task(_, let checked) = line.style.block,
               let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }) else { return nil }
         let box = line.start + marker.range.lowerBound + 3
+        if !checked, let (run, rule) = repeatingDate(line.style, units: text.utf16Units(in: line.start..<line.end)), let iso = run.payload {
+            let next = rule.next(after: iso, today: today)
+            let r = (line.start + run.range.lowerBound)..<(line.start + run.range.upperBound)
+            return TextEdit(range: r, replacement: next, selection: box..<box)
+        }
         return TextEdit(range: box..<(box + 1), replacement: checked ? " " : "x", selection: box..<box)
     }
 
+    /// The first date run on a line that a repeat rule follows (5-4), and the rule.
+    /// The rule's range starts where the date run ends.
+    public static func repeatingDate(_ style: LineStyle, units: [UInt16]) -> (StyleRun, Recurrence)? {
+        for run in style.runs where run.style.contains(.date) {
+            guard run.range.upperBound <= units.count else { continue }
+            let after = String(decoding: units[run.range.upperBound...], as: UTF16.self)
+            if let (rule, _) = Recurrence.parse(after: after) { return (run, rule) }
+        }
+        return nil
+    }
+
     /// The same, on a stored body (for the "Due today" mirror). Returns the new body.
-    public static func toggleTask(in body: String, line: Int) -> String? {
+    public static func toggleTask(in body: String, line: Int, today: String = DailyNotes.today()) -> String? {
         let ns = body as NSString
         let doc = MarkdownDocument(text: ns)
-        guard let edit = toggleTask(text: ns, document: doc, line: line) else { return nil }
+        guard let edit = toggleTask(text: ns, document: doc, line: line, today: today) else { return nil }
         return ns.replacingCharacters(in: NSRange(location: edit.range.lowerBound, length: edit.range.count), with: edit.replacement)
     }
 

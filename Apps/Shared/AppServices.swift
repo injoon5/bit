@@ -50,6 +50,11 @@ enum App {
         if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
             _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
         }
+        // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
+        let journal = UserDefaults.standard.integer(forKey: "BitSeedJournal")
+        if journal > 0, store.journalDays().count < journal {
+            try? await store.seedJournal(days: journal)
+        }
         try? await store.purgeTrash()
     }
 

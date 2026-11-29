@@ -445,6 +445,16 @@ public enum HTMLRenderer {
                 out += "</li>"
             }
             out += "</ul>"
+        case .calendar:
+            // A calendar reads as a dated list on a page: by day, earliest first.
+            let byDay = CollectionQuery.byDay(view, schema: snap.schema, rows: snap.rows)
+            out += "<ul class=\"rows\">"
+            for day in byDay.keys.sorted() {
+                for r in byDay[day]! {
+                    out += "<li><time>\(esc(day))</time> <span class=\"row-title\">\(esc(r.displayTitle))</span></li>"
+                }
+            }
+            out += "</ul>"
         }
         return out + "</div>\n"
     }

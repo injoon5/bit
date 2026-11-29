@@ -19,8 +19,10 @@ extension Store {
     public func renameProp(_ id: String, from old: String, to new: String) async throws {
         guard old != new, !new.isEmpty else { return }
         try await modify(id) { page, _ in
+            let order = page.orderedPropKeys()
             guard let v = page.props.removeValue(forKey: old) else { return }
             page.props[new] = v
+            if page.propOrder != nil { page.propOrder = order.map { $0 == old ? new : $0 } }
         }
     }
 
@@ -163,7 +165,7 @@ public struct CollectionSnapshot: Sendable, Equatable {
     public var rows: [CollectionRow]
     public init(page: Page, rows: [CollectionRow]) { self.page = page; self.rows = rows }
     public var schema: [PropDef] { page.schema ?? [] }
-    public var views: [CollectionView] { page.views?.isEmpty == false ? page.views! : CollectionView.defaults }
+    public var views: [CollectionView] { CollectionView.complete(page.views) }
 }
 
 /// A page with a share link, as the share uploader watches it.

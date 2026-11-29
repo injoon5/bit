@@ -140,8 +140,8 @@ public actor Store {
                            arguments: [page.id, l.target, l.kind.rawValue, l.line, l.context])
         }
         for t in tasks {
-            try db.execute(sql: "INSERT INTO task(pageId, line, text, due, checked) VALUES (?, ?, ?, ?, ?)",
-                           arguments: [page.id, t.line, t.text, t.due, t.checked])
+            try db.execute(sql: "INSERT INTO task(pageId, line, text, due, checked, repeats) VALUES (?, ?, ?, ?, ?, ?)",
+                           arguments: [page.id, t.line, t.text, t.due, t.checked, t.repeats])
         }
     }
 
@@ -324,7 +324,13 @@ public actor Store {
                     guard let pid, let p = try Page.fetchOne(tx.db, key: pid), p.kind == .collection else { return nil }
                     return p.schema ?? []
                 }
-                page.props = Self.rekey(page.props, from: try schema(page.parentId), to: try schema(parentId))
+                let old = try schema(page.parentId)
+                page.props = Self.rekey(page.props, from: old, to: try schema(parentId))
+                // Out of a collection: the columns' order becomes the page's own (3-2).
+                if let old, try schema(parentId) == nil {
+                    let names = old.map(\.name).filter { page.props[$0] != nil }
+                    page.propOrder = names.isEmpty ? nil : names
+                }
             }
             page.parentId = parentId
             page.sortKey = FractionalIndex.between(lower, upper)
@@ -657,39 +663,26 @@ extension Store {
         let isToday = iso == today
         let rows = try Row.fetchAll(db, sql: """
             SELECT \(PageSummary.columns.split(separator: ",").map { "p." + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")),
-                   t.line, t.text, t.due, t.checked
+                   t.line, t.text, t.due, t.checked, t.repeats
             FROM task t JOIN page p ON p.id = t.pageId
             WHERE p.trashedAt IS NULL AND p.kind != 'template'
               AND (t.due = ? OR p.id = ? OR (? AND t.due < ? AND t.checked = 0))
             ORDER BY p.id = ? DESC, t.due < ? DESC, p.updatedAt DESC, t.line
             """, arguments: [iso, dailyId, isToday, iso, dailyId, iso])
         var items = try rows.map { row in
-            TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"])
+            TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"],
+                     repeats: row["repeats"])
         }
-        // Collection rows with a date (2-10, your call).
-        let collections = try Page.fetchAll(db, sql: "SELECT * FROM page WHERE kind = 'collection' AND trashedAt IS NULL AND schema IS NOT NULL")
-        for c in collections {
-            let schema = c.schema ?? []
-            let dates = schema.filter { $0.type == .date }
-            guard !dates.isEmpty else { continue }
-            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL", arguments: [c.id]) {
-                let done = isDone(row, schema: schema)
-                for def in dates {
-                    guard let d = row.props[def.key]?.coerced(to: .date).string, d.count == 10 else { continue }
-                    guard d == iso || (isToday && d < iso && !done) else { continue }
-                    let summary = PageSummary(id: row.id, parentId: row.parentId, sortKey: row.sortKey, kind: row.kind, title: row.title,
-                                              icon: row.icon, iconColor: row.iconColor, pinned: row.pinned, dailyDate: row.dailyDate)
-                    items.append(TaskItem(page: summary, line: -1, text: row.displayTitle, due: d, checked: done, collection: c.displayTitle))
-                    break
-                }
-            }
+        // Collection rows with a date (2-10, your call); overdue only where a row can be marked done (M5).
+        for (item, canBeDone) in try datedRows(db) {
+            guard let d = item.due, d == iso || (isToday && canBeDone && d < iso && !item.checked) else { continue }
+            items.append(item)
         }
         return items
     }
 
     /// A row is done if a checkbox of it is checked, or a select says Done.
     static func isDone(_ row: Page, schema: [PropDef]) -> Bool {
-        let doneWords: Set<String> = ["done", "completed", "complete", "finished", "완료", "끝"]
         for def in schema {
             guard let v = row.props[def.key]?.coerced(to: def.type) else { continue }
             if def.type == .checkbox, v.bool { return true }

@@ -169,13 +169,14 @@ public struct PropDef: Codable, Sendable, Hashable, Identifiable {
 /// One view of a collection (table, list or gallery), with its sort and filter.
 public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case table, list, gallery
+        case table, list, gallery, calendar
         public var title: String { rawValue.capitalized }
         public var symbol: String {
             switch self {
             case .table: "tablecells"
             case .list: "list.bullet"
             case .gallery: "square.grid.2x2"
+            case .calendar: "calendar"
             }
         }
     }
@@ -203,13 +204,17 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     public var filters: [Filter]
     /// Property keys shown (in order); nil = all.
     public var visible: [String]?
+    /// A calendar view's date column (2-3); nil = the first date column.
+    public var dateKey: String?
 
-    public init(id: String = PropDef.newKey(), kind: Kind, sort: Sort? = nil, filters: [Filter] = [], visible: [String]? = nil) {
+    public init(id: String = PropDef.newKey(), kind: Kind, sort: Sort? = nil, filters: [Filter] = [], visible: [String]? = nil,
+                dateKey: String? = nil) {
         self.id = id
         self.kind = kind
         self.sort = sort
         self.filters = filters
         self.visible = visible
+        self.dateKey = dateKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -219,10 +224,23 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
         sort = try? c.decodeIfPresent(Sort.self, forKey: .sort)
         filters = (try? c.decodeIfPresent([Filter].self, forKey: .filters)) ?? []
         visible = try? c.decodeIfPresent([String].self, forKey: .visible)
+        dateKey = try? c.decodeIfPresent(String.self, forKey: .dateKey)
     }
 
-    /// The three default views of a new collection.
-    public static var defaults: [CollectionView] { [.init(kind: .table), .init(kind: .list), .init(kind: .gallery)] }
+    /// The default views of a new collection.
+    public static var defaults: [CollectionView] {
+        [.init(kind: .table), .init(kind: .list), .init(kind: .gallery), .init(id: "calendar", kind: .calendar)]
+    }
+
+    /// A collection's views with one of every kind: collections made before
+    /// a kind existed (the calendar, M5) get a default one, not stored until changed.
+    public static func complete(_ views: [CollectionView]?) -> [CollectionView] {
+        guard var views, !views.isEmpty else { return defaults }
+        for kind in Kind.allCases where !views.contains(where: { $0.kind == kind }) {
+            views.append(kind == .calendar ? .init(id: "calendar", kind: .calendar) : .init(id: kind.rawValue, kind: kind))
+        }
+        return views
+    }
 }
 
 /// A row of a collection: one child page, with what the views show.
@@ -353,14 +371,13 @@ public struct ShareSetting: Sendable, Hashable {
 
 extension Page {
     /// Values for the page's properties grid: with a schema (the parent
-    /// collection's), its columns in order, each read as its type; then any
-    /// other values the page has (a loose page, or keys the schema dropped
-    /// are not shown).
+    /// collection's), its columns in order, each read as its type (keys the
+    /// schema dropped are not shown). A loose page: its own order (3-2), then names.
     public func propertyRows(schema: [PropDef]?) -> [(def: PropDef, value: PropValue?)] {
         if let schema {
             return schema.map { ($0, props[$0.key]?.coerced(to: $0.type)) }
         }
-        return props.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { key in
+        return orderedPropKeys().map { key in
             (PropDef(key: key, name: key, type: props[key]!.type), props[key])
         }
     }

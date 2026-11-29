@@ -305,7 +305,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         if rows.isEmpty { return h + 44 }
         switch current.kind {
         case .table: h += theme.tableRowHeight * CGFloat(n + 1) + 2 * theme.tableMargin + 1
-        case .list: h += Self.listRowHeight * CGFloat(n) + 12
+        case .list, .calendar: h += Self.listRowHeight * CGFloat(n) + 12
         case .gallery:
             let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
             h += CGFloat((n + perRow - 1) / perRow) * (Self.card.height + 12) + 4
@@ -323,7 +323,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         tableScroll.isHidden = current.kind != .table || rows.isEmpty
         rules.isHidden = tableScroll.isHidden
         addProperty.isHidden = current.kind != .table || fixedViewId != nil
-        listScroll.isHidden = current.kind != .list || rows.isEmpty
+        listScroll.isHidden = (current.kind != .list && current.kind != .calendar) || rows.isEmpty
         galleryScroll.isHidden = current.kind != .gallery || rows.isEmpty
         empty.frame = CGRect(x: 0, y: top + 8, width: w, height: 20)
         var contentBottom = top
@@ -344,7 +344,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let s = addProperty.fittingSize
             addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: top + theme.tableMargin + (h - s.height) / 2, width: s.width, height: s.height)
             contentBottom = rules.frame.maxY + theme.tableMargin
-        case .list:
+        case .list, .calendar:
             listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
             contentBottom = listScroll.frame.maxY
         case .gallery:

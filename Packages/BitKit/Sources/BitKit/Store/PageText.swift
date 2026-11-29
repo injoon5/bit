@@ -279,6 +279,8 @@ public enum PageText {
         public var text: String
         public var due: String?
         public var checked: Bool
+        /// The repeat rule after the date (5-4), e.g. "every week".
+        public var repeats: String? = nil
     }
 
     /// Page links (`p:id` → id), date mentions and task lines.
@@ -319,8 +321,17 @@ public enum PageText {
                 for run in style.runs where run.style.contains(.date) {
                     drop.markers.append(HiddenMarker(range: run.range, kind: .inline, revealRange: nil))
                 }
+                // A repeat rule after the date (5-4) isn't part of the text either.
+                var repeats: String?
+                if let (run, rule) = EditCommands.repeatingDate(style, units: lineUnits),
+                   let (_, length) = Recurrence.parse(after: String(decoding: lineUnits[run.range.upperBound...], as: UTF16.self)) {
+                    drop.markers.append(HiddenMarker(range: run.range.upperBound..<(run.range.upperBound + length), kind: .inline, revealRange: nil))
+                    drop.markers.sort { $0.range.lowerBound < $1.range.lowerBound }
+                    due = run.payload
+                    repeats = rule.label
+                }
                 let text = plain(lineUnits, drop).split(whereSeparator: { $0 == " " }).joined(separator: " ")
-                tasks.append(TaskRef(line: n, text: text, due: due, checked: checked))
+                tasks.append(TaskRef(line: n, text: text, due: due, checked: checked, repeats: repeats))
             }
         }
         return (links, tasks)

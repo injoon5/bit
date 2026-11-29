@@ -464,6 +464,19 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M4-18 | iPhone design audit: stock large title, system margins, plain row titles, Photos-style tiles in collections and in pages, "Add text…" for an empty collection text | Your notes |
 
 
+## 15f. Decisions made during M5
+
+| # | Decision | Why |
+|---|---|---|
+| M5-1 | **Recurrence syntax as proposed** (5-4): a rule right after a task's date, `@2026-12-01 every week`; also `every day`, `every 2 weeks`, `every month`, `every year`, `every mon, thu`, `every weekday`, and the Korean `매일`, `매주`, `격주`, `매달`/`매월`, `매년`. Checking such a task writes the next date into the same line (it stays unchecked); the next date steps past today, so a weekly task checked three weeks late comes back next week. One path for the editor, the Due today list and the Tasks view (`EditCommands.toggleTask`) | Your proposal, unchanged; Korean words added (an extension, not a change). Stepping past today avoids a pile of instant repeats |
+| M5-2 | Tasks view (5-3): unchecked task lines and dated collection rows, grouped Overdue / Today / Upcoming / No Date. A task's date is its `@date` only (an undated line in an old daily note is No Date, as in the agenda). Rows of a collection that **can't mark a row done** (no checkbox column, no Done-like select option: a reading log) never go overdue, in Tasks and in Due today; checking a row in Tasks sets its first checkbox, else its Done option | A log's past rows aren't late work; without this, every dated log row stays overdue forever |
+| M5-3 | Journal stream (5-1): every day that has a daily note, newest first, plus today; a day whose note has nothing beyond its title and the template is marked blank (the stream may fold it). Future days with a note show above today | One cheap indexed query, so the stream can follow every save |
+| M5-4 | Property order (3-2): a synced `propOrder` field (one JSON array, gated on the server's `propOrder` feature), new properties go at the end, a rename keeps its place, moving a row out of a collection takes the columns' order. **Needs a Worker deploy** to sync; until then the order stays on the device | Per-key LWW stays for values; the order is one decision |
+| M5-5 | Property registry (3-1): names across loose pages and schemas, any case; the type is the one most used (a schema column counts double); a select's options are the columns' options, then values in use | One vocabulary without a new synced entity |
+| M5-6 | Unlinked mentions (4-1): the title and aliases (2+ characters) as plain text outside links, code, math, dates and tags, never on a title line; Latin names match whole words, Korean names may take a particle (도쿄에서). Link writes `[[text as written|p:id]]` | The sentence reads the same after linking |
+| M5-7 | Calendar (2-3) is a fourth view kind; collections made before M5 get a default one (not stored until changed). Its date column is the view's own (`dateKey`) or the first date column. Share pages show it as a dated list | No migration of existing collections |
+
+
 ## 16. M1 plan (done)
 
 Goal: both apps usable every day for local notes. No sync yet, but every write already goes through the outbox, so M2 only adds the network.

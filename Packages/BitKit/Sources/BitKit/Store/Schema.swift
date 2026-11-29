@@ -157,6 +157,24 @@ enum Schema {
                 ALTER TABLE page ADD COLUMN share TEXT;
                 """)
         }
+        m.registerMigration("v7-m5") { db in
+            // M5: a loose page's property order (3-2, JSON array) and a task's
+            // repeat rule (5-4); tasks are reindexed so existing lines get it.
+            try db.execute(sql: """
+                ALTER TABLE page ADD COLUMN propOrder TEXT;
+                ALTER TABLE task ADD COLUMN repeats TEXT;
+                CREATE INDEX IF NOT EXISTS page_kind ON page(kind, dailyDate);
+                """)
+            let rows = try Row.fetchAll(db, sql: "SELECT id, body FROM page WHERE body LIKE '%- [%' OR body LIKE '%* [%' OR body LIKE '%+ [%'")
+            for row in rows {
+                let id: String = row["id"]
+                try db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [id])
+                for t in PageText.index(row["body"]).tasks {
+                    try db.execute(sql: "INSERT INTO task(pageId, line, text, due, checked, repeats) VALUES (?, ?, ?, ?, ?, ?)",
+                                   arguments: [id, t.line, t.text, t.due, t.checked, t.repeats])
+                }
+            }
+        }
         return m
     }
 }
@@ -214,7 +232,7 @@ extension Page {
             "width": s(width), "printTemplate": s(printTemplate), "pinned": .bool(pinned), "createdAt": t(createdAt), "trashedAt": t(trashedAt),
             "dailyDate": s(dailyDate),
             "schema": schema.map(JSONValue.init(encoding:)) ?? .null, "views": views.map(JSONValue.init(encoding:)) ?? .null,
-            "share": s(share),
+            "share": s(share), "propOrder": propOrder.map(JSONValue.init(encoding:)) ?? .null,
         ].merging(props.map { ("props." + $0.key, $0.value.json) }) { a, _ in a }
     }
 }

@@ -329,7 +329,7 @@ final class CollectionViewController: UICollectionViewController {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TableRowCell.id, for: ip) as! TableRowCell
             cell.configure(r, columns: columns, widths: tableLayout.widths, owner: self, last: ip.item == rows.count - 1)
             return cell
-        case .list:
+        case .list, .calendar:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "list", for: ip) as! UICollectionViewListCell
             var c = UIListContentConfiguration.subtitleCell()
             c.text = r.displayTitle

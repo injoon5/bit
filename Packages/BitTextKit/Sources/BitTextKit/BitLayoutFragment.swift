@@ -38,8 +38,10 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         // Also reach into the left margin, where heading markers hang.
         let frame = layoutFragmentFrame
         // Vertical room too: an inline formula (a fraction) may be taller than its line.
-        let full = CGRect(x: -frame.minX - Self.hangReach, y: -Self.overdraw,
-                          width: containerWidth + Self.hangReach, height: frame.height + 2 * Self.overdraw)
+        // (Checking each paragraph for math here cost ~4 ms a keystroke: this is called a lot.)
+        let over = Self.overdraw
+        let full = CGRect(x: -frame.minX - Self.hangReach, y: -over,
+                          width: containerWidth + Self.hangReach, height: frame.height + 2 * over)
         return super.renderingSurfaceBounds.union(full)
     }
 

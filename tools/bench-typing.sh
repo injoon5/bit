@@ -5,7 +5,7 @@ ROOT=${0:a:h:h}
 APP=$ROOT/build/dd/Build/Products/Release/bit.app/Contents/MacOS/bit
 for i in $(seq ${1:-3}); do
   DB=$(mktemp -d)/b.sqlite
-  $APP -BitDatabase $DB -BitSeed YES -ApplePersistenceIgnoreState YES -BitBench typing -BitQuitAfterBench YES 2>&1 \
+  $APP -BitDatabase $DB -BitSeed YES -ApplePersistenceIgnoreState YES -BitBackground YES -BitBench typing -BitQuitAfterBench YES 2>&1 \
     | sed -n '/BITBENCH-BEGIN/,/BITBENCH-END/p' | python3 -c '
 import sys, json
 t = json.loads("".join(l for l in sys.stdin if not l.startswith("BITBENCH")))["typingAt90pct"]

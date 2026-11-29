@@ -201,7 +201,7 @@ public final class MarkdownStyler {
                                   range: range)
         }
         // Inline math (M3): with the caret away, the source collapses and its
-        // last character's kern reserves the formula's width; the fragment
+        // first character's kern reserves the formula's width; the fragment
         // draws the formula there. With the caret on it, the source shows.
         for run in style.runs where run.style.contains(.math) {
             guard let latex = run.payload, !run.range.isEmpty else { continue }
@@ -216,7 +216,9 @@ public final class MarkdownStyler {
             let size = ctx.size
             storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear, .bitMath: latex], range: r)
             storage.removeAttribute(.bitChip, range: r)
-            storage.addAttribute(.kern, value: MathImages.inlineWidth(latex, size: size), range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+            // The width goes on the first character: a wrap inside the hidden source
+            // (LaTeX has spaces) then only carries zero-width characters along.
+            storage.addAttribute(.kern, value: MathImages.inlineWidth(latex, size: size), range: NSRange(location: r.location, length: 1))
         }
         #if os(macOS)
         // The checkbox is a click target over the drawn box only (`- [`), not the

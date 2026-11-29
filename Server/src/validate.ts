@@ -31,10 +31,28 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   trashedAt: (v) => v === null || (typeof v === "number" && Number.isFinite(v)),
   dailyDate: (v) => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)),
   deleted: (v) => v === true,
+  // M4: a collection's columns and views (JSON arrays), and the share link.
+  schema: (v) => v === null || (Array.isArray(v) && v.length <= 200 && JSON.stringify(v).length <= 64_000),
+  views: (v) => v === null || (Array.isArray(v) && v.length <= 50 && JSON.stringify(v).length <= 64_000),
+  share: (v) => v === null || (typeof v === "string" && SHARE_FIELD.test(v)),
 };
 
+/** `snapshot:<slug>` / `live:<slug>`: a random 22-character slug, or one you set (3–64 of letters, digits, `-`). */
+export const SLUG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{1,62}[A-Za-z0-9])$/;
+const SHARE_FIELD = /^(snapshot|live):[A-Za-z0-9](?:[A-Za-z0-9-]{1,62}[A-Za-z0-9])$/;
+
+/** A property (M4): one field per key, `props.<key>` = `{type, value}` or null (removed). */
+const PROP_KEY = /^props\.[^\u0000-\u001f]{1,80}$/;
+const PROP_TYPES = new Set(["text", "number", "date", "select", "multi", "checkbox", "url"]);
+function validProp(v: unknown): boolean {
+  if (v === null) return true;
+  if (typeof v !== "object" || Array.isArray(v)) return false;
+  const o = v as { type?: unknown; value?: unknown };
+  return typeof o.type === "string" && PROP_TYPES.has(o.type) && JSON.stringify(o.value ?? null).length <= 8_000;
+}
+
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate", "blobs", "revisions"];
+export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares"];
 
 /**
  * A conflict's losing version (M3): its own entity, written once, so every
@@ -64,13 +82,14 @@ export function invalid(op: unknown): string | null {
   if (typeof o.device !== "string" || o.device.length > 64) return "bad device";
   if (typeof o.fields !== "object" || o.fields === null || Array.isArray(o.fields)) return "bad fields";
   const fields = o.fields as Record<string, unknown>;
+  const check = (k: string) => (Object.hasOwn(allowed, k) ? allowed[k] : undefined) ?? (o.entity === "page" && PROP_KEY.test(k) ? validProp : undefined);
   for (const k of Object.keys(fields)) {
-    if (!allowed[k]) delete fields[k];
+    if (!check(k)) delete fields[k];
   }
   const keys = Object.keys(fields);
   if (keys.length === 0) return "no fields";
   for (const k of keys) {
-    if (!allowed[k](fields[k])) return `bad value for ${k}`;
+    if (!check(k)!(fields[k])) return `bad value for ${k}`;
   }
   // An HLC more than a day ahead of the server clock is a broken device clock.
   if (Number(o.hlc.slice(0, 16)) > Date.now() + 86_400_000) return "hlc from the future";

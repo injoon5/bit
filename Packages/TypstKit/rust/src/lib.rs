@@ -101,12 +101,17 @@ impl World for BitWorld {
     fn today(&self, _offset: Option<Duration>) -> Option<Datetime> { None }
 }
 
-fn compile(source: String, font_paths: Vec<String>, root: Option<PathBuf>) -> Result<Vec<u8>, String> {
+fn compile(source: String, font_paths: Vec<String>, root: Option<PathBuf>, svg: bool) -> Result<Vec<u8>, String> {
     let world = BitWorld::new(source, font_paths, root);
     let warned = typst::compile::<PagedDocument>(&world);
     let document = warned.output.map_err(|errors| {
         errors.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("\n")
     })?;
+    if svg {
+        // The first page only (a formula is one small page).
+        let page = document.pages.first().ok_or_else(|| "no pages".to_string())?;
+        return Ok(typst_svg::svg(page).into_bytes());
+    }
     typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).map_err(|errors| {
         errors.iter().map(|e| e.message.to_string()).collect::<Vec<_>>().join("\n")
     })
@@ -128,6 +133,28 @@ pub unsafe extern "C" fn bit_typst_compile(
     font_count: usize,
     root: *const c_char,
 ) -> BitTypstResult {
+    unsafe { compile_ffi(source, font_paths, font_count, root, false) }
+}
+
+/// # Safety
+/// As `bit_typst_compile`; the result's bytes are the first page as SVG (UTF-8).
+#[no_mangle]
+pub unsafe extern "C" fn bit_typst_compile_svg(
+    source: *const c_char,
+    font_paths: *const *const c_char,
+    font_count: usize,
+    root: *const c_char,
+) -> BitTypstResult {
+    unsafe { compile_ffi(source, font_paths, font_count, root, true) }
+}
+
+unsafe fn compile_ffi(
+    source: *const c_char,
+    font_paths: *const *const c_char,
+    font_count: usize,
+    root: *const c_char,
+    svg: bool,
+) -> BitTypstResult {
     if source.is_null() {
         return error_result("source is null".into());
     }
@@ -141,7 +168,7 @@ pub unsafe extern "C" fn bit_typst_compile(
     }
     let root = if root.is_null() { None } else { Some(PathBuf::from(unsafe { CStr::from_ptr(root) }.to_string_lossy().into_owned())) };
     // Never let a panic cross the FFI boundary.
-    match catch_unwind(AssertUnwindSafe(|| compile(text, paths, root))) {
+    match catch_unwind(AssertUnwindSafe(|| compile(text, paths, root, svg))) {
         Ok(Ok(pdf)) => {
             let mut boxed = pdf.into_boxed_slice();
             let len = boxed.len();
@@ -168,5 +195,5 @@ pub unsafe extern "C" fn bit_typst_free(result: BitTypstResult) {
 
 #[no_mangle]
 pub extern "C" fn bit_typst_version() -> *const c_char {
-    c"typst 0.15.1 (bit 2)".as_ptr()
+    c"typst 0.15.1 (bit 3)".as_ptr()
 }

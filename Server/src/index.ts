@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyAccessJWT } from "./access";
-import { FEATURES, invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
+import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
 /**
  * bit sync server (PLAN §4–6).
@@ -21,6 +21,9 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
  *   DELETE /api/devices/<id>         revoke (closes its sockets)
  *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked (M3)
  *   GET    /api/blobs/<sha256>       download it; HEAD: whether it exists
+ *   PUT    /api/share/<slug>         a share page (M4): {pageId, html, blobs: [sha]}; images are copied under the share
+ *   DELETE /api/share/<slug>         turns it off: the page and its copied images go
+ *   GET    /s/<slug>                 public, no Access, noindex: the page; /s/<slug>/b/<sha>: its images
  *
  * WebSocket protocol (JSON):
  *   client → server  {type: "push", ops: Op[]}
@@ -110,6 +113,11 @@ export class Vault extends DurableObject<Env> {
           acked_seq   INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS shares (
+          slug        TEXT PRIMARY KEY,
+          page_id     TEXT NOT NULL,
+          updated_at  INTEGER NOT NULL
+        );
       `);
     });
     // Keep-alives never wake a hibernating object.
@@ -156,6 +164,82 @@ export class Vault extends DurableObject<Env> {
       try { ws.close(4001, "revoked"); } catch { /* already closing */ }
     }
     return changed > 0;
+  }
+
+  // MARK: - Shares (M4)
+
+  /**
+   * Claims `slug` for `pageId`. A slug another page holds is refused while
+   * that page still points at it (its `share` field); a stale claim moves.
+   */
+  claimShare(slug: string, pageId: string): boolean {
+    const rows = this.sql.exec<{ page_id: string }>("SELECT page_id FROM shares WHERE slug = ?", slug).toArray();
+    if (rows.length && rows[0].page_id !== pageId && this.shareFieldSlug(rows[0].page_id) === slug) return false;
+    this.sql.exec(
+      `INSERT INTO shares (slug, page_id, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(slug) DO UPDATE SET page_id = excluded.page_id, updated_at = excluded.updated_at`,
+      slug, pageId, Date.now(),
+    );
+    return true;
+  }
+
+  dropShare(slug: string) {
+    this.sql.exec("DELETE FROM shares WHERE slug = ?", slug);
+  }
+
+  /** The slug a page's synced `share` field names, or null (off, trashed, deleted). */
+  private shareFieldSlug(pageId: string): string | null {
+    const rows = this.sql
+      .exec<{ fields: string; deleted: number }>("SELECT fields, deleted FROM entities WHERE entity = 'page' AND id = ?", pageId)
+      .toArray();
+    if (!rows.length || rows[0].deleted) return null;
+    const f = JSON.parse(rows[0].fields) as { share?: unknown; trashedAt?: unknown };
+    if (typeof f.share !== "string" || (f.trashedAt !== null && f.trashedAt !== undefined)) return null;
+    return f.share.slice(f.share.indexOf(":") + 1);
+  }
+
+  /**
+   * Share GC: a share whose page no longer points at it (turned off on a
+   * device that was offline, page trashed or deleted) is removed with its
+   * copied images. A share uploaded in the last hour is kept: its page's
+   * op may still be on the way.
+   */
+  async collectShares(): Promise<number> {
+    const env = this.env as Env;
+    if (!env.BLOBS) return 0;
+    const cutoff = Date.now() - 3_600_000;
+    let removed = 0;
+    const live = new Set<string>();
+    for (const r of this.sql.exec<{ slug: string; page_id: string; updated_at: number }>("SELECT slug, page_id, updated_at FROM shares").toArray()) {
+      if (this.shareFieldSlug(r.page_id) === r.slug || r.updated_at > cutoff) {
+        live.add(r.slug);
+        continue;
+      }
+      await deletePrefix(env.BLOBS, `share/${r.slug}/`);
+      this.dropShare(r.slug);
+      removed++;
+    }
+    // Files under share/ with no record at all (an interrupted upload).
+    let cursor: string | undefined;
+    do {
+      const list = await env.BLOBS.list({ prefix: "share/", cursor, limit: 1000 });
+      const doomed = list.objects
+        .filter((o) => !live.has(o.key.split("/")[1]) && o.uploaded.getTime() < cutoff)
+        .map((o) => o.key);
+      if (doomed.length) await env.BLOBS.delete(doomed);
+      cursor = list.truncated ? list.cursor : undefined;
+    } while (cursor);
+    return removed;
+  }
+
+  /** Counts for /api/health-style checks (authenticated). */
+  stats(): { shares: number; collections: number } {
+    const shares = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM shares").one().n;
+    let collections = 0;
+    for (const r of this.sql.exec<{ fields: string }>("SELECT fields FROM entities WHERE entity = 'page' AND deleted = 0")) {
+      if ((JSON.parse(r.fields) as { kind?: string }).kind === "collection") collections++;
+    }
+    return { shares, collections };
   }
 
   // MARK: - HTTP and WebSocket (the Worker forwards authenticated requests)
@@ -360,6 +444,7 @@ export class Vault extends DurableObject<Env> {
   async alarm(): Promise<void> {
     this.compact();
     await this.collectBlobs();
+    await this.collectShares();
   }
 
   /**
@@ -381,7 +466,10 @@ export class Vault extends DurableObject<Env> {
     let cursor: string | undefined;
     do {
       const list = await env.BLOBS.list({ cursor, limit: 1000 });
-      const doomed = list.objects.filter((o) => !referenced.has(o.key) && o.uploaded.getTime() < cutoff).map((o) => o.key);
+      // Only blobs (a bare SHA-256 key): share pages and their image copies live under share/.
+      const doomed = list.objects
+        .filter((o) => /^[0-9a-f]{64}$/.test(o.key) && !referenced.has(o.key) && o.uploaded.getTime() < cutoff)
+        .map((o) => o.key);
       if (doomed.length) {
         await env.BLOBS.delete(doomed);
         deleted += doomed.length;
@@ -481,11 +569,97 @@ async function blobs(request: Request, env: Env, sha: string): Promise<Response>
   }
 }
 
+async function deletePrefix(bucket: R2Bucket, prefix: string) {
+  let cursor: string | undefined;
+  do {
+    const list = await bucket.list({ prefix, cursor, limit: 1000 });
+    if (list.objects.length) await bucket.delete(list.objects.map((o) => o.key));
+    cursor = list.truncated ? list.cursor : undefined;
+  } while (cursor);
+}
+
+const MAX_SHARE_HTML = 5 * 1024 * 1024;
+
+/**
+ * Share links (M4, D12). The device renders the page to HTML (the Worker
+ * never parses markdown) and names the blobs it shows; each is copied from
+ * the private blob store to `share/<slug>/b/<sha>`, so a share never exposes
+ * the blob store itself and turning it off removes every copy.
+ */
+async function share(request: Request, env: Env, slug: string): Promise<Response> {
+  if (!env.BLOBS) return new Response("no blob storage", { status: 501 });
+  const stub = vault(env);
+  const prefix = `share/${slug}/`;
+  if (request.method === "DELETE") {
+    await deletePrefix(env.BLOBS, prefix);
+    await stub.dropShare(slug);
+    return new Response(null, { status: 204 });
+  }
+  if (request.method !== "PUT") return new Response("method not allowed", { status: 405 });
+  if (Number(request.headers.get("Content-Length") ?? "0") > MAX_SHARE_HTML + 64_000) return new Response("too large", { status: 413 });
+  let body: { pageId?: unknown; html?: unknown; blobs?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return new Response("bad json", { status: 400 });
+  }
+  const { pageId, html, blobs: list } = body;
+  if (typeof pageId !== "string" || !/^[A-Za-z0-9_:.-]{1,80}$/.test(pageId)) return new Response("bad pageId", { status: 400 });
+  if (typeof html !== "string" || html.length > MAX_SHARE_HTML) return new Response("bad html", { status: 400 });
+  const shas = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x)).slice(0, 500) : [];
+  if (!(await stub.claimShare(slug, pageId))) return new Response("slug taken", { status: 409 });
+
+  const missing: string[] = [];
+  for (const sha of shas) {
+    if (await env.BLOBS.head(prefix + "b/" + sha)) continue;
+    const object = await env.BLOBS.get(sha);
+    if (!object) {
+      missing.push(sha);
+      continue;
+    }
+    await env.BLOBS.put(prefix + "b/" + sha, object.body, { httpMetadata: object.httpMetadata });
+  }
+  // Images the page no longer shows.
+  const keep = new Set(shas.map((s) => prefix + "b/" + s));
+  const old = await env.BLOBS.list({ prefix: prefix + "b/", limit: 1000 });
+  const stale = old.objects.map((o) => o.key).filter((k) => !keep.has(k));
+  if (stale.length) await env.BLOBS.delete(stale);
+  await env.BLOBS.put(prefix + "index.html", html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  return Response.json({ url: `/s/${slug}`, missing });
+}
+
+const SHARE_HEADERS = {
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+
+/** `GET /s/<slug>` (and `/s/<slug>/b/<sha>`): public, outside Access, never indexed. */
+async function servePublicShare(request: Request, env: Env, slug: string, sha: string | undefined): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("method not allowed", { status: 405 });
+  if (!env.BLOBS) return new Response("not found", { status: 404, headers: SHARE_HEADERS });
+  const object = await env.BLOBS.get(`share/${slug}/` + (sha ? `b/${sha}` : "index.html"));
+  if (!object) return new Response("This page isn’t shared.", { status: 404, headers: { ...SHARE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+  const headers = new Headers(SHARE_HEADERS);
+  object.writeHttpMetadata(headers);
+  if (sha) {
+    headers.set("Cache-Control", "public, max-age=86400");
+  } else {
+    // Live pages change: revalidate, briefly cached.
+    headers.set("Cache-Control", "public, max-age=30, must-revalidate");
+    headers.set("Content-Security-Policy",
+      "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  }
+  return new Response(request.method === "HEAD" ? null : object.body, { headers });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api/health") return Response.json({ ok: true, features: FEATURES });
     if (url.pathname === "/api/auth/device" && request.method === "GET") return signIn(request, env, url);
+    const shared = url.pathname.match(/^\/s\/([A-Za-z0-9-]{3,64})(?:\/b\/([0-9a-f]{64}))?\/?$/);
+    if (shared && SLUG.test(shared[1])) return servePublicShare(request, env, shared[1], shared[2]);
 
     if (!url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
     const stub = vault(env);
@@ -511,6 +685,9 @@ export default {
     }
     const blob = url.pathname.match(/^\/api\/blobs\/([0-9a-f]{64})$/);
     if (blob) return blobs(request, env, blob[1]);
+    const shareRoute = url.pathname.match(/^\/api\/share\/([A-Za-z0-9-]{3,64})$/);
+    if (shareRoute && SLUG.test(shareRoute[1])) return share(request, env, shareRoute[1]);
+    if (url.pathname === "/api/stats" && request.method === "GET") return Response.json(await stub.stats());
     if (url.pathname === "/api/sync" || url.pathname === "/api/ops" || url.pathname === "/api/snapshot") {
       const headers = new Headers(request.headers);
       headers.set("X-Bit-Device", device);

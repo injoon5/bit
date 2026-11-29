@@ -17,14 +17,20 @@ public enum Typst {
         try compileSync(source, fonts: fonts, root: root)
     }
 
+    /// The first page as SVG (M4: math on share pages).
+    public static func svgSync(_ source: String, fonts: [URL]) throws -> String {
+        String(decoding: try compileSync(source, fonts: fonts, root: nil, svg: true), as: UTF8.self)
+    }
+
     /// `root`: a folder the source may read files from (images), or nil.
-    public static func compileSync(_ source: String, fonts: [URL], root: URL? = nil) throws -> Data {
+    public static func compileSync(_ source: String, fonts: [URL], root: URL? = nil, svg: Bool = false) throws -> Data {
         let paths = fonts.map { strdup($0.path) }
         defer { paths.forEach { free($0) } }
         let rootPath = root.flatMap { strdup($0.path) }
         defer { rootPath.map { free($0) } }
         let result = paths.map { UnsafePointer($0) }.withUnsafeBufferPointer { buffer in
-            source.withCString { bit_typst_compile($0, buffer.baseAddress, buffer.count, rootPath.map { UnsafePointer($0) }) }
+            source.withCString { svg ? bit_typst_compile_svg($0, buffer.baseAddress, buffer.count, rootPath.map { UnsafePointer($0) })
+                                    : bit_typst_compile($0, buffer.baseAddress, buffer.count, rootPath.map { UnsafePointer($0) }) }
         }
         defer { bit_typst_free(result) }
         if let error = result.error {

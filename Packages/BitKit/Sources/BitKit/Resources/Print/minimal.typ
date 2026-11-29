@@ -1,5 +1,6 @@
-// Minimal: Pretendard (or the page's font), quiet and modern, lots of air.
-// Pretendard has no italics: emphasis is a medium weight in a deeper ink.
+// Simple, set in Pretendard (the Font setting's sans design): quiet and
+// modern, lots of air, ragged right. Pretendard has no italics: emphasis is
+// a medium weight in a deeper ink.
 #let bit-doc(title: none, date: none, lang: "en", body-font: "sf", body) = {
   show: bit-base.with(lang: lang)
   let sans = if body-font == "ny" {

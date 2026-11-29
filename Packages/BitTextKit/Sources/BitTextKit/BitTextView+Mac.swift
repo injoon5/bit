@@ -641,8 +641,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         if textStorage?.attribute(.bitTable, at: r.location, effectiveRange: nil) != nil { return false }
         let rel = (r.location - line.start)..<(NSMaxRange(r) - line.start)
         if line.style.markers.contains(where: { $0.range.overlaps(rel) }) { return false }
-        if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date)) && $0.range.overlaps(rel) }) { return false }
-        return true
+        if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.math)) && $0.range.overlaps(rel) }) { return false }
+        switch line.style.block { case .math, .mathFence, .mathLine: return false; default: return true }
     }
 
     struct KoreanIssue { var range: NSRange; var text: String; var replacements: [String] }

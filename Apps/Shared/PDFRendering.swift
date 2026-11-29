@@ -42,16 +42,48 @@ enum PDFRendering {
         return urls.filter { seen.insert($0).inserted }
     }()
 
-    /// The template a page prints with: its own choice, or the default for its kind.
-    static func template(for page: Page?) -> PrintTemplate {
-        page?.printTemplate.flatMap(PrintTemplate.init(rawValue:)) ?? .default(for: page?.kind ?? .note)
+    /// What a page prints with: its own choice, or the default.
+    static func choice(for page: Page?) -> PrintChoice {
+        PrintChoice(stored: page?.printTemplate, kind: page?.kind ?? .note)
     }
 
-    static func options(for page: Page?, template: PrintTemplate, font: PageFont) -> TypstRenderer.Options {
-        let iso: String? = page.map { p in
-            p.dailyDate ?? DailyNotes.isoDate(p.updatedAt)
+    /// The print font: the explicit choice, else the page's Aa font (SF Pro → Pretendard).
+    static func font(_ choice: PrintChoice, pageFont: PageFont) -> PrintFont {
+        choice.font ?? (pageFont == .newYork ? .serif : .sans)
+    }
+
+    static func options(for page: Page?, choice: PrintChoice, pageFont: PageFont) -> TypstRenderer.Options {
+        let iso: String? = page.map { p in p.dailyDate ?? DailyNotes.isoDate(p.updatedAt) }
+        return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont) == .serif ? .newYork : .sfPro, date: iso)
+    }
+
+    // MARK: - Math on screen (M3)
+
+    /// Formula images for the editor, from the same Typst and math font as print.
+    static func installMathRenderer() {
+        let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
+        MathImages.renderer = { @Sendable latex, display, size in
+            let math = MathConvert.typst(latex)
+            let source = """
+            #set page(width: auto, height: auto, margin: (x: 1pt, y: \(display ? 3 : 1)pt), fill: black)
+            #set text(size: \(size)pt, fill: white, font: "New Computer Modern", top-edge: "bounds", bottom-edge: "bounds")
+            #show math.equation: set text(font: "New Computer Modern Math")
+            \(display ? "$ \(math) $" : "$\(math)$")
+            """
+            guard let pdf = try? Typst.compileSync(source, fonts: fonts),
+                  let provider = CGDataProvider(data: pdf as CFData), let doc = CGPDFDocument(provider), let page = doc.page(at: 1) else { return nil }
+            let box = page.getBoxRect(.mediaBox)
+            let scale: CGFloat = 3
+            let w = Int((box.width * scale).rounded(.up)), h = Int((box.height * scale).rounded(.up))
+            guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+            ctx.setFillColor(gray: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.drawPDFPage(page)
+            guard let image = ctx.makeImage() else { return nil }
+            return MathImages.Image(mask: image, size: box.size, scale: scale)
         }
-        return TypstRenderer.Options(template: template, bodyFont: font == .newYork ? .newYork : .sfPro, date: iso)
     }
 
     static func render(markdown: String, options: TypstRenderer.Options) async throws -> Result {
@@ -74,7 +106,7 @@ enum PDFRendering {
     static func runFromLaunchArgument(font: PageFont) async {
         guard let path = LaunchOptions.current.exportPDF else { return }
         let which = UserDefaults.standard.string(forKey: "BitTemplate") ?? "essay"
-        let templates = which == "all" ? PrintTemplate.allCases : [PrintTemplate(rawValue: which) ?? .essay]
+        let templates = which == "all" ? PrintTemplate.allCases : [PrintTemplate(rawValue: which) ?? .simple]
         let pages: [(String, String)] = which == "all"
             ? [("en", SampleDocuments.printEnglish), ("ko", SampleDocuments.printKorean), ("speech", SampleDocuments.printSpeech)]
             : [("", SampleDocuments.editorSample)]
@@ -83,11 +115,13 @@ enum PDFRendering {
         var timings: [String: Double] = [:]
         for t in templates {
             for (name, md) in pages where name != "speech" || t == .speech {
+              for face in (t.hasFontChoice ? [TypstRenderer.BodyFont.sfPro, .newYork] : [.newYork]) where which == "all" || face == (font == .newYork ? .newYork : .sfPro) {
                 do {
-                    let o = TypstRenderer.Options(template: t, bodyFont: font == .newYork ? .newYork : .sfPro, date: "2026-11-29")
+                    let o = TypstRenderer.Options(template: t, bodyFont: face, date: "2026-11-29")
                     let r = try await render(markdown: md, options: o)
+                    let suffix = t.hasFontChoice ? (face == .sfPro ? "-sans" : "-serif") : ""
                     let url = which == "all"
-                        ? base.deletingLastPathComponent().appendingPathComponent("\(t.rawValue)-\(name).pdf") : base
+                        ? base.deletingLastPathComponent().appendingPathComponent("\(t.rawValue)\(suffix)-\(name).pdf") : base
                     try r.pdf.write(to: url)
                     try r.typstSource.write(to: url.deletingPathExtension().appendingPathExtension("typ"), atomically: true, encoding: .utf8)
                     timings["\(t.rawValue)-\(name)"] = (r.compileMs * 10).rounded() / 10
@@ -95,6 +129,7 @@ enum PDFRendering {
                 } catch {
                     benchLog("PDF export failed (\(t.rawValue) \(name)): \(error)")
                 }
+              }
             }
         }
         let info: [String: Any] = ["compileMs": timings, "typst": Typst.version, "fonts": fontURLs.map(\.lastPathComponent)]

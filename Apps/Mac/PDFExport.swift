@@ -24,21 +24,40 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private let font: PageFont
     private let templates = PrintTemplate.allCases
     private var selected: PrintTemplate
+    private var fonts: [PrintTemplate: PrintFont] = [:]
+    private let fontControl = NSSegmentedControl(labels: PrintFont.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    private var cacheKey: String { "\(selected.rawValue):\(currentFont.rawValue)" }
     private let table = NSTableView()
     private let preview = NSImageView()
     private let paper = NSView()
     private let pages = NSTextField(labelWithString: "")
     private let spinner = NSProgressIndicator()
     private var renderTask: Task<Void, Never>?
-    private var cache: [PrintTemplate: Data] = [:]
+    private var fontRow: NSView?
+
+    private var pageFont: PageFont { font }
+    private var currentFont: PrintFont { fonts[selected] ?? PDFRendering.font(PrintChoice(template: selected), pageFont: pageFont) }
+
+    private func syncFontControl() {
+        fontRow?.isHidden = !selected.hasFontChoice
+        fontControl.selectedSegment = PrintFont.allCases.firstIndex(of: currentFont) ?? 0
+    }
+
+    @objc private func fontChanged(_ sender: NSSegmentedControl) {
+        fonts[selected] = PrintFont.allCases[sender.selectedSegment]
+        render()
+    }
+    private var cache: [String: Data] = [:]
 
     init(action: PDFExport.Action, pageId: String?, markdown: String, font: PageFont) {
         self.action = action
         self.pageId = pageId
         self.markdown = markdown
         self.font = font
-        selected = PDFRendering.template(for: pageId.flatMap { App.store.page($0) })
+        let choice = PDFRendering.choice(for: pageId.flatMap { App.store.page($0) })
+        selected = choice.template
         super.init(nibName: nil, bundle: nil)
+        if let f = choice.font { fonts[choice.template] = f }
     }
 
     @available(*, unavailable)
@@ -80,7 +99,18 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         paper.addSubview(spinner)
         pages.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         pages.textColor = .secondaryLabelColor
-        let previewColumn = NSStackView(views: [paper, pages])
+        fontControl.target = self
+        fontControl.action = #selector(fontChanged(_:))
+        fontControl.segmentDistribution = .fillEqually
+        // Each segment in its own face, like the Aa popover.
+        fontControl.setLabel(PrintFont.sans.title, forSegment: 0)
+        fontControl.setLabel(PrintFont.serif.title, forSegment: 1)
+        let fontLabel = NSTextField(labelWithString: "Font:")
+        let fontRow = NSStackView(views: [fontLabel, fontControl])
+        fontRow.spacing = 8
+        fontControl.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        self.fontRow = fontRow
+        let previewColumn = NSStackView(views: [paper, pages, fontRow])
         previewColumn.orientation = .vertical
         previewColumn.spacing = 10
 
@@ -122,6 +152,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         let i = templates.firstIndex(of: selected) ?? 0
         table.selectRowIndexes([i], byExtendingSelection: false)
         table.scrollRowToVisible(i)
+        syncFontControl()
         render()
     }
 
@@ -157,26 +188,31 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard table.selectedRow >= 0 else { return }
         selected = templates[table.selectedRow]
+        syncFontControl()
         render()
     }
 
     // MARK: - Preview
 
-    private func options(_ t: PrintTemplate) -> TypstRenderer.Options {
-        PDFRendering.options(for: pageId.flatMap { App.store.page($0) }, template: t, font: font)
+    private var choice: PrintChoice {
+        PrintChoice(template: selected, font: selected.hasFontChoice ? currentFont : nil)
+    }
+
+    private func options(_ c: PrintChoice) -> TypstRenderer.Options {
+        PDFRendering.options(for: pageId.flatMap { App.store.page($0) }, choice: c, pageFont: font)
     }
 
     private func render() {
         renderTask?.cancel()
-        let t = selected
-        if let pdf = cache[t] { show(pdf); return }
+        let c = choice, key = cacheKey
+        if let pdf = cache[key] { show(pdf); return }
         spinner.startAnimation(nil)
         renderTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = try? await PDFRendering.render(markdown: markdown, options: options(t))
+            let result = try? await PDFRendering.render(markdown: markdown, options: options(c))
             guard !Task.isCancelled, let pdf = result?.pdf else { return }
-            cache[t] = pdf
-            if selected == t { show(pdf) }
+            cache[key] = pdf
+            if cacheKey == key { show(pdf) }
         }
     }
 
@@ -192,16 +228,19 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     @objc private func cancel(_ sender: Any?) { dismiss(nil) }
 
     @objc private func confirm(_ sender: Any?) {
-        let t = selected
+        let c = choice, key = cacheKey
         let window = view.window?.sheetParent
-        if let pageId, PDFRendering.template(for: App.store.page(pageId)) != t {
-            Task { try? await App.store.setPrintTemplate(pageId, t.rawValue) }
+        // Remember the template, and the font only if it differs from the page's own.
+        var stored = c
+        if let f = c.font, f == PDFRendering.font(PrintChoice(template: c.template), pageFont: font) { stored.font = nil }
+        if let pageId, App.store.page(pageId)?.printTemplate != stored.stored {
+            Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
         }
         dismiss(nil)
         Task { @MainActor in
             do {
                 let pdf: Data
-                if let cached = cache[t] { pdf = cached } else { pdf = try await PDFRendering.render(markdown: markdown, options: options(t)).pdf }
+                if let cached = cache[key] { pdf = cached } else { pdf = try await PDFRendering.render(markdown: markdown, options: options(c)).pdf }
                 switch action {
                 case .export: export(pdf, from: window)
                 case .print: print(pdf, from: window)

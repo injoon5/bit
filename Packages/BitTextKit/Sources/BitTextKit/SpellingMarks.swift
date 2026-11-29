@@ -31,12 +31,14 @@ public final class SpellingMarks {
             let line = doc.lines[i]
             if case .code = line.style.block { continue }
             if case .codeFence = line.style.block { continue }
+            if case .math = line.style.block { continue }
+            if case .mathLine = line.style.block { continue }
             let s = text.substring(with: NSRange(location: line.start, length: line.length))
             if cache[s] != nil { continue }
             let found = KoreanCheck.check(s, accepted: accepted).filter { issue in
                 // Prose only: not over hidden markers, code or dates.
                 !line.style.markers.contains { $0.range.overlaps(issue.range) }
-                    && !line.style.runs.contains { ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.link)) && $0.range.overlaps(issue.range) }
+                    && !line.style.runs.contains { ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.link) || $0.style.contains(.math)) && $0.range.overlaps(issue.range) }
             }
             cache[s] = found
             if !found.isEmpty { changed.append(i) }

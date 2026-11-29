@@ -56,6 +56,7 @@ public final class EditorEngine: NSObject {
         self.document = MarkdownDocument(text: storage.string as NSString)
         super.init()
         storage.delegate = self
+        observeMath()
     }
 
     public var theme: EditorTheme {
@@ -137,6 +138,7 @@ public final class EditorEngine: NSObject {
         // A table restyles as a whole: its first line's height depends on its rows,
         // and the caret entering or leaving it switches it between view and pipes.
         let oldReveal = revealedTable(styledSelection)
+        let previousSelection = styledSelection
         styledSelection = sel
         if oldReveal != revealedTable(sel) {
             for n in [oldReveal, revealedTable(sel)].compactMap({ $0 }) where n < tables.count {
@@ -144,6 +146,13 @@ public final class EditorEngine: NSObject {
             }
         }
         expandToTables(&lines)
+        // Display math restyles as a whole; the caret entering or leaving shows or hides its source.
+        _ = mathBlocks
+        for i in lines { if let n = mathByLine[i] { lines.insert(integersIn: mathCache[n].lines) } }
+        let oldMath = revealedMath(previousSelection), newMath = revealedMath(sel)
+        if oldMath != newMath {
+            for n in [oldMath, newMath].compactMap({ $0 }) where n < mathCache.count { lines.insert(integersIn: mathCache[n].lines) }
+        }
         if textChanged, tables.count != lastTableCount || lines.contains(where: { nearTable($0) }) {
             lines.formUnion(staleTableLines())
         }
@@ -279,6 +288,83 @@ public final class EditorEngine: NSObject {
         }
     }
 
+    // MARK: - Display math (M3)
+
+    public struct MathBlock: Equatable {
+        public var lines: Range<Int>
+        public var range: Range<Int>
+        public var latex: String
+    }
+
+    private var mathVersion = -1
+    private var mathCache: [MathBlock] = []
+    private var mathByLine: [Int: Int] = [:]
+    private var mathObserver: NSObjectProtocol?
+
+    /// `$$` … `$$` blocks and one-line `$$x$$`, cached until the text changes.
+    public var mathBlocks: [MathBlock] {
+        if mathVersion != editVersion {
+            mathCache = []
+            let text = storage.string as NSString
+            var i = 0
+            let lines = document.lines
+            while i < lines.count {
+                switch lines[i].style.block {
+                case .mathLine:
+                    mathCache.append(MathBlock(lines: i..<(i + 1), range: lines[i].start..<lines[i].end,
+                                               latex: lines[i].style.runs.first?.payload ?? ""))
+                    i += 1
+                case .mathFence:
+                    var j = i + 1
+                    while j < lines.count, case .math = lines[j].style.block { j += 1 }
+                    let closed = j < lines.count && { if case .mathFence = lines[j].style.block { return true }; return false }()
+                    let end = closed ? j + 1 : j
+                    let latex = (i + 1..<j).map { text.substring(with: NSRange(location: lines[$0].start, length: lines[$0].length)) }.joined(separator: " ")
+                    if closed, !latex.trimmingCharacters(in: .whitespaces).isEmpty {
+                        mathCache.append(MathBlock(lines: i..<end, range: lines[i].start..<lines[end - 1].end, latex: latex))
+                    }
+                    i = end
+                default:
+                    i += 1
+                }
+            }
+            mathByLine = [:]
+            for (n, b) in mathCache.enumerated() { for l in b.lines { mathByLine[l] = n } }
+            mathVersion = editVersion
+        }
+        return mathCache
+    }
+
+    /// The block the caret is in shows its LaTeX (live preview).
+    private func revealedMath(_ selection: Range<Int>?) -> Int? {
+        guard let sel = selection, sel.isEmpty else { return nil }
+        return mathBlocks.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+    }
+
+    private func mathMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.MathLineMode? {
+        _ = mathBlocks
+        guard let n = mathByLine[i], n != revealedMath(selection) else { return nil }
+        let b = mathCache[n]
+        guard i == b.lines.lowerBound else { return .collapsed }
+        return .first(latex: b.latex, height: MathImages.blockHeight(b.latex, size: (theme.bodySize * 1.1).rounded()))
+    }
+
+    /// A formula image arrived: restyle the lines that show it.
+    private func observeMath() {
+        mathObserver = NotificationCenter.default.addObserver(forName: MathImages.didRender, object: nil, queue: .main) { [weak self] note in
+            let latex = note.userInfo?["latex"] as? String
+            MainActor.assumeIsolated {
+                guard let self, let latex, !self.isComposing() else { return }
+                var lines = IndexSet()
+                for b in self.mathBlocks where b.latex == latex { lines.insert(integersIn: b.lines) }
+                for (n, line) in self.document.lines.enumerated() where line.style.runs.contains(where: { $0.style.contains(.math) && $0.payload == latex }) {
+                    lines.insert(n)
+                }
+                for r in lines.rangeView { self.restyle(lines: r, selection: self.styledSelection) }
+            }
+        }
+    }
+
     // MARK: - Internals
 
     private func clamp(_ r: Range<Int>) -> Range<Int> {
@@ -305,7 +391,8 @@ public final class EditorEngine: NSObject {
         for i in lines where i < document.lines.count {
             let mode = tableMode(line: i, selection: selection)
             if mode != nil || isTableLine(i) { touchedTable = true }
-            styler.apply(line: document.lines[i], to: storage, selection: selection, table: mode)
+            styler.apply(line: document.lines[i], to: storage, selection: selection, table: mode,
+                         math: mode == nil ? mathMode(line: i, selection: selection) : nil)
         }
         storage.endEditing()
         if touchedTable || tablesShownChanged() { onTablesChanged?() }

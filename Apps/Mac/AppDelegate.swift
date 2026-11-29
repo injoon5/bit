@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let options = LaunchOptions.current
+        PDFRendering.installMathRenderer()
         if UserDefaults.standard.bool(forKey: "BitTripTextKit1") {
             // Guard self-test: touching layoutManager must be caught (asserts in Debug).
             let wc = newWindow(pageId: nil)

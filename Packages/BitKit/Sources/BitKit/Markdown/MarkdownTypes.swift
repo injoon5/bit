@@ -27,6 +27,12 @@ public enum BlockKind: Sendable, Hashable {
     case tableDelimiter
     /// `{: widths=2,1 align=l,r sort=2d}` right after a table.
     case tableAttributes
+    /// A `$$` line that opens or closes display math (M3).
+    case mathFence
+    /// A line of LaTeX inside `$$` … `$$`.
+    case math
+    /// Display math on one line: `$$x^2$$`.
+    case mathLine
 }
 
 /// Inline styles. A run carries the union of every span that covers it.
@@ -41,6 +47,8 @@ public struct InlineStyle: OptionSet, Sendable, Hashable {
     public static let date = InlineStyle(rawValue: 1 << 4)
     public static let tag = InlineStyle(rawValue: 1 << 5)
     public static let embed = InlineStyle(rawValue: 1 << 6)
+    /// `$…$`: the run is the LaTeX between the dollars (payload: the LaTeX).
+    public static let math = InlineStyle(rawValue: 1 << 7)
 }
 
 /// A styled run inside a line. Runs never overlap and are sorted.
@@ -113,6 +121,8 @@ public enum BlockState: Sendable, Hashable {
     case fenced(char: UInt16, count: Int)
     /// After a table line: a `{: … }` line belongs to the table.
     case table
+    /// Inside `$$` … `$$` display math.
+    case math
 }
 
 /// Read access to UTF-16 text. `NSString` and `[UInt16]` conform, so the

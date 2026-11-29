@@ -1,6 +1,6 @@
-// Letter: one quiet page. The date at the top right, the title as a subject
-// line, the body in the page's font with letter-like spacing. A closing line
-// that starts with "—" or "–" is set right-aligned as the signature.
+// Letter: one quiet page in either font (the Font setting). The date at the
+// top right, the title as a subject line, letter-like spacing. A closing
+// line that starts with "—" or "–" is set right-aligned as the signature.
 #let bit-doc(title: none, date: none, lang: "en", body-font: "ny", body) = {
   show: bit-base.with(lang: lang)
   let face = if body-font == "sf" { ("Pretendard", "Apple SD Gothic Neo") }

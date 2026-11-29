@@ -27,6 +27,14 @@ extension Store {
             """, parentId: design.id)
         try await setIcon(sync.id, symbol: "arrow.triangle.2.circlepath", color: IconColor.blue.rawValue)
         _ = try await createPage(body: "# Typography\nSF Pro for UI, New York for long reading. 한글은 나눔명조.\n", parentId: design.id)
+        _ = try await createPage(body: #"""
+            # Notes on math
+            A circle of radius $r$ has area $A = \pi r^2$, and the mean is $\bar{x} = \frac{1}{n}\sum x_i$ for short.
+            $$
+            \sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+            $$
+            Prices like $5 and $10 stay text. 원의 넓이는 $\pi r^2$ 이다.
+            """#, parentId: design.id)
 
         let reading = try await createPage(body: """
             # Reading list

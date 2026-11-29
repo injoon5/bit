@@ -55,7 +55,9 @@ public final class MarkdownStyler {
         let isTitle = style.isTitle
         let size = theme.size(for: block, isTitle: isTitle)
         let weight = theme.weight(for: block, isTitle: isTitle)
-        let mono: Bool = { if case .code = block { return true }; if case .codeFence = block { return true }; return false }()
+        let mono: Bool = {
+            switch block { case .code, .codeFence, .math, .mathFence, .mathLine: return true; default: return false }
+        }()
         let font = BitFonts.font(theme.font, size: size, weight: weight, mono: mono)
         let lineHeight = theme.lineHeight(for: block, isTitle: isTitle)
         // TextKit puts the extra space of a fixed line height above the glyphs;
@@ -71,6 +73,7 @@ public final class MarkdownStyler {
         if isTitle { base[.kern] = -0.022 * size }
         else if case .heading = block { base[.kern] = -0.012 * size }
         if case .codeFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
+        if case .mathFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
         if case .task(_, true) = block { base[.foregroundColor] = PlatformColor.bitSecondary }
         return LineContext(size: size, weight: weight, mono: mono, font: font,
                            baselineOffset: baselineOffset, base: base)
@@ -88,12 +91,36 @@ public final class MarkdownStyler {
         case collapsed
     }
 
+    /// Display math (M3) while the caret is outside it: the first line
+    /// reserves the formula's height (the fragment draws it), the rest collapse.
+    public enum MathLineMode: Equatable {
+        case first(latex: String, height: CGFloat)
+        case collapsed
+    }
+
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, table: TableLineMode? = nil) {
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, table: TableLineMode? = nil,
+               math: MathLineMode? = nil) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
         guard full.length > 0 else { return }
+        if let math {
+            let p = NSMutableParagraphStyle()
+            var a: [NSAttributedString.Key: Any] = [.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear]
+            switch math {
+            case .first(let latex, let height):
+                p.minimumLineHeight = height
+                p.maximumLineHeight = height
+                a[.bitMathBlock] = latex
+            case .collapsed:
+                p.minimumLineHeight = 0.01
+                p.maximumLineHeight = 0.01
+            }
+            a[.paragraphStyle] = p
+            storage.setAttributes(a, range: full)
+            return
+        }
         if let table {
             let p = NSMutableParagraphStyle()
             let h: CGFloat
@@ -112,7 +139,7 @@ public final class MarkdownStyler {
         let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage)
         base[.paragraphStyle] = paragraph
         switch style.block {
-        case .code, .codeFence: base[.bitBlock] = BlockDecoration.code.rawValue
+        case .code, .codeFence, .math, .mathFence, .mathLine: base[.bitBlock] = BlockDecoration.code.rawValue
         case .quote: base[.bitBlock] = BlockDecoration.quote.rawValue
         default: break
         }
@@ -165,6 +192,24 @@ public final class MarkdownStyler {
                                                    base: base, storage: storage, absolute: range),
                                   range: range)
         }
+        // Inline math (M3): with the caret away, the source collapses and its
+        // last character's kern reserves the formula's width; the fragment
+        // draws the formula there. With the caret on it, the source shows.
+        for run in style.runs where run.style.contains(.math) {
+            guard let latex = run.payload, !run.range.isEmpty else { continue }
+            let spanRevealed = lineSelection.map { sel in
+                style.markers.contains { $0.revealRange.map { $0.contains(run.range.lowerBound) } == true && $0.isRevealed(by: sel) }
+            } ?? false
+            let r = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
+            if spanRevealed {
+                storage.addAttribute(.foregroundColor, value: PlatformColor.bitText, range: r)
+                continue
+            }
+            let size = ctx.size
+            storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear, .bitMath: latex], range: r)
+            storage.removeAttribute(.bitChip, range: r)
+            storage.addAttribute(.kern, value: MathImages.inlineWidth(latex, size: size), range: NSRange(location: NSMaxRange(r) - 1, length: 1))
+        }
         #if os(macOS)
         // The checkbox is a click target over the drawn box only (`- [`), not the
         // gap before the text, so a click there places the caret.
@@ -199,7 +244,7 @@ public final class MarkdownStyler {
         var family = theme.font
         if style.contains(.strong), weight.rawValue < PlatformFontWeight.semibold.rawValue { weight = .semibold }
         if style.contains(.link), weight.rawValue < PlatformFontWeight.medium.rawValue { weight = .medium }
-        if style.contains(.code) {
+        if style.contains(.code) || style.contains(.math) {
             mono = true
             size = (ctx.size * 0.88).rounded()
             a[.bitChip] = ChipKind.code.rawValue
@@ -351,7 +396,7 @@ public final class MarkdownStyler {
             p.headIndent = m + lead + slot
             slotKern = (line.start + style.contentStart - 1, slot - natural)
 
-        case .code, .codeFence:
+        case .code, .codeFence, .math, .mathFence, .mathLine:
             p.firstLineHeadIndent = m + 12
             p.headIndent = m + 12
             p.tailIndent = -(m + 12)

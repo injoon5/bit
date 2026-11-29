@@ -22,8 +22,13 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     private let font: PageFont
     private let templates = PrintTemplate.allCases
     private var selected: PrintTemplate
-    private var pdfs: [PrintTemplate: Data] = [:]
+    private var printFont: PrintFont
+    private var pdfs: [String: Data] = [:]
     private var thumbs: [PrintTemplate: UIImage] = [:]
+    private let fontControl = UISegmentedControl(items: PrintFont.allCases.map(\.title))
+
+    private func key(_ t: PrintTemplate) -> String { t.hasFontChoice ? "\(t.rawValue):\(printFont.rawValue)" : t.rawValue }
+    private func choice(_ t: PrintTemplate) -> PrintChoice { PrintChoice(template: t, font: t.hasFontChoice ? printFont : nil) }
     private var collection: UICollectionView!
     private let preview = UIImageView()
     private let detail = UILabel()
@@ -32,7 +37,9 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         self.pageId = pageId
         self.markdown = markdown
         self.font = font
-        selected = PDFRendering.template(for: pageId.flatMap { App.store.page($0) })
+        let c = PDFRendering.choice(for: pageId.flatMap { App.store.page($0) })
+        selected = c.template
+        printFont = PDFRendering.font(c, pageFont: font)
         super.init(nibName: nil, bundle: nil)
         title = "Print or Export"
     }
@@ -81,8 +88,18 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         collection.delegate = self
         collection.translatesAutoresizingMaskIntoConstraints = false
 
+        fontControl.selectedSegmentIndex = PrintFont.allCases.firstIndex(of: printFont) ?? 0
+        fontControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            printFont = PrintFont.allCases[fontControl.selectedSegmentIndex]
+            renderAll()
+        }, for: .valueChanged)
+        fontControl.translatesAutoresizingMaskIntoConstraints = false
+        detail.setContentCompressionResistancePriority(.required, for: .vertical)
+        detail.setContentHuggingPriority(.required, for: .vertical)
         view.addSubview(preview)
         view.addSubview(detail)
+        view.addSubview(fontControl)
         view.addSubview(collection)
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -92,7 +109,10 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
             collection.heightAnchor.constraint(equalToConstant: 160),
             detail.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 20),
             detail.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -20),
-            detail.bottomAnchor.constraint(equalTo: collection.topAnchor, constant: -16),
+            detail.bottomAnchor.constraint(equalTo: fontControl.topAnchor, constant: -12),
+            fontControl.centerXAnchor.constraint(equalTo: g.centerXAnchor),
+            fontControl.widthAnchor.constraint(equalToConstant: 240),
+            fontControl.bottomAnchor.constraint(equalTo: collection.topAnchor, constant: -16),
             preview.topAnchor.constraint(equalTo: g.topAnchor, constant: 16),
             preview.bottomAnchor.constraint(equalTo: detail.topAnchor, constant: -14),
             preview.centerXAnchor.constraint(equalTo: g.centerXAnchor),
@@ -112,10 +132,17 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     private func renderAll() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            show(selected)
             for t in [selected] + templates.filter({ $0 != selected }) {
-                let o = PDFRendering.options(for: pageId.flatMap { App.store.page($0) }, template: t, font: font)
-                guard let pdf = try? await PDFRendering.render(markdown: markdown, options: o).pdf else { continue }
-                pdfs[t] = pdf
+                if pdfs[key(t)] != nil, thumbs[t] != nil, !t.hasFontChoice { continue }
+                let o = PDFRendering.options(for: pageId.flatMap { App.store.page($0) }, choice: choice(t), pageFont: font)
+                let k = key(t)
+                let pdf: Data
+                if let cached = pdfs[k] { pdf = cached } else {
+                    guard let rendered = try? await PDFRendering.render(markdown: markdown, options: o).pdf else { continue }
+                    pdf = rendered
+                }
+                pdfs[k] = pdf
                 thumbs[t] = PDFRendering.thumbnail(pdf, width: 180)
                 if let i = templates.firstIndex(of: t) {
                     (collection.cellForItem(at: IndexPath(item: i, section: 0)) as? TemplateCell)?.image = thumbs[t]
@@ -126,7 +153,9 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func show(_ t: PrintTemplate) {
-        guard let pdf = pdfs[t] else { preview.image = nil; return }
+        fontControl.isEnabled = t.hasFontChoice
+        fontControl.alpha = t.hasFontChoice ? 1 : 0.4
+        guard let pdf = pdfs[key(t)] else { preview.image = nil; return }
         preview.image = PDFRendering.thumbnail(pdf, width: 600)
         let n = PDFDocument(data: pdf)?.pageCount ?? 0
         detail.text = "\(t.title) · \(t.summary)\n\(n == 1 ? "1 page" : "\(n) pages"), A4"
@@ -135,9 +164,11 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
 
     private func share() {
         let t = selected
-        guard let pdf = pdfs[t] else { return }
-        if let pageId, PDFRendering.template(for: App.store.page(pageId)) != t {
-            Task { try? await App.store.setPrintTemplate(pageId, t.rawValue) }
+        guard let pdf = pdfs[key(t)] else { return }
+        var stored = choice(t)
+        if let f = stored.font, f == PDFRendering.font(PrintChoice(template: t), pageFont: font) { stored.font = nil }
+        if let pageId, App.store.page(pageId)?.printTemplate != stored.stored {
+            Task { try? await App.store.setPrintTemplate(pageId, stored.stored) }
         }
         let name = (pageId.flatMap { App.store.page($0)?.displayTitle } ?? "Page").replacingOccurrences(of: "/", with: "-")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).pdf")

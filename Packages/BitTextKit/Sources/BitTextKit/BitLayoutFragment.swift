@@ -26,6 +26,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
     /// How far left of the container a hanging heading marker may draw.
     static let hangReach: CGFloat = 64
+    static let overdraw: CGFloat = 14
 
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
@@ -36,8 +37,9 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         // background, hanging decorations), not just the glyphs.
         // Also reach into the left margin, where heading markers hang.
         let frame = layoutFragmentFrame
-        let full = CGRect(x: -frame.minX - Self.hangReach, y: 0,
-                          width: containerWidth + Self.hangReach, height: frame.height)
+        // Vertical room too: an inline formula (a fraction) may be taller than its line.
+        let full = CGRect(x: -frame.minX - Self.hangReach, y: -Self.overdraw,
+                          width: containerWidth + Self.hangReach, height: frame.height + 2 * Self.overdraw)
         return super.renderingSurfaceBounds.union(full)
     }
 
@@ -63,6 +65,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             drawDecorations(text, at: point, in: context)
             drawHangingMarker(text, at: point, in: context)
             drawSpellingMarks(text, at: point, in: context)
+            drawMath(text, at: point, in: context)
             context.restoreGState()
         }
     }
@@ -118,6 +121,57 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                 context.fillPath()
             }
         }
+    }
+
+    // MARK: - Math (M3)
+
+    /// Inline formulas over their reserved width, and a display formula
+    /// centered in its block's reserved height. The images are masks, filled
+    /// with the text colour.
+    private func drawMath(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        let ink = resolve(.bitText)
+        if text.length > 0, let latex = text.attribute(.bitMathBlock, at: 0, effectiveRange: nil) as? String {
+            let size = ((text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont).map { _ in BitLayoutFragment.bodySize } ?? 16)
+            if let image = MathImages.cachedImage(latex, display: true, size: (size * 1.1).rounded()) {
+                let frame = layoutFragmentFrame
+                let w = min(image.size.width, containerWidth)
+                let h = image.size.height * (w / image.size.width)
+                let rect = CGRect(x: point.x - frame.minX + (containerWidth - w) / 2, y: point.y + (frame.height - h) / 2, width: w, height: h)
+                fill(image, in: rect, color: ink, context: context)
+            }
+        }
+        text.enumerateAttribute(.bitMath, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let latex = value as? String else { return }
+            let next = NSMaxRange(range) < text.length ? NSMaxRange(range) : range.location
+            let font = text.attribute(.font, at: next, effectiveRange: nil) as? PlatformFont
+            let size = font.map { $0.pointSize > 1 ? $0.pointSize : BitLayoutFragment.bodySize } ?? BitLayoutFragment.bodySize
+            guard let image = MathImages.cachedImage(latex, display: false, size: size) else { return }
+            for line in textLineFragments {
+                let lr = line.characterRange
+                guard range.location >= lr.location, range.location < NSMaxRange(lr) else { continue }
+                let x0 = line.locationForCharacter(at: range.location).x
+                let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+                let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
+                // Centre the formula on the math axis (about half the x-height above the baseline).
+                let axis = baseline - size * 0.25
+                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0 + 1, y: axis - image.size.height / 2,
+                                  width: image.size.width, height: image.size.height)
+                fill(image, in: rect, color: ink, context: context)
+            }
+        }
+    }
+
+    nonisolated(unsafe) static var bodySize: CGFloat = 16
+
+    private func fill(_ image: MathImages.Image, in rect: CGRect, color: CGColor, context: CGContext) {
+        context.saveGState()
+        // The context is flipped (y down); a mask draws upright in an unflipped space.
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.clip(to: CGRect(origin: .zero, size: rect.size), mask: image.mask)
+        context.setFillColor(color)
+        context.fill(CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
     }
 
     // MARK: - Spelling marks

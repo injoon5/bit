@@ -50,6 +50,10 @@ nonisolated extension NSAttributedString.Key {
     public static let bitSpelling = NSAttributedString.Key("bit.spelling")
     /// On a table's lines while its native view is showing: "t" (first line) or "c" (collapsed).
     public static let bitTable = NSAttributedString.Key("bit.table")
+    /// Inline math shown as a formula: the LaTeX (the fragment draws it over the reserved width).
+    public static let bitMath = NSAttributedString.Key("bit.math")
+    /// The first line of a display-math block shown as a formula: the LaTeX.
+    public static let bitMathBlock = NSAttributedString.Key("bit.mathBlock")
     /// On a whole line that belongs to a block with a drawn background or bar (`BlockDecoration.rawValue`).
     public static let bitBlock = NSAttributedString.Key("bit.block")
     /// On a page link's title: the link target (`p:id`).

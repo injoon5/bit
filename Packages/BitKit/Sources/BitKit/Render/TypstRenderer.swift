@@ -5,38 +5,68 @@ import Foundation
 /// lists, tasks, quotes and callouts, code, tables, math, images, footnotes
 /// and links, in Korean, English or both.
 public enum PrintTemplate: String, Sendable, CaseIterable, Codable {
-    case minimal, report, speech, essay, letter, daily, handout
+    case simple, report, speech, letter, handout
 
     public var title: String {
         switch self {
-        case .minimal: "Minimal"
+        case .simple: "Simple"
         case .report: "Report"
         case .speech: "Speech"
-        case .essay: "Essay"
         case .letter: "Letter"
-        case .daily: "Notebook"
         case .handout: "Handout"
         }
     }
 
     public var summary: String {
         switch self {
-        case .minimal: "Pretendard, quiet and modern"
+        case .simple: "A quiet page, justified or ragged"
         case .report: "Numbered sections, Computer Modern"
         case .speech: "A large script, then your notecards"
-        case .essay: "New York and Nanum Myeongjo"
-        case .letter: "A dated letter on one page"
-        case .daily: "A day's note with its tasks"
+        case .letter: "Dated, one page, a signature"
         case .handout: "Two columns, compact"
         }
     }
 
-    /// Whether the page's Aa font (SF Pro / New York) picks the body font.
-    /// Minimal is Pretendard by definition; Letter, Notebook and Handout take the page's font.
-    public var followsPageFont: Bool { self == .handout || self == .letter || self == .daily }
+    /// Whether the template takes the Font setting (Pretendard or New York).
+    public var hasFontChoice: Bool { self == .simple || self == .letter || self == .handout }
 
-    /// The default for a page: daily notes print as a notebook page.
-    public static func `default`(for kind: PageKind) -> PrintTemplate { kind == .daily ? .daily : .essay }
+    /// The Typst file for a font: Simple is one template to you, but each font
+    /// gets its own tuned design (Pretendard: `minimal.typ`, New York: `essay.typ`).
+    func file(_ font: TypstRenderer.BodyFont) -> String {
+        self == .simple ? (font == .sfPro ? "minimal" : "essay") : rawValue
+    }
+
+    /// The default for a page: Simple.
+    public static func `default`(for kind: PageKind) -> PrintTemplate { .simple }
+}
+
+/// The print font for templates that offer one.
+public enum PrintFont: String, Sendable, CaseIterable, Codable {
+    case sans, serif
+    public var title: String { self == .sans ? "Pretendard" : "New York" }
+}
+
+/// What a page prints with, stored in its `printTemplate` field (synced):
+/// `"simple"`, or with an explicit font `"simple:serif"`. No font: the page's
+/// Aa font decides (SF Pro → Pretendard, New York → New York).
+public struct PrintChoice: Sendable, Equatable {
+    public var template: PrintTemplate
+    public var font: PrintFont?
+
+    public init(template: PrintTemplate, font: PrintFont? = nil) {
+        self.template = template
+        self.font = font
+    }
+
+    public init(stored: String?, kind: PageKind) {
+        let parts = (stored ?? "").split(separator: ":").map(String.init)
+        // Names from earlier builds.
+        let legacy = ["essay": PrintTemplate.simple, "minimal": .simple, "letter-sans": .letter, "daily": .simple]
+        template = parts.first.flatMap { PrintTemplate(rawValue: $0) ?? legacy[$0] } ?? .default(for: kind)
+        font = parts.count > 1 ? PrintFont(rawValue: parts[1]) : (parts.first == "minimal" || parts.first == "letter-sans" ? .sans : nil)
+    }
+
+    public var stored: String { font.map { "\(template.rawValue):\($0.rawValue)" } ?? template.rawValue }
 }
 
 /// Renders bit markdown to Typst (D10). It walks the same `MarkdownDocument`
@@ -55,7 +85,7 @@ public enum TypstRenderer {
         /// Image files for `![](blob:…)` / relative paths: the name inside the root folder.
         public var imagePath: @Sendable (String) -> String?
 
-        public init(template: PrintTemplate = .essay, bodyFont: BodyFont = .newYork, date: String? = nil,
+        public init(template: PrintTemplate = .simple, bodyFont: BodyFont = .newYork, date: String? = nil,
                     imagePath: @escaping @Sendable (String) -> String? = { _ in nil }) {
             self.template = template
             self.bodyFont = bodyFont
@@ -65,18 +95,18 @@ public enum TypstRenderer {
     }
 
     /// The Typst source of a template (`Resources/Print/<name>.typ`, after `common.typ`).
-    public static func templateSource(_ t: PrintTemplate) -> String {
+    public static func templateSource(_ t: PrintTemplate, font: BodyFont = .newYork) -> String {
         func load(_ name: String) -> String {
             guard let url = Bundle.module.url(forResource: name, withExtension: "typ", subdirectory: "Print"),
                   let s = try? String(contentsOf: url, encoding: .utf8) else { return "" }
             return s
         }
-        return load("common") + "\n" + load(t.rawValue)
+        return load("common") + "\n" + load(t.file(font))
     }
 
-    /// Kept for callers that only pick a font (M0–M2): the Essay template.
+    /// Kept for callers that only pick a font (M0–M2): the Simple template.
     public static func render(_ markdown: String, font: BodyFont = .newYork) -> String {
-        render(markdown, options: Options(template: .essay, bodyFont: font))
+        render(markdown, options: Options(template: .simple, bodyFont: font))
     }
 
     public static func render(_ markdown: String, options: Options) -> String {
@@ -86,9 +116,9 @@ public enum TypstRenderer {
         let stats = PageText.stats(text)
         let title = doc.lines.first.map { inline(Array(units[$0.start..<$0.end]), $0.style, options) } ?? ""
         var out = "// Generated by bit (TypstRenderer, \(options.template.rawValue)).\n"
-        out += templateSource(options.template)
+        let face: BodyFont = options.template.hasFontChoice ? options.bodyFont : .newYork
+        out += templateSource(options.template, font: face)
         out += "\n#show: bit-doc.with(title: [\(title)], date: \(options.date.map { quoted(formatDate($0, korean: stats.isMostlyKorean)) } ?? "none"), "
-        let face = options.template.followsPageFont ? options.bodyFont : (options.template == .minimal ? .sfPro : .newYork)
         out += "lang: \"\(stats.isMostlyKorean ? "ko" : "en")\", body-font: \"\(face.rawValue)\")\n\n"
         let notes = footnotes(doc, units)
         if options.template == .speech {
@@ -267,6 +297,8 @@ public enum TypstRenderer {
                 out += "#bit-task(\(checked), \(indent / 2))[" + inl(n) + "]\n"
                 if n + 1 >= lines.count || !isListLine(lines[n + 1].style.block) { out += "\n" }
                 n += 1
+            case .mathFence, .math, .mathLine:
+                n += 1      // handled above, before the switch
             case .tableRow, .tableDelimiter, .tableAttributes:
                 // Pipes that don't make a table (no delimiter row): plain text.
                 out += escape(raw) + "\n\n"
@@ -359,6 +391,7 @@ public enum TypstRenderer {
     static func wrap(_ text: String, _ run: StyleRun, footnotes: [String: String]) -> String {
         let style = run.style
         if style.contains(.code) { return "#raw(\(quoted(text)))" }
+        if style.contains(.math) { return "$" + MathConvert.typst(run.payload ?? text) + "$" }
         if style.contains(.date) { return "#bit-date(\(quoted(run.payload ?? text)))" }
         if style.contains(.tag) { return "#bit-tag[\(escape(text))]" }
         var s = plain(text, footnotes: footnotes)

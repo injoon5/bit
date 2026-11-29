@@ -7,6 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     static let refreshTask = "dev.ij5.bit.refresh"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        PDFRendering.installMathRenderer()
         // Background app refresh: a short catch-up when iOS allows one (no APNs, M2-13).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
             Self.scheduleRefresh()

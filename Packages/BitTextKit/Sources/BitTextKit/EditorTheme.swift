@@ -67,7 +67,7 @@ public struct EditorTheme: Sendable, Equatable {
             case 3: return (bodySize * 1.13).rounded()
             default: return bodySize
             }
-        case .code, .codeFence: return (bodySize * 0.88).rounded()
+        case .code, .codeFence, .math, .mathFence, .mathLine: return (bodySize * 0.88).rounded()
         default: return bodySize
         }
     }
@@ -84,7 +84,7 @@ public struct EditorTheme: Sendable, Equatable {
         let size = size(for: block, isTitle: isTitle)
         switch block {
         case .heading: return (size * headingLineHeight).rounded()
-        case .code, .codeFence: return (size * codeLineHeight).rounded()
+        case .code, .codeFence, .math, .mathFence, .mathLine: return (size * codeLineHeight).rounded()
         case .tableRow, .tableDelimiter, .tableAttributes: return (size * 1.4).rounded()
         case .blank: return (bodySize * bodyLineHeight * 0.6).rounded()
         default: return (size * bodyLineHeight).rounded()

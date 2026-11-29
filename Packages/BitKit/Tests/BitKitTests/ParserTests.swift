@@ -185,8 +185,16 @@ extension ParserTests {
 }
 
 extension ParserTests {
-    /// LaTeX math (as typed between `$…$`) becomes Typst math for print.
-    @Test func latexMathConvertsToTypst() {
+    /// `$…$` and `$$` blocks parse as math (prices don't), and LaTeX becomes
+    /// Typst math for print and on-screen rendering.
+    @Test func mathParsesAndConvertsToTypst() {
+        func runs(_ s: String) -> [StyleRun] { MarkdownDocument("# T\n" + s).lines[1].style.runs.filter { $0.style.contains(.math) } }
+        #expect(runs("Area $x^2$ here").map(\.payload) == ["x^2"])
+        #expect(runs("It cost $5 and $10 today").isEmpty)
+        #expect(runs("Not $ x $ either").isEmpty)
+        let doc = MarkdownDocument("# T\n$$\n\\frac{a}{b}\n$$\nafter\n$$E=mc^2$$")
+        #expect(doc.lines.map(\.style.block) == [.heading(level: 1), .mathFence, .math, .mathFence, .paragraph, .mathLine])
+
         #expect(MathConvert.typst(#"\frac{a+b}{2}"#) == "frac(a+b, 2)")
         #expect(MathConvert.typst(#"x^{2} + y_1"#) == "x^2 + y_1")
         #expect(MathConvert.typst(#"\sum_{i=1}^{n} i"#) == "sum_(i=1)^n i")

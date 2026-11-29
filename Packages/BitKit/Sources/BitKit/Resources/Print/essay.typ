@@ -1,5 +1,6 @@
-// Essay: New York with Nanum Myeongjo (the editor's own pairing), a quiet
-// title, justified text with generous leading. Latin italic is New York's
+// Simple, set in New York (the Font setting's serif design): New York with
+// Nanum Myeongjo (the editor's own pairing), a quiet title, justified text
+// with generous leading. Latin italic is New York's
 // own; emphasized Hangul is gothic (Hangul has no italics).
 #let bit-doc(title: none, date: none, lang: "en", body-font: "ny", body) = {
   show: bit-base.with(lang: lang)

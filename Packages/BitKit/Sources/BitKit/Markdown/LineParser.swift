@@ -5,6 +5,11 @@ import Foundation
 public enum LineParser {
 
     public static func parse(_ line: [UInt16], state: BlockState, isFirstLine: Bool) -> (LineStyle, BlockState) {
+        // Display math: only a `$$` line ends it.
+        if case .math = state {
+            if isMathFence(line) { return (LineStyle(block: .mathFence, contentStart: line.count), .normal) }
+            return (LineStyle(block: .math, contentStart: 0), .math)
+        }
         // Inside a fenced block: only a matching fence can end it.
         if case let .fenced(char, count) = state {
             if isFence(line, char: char, minCount: count, closing: true) != nil {
@@ -27,6 +32,18 @@ public enum LineParser {
 
         let (indent, p) = leadingIndent(line)
         if p == line.count { return (LineStyle(block: .blank, contentStart: line.count), .normal) }
+
+        // Display math (M3): `$$` alone opens a block; `$$x$$` is one line.
+        if indent <= 3, line[p] == A.dollar, p + 1 < line.count, line[p + 1] == A.dollar {
+            if isMathFence(line) { return (LineStyle(block: .mathFence, contentStart: line.count), .math) }
+            var e = line.count
+            while e > p, line[e - 1] == A.space || line[e - 1] == A.tab { e -= 1 }
+            if e - p > 4, line[e - 1] == A.dollar, line[e - 2] == A.dollar {
+                var style = LineStyle(block: .mathLine, contentStart: 0)
+                style.runs = [StyleRun(range: (p + 2)..<(e - 2), style: .math, payload: String(decoding: line[(p + 2)..<(e - 2)], as: UTF16.self))]
+                return (style, .normal)
+            }
+        }
 
         // Tables (D8): rows start with `|`; the `{: }` line only right after one.
         if indent <= 3, line[p] == A.pipe {
@@ -159,6 +176,12 @@ public enum LineParser {
         return (c, count)
     }
 
+    /// A line that is only `$$` (and spaces).
+    static func isMathFence(_ line: [UInt16]) -> Bool {
+        let t = line.filter { $0 != A.space && $0 != A.tab }
+        return t.count == 2 && t[0] == A.dollar && t[1] == A.dollar
+    }
+
     /// Inline content only (a table cell): no block markers, `- ` is text.
     public static func inline(_ line: [UInt16]) -> LineStyle {
         var style = LineStyle(block: .paragraph)
@@ -237,6 +260,34 @@ public enum LineParser {
             } else {
                 i += n
             }
+        }
+
+        // 1b. Inline math `$…$` (M3): a non-space after the opening `$`, a
+        // non-space before the closing one, no digit right after it (so
+        // "$5 and $10" stays text), never `$$`.
+        i = start
+        while i < line.count {
+            guard !protected[i], line[i] == A.dollar else { i += 1; continue }
+            if i > start, line[i - 1] == A.backslash { i += 1; continue }
+            guard i + 1 < line.count, line[i + 1] != A.dollar, !isWhitespace(line[i + 1]) else { i += 2; continue }
+            var j = i + 1
+            var close: Int? = nil
+            while j < line.count {
+                if protected[j] { break }
+                if line[j] == A.backslash { j += 2; continue }
+                if line[j] == A.dollar {
+                    if !isWhitespace(line[j - 1]), !(j + 1 < line.count && isDigit(line[j + 1])), !(j + 1 < line.count && line[j + 1] == A.dollar) { close = j }
+                    break
+                }
+                j += 1
+            }
+            guard let close else { i += 1; continue }
+            let span = i..<(close + 1)
+            intervals.append(Interval(range: (i + 1)..<close, style: .math, payload: String(decoding: line[(i + 1)..<close], as: UTF16.self)))
+            markers.append(HiddenMarker(range: i..<(i + 1), kind: .inline, revealRange: span))
+            markers.append(HiddenMarker(range: close..<(close + 1), kind: .inline, revealRange: span))
+            protect(span)
+            i = close + 1
         }
 
         // 2. Page links and embeds: `[[Title|p:id]]`, `![[Title|p:id]]`.
@@ -469,6 +520,7 @@ enum A {
     static let zero: UInt16 = 0x30
     static let nine: UInt16 = 0x39
     static let colon: UInt16 = 0x3A
+    static let dollar: UInt16 = 0x24
     static let gt: UInt16 = 0x3E
     static let at: UInt16 = 0x40
     static let X: UInt16 = 0x58

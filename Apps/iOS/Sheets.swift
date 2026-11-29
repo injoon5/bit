@@ -618,6 +618,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             }
         })
         share.isEnabled = signedIn
+        share.configuration?.contentInsets = .init(top: 6, leading: 8, bottom: 6, trailing: 0)
         share.accessibilityLabel = "Share link"
         share.setContentHuggingPriority(.required, for: .horizontal)
         let shareLabel = UILabel()
@@ -628,19 +629,25 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         linkLabel.font = .preferredFont(forTextStyle: .callout)
         linkLabel.textColor = .secondaryLabel
         linkLabel.lineBreakMode = .byTruncatingMiddle
+        // The link gives way (truncates in the middle); the copy button never leaves the card.
+        linkLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let copy = UIButton(configuration: .plain(), primaryAction: UIAction { [weak self] _ in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
             UIPasteboard.general.url = ShareService.shared.url(slug)
             self.copied()
         })
         copy.configuration?.image = UIImage(systemName: "doc.on.doc")
-        copy.configuration?.preferredSymbolConfigurationForImage = .init(textStyle: .body)
+        // Same size as the pop-up's chevron column, on the card's 16 pt edge.
+        copy.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .regular)
         copy.configuration?.baseForegroundColor = .tintColor
         copy.configuration?.contentInsets = .zero
+        copy.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        copy.setContentCompressionResistancePriority(.required, for: .horizontal)
         copy.accessibilityLabel = "Copy Link"
         copy.setContentHuggingPriority(.required, for: .horizontal)
         copyButton = copy
         let linkLine = row([linkLabel, copy])
+        linkLine.spacing = 12
 
         func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> UIButton {
             var c = UIButton.Configuration.plain()

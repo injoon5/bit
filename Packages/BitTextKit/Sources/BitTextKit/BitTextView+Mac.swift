@@ -234,8 +234,18 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         // Markers reveal only while editing (live preview), never in a read-only glance.
         engine.flush(selection: isEditing ? sel : nil)
         if sel.length == 0, !engine.isComposing() {
-            typingAttributes = engine.typingAttributes(at: sel.location)
+            let attributes = engine.typingAttributes(at: sel.location)
+            typingAttributes = attributes
+            matchEmptyCaret(attributes)
         }
+    }
+
+    /// With no text there is nothing to take the caret's size from, so TextKit
+    /// falls back to the view's own font (12 pt). Give it the title's.
+    private func matchEmptyCaret(_ attributes: [NSAttributedString.Key: Any]) {
+        guard (textStorage?.length ?? 0) == 0, let font = attributes[.font] as? NSFont else { return }
+        if self.font != font { self.font = font }
+        if let p = attributes[.paragraphStyle] as? NSParagraphStyle, defaultParagraphStyle != p { defaultParagraphStyle = p }
     }
 
     // MARK: - Completion

@@ -173,7 +173,10 @@ public final class BitTextView: UITextView {
         // Markers reveal only while editing.
         engine.flush(selection: isFirstResponder ? sel : nil)
         if sel.length == 0, !engine.isComposing() {
-            typingAttributes = engine.typingAttributes(at: sel.location)
+            let attributes = engine.typingAttributes(at: sel.location)
+            typingAttributes = attributes
+            // With no text, the caret takes the view's own font: give it the title's.
+            if engine.storage.length == 0, let font = attributes[.font] as? UIFont, self.font != font { self.font = font }
         }
     }
 

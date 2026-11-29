@@ -244,6 +244,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case "settings": showPageSettings(nil)
         case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "")
         case "icon": if let pageId { sidebar.showIconPicker(for: pageId) }
+        case "newpage":
+            newPage(nil)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                var actual = NSRange()
+                let r = editor.textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: &actual)
+                benchLog("empty page caret rect \(r) font \(String(describing: editor.textView.typingAttributes[.font]))")
+            }
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())

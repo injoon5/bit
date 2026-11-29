@@ -117,9 +117,10 @@ final class LibraryViewController: UICollectionViewController {
             UIAction(title: "New Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                 Task { @MainActor in
                     guard let page = try? await App.store.createCollection(title: "") else { return }
-                    let editor = EditorViewController(pageId: page.id, textOnly: true)
-                    editor.startEditingTitle = true
-                    self?.navigationController?.pushViewController(editor, animated: true)
+                    // The collection's screen is the page (M5-12): its title is typed there.
+                    let vc = CollectionViewController(collectionId: page.id)
+                    vc.startEditingTitle = true
+                    self?.navigationController?.pushViewController(vc, animated: true)
                 }
             },
         ])

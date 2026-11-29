@@ -12,7 +12,7 @@ import BitTextKit
 ///   page, every other cell edits in place with the stock control for its type.
 /// - **List:** a stock inset-grouped list (title, two properties).
 /// - **Gallery:** a compositional grid of cards (first image or first lines).
-final class CollectionViewController: UICollectionViewController {
+final class CollectionViewController: UICollectionViewController, BitTextViewCompletionDelegate {
 
     let collectionId: String
     private var snap: CollectionSnapshot?
@@ -29,6 +29,8 @@ final class CollectionViewController: UICollectionViewController {
     /// content, so nothing reconfigures it while it animates.
     private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
     private let tabBar = UIView()
+    /// The soft scroll edge reaches under the switcher only while it sticks.
+    private let tabEdge = UIScrollEdgeElementContainerInteraction()
     private static let tabBarHeight: CGFloat = 48
     // Calendar (2-3): the month shown, the chosen day, rows by day.
     private var month = MonthGrid.containing(DailyNotes.today(), firstWeekday: JournalSettings.firstWeekday)
@@ -36,12 +38,30 @@ final class CollectionViewController: UICollectionViewController {
     private var byDay: [String: [CollectionRow]] = [:]
     private var dateDef: PropDef?
     private var dayRows: [CollectionRow] { byDay[selectedDay] ?? [] }
+    /// The page's text (M5-12, your call: the collection screen is the page):
+    /// a live editor at the top of the content, made once and kept here (not
+    /// in a cell), saving through the editor's path.
+    let textView = BitTextView(theme: .iPhone)
+    private var session: PageSession?
+    private var textHeight: CGFloat = 0
+    private var lastSettings: (String?, String?) = ("", "")
+    var startEditingTitle = false
+    private lazy var bar = FormattingBar()
+    private var barReady = false
+    private var keyboardOverlap: CGFloat = 0
+    private var completionItems: [CompletionItem] = []
+    private var trigger: CompletionTrigger?
+    /// The row count under the switcher.
+    private static let countHeight: CGFloat = 26
+    private static let benchmarking = UserDefaults.standard.integer(forKey: "BitSeedCollection") > 0
+    /// Section 0: the text, the switcher's place and the count; the rows follow.
+    var headerHeight: CGFloat { textHeight + Self.tabBarHeight + Self.countHeight }
 
     init(collectionId: String) {
         self.collectionId = collectionId
         super.init(collectionViewLayout: UICollectionViewFlowLayout())
-        // The stock large title: it collapses into the bar as the rows scroll.
-        navigationItem.largeTitleDisplayMode = .always
+        // The page's own title line is the title (as in the editor).
+        navigationItem.largeTitleDisplayMode = .never
         hidesBottomBarWhenPushed = false
     }
 
@@ -75,12 +95,10 @@ final class CollectionViewController: UICollectionViewController {
         ])
         tabBar.preservesSuperviewLayoutMargins = true
         tabBar.layer.zPosition = 20
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = collectionView
-        edge.edge = .top
-        tabBar.addInteraction(edge)
+        tabEdge.scrollView = collectionView
+        tabEdge.edge = .top
         collectionView.addSubview(tabBar)
-        collectionView.contentInset.top = Self.tabBarHeight
+        configureText()
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
@@ -99,16 +117,142 @@ final class CollectionViewController: UICollectionViewController {
         navigationController?.setToolbarHidden(false, animated: animated)
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if UserDefaults.standard.integer(forKey: "BitSeedCollection") > 0 {
-            benchLog("collection \(rows.count) rows, \(current.kind.rawValue): open to appeared \(Int((CACurrentMediaTime() - created) * 1000)) ms")
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        session?.save()
+        navigationController?.setToolbarHidden(true, animated: animated)
+    }
+
+    deinit {
+        MainActor.assumeIsolated { session?.close() }
+    }
+
+    // MARK: - The page's text (M5-12)
+
+    private func configureText() {
+        textView.automaticFullLayout = false
+        textView.isScrollEnabled = false
+        textView.backgroundColor = .clear
+        textView.completionDelegate = self
+        textView.layer.zPosition = 10
+        collectionView.addSubview(textView)
+        textView.callbacks.textChanged = { [weak self] in
+            self?.session?.textChanged()
+            self?.textHeightMayHaveChanged()
+        }
+        textView.callbacks.openPage = { [weak self] id in self?.open(id) }
+        textView.callbacks.openDate = { [weak self] iso in
+            Task { @MainActor in
+                guard let page = try? await App.store.dailyPage(iso) else { return }
+                self?.open(page.id)
+            }
+        }
+        textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
+        textView.callbacks.editTable = { [weak self] table, save in
+            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
+            nav.sheetPresentationController?.detents = [.medium(), .large()]
+            nav.sheetPresentationController?.prefersGrabberVisible = true
+            self?.present(nav, animated: true)
+        }
+        textView.makeEmbed = { [weak self] id, view in
+            let v = EmbeddedCollectionView(collectionId: id, view: view)
+            v.onOpen = { id in self?.open(id) }
+            return v
+        }
+        let session = PageSession(pageId: collectionId, textView: textView)
+        session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
+        self.session = session
+        textPageChanged(session.page)
+        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.save() }
+        }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            MainActor.assumeIsolated { self?.keyboardMoved(end) }
+        }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboardMoved(.zero) }
         }
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
+    private func textPageChanged(_ page: Page?) {
+        guard let page else { return }
+        guard (page.font, page.width) != lastSettings else { return }
+        lastSettings = (page.font, page.width)
+        var theme = textView.engine.theme
+        theme.font = page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro
+        if theme != textView.engine.theme { textView.engine.theme = theme }
+        textHeightMayHaveChanged()
+    }
+
+    /// The text's height (it doesn't scroll; the rows' scroller does).
+    private func measureText() -> CGFloat {
+        let width = collectionView.bounds.width
+        guard width > 0 else { return 0 }
+        return ceil(textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    private func textHeightMayHaveChanged() {
+        let h = measureText()
+        guard abs(h - textHeight) > 0.5 else { return }
+        textHeight = h
+        let t0 = CACurrentMediaTime()
+        placeTabBar()
+        collectionView.collectionViewLayout.invalidateLayout()
+        if current.kind == .table { tableLayout.invalidateLayout() }
+        if Self.benchmarking {
+            collectionView.layoutIfNeeded()
+            let line = "collection text height change, \(rows.count) rows, \(current.kind.rawValue): relayout \(String(format: "%.1f", (CACurrentMediaTime() - t0) * 1000)) ms"
+            benchLog(line)
+        }
+    }
+
+    private func keyboardMoved(_ end: CGRect) {
+        guard let window = collectionView.window else { return }
+        let frame = collectionView.convert(collectionView.bounds, to: window)
+        keyboardOverlap = end == .zero ? 0 : max(0, frame.maxY - end.minY)
+        let barSpace: CGFloat = textView.isFirstResponder && keyboardOverlap > 0 ? FormattingBar.height + 4 : 0
+        // The toolbar's inset is the system's; the keyboard's covers it.
+        collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace
+        setBarVisible(textView.isFirstResponder && keyboardOverlap > 0)
+        DispatchQueue.main.async { self.revealCaret() }
+    }
+
+    private func revealCaret() {
+        guard textView.isFirstResponder, let r = textView.selectedTextRange else { return }
+        let caret = textView.caretRect(for: r.end)
+        guard !caret.isNull, !caret.isInfinite else { return }
+        collectionView.scrollRectToVisible(collectionView.convert(caret, from: textView).insetBy(dx: 0, dy: -16), animated: true)
+    }
+
+    private func setBarVisible(_ show: Bool) {
+        if show && !barReady {
+            barReady = true
+            bar.textView = textView
+            bar.showsAttach = false
+            bar.onPick = { [weak self] item in self?.accept(item) }
+            bar.layer.zPosition = 30
+            collectionView.addSubview(bar)
+        }
+        guard barReady else { return }
+        if show { bar.isHidden = false }
+        placeTabBar()
+        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
+            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if startEditingTitle {
+            startEditingTitle = false
+            textView.becomeFirstResponder()
+            let end = (textView.text as NSString).range(of: "\n").location
+            textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
+        }
+        if Self.benchmarking {
+            benchLog("collection \(rows.count) rows, \(current.kind.rawValue): open to appeared \(Int((CACurrentMediaTime() - created) * 1000)) ms")
+        }
     }
 
     // MARK: - Data
@@ -126,7 +270,6 @@ final class CollectionViewController: UICollectionViewController {
         columns = CollectionSupport.columns(new, view: current)
         dateDef = current.kind == .calendar ? CollectionQuery.calendarDate(current, schema: new.schema) : nil
         byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
-        navigationItem.title = new.page.displayTitle
         navigationItem.backButtonTitle = new.page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
         configureBars()
@@ -210,7 +353,7 @@ final class CollectionViewController: UICollectionViewController {
         if kind == .table { return tableLayout }
         return UICollectionViewCompositionalLayout { [weak self] section, env in
             if section == 0 {
-                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(40)))
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(self?.headerHeight ?? 100)))
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
                 return NSCollectionLayoutSection(group: group)
             }
@@ -287,7 +430,6 @@ final class CollectionViewController: UICollectionViewController {
         }
 
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIAction(title: "Edit Text", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.editText() },
             CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(snap) { [weak self] type, done in
                 self?.ask("New \(type.title) Property", value: type.title, done: done)
             }, title: "Add Property"),
@@ -312,6 +454,44 @@ final class CollectionViewController: UICollectionViewController {
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
         aa.accessibilityLabel = "Page settings"
         navigationItem.rightBarButtonItems = [more, aa]
+    }
+
+    // MARK: - Completion (the bar becomes a suggestion strip, as in the editor)
+
+    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
+        self.trigger = trigger
+        let all = trigger.map { Completion.items(for: $0, excluding: collectionId) } ?? []
+        let suggestions = all.filter { if case .create = $0.action { return false }; return true }
+        let create = trigger.flatMap(Completion.createItem(for:))
+        completionItems = suggestions + (create.map { [$0] } ?? [])
+        if barReady { bar.show(suggestions: suggestions, create: create) }
+    }
+
+    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
+        guard trigger != nil, !completionItems.isEmpty else { return false }
+        switch command {
+        case .accept: accept(completionItems[0])
+        case .cancel: textView.closeCompletion()
+        case .up, .down: return false
+        }
+        return true
+    }
+
+    private func accept(_ item: CompletionItem) {
+        guard let trigger else { return }
+        if case .slash(let command) = item.action {
+            textView.closeCompletion()
+            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            return
+        }
+        textView.closeCompletion()
+        let tv = textView
+        Task { @MainActor in
+            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: nil),
+                  trigger.range.upperBound <= (tv.text as NSString).length else { return }
+            let caret = trigger.range.lowerBound + (insertion as NSString).length
+            tv.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
+        }
     }
 
     /// A view tab: that kind's view (made once, then synced like the others).
@@ -340,10 +520,6 @@ final class CollectionViewController: UICollectionViewController {
         let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         vc.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.first
         present(vc, animated: true)
-    }
-
-    private func editText() {
-        navigationController?.pushViewController(EditorViewController(pageId: collectionId, textOnly: true), animated: true)
     }
 
     private func newRow(dated day: String? = nil) {
@@ -409,7 +585,6 @@ final class CollectionViewController: UICollectionViewController {
         if ip.section == 0 {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HeaderCell.id, for: ip) as! HeaderCell
             cell.configure(snap?.page, count: rows.count, total: snap?.rows.count ?? 0, kind: current.kind)
-            cell.onEditText = { [weak self] in self?.editText() }
             return cell
         }
         if current.kind == .calendar { return calendarCell(at: ip) }
@@ -455,18 +630,43 @@ final class CollectionViewController: UICollectionViewController {
         updateFades()
     }
 
+    private var laidOutWidth: CGFloat = 0
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // The text lines up with the switcher and the rows (the system margin).
+        let m = max(16, collectionView.layoutMargins.left)
+        let inset = UIEdgeInsets(top: 8, left: m, bottom: 14, right: m)
+        if collectionView.bounds.width != laidOutWidth || textView.textContainerInset != inset {
+            laidOutWidth = collectionView.bounds.width
+            if textView.textContainerInset != inset { textView.textContainerInset = inset }
+            textHeightMayHaveChanged()
+        }
         placeTabBar()
         updateFades()
     }
 
-    /// The switcher stays right under the navigation bar (and on screen when a wide table scrolls sideways).
+    /// The text sits at the top of the content; the switcher right under it,
+    /// then sticking under the navigation bar once the text scrolls away; both
+    /// stay on screen when a wide table scrolls sideways. The bar floats above
+    /// the keyboard while the text is edited.
     private func placeTabBar() {
         guard let cv = collectionView else { return }
-        tabBar.frame = CGRect(x: cv.contentOffset.x, y: cv.contentOffset.y + cv.safeAreaInsets.top,
-                              width: cv.bounds.width, height: Self.tabBarHeight)
-        if cv.subviews.last !== tabBar { cv.bringSubviewToFront(tabBar) }
+        if textHeight == 0, cv.bounds.width > 0 { textHeight = measureText() }
+        textView.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: textHeight)
+        let top = cv.contentOffset.y + cv.safeAreaInsets.top
+        let pinned = top > textHeight
+        tabBar.frame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
+        if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
+        if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
+        // Past the text, the bar shows the title the text scrolled away with.
+        let title = pinned ? snap?.page.displayTitle : nil
+        if navigationItem.title != title { navigationItem.title = title }
+        if barReady {
+            let bottom = cv.contentOffset.y + cv.bounds.height - max(keyboardOverlap, cv.safeAreaInsets.bottom)
+            bar.frame = CGRect(x: cv.contentOffset.x + cv.safeAreaInsets.left, y: bottom - FormattingBar.height - 4,
+                               width: cv.bounds.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right, height: FormattingBar.height)
+        }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -687,11 +887,7 @@ final class TableGridLayout: UICollectionViewLayout {
         let available = cv.bounds.width - 2 * margin
         if tableWidth < available, tableWidth > 0 { widths = widths.map { $0 * available / tableWidth } }
         let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
-        let h = owner.headerContent
-        HeaderCell.sizing.configure(h.page, count: h.count, total: h.total, kind: h.kind)
-        let size = HeaderCell.sizing.systemLayoutSizeFitting(CGSize(width: cv.bounds.width, height: 0), withHorizontalFittingPriority: .required,
-                                                            verticalFittingPriority: .fittingSizeLevel)
-        headerHeight = max(28, size.height)
+        headerHeight = owner.headerHeight
         header.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: headerHeight)
         header.zIndex = 2
         cache = [header]
@@ -738,50 +934,29 @@ final class TableGridLayout: UICollectionViewLayout {
 
 // MARK: - Cells
 
-/// Under the view switcher: the start of the page's text (a tap edits it)
-/// and the row count.
+/// Section 0: room for the page's text and the switcher (both laid over it
+/// by the controller), then the row count.
 private final class HeaderCell: UICollectionViewCell {
     static let id = "header"
-    static let sizing = HeaderCell(frame: .zero)
-    private let preview = UILabel()
     private let count = UILabel()
-    var onEditText: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        preview.font = .preferredFont(forTextStyle: .body)
-        preview.textColor = .secondaryLabel
-        preview.numberOfLines = 3
-        preview.isUserInteractionEnabled = true
-        preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(editText)))
-        preview.accessibilityTraits = .button
-        preview.accessibilityHint = "Edits the page’s text"
         count.font = .preferredFont(forTextStyle: .footnote)
         count.textColor = .tertiaryLabel
-        let stack = UIStackView(arrangedSubviews: [preview, count])
-        stack.axis = .vertical
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(stack)
+        count.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(count)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            count.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            count.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            count.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    @objc private func editText() { onEditText?() }
-
     func configure(_ page: Page?, count n: Int, total: Int, kind: CollectionView.Kind) {
-        let text = page.map { PageText.preview($0.body) } ?? ""
-        // No text yet: a quiet "Add text…" so writing is one tap away (not only in ⋯).
-        preview.text = text.isEmpty ? "Add text…" : text
-        preview.textColor = text.isEmpty ? .tertiaryLabel : .secondaryLabel
-        preview.isHidden = page == nil
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
     }
 }

@@ -211,6 +211,10 @@ final class CollectionViewController: UICollectionViewController {
         barHost.fade(show)
     }
 
+    /// First responder while shown and not typing, so shake and ⌘Z reach the
+    /// undo manager (Undo Move to Trash after a row's swipe).
+    override var canBecomeFirstResponder: Bool { true }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if startEditingTitle {
@@ -218,6 +222,8 @@ final class CollectionViewController: UICollectionViewController {
             textView.becomeFirstResponder()
             let end = (textView.text as NSString).range(of: "\n").location
             textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
+        } else if !textView.isFirstResponder {
+            becomeFirstResponder()
         }
     }
 
@@ -298,18 +304,23 @@ final class CollectionViewController: UICollectionViewController {
         }
     }
 
-    /// Touch and hold a row (any view): open it, or move it to the trash.
+    /// Touch and hold a row (any view): the page's preview and the shared
+    /// page menu (Open first; Move to Trash, which Undo takes back, last).
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let ip = indexPaths.first, let r = row(at: ip) else { return nil }
-        return UIContextMenuConfiguration(identifier: r.id as NSString, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [
-                UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(r.id) },
-                UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-                    CollectionSupport.write { try await $0.trash(r.id) }
-                },
-            ])
+        guard let ip = indexPaths.first, let r = row(at: ip), let s = App.store.summary(r.id) else { return nil }
+        let id = r.id
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { [weak self] _ in
+            guard let self else { return nil }
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip),
+                                    open: { [weak self] in self?.open(id) }, onDeleted: {})
         }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+                                 animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let id = configuration.identifier as? String else { return }
+        animator.addCompletion { [weak self] in self?.open(id) }
     }
 
 
@@ -414,7 +425,7 @@ final class CollectionViewController: UICollectionViewController {
 
     private func showSettings() {
         let sheet = PageSettingsSheet(pageId: collectionId, text: snap?.page.body ?? "")
-        presentFitting(sheet)
+        presentFitting(sheet, keepsPageLive: true)
     }
 
     /// ⋯ ▸ Export as CSV (13-2): the current view's rows, through the share sheet.
@@ -461,10 +472,13 @@ final class CollectionViewController: UICollectionViewController {
 
     private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = row(at: ip)?.id else { return nil }
-        return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
-            CollectionSupport.write { try await $0.trash(id) }
+        // As in the Library: Trash, and Undo (shake, three fingers) brings it back.
+        let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
+            PageUndo.trash(id, undoManager: self?.undoManager)
             done(true)
-        }])
+        }
+        trash.image = UIImage(systemName: "trash.fill")
+        return UISwipeActionsConfiguration(actions: [trash])
     }
 
     // MARK: - Data source

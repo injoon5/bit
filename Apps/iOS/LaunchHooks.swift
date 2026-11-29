@@ -91,8 +91,32 @@ enum LaunchHooks {
             library.navigationItem.searchController?.searchBar.text = options.query ?? "sync"
         case "journal": library.openJournal(animated: false)
         case "tasks": library.openTasks(animated: false)
+        case "undo": Task { await checkUndo(library) }
         default: break
         }
+    }
+
+    /// `-BitShow undo`: the Library's undo path without gestures. Trashes a
+    /// sample page and moves another through `PageUndo`, then undoes both
+    /// through the window's undo manager (what shake and ⌘Z reach) and logs
+    /// the action names and whether the pages came back.
+    private static func checkUndo(_ library: LibraryViewController) async {
+        func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK undo: \(s)\n".utf8)) }
+        guard let um = library.undoManager, let page = App.page(matching: SampleDocuments.Titles.typography),
+              let other = App.page(matching: SampleDocuments.Titles.appKitNotes) else { return log("no pages") }
+        log("first responder \(library.isFirstResponder)")
+        PageUndo.trash(page.id, undoManager: um)
+        try? await Task.sleep(for: .milliseconds(400))
+        log("trashed \(App.store.page(page.id)?.trashedAt != nil), undo name “\(um.undoMenuItemTitle)”")
+        um.undo()
+        try? await Task.sleep(for: .milliseconds(400))
+        log("restored \(App.store.page(page.id)?.trashedAt == nil), redo name “\(um.redoMenuItemTitle)”")
+        let parent = other.parentId
+        _ = await PageUndo.move(other.id, toParent: page.id, index: 0, undoManager: um).value
+        log("moved \(App.store.page(other.id)?.parentId == page.id), undo name “\(um.undoMenuItemTitle)”")
+        um.undo()
+        try? await Task.sleep(for: .milliseconds(400))
+        log("moved back \(App.store.page(other.id)?.parentId == parent)")
     }
 
     /// Benchmarks start once the editor has settled. The app keeps running

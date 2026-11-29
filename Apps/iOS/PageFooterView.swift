@@ -75,7 +75,7 @@ final class PageFooterView: UIView {
         config.titleAlignment = .leading
         let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             if task.isRow { self?.onOpenPage?(task.page.id); return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tick()
             Task { try? await App.store.toggle(task) }
         })
         if task.isRow { b.configuration?.imageColorTransformer = .init { _ in .secondaryLabel } }
@@ -124,7 +124,7 @@ final class PageFooterView: UIView {
         lc.cornerStyle = .capsule
         lc.buttonSize = .small
         let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tick()
             self?.onLinkMention?(m)
         })
         link.accessibilityLabel = "Link “\(m.text)” in \(m.source.displayTitle)"

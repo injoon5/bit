@@ -1,0 +1,67 @@
+import UIKit
+import BitKit
+
+/// Page-level steps the system's Undo takes back (shake, three-finger swipe,
+/// ⌘Z), named the way the Edit menu names them: "Undo Move to Trash",
+/// "Undo Move Page". They go on the window's undo manager (the one every
+/// screen's responder chain reaches), so no sheet asks "Undo / OK" after a
+/// swipe (TOP 30 item 12): the action happens, and undo is one gesture away.
+///
+/// Each step is registered at once (an undo registered after an `await`
+/// would land on the wrong stack); the store work follows.
+@MainActor
+enum PageUndo {
+    /// Moves the page to the Trash; Undo restores it (and Redo trashes it again).
+    static func trash(_ id: String, undoManager: UndoManager?) {
+        let step = Step()
+        register(undoManager, step, name: "Move to Trash") { um in restore(id, undoManager: um) }
+        Task { @MainActor in
+            do { try await App.store.trash(id) } catch {
+                undoManager?.removeAllActions(withTarget: step)
+                Haptics.error()
+            }
+        }
+    }
+
+    private static func restore(_ id: String, undoManager: UndoManager) {
+        register(undoManager, Step(), name: "Move to Trash") { um in trash(id, undoManager: um) }
+        Task { try? await App.store.restore(id) }
+    }
+
+    /// Moves a page (Library drag) and registers the move back to where it
+    /// was. A refused move (into its own subpage) plays the error haptic and
+    /// ends false.
+    @discardableResult
+    static func move(_ id: String, toParent parent: String?, index: Int, undoManager: UndoManager?) -> Task<Bool, Never> {
+        let tree = PageTree(App.store.summaries())
+        let oldParent = tree.all[id]?.parentId.flatMap { tree.all[$0] != nil ? $0 : nil }
+        let siblings = oldParent.flatMap { tree.node($0)?.children } ?? tree.roots
+        let oldIndex = siblings.firstIndex { $0.id == id } ?? 0
+        let step = Step()
+        register(undoManager, step, name: "Move Page") { um in move(id, toParent: oldParent, index: oldIndex, undoManager: um) }
+        return Task { @MainActor in
+            do {
+                try await App.store.move(id, toParent: parent, index: index)
+                return true
+            } catch {
+                undoManager?.removeAllActions(withTarget: step)
+                Haptics.error()
+                return false
+            }
+        }
+    }
+
+    /// One registration's target, so a failed action can take back just its step.
+    private final class Step {}
+
+    private static func register(_ undoManager: UndoManager?, _ step: Step, name: String,
+                                 _ handler: @escaping @MainActor (UndoManager) -> Void) {
+        guard let undoManager else { return }
+        // The handler holds the step (an undo manager doesn't keep its targets).
+        undoManager.registerUndo(withTarget: step) { [weak undoManager, step] _ in
+            _ = step
+            MainActor.assumeIsolated { if let undoManager { handler(undoManager) } }
+        }
+        undoManager.setActionName(name)
+    }
+}

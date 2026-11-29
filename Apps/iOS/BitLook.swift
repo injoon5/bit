@@ -60,3 +60,39 @@ final class BulletDotView: UIView {
                              color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, in: ctx)
     }
 }
+
+/// Haptics for outcomes only (best-in-class p805): a light tap when a task is
+/// ticked or a page lands where it was dropped, success when something was
+/// copied or saved, an error when a move is refused. One generator of each,
+/// prepared ahead, so the tap lands with the touch.
+@MainActor
+enum Haptics {
+    private static let impact = UIImpactFeedbackGenerator(style: .light)
+    private static let notification = UINotificationFeedbackGenerator()
+
+    /// A task ticked, a page dropped into place.
+    static func tick() {
+        impact.impactOccurred()
+        impact.prepare()
+    }
+
+    static func success() { notification.notificationOccurred(.success) }
+    static func error() { notification.notificationOccurred(.error) }
+    /// Call when a gesture that may end in `tick` starts (touch down).
+    static func prepare() { impact.prepare() }
+}
+
+/// The few springs bit uses (research/design-pass/wave.md): stock UIKit
+/// springs, nothing when Reduce Motion is on.
+@MainActor
+enum BitMotion {
+    /// The task box: a small press and a springy release while its image
+    /// swaps (wave.md candidate 1, damping 0.65, response 0.3).
+    static func tick(_ view: UIView) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        view.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
+        UIView.animate(springDuration: 0.3, bounce: 0.35, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) {
+            view.transform = .identity
+        }
+    }
+}

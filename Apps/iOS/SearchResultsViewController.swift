@@ -86,10 +86,42 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         snap.appendItems(results.map(\.id))
         snap.reconfigureItems(results.map(\.id))
         dataSource.apply(snap, animatingDifferences: false)
+        shownQuery = q
+        setNeedsUpdateContentUnavailableConfiguration()
     }
 
-    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+    /// The query the list shows results for.
+    private var shownQuery = ""
+
+    /// Nothing found: the stock search empty state, naming the query.
+    override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
+        guard results.isEmpty, !shownQuery.isEmpty else { contentUnavailableConfiguration = nil; return }
+        var c = UIContentUnavailableConfiguration.search()
+        c.text = "No Results for “\(shownQuery)”"
+        c.secondaryText = "Check the spelling or try a new search."
+        contentUnavailableConfiguration = c
+    }
+
+    /// A tap, Return or a trackpad click opens the page.
+    override func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
         onOpen(id)
+    }
+
+    /// Touch and hold a result: the page's preview and the shared page menu.
+    override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                                 point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let ip = indexPaths.first, let id = dataSource.itemIdentifier(for: ip), let s = tree.all[id] ?? App.store.summary(id) else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { [weak self] _ in
+            guard let self else { return nil }
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip),
+                                    open: { [weak self] in self?.onOpen(id) }, onDeleted: {})
+        }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+                                 animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let id = configuration.identifier as? String else { return }
+        animator.addCompletion { [weak self] in self?.onOpen(id) }
     }
 }

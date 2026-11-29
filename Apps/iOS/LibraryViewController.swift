@@ -79,6 +79,15 @@ final class LibraryViewController: UICollectionViewController {
         navigationController?.setToolbarHidden(false, animated: animated)
     }
 
+    /// First responder while shown, so shake, the three-finger swipe and ⌘Z
+    /// reach the undo manager (Undo Move to Trash, Undo Move Page).
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if navigationItem.searchController?.isActive != true { becomeFirstResponder() }
+    }
+
     private func startAgenda() {
         agendaObservation = App.store.observeTodaysAgenda { [weak self] tasks in
             guard let self else { return }
@@ -96,7 +105,7 @@ final class LibraryViewController: UICollectionViewController {
         let search = UISearchController(searchResultsController: results)
         search.searchResultsUpdater = results
         search.delegate = results
-        search.searchBar.placeholder = "Search"
+        search.searchBar.placeholder = "Search Pages"
         search.searchBar.scopeButtonTitles = nil
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
@@ -333,9 +342,12 @@ final class LibraryViewController: UICollectionViewController {
             guard let index = siblings.firstIndex(of: item) else { continue }
             var parentId: String?
             if case .page(let p)? = parent { parentId = p }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            // Undoable ("Undo Move Page"); a refused move plays the error haptic.
+            let move = PageUndo.move(id, toParent: parentId, index: index, undoManager: undoManager)
             Task { @MainActor [weak self] in
-                do { try await App.store.move(id, toParent: parentId, index: index) } catch {
+                if await move.value {
+                    Haptics.tick()
+                } else {
                     // An invalid move (into its own subpage): put the list back.
                     self?.applySnapshot()
                 }
@@ -390,8 +402,9 @@ final class LibraryViewController: UICollectionViewController {
 
     // MARK: - Selection
 
-    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
+    /// A tap, Return on a hardware keyboard, a trackpad click: open the row
+    /// (rows aren't selected, so nothing needs deselecting on the way back).
+    override func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         switch item {
         case .today: openToday()
@@ -499,12 +512,9 @@ final class LibraryViewController: UICollectionViewController {
 
     private func trailingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = pageId(at: ip), let s = tree.all[id] else { return nil }
-        // Full swipe trashes, with Undo instead of a confirmation (design 06).
+        // Full swipe trashes; shake or a three-finger swipe undoes it (no sheet).
         let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
-            Task { @MainActor in
-                try? await App.store.trash(id)
-                self?.showUndoTrash(id, title: s.displayTitle)
-            }
+            PageUndo.trash(id, undoManager: self?.undoManager)
             done(true)
         }
         trash.image = UIImage(systemName: "trash.fill")
@@ -518,13 +528,6 @@ final class LibraryViewController: UICollectionViewController {
         return UISwipeActionsConfiguration(actions: s.kind == .daily ? [trash] : [trash, move])
     }
 
-    private func showUndoTrash(_ id: String, title: String) {
-        let alert = UIAlertController(title: nil, message: "“\(title)” moved to the Trash.", preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: "Undo", style: .default) { _ in Task { try? await App.store.restore(id) } })
-        alert.addAction(UIAlertAction(title: "OK", style: .cancel))
-        alert.popoverPresentationController?.sourceView = view
-        present(alert, animated: true)
-    }
 }
 
 /// A Recent card: icon, title, a few lines of the page, when it was edited.

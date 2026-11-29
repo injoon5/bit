@@ -248,13 +248,20 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// `-BitShow settings|icon|quickopen|completion` for screenshots.
+    /// `-BitShow settings|icon|quickopen|completion|trash` for screenshots.
     func showForScreenshot(_ what: String) {
         switch what {
         case "settings": showPageSettings(nil)
-        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "",
-                                                          anchor: searchAccessory?.field)
+        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "")
         case "icon": if let pageId { sidebar.showIconPicker(for: pageId) }
+        case "trash":
+            // Scratch stores only (-BitSeed): put two sample pages in the Trash first.
+            Task { @MainActor in
+                for title in ["Typography", "Notes on AppKit"] {
+                    if let s = App.store.summaries().first(where: { $0.title == title }) { try? await App.store.trash(s.id) }
+                }
+                AppDelegate.shared.showTrash(nil)
+            }
         case "newpage":
             newPage(nil)
             Task { @MainActor in
@@ -484,7 +491,7 @@ final class SidebarSearchController: NSSplitViewItemAccessoryViewController {
         field.translatesAutoresizingMaskIntoConstraints = false
         field.onActivate = { [weak self] in
             guard let self, let wc = self.view.window?.windowController as? MainWindowController else { return }
-            QuickOpenController.shared.show(for: wc, anchor: self.field)
+            QuickOpenController.shared.show(for: wc)
         }
         let root = NSView()
         root.addSubview(field)

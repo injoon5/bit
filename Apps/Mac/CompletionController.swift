@@ -41,7 +41,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     }
 
     func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
-        guard trigger != nil, !items.isEmpty, panel?.isVisible == true else { return false }
+        guard trigger != nil, !items.isEmpty, panel?.isVisible == true || command == .cancel else { return false }
         switch command {
         case .up: move(-1)
         case .down: move(1)
@@ -80,25 +80,116 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
 
     // MARK: - Panel
 
+    /// Sized to its rows like a menu: single-line rows, as wide as the widest
+    /// title + path (within limits). Placement rules (M2-3):
+    /// - never over the typed trigger: the panel sits 4 pt under the trigger's
+    ///   own segment rect (TextKit 2), or above it when there isn't room below;
+    /// - "room" is the part of the text that is actually visible (the scroll
+    ///   view minus the toolbar band), clipped to the screen; if neither side
+    ///   fits all rows, it takes the larger side and shows fewer rows;
+    /// - it stays inside that area horizontally;
+    /// - it follows scrolling, window moves and resizes, and hides while the
+    ///   trigger is scrolled out of view.
     private func show(at location: Int, in textView: BitTextView) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        var actual = NSRange()
-        let rect = textView.firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: &actual)
-        // Rows plus the inset table's own padding and the panel's margins.
-        table.layoutSubtreeIfNeeded()
-        let rows = min(items.count, 8)
-        let tableHeight = rows > 0 ? table.rect(ofRow: rows - 1).maxY + (table.rect(ofRow: 0).minY) : 0
-        let height = max(tableHeight, CGFloat(rows) * 38) + 14
-        let width: CGFloat = 340
-        var origin = NSPoint(x: rect.minX - 12, y: rect.minY - height - 4)
-        if let screen = textView.window?.screen?.visibleFrame, origin.y < screen.minY {
-            origin.y = rect.maxY + 4    // no room below: open above the line
+        observe(textView)
+        guard let trigger, let frame = placement(for: trigger.range, in: textView) else {
+            panel.orderOut(nil)
+            return
         }
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+        panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
         if panel.parent == nil { textView.window?.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
+        // The edit that opened the panel may still move the line (layout, the
+        // caret-visibility scroll): place it again once that has happened.
+        DispatchQueue.main.async { [weak self] in self?.reposition() }
     }
+
+    private func placement(for range: Range<Int>, in textView: BitTextView) -> NSRect? {
+        guard let window = textView.window, let scroll = textView.enclosingScrollView,
+              let local = textView.rect(for: NSRange(location: range.lowerBound, length: range.count)) else { return nil }
+        let anchor = window.convertToScreen(textView.convert(local, to: nil))
+        // The visible text: the clip view minus the content insets (toolbar band), on screen.
+        let clip = scroll.contentView
+        var visible = clip.convert(clip.bounds, to: nil)
+        visible.origin.y += scroll.contentInsets.bottom
+        visible.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+        var area = window.convertToScreen(visible)
+        if let screen = window.screen?.visibleFrame { area = area.intersection(screen) }
+        // The trigger itself must be on screen.
+        guard area.intersects(anchor) else { return nil }
+
+        let gap: CGFloat = 4
+        let rowHeight = CompletionCell.menuRowHeight
+        let below = anchor.minY - gap - area.minY
+        let above = area.maxY - (anchor.maxY + gap)
+        let wanted = CGFloat(min(items.count, 10)) * rowHeight + 2 * Self.inset
+        let downward = below >= wanted || below >= above
+        let room = max(rowHeight + 2 * Self.inset, downward ? below : above)
+        let rows = max(1, min(min(items.count, 10), Int((room - 2 * Self.inset) / rowHeight)))
+        let height = CGFloat(rows) * rowHeight + 2 * Self.inset
+        let widest = items.prefix(20).map { CompletionCell.menuWidth(for: $0) }.max() ?? 240
+        let width = min(420, max(240, widest + 2 * Self.inset + 20), area.width)
+        // Titles line up with the trigger's first character.
+        var x = anchor.minX - Self.inset - CompletionCell.menuTextOffset
+        x = min(max(x, area.minX), area.maxX - width)
+        let y = downward ? anchor.minY - gap - height : anchor.maxY + gap
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+
+    private var observedTextView: BitTextView?
+    private var observers: [NSObjectProtocol] = []
+
+    /// Scrolling, moving or resizing the window re-places (or hides) the panel.
+    private func observe(_ textView: BitTextView) {
+        guard observedTextView !== textView else { return }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        observedTextView = textView
+        let center = NotificationCenter.default
+        let reposition: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.reposition() }
+        }
+        if let clip = textView.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main, using: reposition))
+        }
+        // The text view grows inside its container document view as lines are
+        // added, which moves the text on screen without scrolling.
+        for view in [textView, textView.superview].compactMap({ $0 }) {
+            view.postsFrameChangedNotifications = true
+            observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main, using: reposition))
+        }
+        if let window = textView.window {
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                observers.append(center.addObserver(forName: name, object: window, queue: .main, using: reposition))
+            }
+            observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.close()
+                    self?.textView?.closeCompletion()
+                }
+            })
+        }
+    }
+
+    private func reposition() {
+        guard let panel, panel.parent != nil, let trigger, let textView else { return }
+        if let frame = placement(for: trigger.range, in: textView) {
+            panel.setFrame(frame, display: true)
+            if !panel.isVisible { panel.orderFront(nil) }
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    isolated deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    private static let inset: CGFloat = 5
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -107,19 +198,23 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         panel.backgroundColor = .clear
         panel.becomesKeyOnlyIfNeeded = true
 
+        // The stock menu material and corner radius, so it reads as a menu.
         let effect = NSVisualEffectView()
         effect.material = .menu
         effect.state = .active
         effect.blendingMode = .behindWindow
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
+        effect.layer?.cornerRadius = 12
+        effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
+        effect.layer?.borderWidth = 0.5
+        effect.layer?.borderColor = NSColor.separatorColor.cgColor
 
         let column = NSTableColumn(identifier: .init("c"))
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .inset
-        table.rowHeight = 38
+        table.style = .plain
+        table.rowHeight = CompletionCell.menuRowHeight
         table.backgroundColor = .clear
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.dataSource = self
@@ -135,10 +230,10 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         scroll.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 6),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -6),
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: Self.inset),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -Self.inset),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Self.inset),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Self.inset),
         ])
         panel.contentView = effect
         return panel
@@ -153,37 +248,89 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = tableView.makeView(withIdentifier: .init("row"), owner: self) as? CompletionCell ?? CompletionCell()
-        cell.identifier = .init("row")
+        let cell = tableView.makeView(withIdentifier: .init("menu"), owner: self) as? CompletionCell ?? CompletionCell(style: .menu)
+        cell.identifier = .init("menu")
         cell.configure(items[row])
         return cell
     }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: 7) }
 }
 
-/// Two-label row: title, and the page's path (or the date) in secondary text.
+/// The selected row the way menus and Spotlight draw it: an accent-colored
+/// rounded rect with white text, even though the table is never first
+/// responder (focus stays in the text view or the search field).
+final class HighlightRowView: NSTableRowView {
+    private let radius: CGFloat
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isEmphasized: Bool { get { true } set {} }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
+}
+
+/// A completion or Open Quickly row. `.menu`: one line (icon, title, path in
+/// secondary text), menu metrics. `.spotlight`: title over path, Spotlight's
+/// larger rows.
 final class CompletionCell: NSTableCellView {
+    enum Style { case menu, spotlight }
+    static let menuRowHeight: CGFloat = 24
+    static let spotlightRowHeight: CGFloat = 40
+
+    private let style: Style
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let icon = NSImageView()
+    private var tint: NSColor?
 
-    init() {
+    init(style: Style) {
+        self.style = style
         super.init(frame: .zero)
         title.lineBreakMode = .byTruncatingTail
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
-        let text = NSStackView(views: [title, subtitle])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 0
-        let row = NSStackView(views: [icon, text])
-        row.spacing = 8
+        title.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row: NSStackView
+        switch style {
+        case .menu:
+            title.font = .menuFont(ofSize: 0)
+            subtitle.font = .menuFont(ofSize: 0)
+            icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+            row = NSStackView(views: [icon, title, subtitle])
+            row.spacing = 6
+            row.setCustomSpacing(8, after: title)
+            icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        case .spotlight:
+            title.font = .systemFont(ofSize: 14)
+            subtitle.font = .systemFont(ofSize: 11)
+            icon.symbolConfiguration = .init(pointSize: 17, weight: .regular)
+            let text = NSStackView(views: [title, subtitle])
+            text.orientation = .vertical
+            text.alignment = .leading
+            text.spacing = 1
+            row = NSStackView(views: [icon, text])
+            row.spacing = 10
+            icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        }
+        row.alignment = .centerY
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: style == .menu ? 6 : 8),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         textField = title
@@ -198,6 +345,29 @@ final class CompletionCell: NSTableCellView {
         subtitle.stringValue = item.subtitle
         subtitle.isHidden = item.subtitle.isEmpty
         icon.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
-        icon.contentTintColor = item.tint ?? .secondaryLabelColor
+        tint = item.tint
+        updateColors()
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { updateColors() }
+    }
+
+    private func updateColors() {
+        let selected = backgroundStyle == .emphasized
+        title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
+        subtitle.textColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
+        icon.contentTintColor = selected ? .alternateSelectedControlTextColor : (tint ?? .secondaryLabelColor)
+    }
+
+    /// The width a `.menu` row needs for its full title and path.
+    /// Where a `.menu` row's title starts (leading pad + icon + spacing).
+    static let menuTextOffset: CGFloat = 6 + 18 + 6
+
+    static func menuWidth(for item: CompletionItem) -> CGFloat {
+        let font = NSFont.menuFont(ofSize: 0)
+        let t = (item.title as NSString).size(withAttributes: [.font: font]).width
+        let s = item.subtitle.isEmpty ? 0 : (item.subtitle as NSString).size(withAttributes: [.font: font]).width + 8
+        return 6 + 18 + 6 + t + s + 8
     }
 }

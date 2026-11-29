@@ -78,6 +78,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 benchLog("input source \(wc.editor.textView.inputContext?.selectedKeyboardInputSource ?? "nil")")
             }
         }
+        // `-BitShow …` without `-BitSnapshot`: open it for a real screenshot (tools/rectshot.sh).
+        if UserDefaults.standard.string(forKey: "BitSnapshot") == nil, let what = UserDefaults.standard.string(forKey: "BitShow") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                wc.showForScreenshot(what)
+            }
+        }
         if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
             let caret = UserDefaults.standard.string(forKey: "BitCaretAfter")
             Task { @MainActor in
@@ -151,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openQuickly(_ sender: Any?) {
         let wc = current
-        QuickOpenController.shared.show(for: wc, anchor: wc.isSidebarVisible ? wc.searchAccessory?.field : nil)
+        QuickOpenController.shared.show(for: wc)
     }
 
     @objc func showTrash(_ sender: Any?) {

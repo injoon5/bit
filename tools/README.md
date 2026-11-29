@@ -1,0 +1,18 @@
+# tools
+
+Scripts for testing the Mac app with real input and taking real screenshots
+(PLAN M1-24, M2-6). They need Screen Recording and Accessibility for the
+terminal. Every launch uses a scratch store (`-BitDatabase`, `-BitSeed`), never
+your notes.
+
+| Tool | What it does |
+|---|---|
+| `macshot.sh <show> <out.png> [light\|dark]` | Launches the Release app on a fresh seeded store, opens `-BitShow settings\|icon\|quickopen\|completion\|trash`, screenshots it, quits |
+| `shot.sh <out.png> [title] [pad]` | Screenshots bit's windows only (ScreenCaptureKit filtered to bit), including popovers and child panels over the window; other apps never appear |
+| `realinput.swift ime\|clicks <pid>` | Real 2-Set Korean typing next to hidden markers, and real clicks deep in the long note (HID `CGEvent`s + AX to place and read the caret). Run the app with `-BitInputSource com.apple.inputmethod.Korean.2SetKorean` |
+| `jumps.swift <pid>` | ⌘↓ / ⌘↑ with real key events; checks the caret stays visible |
+| `axdump.swift <pid>` | Dumps the AX tree (to find elements) |
+
+Run a Swift script with `swift tools/<name>.swift …` or compile it with
+`swiftc -O`. HID events go to the frontmost app: the scripts bring bit to the
+front first and stop if they can't.

@@ -104,7 +104,12 @@ enum LaunchHooks {
                     sv.reflectScrolledClipView(sv.contentView)
                 }
                 try? await Task.sleep(for: .milliseconds(900))
-                if let window = wc.window { snapshot(window, to: path) }
+                // `-BitShow settings:<pane>` draws the Settings window instead.
+                let target = what?.hasPrefix("settings:") == true ? AppDelegate.shared.settingsWindowController?.window : wc.window
+                if let window = target { snapshot(window, to: path) }
+                if let w = AppDelegate.shared.settingsWindowController?.window, target === w {
+                    benchLog("settings window \(w.frame) content \(w.contentLayoutRect) preferred \(w.contentViewController?.preferredContentSize ?? .zero)")
+                }
                 if options.quitAfterSnapshot { NSApp.terminate(nil) }
 
             case .show(let what):
@@ -138,6 +143,28 @@ enum LaunchHooks {
         let editor = wc.editor
         switch what {
         case "settings": wc.showPageSettings(nil)
+        case _ where what.hasPrefix("settings:"):
+            AppDelegate.shared.showSettings(nil)
+            if let pane = SettingsPane(rawValue: String(what.dropFirst("settings:".count))) {
+                AppDelegate.shared.settingsWindowController?.show(pane, animate: false)
+            }
+        case "designcheck":
+            Task { @MainActor in await DesignChecks.run(wc) }
+        case "sidebarmenu":
+            // The sidebar's right-click menu for the first page row, logged (menus can't be drawn).
+            if let id = wc.pageId { benchLog("sidebar menu: \(wc.sidebar.menuTitles(for: id))") }
+        case "menus":
+            for item in wc.window?.toolbar?.items ?? [] {
+                let subs = (item as? NSToolbarItemGroup)?.subitems.map { "\($0.label)(\($0.toolTip ?? ""))" }.joined(separator: " ") ?? ""
+                benchLog("toolbar \(item.itemIdentifier.rawValue): \(item.label) tip=\(item.toolTip ?? "-") hidden=\(item.isHidden) \(subs)")
+            }
+            NSApp.mainMenu?.update()
+            for top in NSApp.mainMenu?.items ?? [] {
+                guard let m = top.submenu else { continue }
+                m.delegate?.menuNeedsUpdate?(m)
+                m.update()
+                benchLog("menu \(top.title): " + m.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.keyEquivalent.isEmpty ? "" : "[\(Self.keyName($0))]") + ($0.isEnabled ? "" : "(off)") + ($0.state == .on ? "✓" : "") }.joined(separator: ", "))
+            }
         case "quickopen": QuickOpenController.shared.show(for: wc, query: options.query ?? "")
         case "icon": if let pageId = wc.pageId { wc.sidebar.showIconPicker(for: pageId) }
         case "trash":
@@ -252,8 +279,19 @@ enum LaunchHooks {
     // MARK: - Snapshot
 
     /// Draws a window into a PNG (`-BitSnapshot`; screencapture needs Screen Recording permission).
+    private static func keyName(_ item: NSMenuItem) -> String {
+        let m = item.keyEquivalentModifierMask
+        var s = ""
+        if m.contains(.control) { s += "⌃" }
+        if m.contains(.option) { s += "⌥" }
+        if m.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased() { s += "⇧" }
+        if m.contains(.command) { s += "⌘" }
+        return s + (item.keyEquivalent == MenuKeys.delete ? "⌫" : item.keyEquivalent.uppercased())
+    }
+
     static func snapshot(_ window: NSWindow, to path: String) {
-        guard let root = window.contentView else { return }
+        // With `-BitSnapshotChrome YES`, the window's frame view: title bar and toolbar too.
+        guard let root = options.snapshotChrome ? (window.contentView?.superview ?? window.contentView) : window.contentView else { return }
         // On macOS 27 layer contents live in the window server, so neither
         // cacheDisplay nor CALayer.render see them. The print path draws every
         // view (TextKit 2 included, no fallback since macOS 15) into a PDF.

@@ -5,7 +5,8 @@ import BitTextKit
 /// One main window: stock split view with a `.sidebar` item and the editor.
 /// Each window has its own page, history and focus mode; windows restore with
 /// their page (M1, WWDC26 289).
-final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation,
+                                  NSToolbarItemValidation, NSSharingServicePickerToolbarItemDelegate {
 
     static let pageKey = "page"
 
@@ -21,6 +22,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private weak var dateItem: NSToolbarItem?
     private weak var historyItem: NSToolbarItemGroup?
     private weak var settingsItem: NSToolbarItem?
+    private weak var shareItem: NSSharingServicePickerToolbarItem?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -30,11 +32,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         // scroll (then the system scroll edge effect takes over).
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
-        window.tabbingMode = .preferred
+        // The person's "Prefer tabs" setting decides (Finder, Notes); File ▸ Open in New Tab always tabs.
+        window.tabbingMode = .automatic
         window.tabbingIdentifier = "bit-main"
         window.isRestorable = true
         window.restorationClass = WindowRestorer.self
         window.identifier = NSUserInterfaceItemIdentifier("bit-main-\(UUID().uuidString)")
+        // The sidebar's and the editor's least widths, so tiling and Stage Manager never squeeze the split.
+        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.collectionBehavior.insert(.fullScreenPrimary)
         super.init(window: window)
         window.delegate = self
 
@@ -66,13 +72,20 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let toolbar = NSToolbar(identifier: "BitMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        // View ▸ Customize Toolbar…: the palette has New Page, Share, Open Quickly and spaces.
+        toolbar.allowsUserCustomization = true
+        toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
 
         sidebar.onOpen = { [weak self] place in self?.open(place) }
         content.journal.onOpenPage = { [weak self] id in self?.open(id) }
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
+        content.tasks.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        content.tasks.onOpenToday = { [weak self] in self?.goToday(nil) }
+        content.journal.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        sidebar.onTrash = { [weak self] id in self?.trash(id) }
         editor.onOpenPage = { [weak self] id in self?.open(id) }
         editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         editor.onPageChanged = { [weak self] page in self?.pageChanged(page) }
@@ -99,6 +112,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
         content.show(place)
         sidebar.reveal(place)
+        if place == .tasks { content.tasks.focus() }
         if let title = place.title {
             window?.title = title
             window?.subtitle = ""
@@ -176,6 +190,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         dayItem?.isHidden = page?.kind != .daily
         dateItem?.isHidden = location != .journal
         settingsItem?.isHidden = location == .journal || location == .tasks
+        shareItem?.isEnabled = page != nil && page?.kind != .template
         historyItem?.subitems.first?.isEnabled = !back.isEmpty
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
         // Only there when there's somewhere to go.
@@ -205,15 +220,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func previousDay(_ sender: Any?) { openDay(DailyNotes.adding(days: -1, to: currentDay ?? DailyNotes.today())) }
     @objc func nextDay(_ sender: Any?) { openDay(DailyNotes.adding(days: 1, to: currentDay ?? DailyNotes.today())) }
 
-    @objc func dayNavigation(_ sender: NSSegmentedControl) {
-        switch sender.selectedSegment {
-        case 0: previousDay(sender)
-        case 1: goToday(sender)
-        default: nextDay(sender)
-        }
+    // MARK: - Page actions
+
+    /// The page a page command acts on: a right-clicked sidebar row, else the
+    /// sidebar's selected page while the sidebar has the focus, else the open page.
+    var targetPageId: String? {
+        sidebar.clickedPageId ?? (window?.firstResponder === sidebar.outlineView ? sidebar.selectedPageId : nil) ?? pageId
     }
 
-    // MARK: - Page actions
+    private var targetSummary: PageSummary? { targetPageId.flatMap { App.store.summary($0) } }
 
     @objc func newPage(_ sender: Any?) {
         Task { @MainActor in
@@ -224,9 +239,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func newSubpage(_ sender: Any?) {
-        let parent = sidebar.clickedPageId ?? pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
+        let parent = targetSummary.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
         Task { @MainActor in
             guard let page = try? await App.store.createPage(parentId: parent) else { return }
+            if let parent { sidebar.expand(parent) }
             open(page.id)
             editor.focusTitle()
         }
@@ -234,7 +250,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// A new collection (M4): a page whose children are its rows.
     @objc func newCollection(_ sender: Any?) {
-        let parent = sidebar.clickedPageId ?? pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.id : nil }
+        let parent = targetSummary.flatMap { $0.kind == .note ? $0.id : nil }
         Task { @MainActor in
             guard let page = try? await App.store.createCollection(title: "", parentId: parent) else { return }
             open(page.id)
@@ -243,7 +259,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func openInNewWindow(_ sender: Any?) {
-        AppDelegate.shared.newWindow((sidebar.clickedPageId ?? pageId).map(Place.page))
+        AppDelegate.shared.newWindow(targetPageId.map(Place.page) ?? location)
+    }
+
+    /// File ▸ Open in New Tab: a tab of this window, whatever "Prefer tabs" says.
+    @objc func openInNewTab(_ sender: Any?) {
+        let wc = AppDelegate.shared.newWindow(targetPageId.map(Place.page) ?? location, show: false)
+        if let w = wc.window { window?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil) }
     }
 
     override func newWindowForTab(_ sender: Any?) {
@@ -260,7 +282,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func trashPage(_ sender: Any?) {
-        guard let id = sidebar.clickedPageId ?? pageId else { return }
+        // ⌘⌫ while typing (in any text, any window) deletes to the start of the
+        // line, as everywhere on the Mac; it never moves the page to the Trash.
+        // The menu sees the key before the text does, so it hands it back here.
+        if let e = NSApp.currentEvent, e.type == .keyDown, e.charactersIgnoringModifiers == MenuKeys.delete,
+           let text = NSApp.keyWindow?.firstResponder as? NSTextView {
+            text.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+            return
+        }
+        guard let id = targetPageId else { return }
         trash(id)
     }
 
@@ -280,8 +310,68 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
+    /// File ▸ Rename…: in place in the sidebar (like Finder), else the title in the editor.
+    @objc func renamePage(_ sender: Any?) {
+        guard let id = targetPageId else { return }
+        if !sidebarItem.isCollapsed, sidebar.beginRename(id) { return }
+        if id != pageId { open(id) }
+        editor.selectTitle()
+    }
+
+    /// File ▸ Move To ▸ <page>: the page goes to the end of that page's subpages (or the top level).
+    @objc func moveTo(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? MoveTarget else { return }
+        let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
+        Task { @MainActor in
+            do {
+                try await App.store.move(target.page, toParent: target.parent, index: siblings)
+                if let parent = target.parent { sidebar.expand(parent) }
+                sidebar.reveal(location ?? .page(target.page))
+            } catch {
+                NSSound.beep()
+            }
+        }
+    }
+
+    /// File ▸ Duplicate (⇧⌘S): the copy sits after the page and opens.
+    @objc func duplicatePage(_ sender: Any?) {
+        guard let id = targetPageId else { return }
+        Task { @MainActor in
+            guard let copy = try? await App.store.duplicate(id) else { return }
+            open(copy.id)
+        }
+    }
+
+    @objc func togglePin(_ sender: Any?) {
+        guard let s = targetSummary else { return }
+        Task { try? await App.store.setPinned(s.id, !s.pinned) }
+    }
+
+    /// File ▸ Icon & Color…: the popover hangs from the page's sidebar row.
+    @objc func showIconPicker(_ sender: Any?) {
+        guard let id = targetPageId else { return }
+        if sidebarItem.isCollapsed { splitViewController.toggleSidebar(nil) }
+        sidebar.reveal(location ?? .page(id))
+        sidebar.showIconPicker(for: id)
+    }
+
+    /// File ▸ Copy Link: `[[Title|p:id]]`, which any bit page reads as a link.
+    @objc func copyPageLink(_ sender: Any?) {
+        guard let s = targetSummary else { return }
+        PageShare.copyLink(s)
+    }
+
+    /// File ▸ Share…: the system share menu, under the toolbar's trailing end (where Share sits).
+    @objc func sharePage(_ sender: Any?) {
+        guard let id = targetPageId, let content = window?.contentView else { return }
+        editor.saveNow()
+        let picker = NSSharingServicePicker(items: PageShare.items(id))
+        let top = content.bounds.maxY - (window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 52)
+        picker.show(relativeTo: NSRect(x: content.bounds.maxX - 40, y: top, width: 1, height: 1), of: content, preferredEdge: .minY)
+    }
+
     @objc func exportMarkdown(_ sender: Any?) {
-        guard let id = sidebar.clickedPageId ?? pageId, let s = App.store.summary(id) else { return }
+        guard let id = targetPageId, let s = App.store.summary(id) else { return }
         MarkdownExportFlow.run(rootId: id, name: s.displayTitle, window: window)
     }
 
@@ -301,13 +391,34 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let target = targetSummary
+        let isPage = target.map { $0.kind != .template } ?? false
         switch item.action {
         case #selector(goBack(_:)): return !back.isEmpty
         case #selector(goForward(_:)): return !forward.isEmpty
         case #selector(toggleFocusMode(_:)): item.state = focusMode ? .on : .off; return true
         case #selector(previousDay(_:)), #selector(nextDay(_:)): return true
-        case #selector(trashPage(_:)), #selector(exportMarkdown(_:)):
-            return (sidebar.clickedPageId ?? pageId).flatMap { App.store.summary($0) }.map { $0.kind != .template } ?? false
+        case #selector(trashPage(_:)):
+            // Stays enabled while text has the focus, so ⌘⌫ reaches `trashPage` and goes back to the text.
+            return isPage || NSApp.keyWindow?.firstResponder is NSTextView
+        case #selector(exportMarkdown(_:)), #selector(sharePage(_:)), #selector(copyPageLink(_:)), #selector(openInNewTab(_:)):
+            return isPage
+        case #selector(openInNewWindow(_:)): return isPage || location != nil
+        case #selector(renamePage(_:)): return isPage && target?.kind != .daily
+        case #selector(duplicatePage(_:)): return target?.kind == .note || target?.kind == .collection
+        case #selector(togglePin(_:)):
+            item.title = target?.pinned == true ? "Unpin" : "Pin"
+            return isPage
+        case #selector(showIconPicker(_:)): return isPage
+        case #selector(newSubpage(_:)): return true
+        case #selector(showPageSettings(_:)): return pageId != nil && location?.pageId != nil
+        default: return true
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.itemIdentifier {
+        case Self.settingsItemID: return pageId != nil
         default: return true
         }
     }
@@ -333,14 +444,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let historyItemID = NSToolbarItem.Identifier("bit.history")
     private static let dayItemID = NSToolbarItem.Identifier("bit.day")
     private static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
+    private static let newPageItemID = NSToolbarItem.Identifier("bit.newPage")
+    private static let shareItemID = NSToolbarItem.Identifier("bit.share")
+    private static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
+    /// Navigation leads; then the day's own controls; New Page, Aa and Share trail (Share last, as in Notes and Finder).
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
-         Self.dateItemID, Self.settingsItemID]
+         Self.dateItemID, Self.newPageItemID, Self.settingsItemID, Self.shareItemID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarDefaultItemIdentifiers(toolbar) + [Self.searchItemID, .space, .flexibleSpace]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -352,6 +467,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!,
             ], selectionMode: .momentary, labels: ["Back", "Forward"], target: self, action: #selector(history(_:)))
             group.label = "Back/Forward"
+            group.paletteLabel = "Back/Forward"
+            group.toolTip = "See pages you viewed before"
+            group.subitems.first?.toolTip = "Back (⌘[)"
+            group.subitems.last?.toolTip = "Forward (⌘])"
             group.controlRepresentation = .expanded
             // Like Finder: navigation sits at the leading edge, before the title.
             group.isNavigational = true
@@ -359,21 +478,32 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
             return group
         case Self.dayItemID:
-            let control = NSSegmentedControl(labels: ["", "Today", ""], trackingMode: .momentary,
-                                             target: self, action: #selector(dayNavigation(_:)))
-            control.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Day"), forSegment: 0)
-            control.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Day"), forSegment: 2)
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.view = control
-            item.label = "Day"
-            item.toolTip = "Previous day, today, next day"
-            dayItem = item
+            // One glass capsule of three buttons, like Back/Forward: ‹ Today ›.
+            func button(_ itemId: String, image: String?, title: String, tip: String, action: Selector) -> NSToolbarItem {
+                let item = NSToolbarItem(itemIdentifier: .init(itemId))
+                if let image { item.image = NSImage(systemSymbolName: image, accessibilityDescription: title) } else { item.title = title }
+                item.label = title
+                item.toolTip = tip
+                item.target = self
+                item.action = action
+                return item
+            }
+            let group = NSToolbarItemGroup(itemIdentifier: id)
+            group.subitems = [
+                button("bit.day.previous", image: "chevron.left", title: "Previous Day", tip: "Previous Day (⌥⌘[)", action: #selector(previousDay(_:))),
+                button("bit.day.today", image: nil, title: Place.todayTitle, tip: "Today (⌘T)", action: #selector(goToday(_:))),
+                button("bit.day.next", image: "chevron.right", title: "Next Day", tip: "Next Day (⌥⌘])", action: #selector(nextDay(_:))),
+            ]
+            group.label = "Day"
+            group.paletteLabel = "Previous Day, Today, Next Day"
+            group.controlRepresentation = .expanded
+            dayItem = group
             DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return item
+            return group
         case Self.dateItemID:
             let item = NSToolbarItem(itemIdentifier: id)
             item.label = "Go to Date"
-            item.toolTip = "Go to a day in the journal"
+            item.toolTip = "Go to Date (⇧⌘D)"
             // A button of its own, so the calendar can hang from it.
             let button = NSButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Go to Date")!,
                                   target: self, action: #selector(goToDate(_:)))
@@ -382,18 +512,50 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             dateItem = item
             DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
             return item
+        case Self.newPageItemID:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "New Page"
+            item.toolTip = "New Page (⌘N)"
+            item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "New Page")
+            item.target = self
+            item.action = #selector(newPage(_:))
+            return item
         case Self.settingsItemID:
             let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Page"
-            item.toolTip = "Font, width and focus for this page"
-            item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page settings")
+            item.label = "Page Settings"
+            item.paletteLabel = "Page Settings"
+            item.toolTip = "Font, width and sharing for this page"
+            item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page Settings")
             item.target = self
             item.action = #selector(showPageSettings(_:))
             settingsItem = item
             return item
+        case Self.shareItemID:
+            let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
+            item.label = "Share"
+            item.toolTip = "Share this page"
+            item.delegate = self
+            shareItem = item
+            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
+            return item
+        case Self.searchItemID:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Open Quickly"
+            item.toolTip = "Open Quickly (⌘O)"
+            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
+            item.target = AppDelegate.shared
+            item.action = #selector(AppDelegate.openQuickly(_:))
+            return item
         default:
             return nil
         }
+    }
+
+    /// The toolbar's Share: the open page as a Markdown file (and its share link, when it has one).
+    func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
+        guard let id = pageId else { return [] }
+        editor.saveNow()
+        return PageShare.items(id)
     }
 }
 

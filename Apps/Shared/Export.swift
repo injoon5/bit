@@ -17,6 +17,23 @@ enum Export {
         return try MarkdownExporter.zip(folder, to: base.appendingPathComponent("\(name).zip"))
     }
 
+    /// One page as a `.md` file with front matter (Share, drag to Finder),
+    /// in a fresh temp folder, named after its title. Its subpages aren't in it.
+    static func markdownFile(_ id: String) -> URL? {
+        guard let page = App.store.page(id) else { return nil }
+        let parent = page.parentId.flatMap { App.store.page($0) }
+        guard let file = MarkdownExporter.files(for: [page] + (parent.map { [$0] } ?? []), rootId: id).first(where: { !$0.path.contains("/") || $0.path.hasPrefix("Journal/") }) else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-share-\(UUID().uuidString)")
+        let url = dir.appendingPathComponent((file.path as NSString).lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(file.contents.utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     static var allName: String {
         "bit \(DailyNotes.today())"
     }

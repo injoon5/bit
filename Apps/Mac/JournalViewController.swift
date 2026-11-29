@@ -10,6 +10,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     var onOpenPage: ((String) -> Void)?
     var onOpenDate: ((String) -> Void)?
+    var onOpenInNewWindow: ((String) -> Void)?
 
     private let scrollView = NSScrollView()
     private let table = JournalTableView()
@@ -225,6 +226,10 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
     func open(_ day: JournalDay) {
         if let id = day.pageId { onOpenPage?(id) } else { onOpenDate?(day.iso) }
     }
+
+    func openInNewWindow(_ day: JournalDay) {
+        if let id = day.pageId { onOpenInNewWindow?(id) }
+    }
 }
 
 /// Days skipped between two written days (M5-8): a hairline, a short label
@@ -281,21 +286,25 @@ final class JournalGapCell: NSTableCellView {
         addCursorRect(button.frame, cursor: .pointingHand)
     }
 
+    /// A right-click on the marker: the same choices as a click (a hover-free route).
+    override func menu(for event: NSEvent) -> NSMenu? { daysMenu() }
+
     @objc private func pick() {
         guard days.count > 1 else { if let d = days.first { onPick?(d) }; return }
+        daysMenu().popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: button.frame.maxY + 4), in: self)
+    }
+
+    private func daysMenu() -> NSMenu {
         let menu = NSMenu()
         for iso in days.prefix(JournalStream.menuLimit) {
-            let item = NSMenuItem(title: DailyNotes.title(for: iso), action: #selector(chose(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: "Write in " + DailyNotes.title(for: iso), action: #selector(chose(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = iso
             menu.addItem(item)
         }
-        if days.count > JournalStream.menuLimit {
-            menu.addItem(.separator())
-            let other = NSMenuItem(title: "Go to Date…", action: #selector(MainWindowController.goToDate(_:)), keyEquivalent: "")
-            menu.addItem(other)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: button.frame.maxY + 4), in: self)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Go to Date…", action: #selector(MainWindowController.goToDate(_:)), keyEquivalent: ""))
+        return menu
     }
 
     @objc private func chose(_ sender: NSMenuItem) {
@@ -320,7 +329,13 @@ final class JournalDayCell: NSTableCellView {
     private(set) var day: JournalDay?
     private(set) var session: PageSession?
     var showsRule = true { didSet { rule.isHidden = !showsRule } }
-    let text = BitTextView(theme: .mac)
+    /// Day headers at 22 pt (Title 1), as on the iPhone (M5-17), not a page title's 32.
+    static let theme: EditorTheme = {
+        var t = EditorTheme.mac
+        t.titleScale = 22 / t.bodySize
+        return t
+    }()
+    let text = BitTextView(theme: JournalDayCell.theme)
     /// A day leaves itself out of `[[`; a page made from it goes to the top level (as on iPhone).
     private lazy var completion = CompletionController(textView: text) { [weak self] in
         Completion.Context(pageId: self?.session?.pageId, parentId: nil)
@@ -357,6 +372,16 @@ final class JournalDayCell: NSTableCellView {
         text.callbacks.openDate = { [weak self] iso in self?.owner?.onOpenDate?(iso) }
         text.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         text.callbacks.openAttachment = { [weak self] _ in self?.openDay() }
+        text.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
+        // Right-click: Open Page, besides the button that shows on hover.
+        text.callbacks.contextItems = { [weak self] in
+            guard let self, self.day?.pageId != nil else { return [] }
+            let open = NSMenuItem(title: "Open Page", action: #selector(self.openDay), keyEquivalent: "")
+            open.target = self
+            let window = NSMenuItem(title: "Open in New Window", action: #selector(self.openDayInNewWindow), keyEquivalent: "")
+            window.target = self
+            return [open, window]
+        }
     }
 
     @available(*, unavailable)
@@ -394,7 +419,7 @@ final class JournalDayCell: NSTableCellView {
         let x = text.textContainerOrigin.x
         let column = min(text.theme.width.columnWidth, w - 2 * x)
         rule.frame = NSRect(x: x, y: bounds.height - 1, width: max(0, column), height: 1)
-        openButton.frame = NSRect(x: x + column - 22, y: text.textContainerInset.height + 8, width: 22, height: 22)
+        openButton.frame = NSRect(x: x + column - 22, y: text.textContainerInset.height + 3, width: 22, height: 22)   // on the 22 pt title line
     }
 
     override var isFlipped: Bool { true }
@@ -419,5 +444,10 @@ final class JournalDayCell: NSTableCellView {
     @objc private func openDay() {
         session?.save()
         if let day { owner?.open(day) }
+    }
+
+    @objc private func openDayInNewWindow() {
+        session?.save()
+        if let day { owner?.openInNewWindow(day) }
     }
 }

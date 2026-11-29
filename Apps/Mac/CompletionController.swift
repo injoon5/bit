@@ -75,6 +75,16 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         }
     }
 
+    /// Insert ▸ Image or PDF… / Collection View…: the same pickers as the slash commands.
+    func pick(_ command: SlashCommand) {
+        guard let textView else { return }
+        switch command {
+        case .image: pickAttachments(for: textView)
+        case .collection: pickCollection(for: textView)
+        default: break
+        }
+    }
+
     /// /collection: a stock menu of collections at the caret; the choice
     /// becomes a ` ```bit-view ``` ` block on its own lines (M4).
     private func pickCollection(for textView: BitTextView) {

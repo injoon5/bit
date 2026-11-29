@@ -4,6 +4,7 @@
 > Draft 1 includes your answers. Where you didn't pick, I took my recommendation and marked it **(default)**. Change anything by saying so.
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
+> **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15, follow-ups in §16, the M2 plan in §17.
 
 ---
 
@@ -180,7 +181,8 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
   - Selection paints a background only (`selectedTextAttributes` without a foreground color); otherwise hidden markers show through in the selection color.
   - Typing attributes never come from a hidden marker, so Korean marked text is always visible.
 - Date chips show the ISO date as typed (`2026-11-29`), always (Q-N). No friendly labels: what you see is what is stored.
-- **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items).
+- **Completion (`[[`, `@`, `/`)** is one of the few justified custom pieces; neither framework has an app-driven inline completion UI. Mac: a child panel with a stock NSTableView. iPhone: suggestions replace the formatting bar (a strip of standard items). As built in M1: fuzzy with 초성, recently opened first, "Create page “…”" last; `@` understands English and Korean day words and always writes ISO. Slash commands move to M3.
+- **As built in M1** (M1-16…M1-18): the whole document is laid out in idle slices after open; a jump past that finishes it first. A tap or click right after a bold word or a link lands outside the formatting. With no text, the caret takes the title's font.
 
 **Fonts (Q46):** SF Pro or New York per page. Code: SF Mono.
 - SF Pro → Korean in **Apple SD Gothic Neo** (system cascade).
@@ -253,8 +255,8 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 |---|---|
 | P | **Prototypes (now).** HTML mockups → you pick → I make a second round of variants of your picks |
 | M0 ✓ | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo. **Done**: [results](research/m0/results.md) |
-| M1 | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. Plan in §16 |
-| M2 | Sync: outbox, DO, WebSocket, APNs, R2 attachments, revisions, 3-way merge, Access + device tokens |
+| M1 ✓ | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. **Done**: [results](research/m1/results.md), follow-ups in §16 |
+| M2 | Sync: send the outbox, DO, WebSocket, APNs (needs a paid account, see §17), revisions UI, 3-way merge on remote edits, Access + device tokens. R2 attachments move to M3 with images. Plan in §17 |
 | M3 | Tables + print (Typst Essay / Report) + math |
 | M4 | Collections (table / list / gallery) + share links + read-only web view |
 | M5 | Agent API (CLI + MCP, remote) |
@@ -327,7 +329,37 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | Q-Q Folders vs nested pages | **Pages only.** No folder kind; any page can contain pages, and an empty page works as a folder (see §2, M0-15) |
 | Q-P Page icons | **SF Symbols only**: no emoji, no custom icon art (icons are hard to do well). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Pages (`doc.text`, with or without children: there are no folders) and collections (`square.grid.2x2`) get a default. What you customize is mainly **color**: each page can take a system color (`.systemRed` … `.systemGray`, or the default tint), plus optionally a different symbol from a curated list. One small picker covers both, because neither SDK has a symbol picker: an `NSPopover` on the Mac, a sheet on iPhone, each with a stock color row and a stock collection-view grid. System colors keep light/dark and Increase Contrast for free |
 
-## 16. M1 plan (proposed)
+## 15b. Decisions made during M1
+
+| # | Decision | Why |
+|---|---|---|
+| M1-1 | `Store` is an actor: async writes, synchronous reads (WAL readers never wait). The HLC ticks *inside* the write transaction and is persisted in `meta` | HLC order = commit order; a restart or a clock that steps back never reorders our own edits |
+| M1-2 | Outbox ops for a page coalesce into its newest *unsent* op; `sentAt` marks in-flight rows, which are never touched again. A hard delete is a `deleted: true` tombstone op | Typing doesn't pile up ops; M2 can resend in-flight ops safely (the server dedupes by opId) |
+| M1-3 | **⌘K inserts a link; ⌘O is Open Quickly** (your call) | ⌘K is the text convention on Mac and iPhone hardware keyboards |
+| M1-4 | FTS5 trigram as external content on the page's rowid; terms under 3 characters use `LIKE` | Trigram can't index 2-syllable Korean words. Never VACUUM without `INSERT INTO page_fts(page_fts) VALUES('rebuild')` |
+| M1-5 | The stored body always starts with `# ` (Q14), but the open editor's text is never rewritten while you type; the `#` shows on the next open | Rewriting under the caret fought the user |
+| M1-6 | Aa popover/sheet: font, width, focus mode, counts. **No share link until M4** | Sharing needs the server |
+| M1-7 | "Due today" and backlinks are a footer *after* the text, not inside it | Keeps storage == markdown. The daily-note design drew the box near the top, inside the text |
+| M1-8 | Changes made elsewhere are merged into the open editor per paragraph (`ParagraphMerge`, base = last saved body); the open editor wins a conflict and the loser becomes a `Revision` | Never lose a keystroke with two windows; M2 reuses the same path for remote edits |
+| M1-9 | Revisions: before an edit when the newest is over 30 min old, on merge conflicts, and before a restore | A cheap safety net (Q36); no UI yet |
+| M1-10 | Trash moves a whole subtree with one `trashedAt`; Restore brings back exactly that subtree (to the top level if its parent is still trashed); purge after 30 days at launch | Q26 |
+| M1-11 | **Mac page has no fill of its own**: the window background shows, so the toolbar matches the page at rest; a zero-height top split-item accessory asks for the soft scroll edge effect (progressive blur once text scrolls under the toolbar) | macOS 27 draws a hard band over opaque content under the toolbar; Finder looks seamless the same way |
+| M1-12 | Mac toolbar: back/forward are navigational (before the title, like Finder) and only shown with history; day ‹ Today › on daily notes; Aa. **Search lives at the top of the sidebar** (stock `NSSearchField` in a top accessory, like System Settings) and opens the Open Quickly panel over itself | Your requests; AppKit 27 has no sidebar search API |
+| M1-13 | Sidebar footer "New Page": a stock bottom accessory with the soft edge, its `+` on the outline's icon column, measured from the outline's real geometry (reported after layout, never during it) | Your alignment notes; changing constraints during layout recursed until AppKit trapped |
+| M1-14 | iPhone formatting bar: a horizontally scrolling row of stock glass buttons | `UIToolbar` folded items into a "…" menu. Rework pending (§16 follow-ups) |
+| M1-15 | iPhone back buttons are a chevron only (`.minimal`); titles stay in the long-press menu | Your call; also removes the duplicated title pill during pushes |
+| M1-16 | A tap/click right after a bold word or link lands *after* the hidden closing marker; links and dates open only on their glyphs; the checkbox hit area is the drawn box | Found by typing Korean by hand on the phone |
+| M1-17 | Mac editor lives in a container document view (text + footer) with its own `scrollRangeToVisible` (TextKit 2 segment rects + `scrollToVisible`); iPhone "go to top" is `setContentOffset` for every caller | TextKit 2 only scrolls to a range when the text view is the document view; M0-14 |
+| M1-18 | Idle full layout waits for the first frame, runs ≤6 ms slices, refreshes the viewport when done; a jump past it finishes it first | Exact height (0 changes while scrolling) without a slower first frame; jumps never land on estimates |
+| M1-19 | Daily template is a page (`kind: template`, deterministic id), edited from Go ▸ Edit Daily Template (Mac) or Library ⋯ (iPhone). Mac sidebar Journal shows the last 30 days; iPhone uses a short calendar sheet | D17 with no extra UI |
+| M1-20 | Markdown export: YAML front matter, page links → relative `.md` links, one folder per page tree, `Journal/`, zipped with `NSFileCoordinator` `.forUploading` | Portable in any editor; no zip code of our own |
+| M1-21 | Mac windows restore their page (`NSWindowRestoration`) and support tabs; iPhone restores the top page (`NSUserActivity`) | WWDC26 289 |
+| M1-22 | Links to pages that don't exist do nothing | A click used to open a blank editor |
+| M1-23 | iPhone sets `CADisableMinimumFrameDurationOnPhone` | Our own display links were capped at 60 Hz on ProMotion |
+| M1-24 | Real-input testing: `-BitInputSource` sets this editor's input source; HID `CGEvent`s + AX for caret placement and read-back; `-BitDatabase`/`-BitSeed` keep tests off your notes | 2-Set typing tested for real without touching the system input source |
+| M1-25 | Page icon picker: a stock color row (default tint + 13 system colors) and a 56-symbol curated grid; Mac popover from the row's context menu, iPhone sheet | Q-P |
+
+## 16. M1 plan (done)
 
 Goal: both apps usable every day for local notes. No sync yet, but every write already goes through the outbox, so M2 only adds the network.
 
@@ -365,6 +397,44 @@ Goal: both apps usable every day for local notes. No sync yet, but every write a
 6. **Daily notes.** UUIDv5 ids, the editable template, a "Due today" mirror of dated tasks.
 7. **Export.** `.md` + front matter, one folder per page tree, zipped.
 
-On real devices (once `Config/Local.xcconfig` has the team): rerun the iPhone bench (scroll, caret, IME) with real Korean typing, real taps deep in the long note, and the Typst export (system fonts are read from `/System/Library/Fonts`; confirm that is readable on a device, not only the Simulator).
+**Status: done.** Everything above shipped except slash commands (→ M3). Measurements and screenshots: [research/m1/results.md](research/m1/results.md).
 
-Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enable it) typing through the input method, real clicks deep in the long note, vsync frame pacing, and window-chrome screenshots.
+On real devices (once `Config/Local.xcconfig` has the team) — **done in M1** on an iPhone 17 (see results §2): rerun the iPhone bench (scroll, caret, IME) with real Korean typing, real taps deep in the long note, and the Typst export (system fonts are read from `/System/Library/Fonts`; confirm that is readable on a device, not only the Simulator).
+
+Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enable it) typing through the input method, real clicks deep in the long note, vsync frame pacing, and window-chrome screenshots. **Done in M1** (2-Set 8/8, clicks 31/31, 120 Hz with 0 dropped). 3-Set is still untested (not enabled).
+
+### M1 follow-ups (todo)
+- [ ] **iPhone keyboard bar rework** (your note): keep only the items you'd actually use; see if the black keyboard-style background can go (e.g. a plain `UIView` accessory so the glass buttons float).
+- [ ] **Mac popovers and search screens redesign** (your note): Aa popover, icon picker, Open Quickly, completion panel, Trash window.
+- [ ] iPhone: confirm the "title pill appears twice" on link taps is gone with chevron-only back buttons (not reproduced in the Simulator).
+- [ ] iPhone: tapping into search can stutter on device; it's lighter now (results view preloaded, FTS debounced). Profile on the phone if it persists.
+- [ ] Revision restore UI (a minimal "Restore…" menu; revisions are already written).
+- [ ] Typing costs ~1 ms more than M0 (caret-visibility rect + completion trigger per keystroke; still under the 8.3 ms budget): skip both for plain typing.
+- [ ] Print: synthetic oblique for Hangul italics in Typst (screen has it, the SF print doesn't) — with M3 print themes.
+- [ ] Try 3-Set (세벌식) once it's enabled.
+
+## 17. M2 plan (proposed): sync
+
+Goal: edits on one device show up on the other within a couple of seconds, offline edits merge, nothing is lost. The store already writes every change to the outbox (M1-2), the editor already merges changes made elsewhere (M1-8), and the M0 server spike already sequences ops. M2 connects them.
+
+**Before M2, two decisions from you:**
+1. **Apple Developer Program.** The phone runs on a free profile: apps expire after 7 days, only 3 sideloaded apps fit (M1 had to remove "cs"), and **APNs (background push) is not available**. Join the program ($99/yr), or drop APNs from M2: sync on launch and foreground, plus background app refresh as best effort.
+2. **ij5.dev identity provider** (§6): the issuer URL, a client id + secret for Cloudflare Access, and OIDC vs plain OAuth 2.
+
+**Server (Worker + Vault DO), from the M0 spike:**
+- Cloudflare Access in front (OIDC via ij5.dev); `/api/auth/device` mints device tokens (stored in the DO's SQLite, revocable); every request checks the token.
+- Validate op shape and size. Keep a per-entity latest-state snapshot next to the log, so a new device bootstraps from the snapshot plus the tail, not the whole log.
+- Compact the log behind the oldest device's ack.
+
+**Client (BitKit `SyncEngine` actor):**
+- **Send:** take unsent outbox rows in seq order, mark `sentAt`, push over the M0 `SyncSocket`, delete them on ack. On reconnect, resend in-flight rows (the server dedupes by opId).
+- **Receive:** for each remote op, `HybridClock.receive`, then per-field LWW against `page.clocks`. The applying write does **not** create outbox ops.
+- **Bodies (D3 B):** set `syncedBody` when our body op is acked and when a remote body is applied. When a remote body arrives while the page has an unsent body op, run `ParagraphMerge(base: syncedBody, local, remote)` with the newest HLC winning. The loser becomes a `Revision`, and the merged body becomes a new local op. The open editor picks it up through the existing `PageSession` merge (M1-8).
+- **Tombstones:** `deleted: true` removes the page and its index rows.
+- **Daily notes:** two offline devices create the same id. Merge their bodies with the daily template as the base (both started from it).
+- **Transport:** WebSocket while in the foreground with backoff and `?since=lastSeq` on reconnect (`lastSeq` persisted in `meta`); `GET /ops?since=` on launch; silent APNs from the DO if decision 1 allows.
+- **No UI** (§0.3): no spinners. Only Settings ▸ Devices (list, revoke, pair by QR later).
+
+**Tests (sync and merge only, as agreed):** LWW apply per field; send/ack/resend state machine (idempotent); concurrent body edits merge with the loser kept as a revision; tombstone vs late edit; daily note created on two devices.
+
+**PLAN changes M2 needs:** §4 should spell out the `syncedBody` rules and tombstones above. §5/§6 should get the token and snapshot endpoints. M2's milestone line drops R2 attachments (they come with images in M3).

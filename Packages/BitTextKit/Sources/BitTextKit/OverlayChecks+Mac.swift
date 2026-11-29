@@ -72,11 +72,15 @@ public enum OverlayChecks {
                 NSEvent.mouseEvent(with: type, location: wp, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1)
             }
-            guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
-            // Controls track the mouse until the up arrives: queue it first.
+            guard let down = event(.leftMouseDown), let up = event(.leftMouseUp),
+                  let hit = OverlayCursor.hitView(in: window, at: wp) else { return }
+            // Controls track the mouse until the up arrives: queue it first. The
+            // down goes to the view under the point, as NSWindow would send it
+            // in a key window (a check runs in the background, where the first
+            // click would only bring the window forward).
             NSApp.postEvent(up, atStart: false)
-            window.sendEvent(down)
-            if let pending = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) { window.sendEvent(pending) }
+            hit.mouseDown(with: down)
+            if let pending = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) { hit.mouseUp(with: pending) }
         }
         try? await Task.sleep(for: .milliseconds(80))
     }

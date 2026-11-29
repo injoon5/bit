@@ -105,6 +105,15 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     public override var isFlipped: Bool { true }
 
+    /// The list runs 8 pt past the pane on each side (its inset rows line up
+    /// with the text): those 8 pt take the row's click too.
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        if let hit = super.hitTest(point) { return hit }
+        guard !listScroll.isHidden, let superview else { return nil }
+        let local = convert(point, from: superview)
+        return listScroll.frame.contains(local) ? listScroll.hitTest(convert(local, to: listScroll.superview)) : nil
+    }
+
     // MARK: - Building
 
     private func buildBar() {

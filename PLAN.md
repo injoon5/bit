@@ -312,6 +312,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M0-12 | Op log protocol: `push`/`ack`/`ops`, `seq` assigned by the DO, dedupe by `opId`, HLC as a sortable string `wallMs-counter-node` | Simple, idempotent; LWW compares strings anywhere |
 | M0-13 | Bundle id `dev.ij5.bit` on both platforms | Same app for Handoff later |
 | M0-15 | Every page opens, including pages with children; its children nest under it in the sidebar (disclosure triangle on the Mac, outline disclosure with `.cell` style on iPhone, like folders in Notes: a tap on the row opens, only the chevron expands). Window subtitle shows the ancestor path | User request after M0. Matches the data model: nesting is `parentId`, not folders |
+| M0-16 | iPhone Library's Today row follows the design ("today2"): a stock subtitle list cell (Today + the date), a tasks-left ring and count as a trailing accessory, and a chevron. No icon, no Journal row; Journal opens from the bottom-bar calendar button (M1) | The M0 stub showed plain rows. The ring is a small custom view because UIKit has no circular progress control; the count is a stub until the "Due today" mirror (M1) |
 | M0-14 | iOS "go to top" uses `setContentOffset`, not `scrollRangeToVisible` | The latter doesn't scroll back to the start on a TextKit 2 `UITextView` (27.3) |
 
 **Answers after M0**

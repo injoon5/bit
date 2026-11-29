@@ -33,3 +33,9 @@ M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollecti
 `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` adds the feature tour
 ("Start here", pinned, and a page per feature) to whatever store it runs on;
 it skips if "Start here" already exists. Added to your own vault on 2026-11-29.
+
+M5 flags: `-BitSeedJournal N` (N daily notes before today, a few lines each, some tasks and a
+weekly repeating one), `-BitPage journal|tasks` (open the journal stream or Tasks),
+`-BitBench journal` (Mac: open the stream, then a scroll sweep over every day).
+Screen Time can shield bit's window from `shot.sh`; `-BitSnapshot <png> -BitQuitAfterSnapshot YES`
+draws the window from inside the app instead (stock checkboxes may be missing in it).

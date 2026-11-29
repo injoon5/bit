@@ -13,7 +13,6 @@ Continue bit (my notes app, iPhone + Mac). M4 is done on branch `m4`. Read these
 - **Tests** only for parser, merge, sync, store and renderer logic: few and meaningful. A new test must fail without its fix.
 - **Product principles.** Text is text: storage stays markdown, and properties travel as page fields. Sync stays invisible.
 - **Design.** Apple's standard sizes for most things; **no** accessibility or Dynamic Type work. No middle dots (·) in UI text. Stock components unless really needed.
-- **Subagents.** You may use up to 2 subagents at a time, both on Opus (e.g. one reads and digests the best-in-class book while you build; one audits a surface or drives the Simulator). Give each a complete brief, review what they return, and keep commits your own.
 - **Work autonomously.** Ask me only for real product/design decisions or credentials, and record decisions in PLAN §15f as M5-n. When I send feedback mid-session: fix it, commit, and tell me in one short message.
 - **Server and data:**
   - Deploying the Worker needs my OK each time.
@@ -22,6 +21,27 @@ Continue bit (my notes app, iPhone + Mac). M4 is done on branch `m4`. Read these
   - Use scratch stores and a `wrangler dev` scratch vault, never my notes. My real iPhone is signed in to bit.ij5.dev with real notes.
 - **Don't steal focus.** Use `-BitBackground YES` and avoid `open -n` and menu clicks unless needed. Never post HID events while I'm typing.
 - **Simulator.** Use the T3 device tools on the iPhone 17 Simulator. Take over a stale agent-device session; don't create another Simulator.
+
+## Team: you plus subagents
+
+- **Opus (high effort): at most 2 at a time.** Only they may write code. Brief each one completely (goal, files, decisions that apply, how to verify, what to report), and review what they return before merging.
+- **Sonnet: small tasks that are not coding.** Reading and digesting the book, searching the code, reviewing screenshots against the design notes, running benchmarks and collecting numbers. Never edits code.
+- **Worktrees.** Each Opus subagent works in its own git worktree (`isolation: "worktree"`) on its own branch (`m5-a`, `m5-b`). You merge their branches into `m5`, and only you commit on `m5`. Two gitignored things don't come with a worktree; link them in first:
+  - `Packages/TypstKit/BitTypstFFI.xcframework` (rebuilding takes minutes);
+  - `Config/Local.xcconfig` (the signing team).
+  Each worktree builds into its own `build/` folder, so builds don't collide.
+- **Locks file: `~/Desktop/bit/.agents/locks.txt`** (gitignored; create it). One line per claim, `resource | who | since (HH:MM) | note`. Claim before you use a shared thing, and delete your line when you're done; a line older than 30 minutes can be taken over. Shared things:
+  - `simulator` (the one iPhone 17 Simulator and its agent-device session);
+  - `mac-app` (a running bit.app: `tools/shot.sh` captures every bit window, so two at once ruins screenshots);
+  - `wrangler-8787` (`wrangler dev` on port 8787, with its scratch vault);
+  - `iphone` (installs on my real phone);
+  - `bench` (benchmarks need the machine quiet: nothing else may run during one).
+- **How to split M5:**
+  - **You (main):** first the BitKit side every UI needs: the store queries and models for the journal stream, the Tasks view (overdue, today, upcoming, no date, with dated rows), recurrence (next date on check), the property registry, manual property order and unlinked mentions, with their tests. Commit that on `m5` early, so the subagents branch from it. Then the Mac journal stream and the Mac Tasks view, merging, the final checks and the report.
+  - **Opus A (iPhone UI, owns `simulator` most of the time):** the iPhone journal stream, the Tasks view, the Library drill-in with bit's dotted-list look (12-1), and the calendar view on iPhone.
+  - **Opus B (Mac UI and the UX pass):** the calendar view on Mac, the manual property order and registry UI on both apps, then the UX pass (§20.6: cursors, hit targets) on both apps. Takes `simulator` from A through the locks file when it needs it.
+  - **Sonnet:** the best-in-class digest (§20.7; write `research/m5/best-in-class.md`, which you then apply), screenshot reviews, benchmark runs (holding `bench`).
+  - While the subagents build UI, you keep working too (the Mac pieces above). Don't wait idle on them.
 
 ## Part 1: follow-ups
 

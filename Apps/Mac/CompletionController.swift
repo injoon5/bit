@@ -70,6 +70,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             // Synchronous, so `/date` → `@` opens date completion right away.
             if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
             if command == .image { pickAttachments(for: textView) }
+            if command == .collection { pickCollection(for: textView) }
             return
         }
         let parent = (textView.window?.windowController as? MainWindowController)?.pageId
@@ -86,6 +87,32 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             let caret = trigger.range.lowerBound + (insertion as NSString).length
             textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
         }
+    }
+
+    /// /collection: a stock menu of collections at the caret; the choice
+    /// becomes a ` ```bit-view ``` ` block on its own lines (M4).
+    private func pickCollection(for textView: BitTextView) {
+        let collections = App.store.summaries().filter { $0.kind == .collection }
+        let menu = NSMenu()
+        if collections.isEmpty {
+            let none = NSMenuItem(title: "No collections yet (File ▸ New Collection)", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+        }
+        for c in collections {
+            for kind in CollectionView.Kind.allCases {
+                let item = MenuAction.item("\(c.displayTitle) — \(kind.title)") { [weak textView] in
+                    textView?.insertAttachmentLines([CollectionEmbed.markdown(collection: c.id, view: kind.rawValue)])
+                }
+                item.image = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)
+                if kind != .table { item.indentationLevel = 1 }
+                menu.addItem(item)
+            }
+        }
+        let caret = textView.firstRect(forCharacterRange: textView.selectedRange(), actualRange: nil)
+        guard let window = textView.window else { return }
+        let p = textView.convert(window.convertPoint(fromScreen: CGPoint(x: caret.minX, y: caret.minY)), from: nil)
+        menu.popUp(positioning: nil, at: p, in: textView)
     }
 
     /// /image: an open panel for images and PDFs; each becomes a line.
@@ -401,4 +428,17 @@ final class CompletionCell: NSTableCellView {
         let s = item.subtitle.isEmpty ? 0 : (item.subtitle as NSString).size(withAttributes: [.font: font]).width + 8
         return 6 + 18 + 6 + t + s + 8
     }
+}
+
+/// Menu items that run a closure.
+final class MenuAction: NSObject {
+    static let shared = MenuAction()
+    final class Box: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
+    static func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
+        item.target = shared
+        item.representedObject = Box(handler)
+        return item
+    }
+    @objc func run(_ sender: NSMenuItem) { (sender.representedObject as? Box)?.run() }
 }

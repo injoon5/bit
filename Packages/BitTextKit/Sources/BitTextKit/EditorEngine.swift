@@ -225,7 +225,7 @@ public final class EditorEngine: NSObject {
     private func nearTable(_ i: Int) -> Bool {
         for j in max(0, i - 1)...min(document.lines.count - 1, i + 1) {
             switch document.lines[j].style.block {
-            case .tableRow, .tableDelimiter, .tableAttributes: return true
+            case .tableRow, .tableDelimiter, .tableAttributes, .codeFence: return true
             default: continue
             }
         }
@@ -239,7 +239,7 @@ public final class EditorEngine: NSObject {
         storage.enumerateAttribute(.bitTable, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value != nil, range.length > 0 else { return }
             let r = document.lineIndices(touching: range.location..<NSMaxRange(range))
-            for i in r where tableByLine[i] == nil { stale.insert(i) }
+            for i in r where tableByLine[i] == nil && embedByLine[i] == nil { stale.insert(i) }
         }
         return stale
     }
@@ -269,16 +269,17 @@ public final class EditorEngine: NSObject {
     /// A caret that landed inside a table's (hidden) text moves past it, in
     /// the direction it was going, so typing never goes into the pipes.
     public func tableSnap(from old: Int, to new: Int) -> TableSnap? {
-        guard let t = tables.first(where: { $0.range.lowerBound <= new && new <= $0.range.upperBound }) else { return nil }
-        if new < old { return .move(max(0, t.range.lowerBound - 1)) }      // going up / left: the line before
-        return t.range.upperBound < storage.length ? .move(t.range.upperBound + 1) : .appendLine
+        let blocks = tables.map(\.range) + embeds.map(\.range)
+        guard let t = blocks.first(where: { $0.lowerBound <= new && new <= $0.upperBound }) else { return nil }
+        if new < old { return .move(max(0, t.lowerBound - 1)) }      // going up / left: the line before
+        return t.upperBound < storage.length ? .move(t.upperBound + 1) : .appendLine
     }
 
     /// Whether `caret` sits right after a table (start of the next line) or
     /// right before one (end of the previous line): deleting the newline there
     /// would merge text into the table.
     public func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
-        tables.contains { deletingForward ? $0.range.lowerBound == caret + 1 : $0.range.upperBound + 1 == caret }
+        (tables.map(\.range) + embeds.map(\.range)).contains { deletingForward ? $0.lowerBound == caret + 1 : $0.upperBound + 1 == caret }
     }
 
     /// Tables showing as views (not revealed), in document order.
@@ -287,17 +288,22 @@ public final class EditorEngine: NSObject {
         return tables.enumerated().filter { $0.offset != r }.map(\.element)
     }
 
-    private func isTableLine(_ i: Int) -> Bool { _ = tables; return tableByLine[i] != nil }
+    private func isTableLine(_ i: Int) -> Bool { _ = tables; _ = embeds; return tableByLine[i] != nil || embedByLine[i] != nil }
 
     private func tableMode(line i: Int, selection: Range<Int>?) -> MarkdownStyler.TableLineMode? {
         _ = tables
+        _ = embeds
+        if let n = embedByLine[i] {
+            let block = embedCache[n]
+            return i == block.lines.lowerBound ? .first(height: max(40, embedHeight?(block) ?? 120)) : .collapsed
+        }
         guard let n = tableByLine[i], n != revealedTable(selection) else { return nil }
         let block = tableCache[n]
         return i == block.lines.lowerBound ? .first(height: theme.tableHeight(rows: block.table.rows.count)) : .collapsed
     }
 
     private func tablesShownChanged() -> Bool {
-        let now = shownTables.map(\.range)
+        let now = shownTables.map(\.range) + embeds.map(\.range)
         defer { lastShown = now }
         return now != lastShown
     }
@@ -305,9 +311,67 @@ public final class EditorEngine: NSObject {
     /// Lines of every table touching `lines`, so a table restyles as a whole.
     private func expandToTables(_ lines: inout IndexSet) {
         _ = tables
+        _ = embeds
         for i in lines {
             if let n = tableByLine[i] { lines.insert(integersIn: tableCache[n].lines) }
+            if let n = embedByLine[i] { lines.insert(integersIn: embedCache[n].lines) }
         }
+    }
+
+    // MARK: - Collection views in the text (M4)
+
+    /// A ` ```bit-view collection=p:<id> view=<kind or id> ``` ` block: shown
+    /// as the collection's view over the space its first line reserves, like
+    /// a table (the caret skips it; its text never shows).
+    public struct EmbedBlock: Equatable {
+        public var lines: Range<Int>
+        public var range: Range<Int>
+        public var collectionId: String
+        public var view: String?
+    }
+
+    /// The view's height for a block (set by the text view, which owns the views).
+    public var embedHeight: ((EmbedBlock) -> CGFloat)?
+    private var embedVersion = -1
+    private var embedCache: [EmbedBlock] = []
+    private var embedByLine: [Int: Int] = [:]
+
+    public var embeds: [EmbedBlock] {
+        if embedVersion != editVersion {
+            embedCache = []
+            embedByLine = [:]
+            let text = storage.string as NSString
+            let lines = document.lines
+            var i = 0
+            while i < lines.count {
+                defer { i += 1 }
+                guard case .codeFence = lines[i].style.block else { continue }
+                let open = text.substring(with: NSRange(location: lines[i].start, length: lines[i].end - lines[i].start)).trimmingCharacters(in: .whitespaces)
+                guard open.hasPrefix("```bit-view") else { continue }
+                guard let close = (i + 1..<min(lines.count, i + 4)).first(where: { if case .codeFence = lines[$0].style.block { return true }; return false }) else { continue }
+                var id: String?, view: String?
+                for part in open.dropFirst(11).split(separator: " ") {
+                    let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+                    guard kv.count == 2 else { continue }
+                    if kv[0] == "collection" { id = kv[1].hasPrefix("p:") ? String(kv[1].dropFirst(2)) : kv[1] }
+                    if kv[0] == "view" { view = kv[1] }
+                }
+                guard let id else { continue }
+                let block = EmbedBlock(lines: i..<(close + 1), range: lines[i].start..<lines[close].end, collectionId: id, view: view)
+                for l in block.lines { embedByLine[l] = embedCache.count }
+                embedCache.append(block)
+                i = close
+            }
+            embedVersion = editVersion
+        }
+        return embedCache
+    }
+
+    /// The views' heights changed (rows arrived): restyle the blocks.
+    public func invalidateEmbeds() {
+        let lines = embeds.flatMap { Array($0.lines) }
+        guard !lines.isEmpty, !isComposing() else { return }
+        restyle(lines: lines.min()!..<(lines.max()! + 1), selection: styledSelection)
     }
 
     // MARK: - Display math (M3)

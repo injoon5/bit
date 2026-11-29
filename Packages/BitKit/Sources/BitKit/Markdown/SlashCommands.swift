@@ -4,7 +4,7 @@ import Foundation
 /// completion UI as `[[` and `@`. Every command is a plain markdown edit, so
 /// storage stays the text you'd have typed.
 public enum SlashCommand: String, Sendable, CaseIterable {
-    case table, task, heading, subheading, bullet, numbered, quote, callout, code, math, inlineMath, date, image, divider, link
+    case table, task, heading, subheading, bullet, numbered, quote, callout, code, math, inlineMath, date, image, collection, divider, link
 
     public var title: String {
         switch self {
@@ -21,6 +21,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .inlineMath: "Inline Math"
         case .date: "Date"
         case .image: "Image or PDF"
+        case .collection: "Collection View"
         case .divider: "Divider"
         case .link: "Link to Page"
         }
@@ -42,6 +43,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .inlineMath: "x.squareroot"
         case .date: "calendar"
         case .image: "photo"
+        case .collection: "square.grid.2x2"
         case .divider: "minus"
         case .link: "link"
         }
@@ -63,6 +65,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .inlineMath: "$x$"
         case .date: "@"
         case .image: ""
+        case .collection: "```bit-view"
         case .divider: "---"
         case .link: "[["
         }
@@ -84,6 +87,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .inlineMath: ["equation", "수식"]
         case .date: ["today", "day", "날짜"]
         case .image: ["photo", "picture", "pdf", "file", "이미지", "사진"]
+        case .collection: ["database", "view", "embed", "gallery", "board", "컬렉션", "데이터베이스"]
         case .divider: ["rule", "hr", "line", "구분선"]
         case .link: ["page", "링크"]
         }
@@ -191,8 +195,15 @@ extension EditCommands {
             return inline("@", caretAt: 1)
         case .link:
             return inline("[[", caretAt: 2)
-        case .image:
+        case .image, .collection:
             return inline("", caretAt: 0)   // the app opens a picker and inserts at the caret
         }
+    }
+}
+
+/// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).
+public enum CollectionEmbed {
+    public static func markdown(collection id: String, view: String = "table") -> String {
+        "```bit-view collection=p:\(id) view=\(view)\n```"
     }
 }

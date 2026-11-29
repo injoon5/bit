@@ -25,8 +25,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The rows or the view changed: the host lays out again (`fittingHeight`).
     public var onHeightChange: (() -> Void)?
     /// `bit-view` blocks: the view the block names, at most `maxRows` rows.
-    public var fixedViewId: String?
-    public var maxRows: Int?
+    public var fixedViewId: String? { didSet { if fixedViewId != oldValue { reload() } } }
+    public var maxRows: Int? { didSet { if maxRows != oldValue { reload() } } }
+    /// `bit-view` blocks: the switcher rewrites the block's `view=`; Remove deletes the block.
+    public var onChangeView: ((CollectionView.Kind) -> Void)?
+    public var onRemove: (() -> Void)?
     public var theme: EditorTheme { didSet { if theme != oldValue { reload() } } }
 
     private(set) var snap: CollectionSnapshot?
@@ -129,7 +132,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         bar.orientation = .horizontal
         bar.spacing = 6
         bar.alignment = .centerY
+        bar.menu = NSMenu()
+        bar.menu?.delegate = self
         addSubview(bar)
+        let click = NSClickGestureRecognizer(target: self, action: #selector(titleClicked))
+        titleLabel.addGestureRecognizer(click)
     }
 
     private func buildTable() {
@@ -222,7 +229,6 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         columns = CollectionSupport.columns(snap, view: current)
         titleLabel.stringValue = snap.page.title.isEmpty ? "Untitled" : snap.page.title
         titleLabel.isHidden = fixedViewId == nil
-        switcher.isHidden = fixedViewId != nil
         switcher.selectedSegment = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
         filterButton.item(at: 0)?.title = CollectionSupport.filterTitle(current)
         filterButton.contentTintColor = current.filters.isEmpty ? .secondaryLabelColor : .controlAccentColor
@@ -355,6 +361,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     @objc private func switchView(_ sender: NSSegmentedControl) {
         guard let snap, sender.selectedSegment >= 0 else { return }
         let kind = CollectionView.Kind.allCases[sender.selectedSegment]
+        if fixedViewId != nil {
+            // A block in a page: its own text says which view it shows.
+            let view = CollectionSupport.view(kind, in: snap)
+            if !snap.views.contains(where: { $0.id == view.id }) { CollectionSupport.save(view, in: snap) }
+            onChangeView?(kind)
+            return
+        }
         let view = CollectionSupport.view(kind, in: snap)
         CollectionSupport.setCurrentViewId(view.id, for: snap.page.id)
         if !snap.views.contains(where: { $0.id == view.id }) { CollectionSupport.save(view, in: snap) }
@@ -381,6 +394,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     @objc private func openCollection() { onOpen?(collectionId) }
+    @objc private func titleClicked() { onOpen?(collectionId) }
 
     @objc private func listClicked() {
         let r = list.clickedRow
@@ -423,7 +437,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public func menuNeedsUpdate(_ menu: NSMenu) {
         guard let snap else { return }
         var items: [CollectionSupport.MenuItem] = []
-        if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap, view: current) }
+        if menu === bar.menu {
+            items = [.init("Open \(titleLabel.stringValue)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }]
+            if let remove = onRemove { items += [.init("", inline: true), .init("Remove from Page", symbol: "trash", destructive: true) { remove() }] }
+        } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap, view: current) }
         else if menu === filterButton.menu { items = CollectionSupport.filterMenu(snap, view: current) }
         else if menu === table.headerView?.menu {
             let c = table.headerView.map { $0.column(at: $0.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) } ?? -1

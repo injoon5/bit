@@ -45,6 +45,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
         engine.onTablesChanged = { [unowned self] in setNeedsTableLayout() }
+        engine.embedHeight = { [unowned self] block in embedHeight(block) }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -253,8 +254,85 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if accessory.frame != frame { accessory.frame = frame }
     }
 
+    // MARK: - Collection views in the text (M4)
+
+    private var embedPanes: [MacCollectionPane] = []
+    private var embedHeights: [String: CGFloat] = [:]
+
+    private func layoutEmbeds() {
+        let blocks = engine.embeds
+        while embedPanes.count > blocks.count { embedPanes.removeLast().removeFromSuperview() }
+        guard !blocks.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let origin = textContainerOrigin
+        let width = textContainer?.size.width ?? bounds.width
+        for (n, block) in blocks.enumerated() {
+            let pane: MacCollectionPane
+            if n < embedPanes.count, embedPanes[n].collectionId == block.collectionId {
+                pane = embedPanes[n]
+            } else {
+                pane = MacCollectionPane(collectionId: block.collectionId, theme: engine.theme)
+                pane.maxRows = 8
+                if n < embedPanes.count { embedPanes[n].removeFromSuperview(); embedPanes[n] = pane } else { embedPanes.append(pane) }
+                addSubview(pane)
+            }
+            pane.theme = engine.theme
+            if pane.fixedViewId != (block.view ?? "table") { pane.fixedViewId = block.view ?? "table" }
+            let key = "\(block.collectionId)|\(block.view ?? "")"
+            pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
+            pane.onHeightChange = { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                let h = pane.fittingHeight(width: width) + 12
+                if abs((self.embedHeights[key] ?? 0) - h) > 0.5 {
+                    self.embedHeights[key] = h
+                    self.engine.invalidateEmbeds()
+                }
+            }
+            if embedHeights[key] == nil { pane.onHeightChange?() }
+            pane.onChangeView = { [weak self] kind in self?.rewriteEmbed(at: n, view: kind.rawValue) }
+            pane.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
+                  let fragment = tlm.textLayoutFragment(for: location) else { continue }
+            let f = fragment.layoutFragmentFrame
+            let frame = CGRect(x: origin.x, y: origin.y + f.minY + 6, width: width, height: max(40, (embedHeights[key] ?? 120) - 12))
+            if pane.frame != frame { pane.frame = frame }
+        }
+    }
+
+    private func embedHeight(_ block: EditorEngine.EmbedBlock) -> CGFloat {
+        embedHeights["\(block.collectionId)|\(block.view ?? "")"] ?? 120
+    }
+
+    /// The block's text, one undoable edit.
+    private func replaceBlock(_ range: Range<Int>, with replacement: String) {
+        let ns = NSRange(location: range.lowerBound, length: range.count)
+        guard NSMaxRange(ns) <= (string as NSString).length, shouldChangeText(in: ns, replacementString: replacement) else { return }
+        var sel = selectedRange()
+        let delta = (replacement as NSString).length - ns.length
+        if sel.location >= NSMaxRange(ns) { sel.location = max(0, sel.location + delta) }
+        isApplyingExternal = true
+        textStorage?.replaceCharacters(in: ns, with: replacement)
+        didChangeText()
+        setSelectedRange(NSRange(location: min(sel.location, (string as NSString).length), length: 0))
+        isApplyingExternal = false
+    }
+
+    private func rewriteEmbed(at n: Int, view: String) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        replaceBlock(blocks[n].range, with: CollectionEmbed.markdown(collection: blocks[n].collectionId, view: view))
+    }
+
+    private func removeEmbed(at n: Int) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        let r = blocks[n].range
+        let length = (string as NSString).length
+        replaceBlock(r.upperBound < length ? r.lowerBound..<(r.upperBound + 1) : max(0, r.lowerBound - 1)..<r.upperBound, with: "")
+    }
+
     private func layoutTables() {
         layoutTitleAccessory()
+        layoutEmbeds()
         let shown = engine.shownTables
         while tableViews.count > shown.count { tableViews.removeLast().removeFromSuperview() }
         guard !shown.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }

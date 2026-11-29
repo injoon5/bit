@@ -438,9 +438,10 @@ Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enab
 ### M1 follow-ups
 - [x] **iPhone keyboard bar rework**: Link · Task · Bold · Indent (hold: Outdent) · Hide, floating over the text (M2-7).
 - [x] **Mac popovers and search screens redesign**: Aa, icon picker, Open Quickly, completion, Trash (M2-1…M2-5).
-- [ ] iPhone: confirm the "title pill appears twice" on link taps is gone (build installed on the phone; waiting on you).
-- [ ] iPhone: tapping into search can stutter on device (same build; waiting on you; profile if it does).
+- [x] iPhone: the "title pill appears twice" on link taps is gone (confirmed on your phone).
+- [ ] iPhone: closing search (✕) still hitched on device. The results list no longer rebuilds during the dismiss animation; confirm on the phone, and profile if it persists.
 - [x] Revision restore UI: File ▸ Revert To / ⋯ ▸ Revert To (M2-9).
+- [ ] **Later (your note):** redesign the back-and-forth navigation interaction (back/forward history, day ‹ › stepping).
 - [x] Per-keystroke work: Latin was already at M0's level when measured side by side; skipping the caret check while composing saves ~0.5 ms on Korean (M2-8).
 - [ ] Print: synthetic oblique for Hangul italics in Typst (screen has it, the SF print doesn't) — with M3 print themes.
 - [ ] Try 3-Set (세벌식) once it's enabled.

@@ -23,6 +23,10 @@ enum App {
     static func prepare() async {
         let store = App.store
         if LaunchOptions.current.seed { try? await store.seedSamples() }
+        let extra = UserDefaults.standard.integer(forKey: "BitSeedExtra")
+        if extra > 0, store.summaries().count < extra {
+            for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
+        }
         try? await store.purgeTrash()
     }
 

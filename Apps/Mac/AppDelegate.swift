@@ -56,6 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 wc = newWindow(pageId: page)
             }
             NSApp.activate()
+            if ProcessInfo.processInfo.environment["BIT_DEBUG_LAYOUT"] != nil {
+                try? await Task.sleep(for: .seconds(1))
+                let w = wc.window!
+                benchLog("window frame \(w.frame) contentLayoutRect \(w.contentLayoutRect)")
+                benchLog("editor view \(wc.editor.view.convert(wc.editor.view.bounds, to: nil)) safe \(wc.editor.view.safeAreaInsets)")
+                benchLog("scroll \(wc.editor.scrollView.convert(wc.editor.scrollView.bounds, to: nil)) insets \(wc.editor.scrollView.contentInsets) auto \(wc.editor.scrollView.automaticallyAdjustsContentInsets)")
+            }
             runLaunchTasks(wc, options: options)
         }
     }
@@ -67,6 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(900))
                 if let caret { wc.editor.placeCaret(after: caret, selectingThrough: UserDefaults.standard.string(forKey: "BitSelectThrough")) }
                 if let popover = UserDefaults.standard.string(forKey: "BitShow") { wc.showForScreenshot(popover) }
+                let fraction = UserDefaults.standard.double(forKey: "BitScrollFraction")
+                if fraction > 0 {
+                    let sv = wc.editor.scrollView
+                    let maxY = (sv.documentView?.frame.height ?? 0) - sv.contentView.bounds.height
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: maxY * fraction))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
                 try? await Task.sleep(for: .milliseconds(900))
                 if let window = wc.window { Snapshot.write(window: window, to: path) }
                 if UserDefaults.standard.bool(forKey: "BitQuitAfterSnapshot") { NSApp.terminate(nil) }

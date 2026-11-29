@@ -25,13 +25,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         let root = NSView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = true
-        scrollView.backgroundColor = .textBackgroundColor
+        // The page has no fill of its own: the window's background shows through,
+        // as in Finder, so the toolbar matches the page at rest and its scroll
+        // edge effect only appears once text scrolls under it.
+        scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         document.textView = textView
         document.footer = footer
         document.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        document.wantsLayer = true
         document.autoresizingMask = [.width]
         textView.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
         textView.minSize = NSSize(width: 0, height: 0)
@@ -259,19 +260,16 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 final class EditorDocumentView: NSView {
     weak var textView: BitTextView?
     weak var footer: PageFooterView?
+    /// Space above the text when the page runs under the toolbar.
+    var topOffset: CGFloat = 0
 
     override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override var isOpaque: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-    }
 
     func layoutContents() {
         guard let textView, let footer, let clip = enclosingScrollView?.contentView else { return }
         let width = clip.bounds.width
         if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
+        if textView.frame.minY != topOffset { textView.setFrameOrigin(NSPoint(x: 0, y: topOffset)) }
         let column = textView.engine.theme.width.columnWidth
         let x = textView.textContainerInset.width
         let footerHeight = footer.isEmpty ? 0 : footer.fittingHeight(width: min(column, width - 2 * x))

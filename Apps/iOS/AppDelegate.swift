@@ -1,4 +1,5 @@
 import UIKit
+import BitKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -14,6 +15,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 /// Scene lifecycle is mandatory with the iOS 27 SDK.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var library: LibraryViewController?
+
+    static let pageActivity = "dev.ij5.bit.page"
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -24,15 +28,64 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         case "light": window.overrideUserInterfaceStyle = .light
         default: break
         }
+        _ = App.store
         let library = LibraryViewController()
+        self.library = library
         let nav = UINavigationController(rootViewController: library)
         nav.navigationBar.prefersLargeTitles = true
         window.rootViewController = nav
         window.makeKeyAndVisible()
         self.window = window
 
-        if let id = options.page, let page = SidebarPage.all.first(where: { $0.id == id }) {
-            library.open(page, animated: false)
+        let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
+        Task { @MainActor in
+            await App.prepare()
+            if !options.bench.isEmpty || options.exportPDF != nil {
+                library.openDetachedForBench()
+                return
+            }
+            if let id = await App.launchPage() {
+                library.open(id, animated: false)
+            } else if let restored, App.store.page(restored)?.trashedAt == nil, App.store.page(restored) != nil {
+                library.open(restored, animated: false)
+            } else if Settings.openToToday {
+                if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
+            }
+            if let what = UserDefaults.standard.string(forKey: "BitShow") {
+                try? await Task.sleep(for: .milliseconds(700))
+                library.showForScreenshot(what)
+            }
         }
+    }
+
+    /// The page on top comes back after the system ends the app.
+    func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
+        guard let nav = window?.rootViewController as? UINavigationController,
+              let editor = nav.topViewController as? EditorViewController, let id = editor.pageId else { return nil }
+        let activity = NSUserActivity(activityType: Self.pageActivity)
+        activity.userInfo = ["page": id]
+        return activity
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        NotificationCenter.default.post(name: .bitSaveNow, object: nil)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        NotificationCenter.default.post(name: .bitSaveNow, object: nil)
+    }
+}
+
+extension Notification.Name {
+    /// Editors save unsaved edits now (backgrounding).
+    static let bitSaveNow = Notification.Name("bit.saveNow")
+}
+
+/// Local settings (per device).
+enum Settings {
+    /// Q-A: "Open to: Library / Today".
+    static var openToToday: Bool {
+        get { UserDefaults.standard.bool(forKey: "BitOpenToToday") }
+        set { UserDefaults.standard.set(newValue, forKey: "BitOpenToToday") }
     }
 }

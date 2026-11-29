@@ -25,7 +25,7 @@ final class IOSBench {
     }
 
     private func openLong() async {
-        let text = SidebarPage.longText()
+        let text = LongText.value
         let t0 = CACurrentMediaTime()
         tv.load(text)
         let loadMs = (CACurrentMediaTime() - t0) * 1000
@@ -39,6 +39,16 @@ final class IOSBench {
             "toFirstFrameMs": r1((CACurrentMediaTime() - t0) * 1000),
             "estimatedHeightAtOpen": r1(tv.contentSize.height),
         ])
+        // M1: the whole document is laid out after open in idle chunks (M0-4).
+        var done: FullLayoutScheduler.Report?
+        tv.fullLayout.onComplete = { [weak tv] r in done = r; tv?.setNeedsLayout() }
+        let waitStart = CACurrentMediaTime()
+        while done == nil, CACurrentMediaTime() - waitStart < 5 { await frames(1) }
+        await frames(2)
+        if let done {
+            report.set("fullLayoutIdle", ["workMs": r1(done.totalMs), "chunks": done.chunks, "wallMs": r1(done.wallMs),
+                                          "heightAfter": r1(tv.contentSize.height)])
+        }
     }
 
     private func scrollSweep(key: String = "scrollSweep") async {
@@ -81,7 +91,7 @@ final class IOSBench {
 
     /// The escape hatch: full layout on open, then the same sweep and jumps.
     private func fullLayoutVariant() async {
-        tv.load(SidebarPage.longText())
+        tv.load(LongText.value)
         await frames(2)
         let before = tv.contentSize.height
         let t0 = CACurrentMediaTime()
@@ -103,7 +113,7 @@ final class IOSBench {
     }
 
     private func jumps() async {
-        tv.load(SidebarPage.longText())
+        tv.load(LongText.value)
         await frames(3)
         let end = (tv.text as NSString).length
         tv.selectedRange = NSRange(location: end, length: 0)
@@ -126,7 +136,7 @@ final class IOSBench {
     private func caretAccuracy() async {
         var results: [[String: Any]] = []
         for fraction in [0.5, 0.9, 0.99] {
-            tv.load(SidebarPage.longText())
+            tv.load(LongText.value)
             await frames(3)
             let maxY = tv.contentSize.height - tv.bounds.height
             tv.contentOffset = CGPoint(x: 0, y: maxY * fraction)
@@ -254,4 +264,10 @@ final class FrameDriver: NSObject {
             done = nil
         }
     }
+}
+
+
+/// The 20k-word benchmark document, built once.
+enum LongText {
+    static let value = SampleDocuments.longDocument()
 }

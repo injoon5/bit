@@ -11,7 +11,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     var onOpen: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
-    /// Chevron center and icon left edge of top-level rows (window coordinates).
+    /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
 
     private let outline = NSOutlineView()
@@ -146,32 +146,42 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         restoreExpansion(roots)
         if let selectedId { selectRow(for: selectedId) }
         isReloading = false
-        reportCellGeometry()
+        scheduleGeometryReport()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        reportCellGeometry()
+        scheduleGeometryReport()
     }
 
-    /// Reports, in window coordinates, the center of a top-level row's
-    /// disclosure chevron and the left edge of its icon, so the "New Page"
-    /// footer can put its `+` under the `>` and its label under the icons.
+    private var geometryReportPending = false
+
+    /// Never change other views' constraints from inside a layout pass (that
+    /// recursed into AppKit's layout until it trapped): report on the next turn.
+    private func scheduleGeometryReport() {
+        guard !geometryReportPending else { return }
+        geometryReportPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.geometryReportPending = false
+            self?.reportCellGeometry()
+        }
+    }
+
+    /// Reports, in window coordinates, the center of a top-level row's icon
+    /// and the left edge of its title, so the "New Page" footer can put its
+    /// `+` on the icon column and its label on the title column.
     private func reportCellGeometry() {
         guard outline.numberOfRows > 0 else { return }
-        outline.layoutSubtreeIfNeeded()
         let topLevel = (0..<outline.numberOfRows).first { row in
             guard let i = outline.item(atRow: row) as? Item else { return false }
             return outline.level(forRow: row) == (i.kind == .page ? 1 : 0) && i.kind != .section && !i.children.isEmpty
         }
         guard let row = topLevel,
               let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView,
-              let icon = cell.imageView, let image = icon.image else { return }
-        let chevron = outline.convert(outline.frameOfOutlineCell(atRow: row), to: nil)
+              let icon = cell.imageView, let title = cell.textField else { return }
         let slot = icon.convert(icon.bounds, to: nil)
-        // The glyph is centered in its slot (no scaling), so its left edge is:
-        let glyphLeft = slot.midX - image.size.width / 2
-        onCellGeometry?(chevron.midX, glyphLeft)
+        let text = title.convert(title.bounds, to: nil)
+        onCellGeometry?(slot.midX, text.minX)
     }
 
     private func restoreExpansion(_ items: [Item]) {

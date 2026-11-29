@@ -1,28 +1,30 @@
 import UIKit
 import BitKit
 
-/// The Library home (design D18 A), M0 stub: a stock inset-grouped list with
-/// outline disclosure. Recent cards, search and the toolbar come in M1.
+/// The Library home (D18 A, Q-A): Today, Pinned, Recent cards, Pages tree.
+/// Stock inset-grouped lists, an orthogonal card row, outline disclosure,
+/// context menus and swipe actions; the toolbar search field is quick open.
 final class LibraryViewController: UICollectionViewController {
 
+    nonisolated private enum Section: Hashable, Sendable { case today, pinned, recent, pages }
     nonisolated private enum Item: Hashable, Sendable {
         case today
-        case header(String)
-        case page(SidebarPage)
+        case pinned(String)
+        case recent(String)
+        case page(String)
     }
 
-    /// M0 stub. M1 counts these from the "Due today" mirror of dated tasks.
-    private let todayTasks = (done: 2, total: 5)
-    private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
+    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var tree = PageTree([])
+    private var recent: [RecentPage] = []
+    private var todayTasks = (done: 0, total: 0)
+    private var observations: [StoreObservation] = []
+    private var agendaObservation: StoreObservation?
+    private var expanded = Set(UserDefaults.standard.stringArray(forKey: "BitLibraryExpanded") ?? [])
+    private lazy var results = SearchResultsViewController { [weak self] id in self?.open(id, animated: true) }
 
     init() {
-        // The untitled first section is the Today card: no header row.
-        let layout = UICollectionViewCompositionalLayout { section, environment in
-            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-            config.headerMode = SidebarPage.sections[section].title == nil ? .none : .firstItemInSection
-            return .list(using: config, layoutEnvironment: environment)
-        }
-        super.init(collectionViewLayout: layout)
+        super.init(collectionViewLayout: UICollectionViewLayout())
         title = "Library"
     }
 
@@ -31,26 +33,127 @@ final class LibraryViewController: UICollectionViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let header = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, title in
-            var content = UIListContentConfiguration.header()
-            content.text = title
-            cell.contentConfiguration = content
+        collectionView.collectionViewLayout = makeLayout()
+        configureDataSource()
+        configureBars()
+        observations.append(App.store.observeSummaries { [weak self] s in
+            self?.tree = PageTree(s)
+            self?.applySnapshot()
+        })
+        observations.append(App.store.observeRecent(limit: 10) { [weak self] r in
+            self?.recent = r
+            self?.applySnapshot()
+        })
+        startAgenda()
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.startAgenda() }
         }
-        let pageCell = UICollectionView.CellRegistration<UICollectionViewListCell, SidebarPage> { cell, _, page in
-            var content = UIListContentConfiguration.cell()
-            content.text = page.title
-            content.image = UIImage(systemName: page.symbol)
-            cell.contentConfiguration = content
-            // Like folders in Notes: a page with children shows only the
-            // outline chevron. Tapping the row opens the page; only the
-            // chevron expands it (style .cell, not .header).
-            cell.accessories = page.children.isEmpty
-                ? [.disclosureIndicator()]
-                : [.outlineDisclosure(options: .init(style: .cell))]
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setToolbarHidden(false, animated: animated)
+    }
+
+    private func startAgenda() {
+        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+            guard let self else { return }
+            todayTasks = (tasks.filter(\.checked).count, tasks.count)
+            var snap = dataSource.snapshot()
+            if snap.itemIdentifiers.contains(.today) { snap.reconfigureItems([.today]); dataSource.apply(snap) }
         }
-        // Design D18 A, "today2": two lines (Today + the date), then the
-        // tasks-left ring and count, then the chevron. No icon.
-        let todayCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [todayTasks] cell, _, _ in
+    }
+
+    // MARK: - Bars
+
+    private func configureBars() {
+        let search = UISearchController(searchResultsController: results)
+        search.searchResultsUpdater = results
+        search.searchBar.placeholder = "Search"
+        search.searchBar.scopeButtonTitles = nil
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
+        // iOS 26+: the search field lives in the bottom toolbar and doubles as quick open.
+        navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+        definesPresentationContext = true
+
+        let journal = UIBarButtonItem(image: UIImage(systemName: "calendar"), primaryAction: UIAction { [weak self] _ in
+            self?.showJournal()
+        })
+        journal.accessibilityLabel = "Journal"
+        let compose = UIBarButtonItem(image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { [weak self] _ in
+            self?.newPage(parent: nil)
+        })
+        compose.accessibilityLabel = "New Page"
+        toolbarItems = [journal, .flexibleSpace(), navigationItem.searchBarPlacementBarButtonItem, .flexibleSpace(), compose]
+
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
+    }
+
+    private func moreMenu() -> UIMenu {
+        UIMenu(children: [
+            UIDeferredMenuElement.uncached { completion in
+                completion([
+                    UIMenu(title: "Open to", image: UIImage(systemName: "house"), children: [
+                        UIAction(title: "Library", state: Settings.openToToday ? .off : .on) { _ in Settings.openToToday = false },
+                        UIAction(title: "Today", state: Settings.openToToday ? .on : .off) { _ in Settings.openToToday = true },
+                    ]),
+                ])
+            },
+            UIAction(title: "Daily Template", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
+                Task { @MainActor in
+                    if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
+                }
+            },
+            UIAction(title: "Trash", image: UIImage(systemName: "trash")) { [weak self] _ in
+                self?.navigationController?.pushViewController(TrashViewController(), animated: true)
+            },
+            UIAction(title: "Export All as Markdown", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self else { return }
+                ShareExport.markdown(rootId: nil, name: Export.allName, from: self, sourceItem: navigationItem.rightBarButtonItem)
+            },
+        ])
+    }
+
+    // MARK: - Layout
+
+    private func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { [weak self] index, env in
+            guard let self, let section = dataSource?.sectionIdentifier(for: index) else {
+                return .list(using: .init(appearance: .insetGrouped), layoutEnvironment: env)
+            }
+            switch section {
+            case .recent:
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(160), heightDimension: .absolute(150)),
+                                                               subitems: [item])
+                let s = NSCollectionLayoutSection(group: group)
+                s.orthogonalScrollingBehavior = .continuous
+                s.interGroupSpacing = 10
+                s.contentInsets = .init(top: 4, leading: env.container.effectiveContentInsets.leading + 20, bottom: 18,
+                                        trailing: env.container.effectiveContentInsets.trailing + 20)
+                let header = NSCollectionLayoutBoundarySupplementaryItem(
+                    layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)),
+                    elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
+                header.contentInsets = .init(top: 0, leading: 20, bottom: 0, trailing: 20)
+                s.boundarySupplementaryItems = [header]
+                return s
+            default:
+                var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+                config.headerMode = section == .today ? .none : .supplementary
+                config.leadingSwipeActionsConfigurationProvider = { [weak self] ip in self?.leadingSwipe(ip) }
+                config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.trailingSwipe(ip) }
+                return .list(using: config, layoutEnvironment: env)
+            }
+        }
+    }
+
+    // MARK: - Cells
+
+    private func configureDataSource() {
+        let todayCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
+            guard let self else { return }
+            // M0-16 ("today2"): Today + the date, the tasks-left ring and count, a chevron.
             var content = UIListContentConfiguration.subtitleCell()
             content.text = "Today"
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
@@ -61,61 +164,289 @@ final class LibraryViewController: UICollectionViewController {
             content.directionalLayoutMargins.bottom = 11
             cell.contentConfiguration = content
             let left = todayTasks.total - todayTasks.done
-            let tasks = TasksLeftView(done: todayTasks.done, total: todayTasks.total)
-            cell.accessories = [
-                .customView(configuration: .init(customView: tasks, placement: .trailing(), reservedLayoutWidth: .actual)),
-                .disclosureIndicator(),
-            ]
-            cell.accessibilityValue = left == 1 ? "1 task left" : "\(left) tasks left"
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, indexPath, item in
-            switch item {
-            case .today: cv.dequeueConfiguredReusableCell(using: todayCell, for: indexPath, item: item)
-            case .header(let t): cv.dequeueConfiguredReusableCell(using: header, for: indexPath, item: t)
-            case .page(let p): cv.dequeueConfiguredReusableCell(using: pageCell, for: indexPath, item: p)
+            var accessories: [UICellAccessory] = []
+            if todayTasks.total > 0 {
+                let ring = TasksLeftView(done: todayTasks.done, total: todayTasks.total)
+                accessories.append(.customView(configuration: .init(customView: ring, placement: .trailing(), reservedLayoutWidth: .actual)))
             }
+            accessories.append(.disclosureIndicator())
+            cell.accessories = accessories
+            cell.accessibilityValue = todayTasks.total == 0 ? nil : (left == 1 ? "1 task left" : "\(left) tasks left")
         }
-        for (i, section) in SidebarPage.sections.enumerated() {
-            var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            func add(_ pages: [SidebarPage], to parent: Item?) {
-                snapshot.append(pages.map(Item.page), to: parent)
-                for p in pages where !p.children.isEmpty { add(p.children, to: .page(p)) }
+        let pageCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            guard let self else { return }
+            let id: String
+            switch item { case .pinned(let i), .page(let i): id = i; default: return }
+            guard let s = tree.all[id] else { return }
+            var content = UIListContentConfiguration.cell()
+            content.text = s.displayTitle
+            content.image = UIImage(systemName: s.symbol)
+            content.imageProperties.tintColor = s.tint
+            cell.contentConfiguration = content
+            let count = tree.childCount(of: id)
+            var accessories: [UICellAccessory] = []
+            if count > 0 {
+                accessories.append(.label(text: "\(count)", options: .init(isHidden: false, reservedLayoutWidth: .actual)))
             }
-            if let title = section.title {
-                let header = Item.header(title)
-                snapshot.append([header])
-                add(section.pages, to: header)
+            // Like folders in Notes (M0-15): a tap opens; only the chevron expands.
+            if case .page = item, count > 0 {
+                accessories.append(.outlineDisclosure(options: .init(style: .cell)))
             } else {
-                // Journal isn't a row on iPhone: the design opens daily notes
-                // from the calendar button in the bottom bar (M1).
-                snapshot.append([.today])
+                accessories.append(.disclosureIndicator())
             }
-            snapshot.expand(snapshot.items)
-            dataSource.apply(snapshot, to: i, animatingDifferences: false)
+            cell.accessories = accessories
+        }
+        let recentCell = UICollectionView.CellRegistration<RecentCardCell, Item> { [weak self] cell, _, item in
+            guard let self, case .recent(let id) = item, let r = recent.first(where: { $0.id == id }) else { return }
+            cell.configure(r)
+        }
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, ip in
+            guard let self, let section = dataSource.sectionIdentifier(for: ip.section) else { return }
+            var content = UIListContentConfiguration.prominentInsetGroupedHeader()
+            content.text = switch section { case .pinned: "Pinned"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
+            view.contentConfiguration = content
+        }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
+            switch item {
+            case .today: cv.dequeueConfiguredReusableCell(using: todayCell, for: ip, item: item)
+            case .recent: cv.dequeueConfiguredReusableCell(using: recentCell, for: ip, item: item)
+            default: cv.dequeueConfiguredReusableCell(using: pageCell, for: ip, item: item)
+            }
+        }
+        dataSource.supplementaryViewProvider = { cv, kind, ip in
+            cv.dequeueConfiguredReusableSupplementary(using: header, for: ip)
+        }
+        dataSource.sectionSnapshotHandlers.willExpandItem = { [weak self] item in
+            if case .page(let id) = item { self?.setExpanded(id, true) }
+        }
+        dataSource.sectionSnapshotHandlers.willCollapseItem = { [weak self] item in
+            if case .page(let id) = item { self?.setExpanded(id, false) }
         }
     }
+
+    private func setExpanded(_ id: String, _ on: Bool) {
+        if on { expanded.insert(id) } else { expanded.remove(id) }
+        UserDefaults.standard.set(Array(expanded), forKey: "BitLibraryExpanded")
+    }
+
+    private func applySnapshot() {
+        var sections: [Section] = [.today]
+        if !tree.pinned.isEmpty { sections.append(.pinned) }
+        if !recent.isEmpty { sections.append(.recent) }
+        sections.append(.pages)
+        var snap = NSDiffableDataSourceSnapshot<Section, Item>()
+        snap.appendSections(sections)
+        dataSource.apply(snap, animatingDifferences: false)
+
+        func apply(_ items: [Item], to section: Section) {
+            var s = NSDiffableDataSourceSectionSnapshot<Item>()
+            s.append(items)
+            dataSource.apply(s, to: section, animatingDifferences: false)
+        }
+        apply([.today], to: .today)
+        if sections.contains(.pinned) { apply(tree.pinned.map { .pinned($0.id) }, to: .pinned) }
+        if sections.contains(.recent) { apply(recent.map { .recent($0.id) }, to: .recent) }
+        var pages = NSDiffableDataSourceSectionSnapshot<Item>()
+        func add(_ nodes: [PageTree.Node], to parent: Item?) {
+            pages.append(nodes.map { .page($0.id) }, to: parent)
+            for n in nodes where !n.children.isEmpty { add(n.children, to: .page(n.id)) }
+        }
+        add(tree.roots, to: nil)
+        pages.expand(pages.items.filter { if case .page(let id) = $0 { return expanded.contains(id) }; return false })
+        dataSource.apply(pages, to: .pages, animatingDifferences: false)
+        // Titles and icons change without identity changes.
+        var all = dataSource.snapshot()
+        all.reconfigureItems(all.itemIdentifiers)
+        dataSource.apply(all, animatingDifferences: false)
+    }
+
+    // MARK: - Selection
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        switch dataSource.itemIdentifier(for: indexPath) {
-        case .today:
-            if let today = SidebarPage.all.first(where: { $0.id == "today" }) { open(today, animated: true) }
-        case .page(let page):
-            open(page, animated: true)
-        default:
-            break
+        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
+        switch item {
+        case .today: openToday()
+        case .pinned(let id), .recent(let id), .page(let id): open(id, animated: true)
         }
     }
 
-    func open(_ page: SidebarPage, animated: Bool) {
-        let editor = EditorViewController(page: page)
-        navigationController?.pushViewController(editor, animated: animated)
+    func open(_ id: String, animated: Bool) {
+        guard let nav = navigationController else { return }
+        let editor = EditorViewController(pageId: id)
+        if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
+        nav.pushViewController(editor, animated: animated)
+    }
+
+    func openToday() {
+        Task { @MainActor in
+            if let p = try? await App.store.dailyPage(DailyNotes.today()) { open(p.id, animated: true) }
+        }
+    }
+
+    func openDetachedForBench() {
+        navigationController?.pushViewController(EditorViewController(pageId: nil), animated: false)
+    }
+
+    func newPage(parent: String?) {
+        Task { @MainActor in
+            guard let page = try? await App.store.createPage(parentId: parent) else { return }
+            let editor = EditorViewController(pageId: page.id)
+            editor.startEditingTitle = true
+            navigationController?.pushViewController(editor, animated: true)
+        }
+    }
+
+    private func showJournal() {
+        let sheet = JournalSheet(days: Set(tree.journal.compactMap(\.dailyDate))) { [weak self] iso in
+            Task { @MainActor in
+                if let p = try? await App.store.dailyPage(iso) { self?.open(p.id, animated: true) }
+            }
+        }
+        present(UINavigationController(rootViewController: sheet), animated: true)
+    }
+
+    /// `-BitShow search|journal|context|icon` for screenshots.
+    func showForScreenshot(_ what: String) {
+        switch what {
+        case "search":
+            navigationItem.searchController?.isActive = true
+            let q = UserDefaults.standard.string(forKey: "BitQuery") ?? "sync"
+            navigationItem.searchController?.searchBar.text = q
+        case "journal": showJournal()
+        default: break
+        }
+    }
+
+    // MARK: - Context menus and swipe actions
+
+    private func pageId(at ip: IndexPath) -> String? {
+        switch dataSource.itemIdentifier(for: ip) {
+        case .pinned(let id), .recent(let id), .page(let id): id
+        default: nil
+        }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                                 point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let ip = indexPaths.first, let id = pageId(at: ip), let s = tree.all[id] else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: {
+            PagePreviewController(pageId: id)
+        }) { [weak self] _ in
+            guard let self else { return nil }
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip), onNewSubpage: { [weak self] in
+                self?.newPage(parent: id)
+            }, onDeleted: {})
+        }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView,
+                                 willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+                                 animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let id = configuration.identifier as? String else { return }
+        animator.addCompletion { [weak self] in self?.open(id, animated: true) }
+    }
+
+    private func leadingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let id = pageId(at: ip), let s = tree.all[id] else { return nil }
+        let pin = UIContextualAction(style: .normal, title: s.pinned ? "Unpin" : "Pin") { _, _, done in
+            Task { try? await App.store.setPinned(id, !s.pinned) }
+            done(true)
+        }
+        pin.image = UIImage(systemName: s.pinned ? "pin.slash.fill" : "pin.fill")
+        pin.backgroundColor = .systemOrange
+        return UISwipeActionsConfiguration(actions: [pin])
+    }
+
+    private func trailingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let id = pageId(at: ip), let s = tree.all[id] else { return nil }
+        // Full swipe trashes, with Undo instead of a confirmation (design 06).
+        let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
+            Task { @MainActor in
+                try? await App.store.trash(id)
+                self?.showUndoTrash(id, title: s.displayTitle)
+            }
+            done(true)
+        }
+        trash.image = UIImage(systemName: "trash.fill")
+        let move = UIContextualAction(style: .normal, title: "Move") { [weak self] _, _, done in
+            guard let self else { return done(false) }
+            present(UINavigationController(rootViewController: MovePageSheet(pageId: id)), animated: true)
+            done(true)
+        }
+        move.image = UIImage(systemName: "folder.fill")
+        move.backgroundColor = .systemIndigo
+        return UISwipeActionsConfiguration(actions: s.kind == .daily ? [trash] : [trash, move])
+    }
+
+    private func showUndoTrash(_ id: String, title: String) {
+        let alert = UIAlertController(title: nil, message: "“\(title)” moved to the Trash.", preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "Undo", style: .default) { _ in Task { try? await App.store.restore(id) } })
+        alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+        alert.popoverPresentationController?.sourceView = view
+        present(alert, animated: true)
+    }
+}
+
+/// A Recent card: icon, title, a few lines of the page, when it was edited.
+final class RecentCardCell: UICollectionViewCell {
+    private let icon = UIImageView()
+    private let title = UILabel()
+    private let preview = UILabel()
+    private let date = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        var bg = UIBackgroundConfiguration.listCell()
+        bg.backgroundColor = .secondarySystemGroupedBackground
+        bg.cornerRadius = 18
+        backgroundConfiguration = bg
+        icon.preferredSymbolConfiguration = .init(textStyle: .title3)
+        icon.contentMode = .left
+        title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+        title.adjustsFontForContentSizeCategory = true
+        preview.font = .preferredFont(forTextStyle: .caption1)
+        preview.textColor = .secondaryLabel
+        preview.numberOfLines = 3
+        date.font = .preferredFont(forTextStyle: .caption2)
+        date.textColor = .tertiaryLabel
+        let stack = UIStackView(arrangedSubviews: [icon, title, preview, UIView(), date])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.setCustomSpacing(8, after: icon)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ r: RecentPage) {
+        icon.image = UIImage(systemName: r.summary.symbol)
+        icon.tintColor = r.summary.tint ?? .tintColor
+        title.text = r.summary.displayTitle
+        preview.text = r.preview
+        date.text = r.updatedAt.formatted(.relative(presentation: .named))
+        accessibilityLabel = "\(r.summary.displayTitle), edited \(date.text ?? "")"
+        isAccessibilityElement = true
+    }
+}
+
+extension UIFont {
+    func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        UIFont(descriptor: fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]]), size: 0)
     }
 }
 
 /// The tasks-left ring and count on the Today row. A ring is the one piece the
 /// SDK has no stock control for (UIProgressView is a bar only).
-private final class TasksLeftView: UIView {
+final class TasksLeftView: UIView {
     private let track = CAShapeLayer()
     private let progress = CAShapeLayer()
     private let ring = UIView()

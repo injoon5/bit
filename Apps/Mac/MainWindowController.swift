@@ -25,7 +25,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = false
+        // Like Finder: the page runs under the toolbar, which matches it until you
+        // scroll (then the system scroll edge effect takes over).
+        window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.tabbingMode = .preferred
         window.tabbingIdentifier = "bit-main"
@@ -41,11 +43,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.allowsFullHeightLayout = true
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
-        sidebar.onCellGeometry = { [weak footer] chevron, icon in footer?.align(chevronCenter: chevron, iconLeft: icon) }
+        sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
         let editorItem = NSSplitViewItem(viewController: editor)
         editorItem.minimumThickness = 420
         // The editor never slides under the sidebar (research §2, option A).
         editorItem.automaticallyAdjustsSafeAreaInsets = false
+        // The progressive blur under the toolbar once text scrolls beneath it.
+        editorItem.addTopAlignedAccessoryViewController(SoftEdgeAccessory())
+
         splitViewController.addSplitViewItem(sidebarItem)
         splitViewController.addSplitViewItem(editorItem)
         splitViewController.splitView.autosaveName = "BitSplit"
@@ -328,12 +333,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 }
 
 /// The sidebar's bottom bar: "New Page", like the design (a stock split item
-/// accessory). Lined up with the tree: the `+` sits under the top-level rows'
-/// disclosure chevrons and the label starts where their icons start.
+/// accessory). Lined up with the tree: the `+` is centered on the top-level
+/// rows' icons and the label starts where their titles start.
 final class SidebarFooterController: NSSplitViewItemAccessoryViewController {
     private let row: SidebarActionRow
     private var plusCenter: NSLayoutConstraint!
     private var labelLeading: NSLayoutConstraint!
+    private var bottomInset: NSLayoutConstraint!
+    private var topInset: NSLayoutConstraint!
 
     init(target: MainWindowController) {
         row = SidebarActionRow(title: "New Page", symbol: "plus", target: target, action: #selector(MainWindowController.newPage(_:)))
@@ -343,30 +350,43 @@ final class SidebarFooterController: NSSplitViewItemAccessoryViewController {
         root.addSubview(row)
         plusCenter = row.icon.centerXAnchor.constraint(equalTo: root.leadingAnchor, constant: 24)
         labelLeading = row.label.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 44)
+        // The + sits as far from the window's bottom edge, and from the top of
+        // this bar, as from the window's left edge.
+        bottomInset = row.icon.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
+        topInset = row.icon.topAnchor.constraint(equalTo: root.topAnchor, constant: 16)
         NSLayoutConstraint.activate([
-            plusCenter, labelLeading,
+            plusCenter, labelLeading, bottomInset, topInset,
             row.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8),
-            row.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
-            row.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            row.topAnchor.constraint(greaterThanOrEqualTo: root.topAnchor),
         ])
         view = root
+        // Rows scrolling under the bar fade out instead of being cut off.
+        preferredScrollEdgeEffectStyle = .soft
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Positions from the outline, in window coordinates.
-    func align(chevronCenter: CGFloat, iconLeft: CGFloat) {
+    func align(iconCenter: CGFloat, titleLeft: CGFloat) {
         guard view.window != nil else {
             DispatchQueue.main.async { [weak self] in
-                if self?.view.window != nil { self?.align(chevronCenter: chevronCenter, iconLeft: iconLeft) }
+                if self?.view.window != nil { self?.align(iconCenter: iconCenter, titleLeft: titleLeft) }
             }
             return
         }
-        let c = view.convert(NSPoint(x: chevronCenter, y: 0), from: nil).x.rounded()
-        let l = view.convert(NSPoint(x: iconLeft, y: 0), from: nil).x.rounded()
-        if plusCenter.constant != c { plusCenter.constant = c }
-        if labelLeading.constant != l { labelLeading.constant = l }
+        let c = view.convert(NSPoint(x: iconCenter, y: 0), from: nil).x.rounded()
+        let l = view.convert(NSPoint(x: titleLeft, y: 0), from: nil).x.rounded()
+        if abs(plusCenter.constant - c) > 0.5 { plusCenter.constant = c }
+        if abs(labelLeading.constant - l) > 0.5 { labelLeading.constant = l }
+        // Window x of the glyph's left edge = its distance from the window's left edge.
+        let glyphWidth = row.icon.image?.size.width ?? 12
+        let inset = (iconCenter - glyphWidth / 2).rounded()
+        // This view's bottom may sit above the window's bottom edge; measure from the window.
+        let ownBottom = view.convert(NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), to: nil).y
+        let constant = -(inset - ownBottom).rounded()
+        if abs(bottomInset.constant - constant) > 0.5 { bottomInset.constant = constant }
+        if abs(topInset.constant - inset) > 0.5 { topInset.constant = inset }
     }
 }
 
@@ -390,9 +410,9 @@ final class SidebarActionRow: NSControl {
         }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.leadingAnchor.constraint(greaterThanOrEqualTo: icon.trailingAnchor, constant: 4),
             label.trailingAnchor.constraint(equalTo: trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
@@ -415,4 +435,21 @@ final class SidebarActionRow: NSControl {
     }
 
     override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
+}
+
+/// A zero-height top accessory on the editor pane that asks for the soft
+/// scroll edge effect (a progressive blur under the toolbar). The page has no
+/// fill of its own, so at rest the toolbar and page match, like Finder.
+final class SoftEdgeAccessory: NSSplitViewItemAccessoryViewController {
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        let v = NSView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.heightAnchor.constraint(equalToConstant: 0).isActive = true
+        view = v
+        preferredScrollEdgeEffectStyle = .soft
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }

@@ -62,8 +62,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         isHorizontallyResizable = false
         autoresizingMask = [.width]
         maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        drawsBackground = true
-        backgroundColor = .textBackgroundColor
+        // No fill: the window's background shows, so the toolbar and page match.
+        drawsBackground = false
         insertionPointColor = .controlAccentColor
         textContainerInset = NSSize(width: 24, height: 36)
         // Selection paints a background only. The default also recolors the

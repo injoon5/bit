@@ -2,13 +2,24 @@ import UIKit
 import BitKit
 import BitTextKit
 
-final class EditorViewController: UIViewController {
+/// A page in the iPhone editor. The formatting bar (Q10) is the keyboard's
+/// accessory and turns into the `[[` / `@` suggestion strip; the footer
+/// (agenda, backlinks) scrolls with the text.
+final class EditorViewController: UIViewController, BitTextViewCompletionDelegate {
 
-    let page: SidebarPage
+    let pageId: String?
     let textView = BitTextView(theme: .iPhone)
+    private var session: PageSession?
+    private let bar = FormattingBar()
+    private let footer = PageFooterView()
+    private var footerObservations: [StoreObservation] = []
+    private var contentObservation: NSKeyValueObservation?
+    private var completionItems: [CompletionItem] = []
+    private var trigger: CompletionTrigger?
+    var startEditingTitle = false
 
-    init(page: SidebarPage) {
-        self.page = page
+    init(pageId: String?) {
+        self.pageId = pageId
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
     }
@@ -23,23 +34,38 @@ final class EditorViewController: UIViewController {
         view.addSubview(textView)
         NSLayoutConstraint.activate([
             textView.topAnchor.constraint(equalTo: view.topAnchor),
-            textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        if let font = LaunchOptions.current.font { setFont(font) }
-        textView.load(page.body)
-
-        // M0: a stock pull-down menu. M1 replaces it with the "Aa" sheet (PLAN §1).
-        let fontMenu = UIMenu(title: "Font", options: .displayInline, children: PageFont.allCases.map { font in
-            UIAction(title: font == .sfPro ? "SF Pro" : "New York",
-                     state: textView.engine.theme.font == font ? .on : .off) { [weak self] _ in self?.setFont(font) }
-        })
-        let export = UIAction(title: "Export as PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
-            self?.exportPDF()
+        textView.addSubview(footer)
+        footer.onOpenPage = { [weak self] id in self?.openPage(id) }
+        contentObservation = textView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.layoutFooter() }
         }
-        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), menu: UIMenu(children: [fontMenu, export]))
-        navigationItem.rightBarButtonItems = [aa]
+
+        bar.textView = textView
+        bar.onPick = { [weak self] item in self?.accept(item) }
+        textView.inputAccessoryView = bar
+        textView.completionDelegate = self
+        textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
+        textView.callbacks.openPage = { [weak self] id in self?.openPage(id) }
+        textView.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
+
+        if let pageId {
+            let session = PageSession(pageId: pageId, textView: textView)
+            self.session = session
+            session.pageChanged = { [weak self] page in self?.pageChanged(page) }
+            pageChanged(session.page)
+            observeFooter(session.page)
+        } else {
+            textView.load(SampleDocuments.editorSample)
+        }
+        if let font = LaunchOptions.current.font { setTheme(font: font, width: nil) }
+
+        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.save() }
+        }
 
         let options = LaunchOptions.current
         if options.exportPDF != nil {
@@ -53,13 +79,392 @@ final class EditorViewController: UIViewController {
         }
     }
 
-    func setFont(_ font: PageFont) {
-        var theme = textView.engine.theme
-        theme.font = font
-        textView.engine.theme = theme
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if startEditingTitle {
+            startEditingTitle = false
+            textView.becomeFirstResponder()
+            let end = (textView.text as NSString).range(of: "\n").location
+            textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
+        }
     }
 
-    func exportPDF() {
-        PDFExport.run(markdown: textView.text, font: textView.engine.theme.font, from: self)
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        session?.save()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setToolbarHidden(true, animated: animated)
+    }
+
+    deinit {
+        MainActor.assumeIsolated { session?.close() }
+    }
+
+    // MARK: - Page
+
+    private var lastSettings: (String?, String?) = ("", "")
+
+    private func pageChanged(_ page: Page?) {
+        guard let page else { return }
+        // The title is the first line of the text; the bar stays quiet (like Notes).
+        navigationItem.backButtonTitle = page.kind == .template ? "Template" : page.displayTitle
+        configureItems(page)
+        if (page.font, page.width) != lastSettings {
+            lastSettings = (page.font, page.width)
+            setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro,
+                     width: page.width.flatMap(PageWidth.init(rawValue:)) ?? .standard)
+        }
+    }
+
+    private func setTheme(font: PageFont, width: PageWidth?) {
+        var theme = textView.engine.theme
+        theme.font = font
+        if let width { theme.width = width }
+        textView.engine.theme = theme
+        layoutFooter()
+    }
+
+    private func configureItems(_ page: Page) {
+        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in
+            self?.showSettings()
+        })
+        aa.accessibilityLabel = "Page settings"
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let s = App.store.summary(page.id) else { return completion([]) }
+                completion([PageActions.menu(for: s, from: self, sourceView: nil, onNewSubpage: { [weak self] in
+                    Task { @MainActor in
+                        guard let p = try? await App.store.createPage(parentId: s.id) else { return }
+                        let editor = EditorViewController(pageId: p.id)
+                        editor.startEditingTitle = true
+                        self?.navigationController?.pushViewController(editor, animated: true)
+                    }
+                }, onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
+                   extra: [UIAction(title: "Export as PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
+                       guard let self else { return }
+                       PDFExport.run(markdown: textView.text, font: textView.engine.theme.font, from: self)
+                   }])])
+            },
+        ]))
+        var items = [more, aa]
+        if let date = page.dailyDate {
+            let next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), primaryAction: UIAction { [weak self] _ in
+                self?.openDay(DailyNotes.adding(days: 1, to: date), replace: true)
+            })
+            next.accessibilityLabel = "Next day"
+            let prev = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), primaryAction: UIAction { [weak self] _ in
+                self?.openDay(DailyNotes.adding(days: -1, to: date), replace: true)
+            })
+            prev.accessibilityLabel = "Previous day"
+            items += [next, prev]
+        }
+        navigationItem.rightBarButtonItems = items
+    }
+
+    private func observeFooter(_ page: Page?) {
+        guard let page else { return }
+        var backlinks: [Backlink] = []
+        var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
+        let refresh = { [weak self] in
+            self?.footer.update(backlinks: backlinks, agenda: agenda)
+            self?.layoutFooter()
+        }
+        footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
+            backlinks = links
+            refresh()
+        })
+        if let date = page.dailyDate {
+            footerObservations.append(App.store.observeAgenda(date) { tasks in
+                agenda = tasks.filter { $0.page.id != page.id }
+                refresh()
+            })
+        }
+    }
+
+    /// The footer sits right under the text, inside the text view's bottom inset.
+    private func layoutFooter() {
+        let width = textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right
+        guard width > 0 else { return }
+        let height = footer.isEmpty ? 0 : footer.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+                                                                          withHorizontalFittingPriority: .required,
+                                                                          verticalFittingPriority: .fittingSizeLevel).height
+        let bottom = 48 + height
+        if abs(textView.textContainerInset.bottom - bottom) > 0.5 { textView.textContainerInset.bottom = bottom }
+        footer.isHidden = footer.isEmpty
+        footer.frame = CGRect(x: textView.textContainerInset.left, y: textView.contentSize.height - bottom + 8,
+                              width: width, height: height)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutFooter()
+    }
+
+    // MARK: - Navigation
+
+    private func openPage(_ id: String) {
+        guard App.store.page(id) != nil else { return }
+        navigationController?.pushViewController(EditorViewController(pageId: id), animated: true)
+    }
+
+    private func openDay(_ iso: String, replace: Bool = false) {
+        Task { @MainActor in
+            guard let page = try? await App.store.dailyPage(iso), let nav = navigationController else { return }
+            let editor = EditorViewController(pageId: page.id)
+            if replace {
+                var stack = nav.viewControllers
+                stack[stack.count - 1] = editor
+                nav.setViewControllers(stack, animated: false)
+            } else {
+                nav.pushViewController(editor, animated: true)
+            }
+        }
+    }
+
+    private func showSettings() {
+        guard let pageId else { return }
+        let sheet = PageSettingsSheet(pageId: pageId, text: textView.text)
+        let nav = UINavigationController(rootViewController: sheet)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        present(nav, animated: true)
+    }
+
+    // MARK: - Completion (the bar becomes a suggestion strip)
+
+    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
+        self.trigger = trigger
+        completionItems = trigger.map { Completion.items(for: $0, excluding: pageId) } ?? []
+        bar.show(suggestions: completionItems)
+    }
+
+    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
+        guard trigger != nil, !completionItems.isEmpty else { return false }
+        switch command {
+        case .accept: accept(completionItems[0])
+        case .cancel:
+            textView.closeCompletion()
+        case .up, .down:
+            return false
+        }
+        return true
+    }
+
+    private func accept(_ item: CompletionItem) {
+        guard let trigger else { return }
+        let parent = pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
+        textView.closeCompletion()
+        Task { @MainActor in
+            guard let insertion = await Completion.insertion(for: item, trigger: trigger, parentId: parent),
+                  trigger.range.upperBound <= (textView.text as NSString).length else { return }
+            let caret = trigger.range.lowerBound + (insertion as NSString).length
+            textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
+        }
+    }
+}
+
+/// The keyboard accessory (Q10): only what's hard to type on a phone.
+/// `[[` · `@` · task · indent · outdent · undo · done. While completing it
+/// shows a strip of suggestions instead (like QuickType).
+final class FormattingBar: UIInputView {
+    weak var textView: BitTextView?
+    var onPick: ((CompletionItem) -> Void)?
+    private let toolbar = UIToolbar()
+    private let strip = UIScrollView()
+    private let stack = UIStackView()
+    private var items: [CompletionItem] = []
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 50), inputViewStyle: .keyboard)
+        allowsSelfSizing = true
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        toolbar.setBackgroundImage(UIImage(), forToolbarPosition: .any, barMetrics: .default)
+        toolbar.setShadowImage(UIImage(), forToolbarPosition: .any)
+        func text(_ title: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
+            let item = UIBarButtonItem(title: title, primaryAction: UIAction { _ in action() })
+            item.setTitleTextAttributes([.font: UIFont.monospacedSystemFont(ofSize: 17, weight: .medium)], for: .normal)
+            item.accessibilityLabel = label
+            return item
+        }
+        func symbol(_ name: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
+            let item = UIBarButtonItem(image: UIImage(systemName: name), primaryAction: UIAction { _ in action() })
+            item.accessibilityLabel = label
+            return item
+        }
+        toolbar.items = [
+            text("[[", "Link to page") { [weak self] in self?.textView?.insertPageLink() },
+            text("@", "Date") { [weak self] in self?.textView?.insertDateMarker() },
+            symbol("checklist", "Task") { [weak self] in self?.textView?.formatTask() },
+            symbol("increase.indent", "Indent") { [weak self] in self?.textView?.indent(outdent: false) },
+            symbol("decrease.indent", "Outdent") { [weak self] in self?.textView?.indent(outdent: true) },
+            .flexibleSpace(),
+            symbol("arrow.uturn.backward", "Undo") { [weak self] in self?.textView?.undoManager?.undo() },
+            symbol("keyboard.chevron.compact.down", "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() },
+        ]
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        strip.showsHorizontalScrollIndicator = false
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.addSubview(stack)
+        strip.isHidden = true
+        addSubview(toolbar)
+        addSubview(strip)
+        NSLayoutConstraint.activate([
+            toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            toolbar.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            toolbar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            strip.topAnchor.constraint(equalTo: topAnchor),
+            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            stack.heightAnchor.constraint(equalToConstant: 38),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 50) }
+
+    func show(suggestions: [CompletionItem]) {
+        items = suggestions
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, item) in suggestions.enumerated() {
+            var config = i == 0 ? UIButton.Configuration.tinted() : UIButton.Configuration.gray()
+            config.title = item.title
+            config.subtitle = item.subtitle.isEmpty ? nil : item.subtitle
+            config.image = UIImage(systemName: item.symbol)
+            config.imagePadding = 6
+            config.preferredSymbolConfigurationForImage = .init(textStyle: .footnote)
+            config.cornerStyle = .capsule
+            config.titleLineBreakMode = .byTruncatingTail
+            config.subtitleLineBreakMode = .byTruncatingTail
+            config.titleTextAttributesTransformer = .init { a in
+                var a = a
+                a.font = .preferredFont(forTextStyle: .subheadline)
+                return a
+            }
+            config.subtitleTextAttributesTransformer = .init { a in
+                var a = a
+                a.font = .preferredFont(forTextStyle: .caption2)
+                return a
+            }
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
+            if let tint = item.tint { button.configuration?.imageColorTransformer = .init { _ in tint } }
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+            stack.addArrangedSubview(button)
+        }
+        let showing = !suggestions.isEmpty
+        strip.isHidden = !showing
+        toolbar.isHidden = showing
+        strip.contentOffset = .zero
+    }
+}
+
+/// Under the text: "Due today" (daily notes) and "Linked from N pages".
+final class PageFooterView: UIView {
+    var onOpenPage: ((String) -> Void)?
+    private let stack = UIStackView()
+    private(set) var isEmpty = true
+
+    init() {
+        super.init(frame: .zero)
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(backlinks: [Backlink], agenda: [TaskItem]?) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true)
+        guard !isEmpty else { return }
+        let line = UIView()
+        line.backgroundColor = .separator
+        line.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale).isActive = true
+        stack.addArrangedSubview(line)
+        if let agenda, !agenda.isEmpty {
+            stack.addArrangedSubview(header("Due today", detail: "\(agenda.filter(\.checked).count) of \(agenda.count)"))
+            for task in agenda {
+                var config = UIButton.Configuration.plain()
+                config.image = UIImage(systemName: task.checked ? "checkmark.circle.fill" : "circle")
+                config.imagePadding = 10
+                config.title = task.text
+                config.subtitle = task.page.displayTitle
+                config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+                config.baseForegroundColor = task.checked ? .secondaryLabel : .label
+                config.titleAlignment = .leading
+                let b = UIButton(configuration: config, primaryAction: UIAction { _ in
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { try? await App.store.toggleTask(task.page.id, line: task.line) }
+                })
+                b.configuration?.imageColorTransformer = .init { _ in task.checked ? .tintColor : .tertiaryLabel }
+                b.contentHorizontalAlignment = .leading
+                stack.addArrangedSubview(b)
+            }
+        }
+        if !backlinks.isEmpty {
+            let pages = Set(backlinks.map(\.source.id)).count
+            stack.addArrangedSubview(header(pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages", detail: nil))
+            for link in backlinks.prefix(30) {
+                var config = UIButton.Configuration.plain()
+                config.image = UIImage(systemName: link.source.symbol)
+                config.imagePadding = 8
+                config.title = link.source.displayTitle
+                config.subtitle = link.context
+                config.subtitleLineBreakMode = .byTruncatingTail
+                config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+                config.baseForegroundColor = .label
+                config.titleTextAttributesTransformer = .init { a in
+                    var a = a
+                    a.font = .preferredFont(forTextStyle: .body).withWeight(.medium)
+                    return a
+                }
+                config.subtitleTextAttributesTransformer = .init { a in
+                    var a = a
+                    a.foregroundColor = .secondaryLabel
+                    return a
+                }
+                let id = link.source.id
+                let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onOpenPage?(id) })
+                let tint = link.source.tint ?? .secondaryLabel
+                b.configuration?.imageColorTransformer = .init { _ in tint }
+                b.contentHorizontalAlignment = .leading
+                stack.addArrangedSubview(b)
+            }
+        }
+    }
+
+    private func header(_ text: String, detail: String?) -> UIView {
+        let label = UILabel()
+        label.text = text.uppercased()
+        label.font = .preferredFont(forTextStyle: .footnote).withWeight(.semibold)
+        label.textColor = .secondaryLabel
+        guard let detail else { return label }
+        let d = UILabel()
+        d.text = detail
+        d.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
+        d.textColor = .tertiaryLabel
+        let row = UIStackView(arrangedSubviews: [label, d, UIView()])
+        row.spacing = 8
+        return row
     }
 }

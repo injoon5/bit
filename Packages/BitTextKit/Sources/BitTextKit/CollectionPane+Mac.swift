@@ -296,7 +296,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
         rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
         columns = current.columns(snap.schema)
-        collectionTitle = snap.page.title.isEmpty ? PageText.untitled : snap.page.title
+        collectionTitle = snap.page.displayTitle
         titleLabel.title = collectionTitle
         titleLabel.toolTip = "Open \(collectionTitle)"
         titleLabel.isHidden = fixedViewId == nil
@@ -730,7 +730,7 @@ private final class TitleCell: NSTableCellView {
             .font: font, .foregroundColor: r.title.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.quaternaryLabelColor,
         ])
-        button.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)?
+        button.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 2, weight: .regular))
         button.contentTintColor = IconColor.platformColor(r.iconColor) ?? .tertiaryLabelColor
         button.setAccessibilityLabel("Open \(r.displayTitle)")
@@ -770,7 +770,7 @@ private final class ListCell: NSTableCellView {
     override var isFlipped: Bool { true }
 
     func configure(_ r: CollectionRow, meta text: String) {
-        icon.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)
+        icon.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)
         icon.contentTintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabelColor
         title.stringValue = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor

@@ -43,7 +43,7 @@ extension Store {
             guard let props = try? JSONDecoder().decode([String: PropValue].self, from: Data((row["props"] as String).utf8)) else { continue }
             if let parent: String = row["parentId"], let schema = columns[parent] {
                 // A row: values in use add options to its columns' names.
-                for def in schema where def.type == .select || def.type == .multiSelect {
+                for def in schema where def.type.hasOptions {
                     guard let v = props[def.key], var a = acc[def.name.lowercased()] else { continue }
                     for o in v.strings where !o.isEmpty && !a.options.contains(o) { a.options.append(o) }
                     acc[def.name.lowercased()] = a
@@ -51,12 +51,12 @@ extension Store {
                 continue
             }
             for (name, v) in props {
-                note(name, v.type, options: v.type == .select || v.type == .multiSelect ? v.strings : [])
+                note(name, v.type, options: v.type.hasOptions ? v.strings : [])
             }
         }
         return acc.values.map { a in
             let type = a.types.max { ($0.value, $1.key.rawValue) < ($1.value, $0.key.rawValue) }?.key ?? .text
-            return PropertyInfo(name: a.name, type: type, options: type == .select || type == .multiSelect ? a.options : [], uses: a.uses)
+            return PropertyInfo(name: a.name, type: type, options: type.hasOptions ? a.options : [], uses: a.uses)
         }.sorted { ($1.uses, $0.name.lowercased()) < ($0.uses, $1.name.lowercased()) }
     }
 

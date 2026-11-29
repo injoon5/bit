@@ -30,6 +30,25 @@ public enum TableLook {
     public static func chevron(descending: Bool) -> String { descending ? "chevron.down" : "chevron.up" }
     public static let chevronPointSize: CGFloat = 9
     public static let chevronGap: CGFloat = 4
+
+    /// A header's sort chevron in its text rect: trailing, or leading when the
+    /// column is right-aligned; the text keeps the rest.
+    static func chevronLayout(text: CGRect, chevron: CGSize, rightAligned: Bool) -> (chevronX: CGFloat, text: CGRect) {
+        var rest = text
+        rest.size.width -= chevron.width + chevronGap
+        if rightAligned { rest.origin.x += chevron.width + chevronGap }
+        return (rightAligned ? text.minX : text.maxX - chevron.width, rest)
+    }
+
+    /// The booktabs rules of a header row and `rows` rows, `width` wide: firm
+    /// rules above and below, the header's rule, hairlines between rows.
+    static func rules(rows: Int, rowHeight: CGFloat, width: CGFloat, hair: CGFloat) -> (firm: [CGRect], header: CGRect, between: [CGRect]) {
+        let firm = [CGRect(x: 0, y: 0, width: width, height: firmRuleWidth),
+                    CGRect(x: 0, y: rowHeight * CGFloat(rows + 1), width: width, height: firmRuleWidth)]
+        let header = CGRect(x: 0, y: rowHeight - hair, width: width, height: max(hair, headerRuleWidth))
+        let between = (1..<max(1, rows)).map { CGRect(x: 0, y: rowHeight * CGFloat($0 + 1) - hair, width: width, height: hair) }
+        return (firm, header, between)
+    }
 }
 
 /// How a table cell's markdown looks inside the table views (D8): inline

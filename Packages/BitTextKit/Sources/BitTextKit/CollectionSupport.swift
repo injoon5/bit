@@ -38,14 +38,10 @@ public enum CollectionSupport {
         return views.first { $0.id == currentViewId(ctx.pageId) } ?? views[0]
     }
 
-    /// The collection's view of a kind (`views` has one of each).
-    public static func view(_ kind: CollectionView.Kind, in ctx: CollectionContext) -> CollectionView {
-        ctx.views.first { $0.kind == kind } ?? CollectionView(id: kind.rawValue, kind: kind)
-    }
-
-    /// A view tab: that kind's view becomes the one this device shows.
+    /// A view tab: that kind's view (`views` has one of each) becomes the one this device shows.
     public static func switchView(to kind: CollectionView.Kind, in ctx: CollectionContext) {
-        setCurrentViewId(view(kind, in: ctx).id, for: ctx.pageId)
+        guard let view = ctx.views.first(where: { $0.kind == kind }) else { return }
+        setCurrentViewId(view.id, for: ctx.pageId)
     }
 
     // MARK: - Writes
@@ -260,7 +256,7 @@ public enum CollectionSupport {
                 MenuItem(t.title, symbol: t.symbol, checked: def.type == t) { update { $0.type = t } }
             }),
         ]
-        if def.type == .select || def.type == .multiSelect {
+        if def.type.hasOptions {
             items.append(MenuItem("Edit Options…", symbol: "list.bullet") {
                 ask(Prompt("Options (one per line)", value: def.options.joined(separator: "\n"), field: .lines)) { text in
                     let options = text.split(whereSeparator: { $0 == "\n" || $0 == "," }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

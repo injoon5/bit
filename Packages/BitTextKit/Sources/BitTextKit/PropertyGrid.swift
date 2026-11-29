@@ -40,11 +40,11 @@ public struct PropertyGrid {
     /// A loose page's select and multi-select offer the options its name has
     /// across the vault (3-1, M5-5). Read only when the rows change.
     private static func withRegistryOptions(_ rows: [Item]) -> [Item] {
-        guard rows.contains(where: { $0.def.type == .select || $0.def.type == .multiSelect }),
+        guard rows.contains(where: { $0.def.type.hasOptions }),
               let registry = CollectionSupport.store?.propertyRegistry() else { return rows }
         let byName = Dictionary(registry.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return rows.map { row in
-            guard row.def.type == .select || row.def.type == .multiSelect, let info = byName[row.def.name.lowercased()] else { return row }
+            guard row.def.type.hasOptions, let info = byName[row.def.name.lowercased()] else { return row }
             var def = row.def
             def.options = info.options
             return (def, row.value)
@@ -120,7 +120,7 @@ public struct PropertyGrid {
     public func addProperty(named name: String, type: PropType) {
         let n = PageText.nfc(name).trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, let id = page?.id else { return }
-        let options = (type == .select || type == .multiSelect)
+        let options = type.hasOptions
             ? (CollectionSupport.store?.propertyRegistry().first { $0.id == n.lowercased() }?.options ?? []) : []
         if let context {
             guard !context.schema.contains(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { return }

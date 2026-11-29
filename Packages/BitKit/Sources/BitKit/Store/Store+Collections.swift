@@ -33,10 +33,14 @@ extension Store {
     public func createCollection(title: String, parentId: String? = nil) async throws -> Page {
         let page = try await createPage(title: title, parentId: parentId, kind: .collection)
         return try await modify(page.id) { p, _ in
-            p.schema = [PropDef(name: "Status", type: .select, options: ["Not started", "In progress", "Done"]),
-                        PropDef(name: "Date", type: .date)]
+            p.schema = [Self.starterStatus(), PropDef(name: "Date", type: .date)]
             p.views = CollectionView.defaults
         }
+    }
+
+    /// The Status column a new collection starts with (a fresh key each time).
+    static func starterStatus() -> PropDef {
+        PropDef(name: "Status", type: .select, options: ["Not started", "In progress", "Done"])
     }
 
     /// Turns a page into a collection (its children become rows) or back.
@@ -44,7 +48,7 @@ extension Store {
         try await modify(id) { p, _ in
             guard p.kind == .note || p.kind == .collection else { return }
             p.kind = on ? .collection : .note
-            if on, p.schema == nil { p.schema = [PropDef(name: "Status", type: .select, options: ["Not started", "In progress", "Done"])] }
+            if on, p.schema == nil { p.schema = [Self.starterStatus()] }
             if on, p.views == nil { p.views = CollectionView.defaults }
         }
     }
@@ -160,7 +164,7 @@ public struct CollectionContext: Sendable, Equatable {
     public var pageId: String
     public var schema: [PropDef]
     public var views: [CollectionView]
-    public init(pageId: String, schema: [PropDef], views: [CollectionView]) {
+    init(pageId: String, schema: [PropDef], views: [CollectionView]) {
         self.pageId = pageId
         self.schema = schema
         self.views = views

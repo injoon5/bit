@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreText
+import BitKit
 #if os(macOS)
 import AppKit
 #else
@@ -239,7 +240,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                 context.closePath()
                 context.fillPath()
                 let kind = info.kind == .pdf ? "PDF" : info.kind == .missing ? "Downloading…" : "File"
-                drawText(info.name.isEmpty ? "Untitled" : info.name, at: CGPoint(x: icon.maxX + 12, y: r.midY - 2), size: 14,
+                drawText(info.name.isEmpty ? PageText.untitled : info.name, at: CGPoint(x: icon.maxX + 12, y: r.midY - 2), size: 14,
                          color: resolve(.bitText), maxWidth: r.width - 60, context: context)
                 drawText(kind, at: CGPoint(x: icon.maxX + 12, y: r.midY + 15), size: 11.5, color: resolve(.bitSecondary),
                          maxWidth: r.width - 60, context: context)

@@ -59,7 +59,7 @@ The real-input scripts (HID `CGEvent`s plus AX for caret placement and read-back
 - Sidebar from the store: Today (tasks-left count), Journal (last 30 days), Pinned, and the Pages tree with drag to reorder or nest, inline rename, context menu, and the icon & color popover.
 - Navigational back/forward, shown only when there's history. ‹ Today › appears on daily notes.
 - Aa popover with font, width, focus mode and counts.
-- ⌘O Open Quickly (fuzzy titles plus FTS hits with snippets).
+- Search at the top of the sidebar. Clicking it, or ⌘O, opens the Open Quickly panel over it (fuzzy titles plus FTS hits with snippets).
 - Backlinks and the "Due today" mirror under the page; word count.
 - Trash window; Markdown and PDF export.
 - Multiple windows and tabs with restoration.
@@ -120,7 +120,7 @@ The real-input scripts (HID `CGEvent`s plus AX for caret placement and read-back
 |---|---|
 | Mac, light | [mac-sample-light.png](screenshots/mac-sample-light.png) · [mac-today-light.png](screenshots/mac-today-light.png) |
 | Mac, dark | [mac-sample-dark.png](screenshots/mac-sample-dark.png) · [mac-long-sidebar-dark.png](screenshots/mac-long-sidebar-dark.png) · [mac-scrolled-soft-edge-dark.png](screenshots/mac-scrolled-soft-edge-dark.png) |
-| Mac popovers and panels | [mac-aa-popover.png](screenshots/mac-aa-popover.png) · [mac-quick-open.png](screenshots/mac-quick-open.png) · [mac-completion.png](screenshots/mac-completion.png) · [mac-icon-picker.png](screenshots/mac-icon-picker.png) |
+| Mac popovers and panels | [mac-sidebar-search-open.png](screenshots/mac-sidebar-search-open.png) · [mac-aa-popover.png](screenshots/mac-aa-popover.png) · [mac-quick-open.png](screenshots/mac-quick-open.png) · [mac-completion.png](screenshots/mac-completion.png) · [mac-icon-picker.png](screenshots/mac-icon-picker.png) |
 | iPhone | [iphone-library.png](screenshots/iphone-library.png) · [iphone-search.png](screenshots/iphone-search.png) · [iphone-today.png](screenshots/iphone-today.png) · [iphone-completion.png](screenshots/iphone-completion.png) · [iphone-formatting-bar.png](screenshots/iphone-formatting-bar.png) · [iphone-task-tapped.png](screenshots/iphone-task-tapped.png) |
 | Typst on device | [typst-device-sf.png](typst-device-sf.png) |
 
@@ -136,7 +136,9 @@ The real-input scripts (HID `CGEvent`s plus AX for caret placement and read-back
 
 ## 5. Not done in M1 (moved)
 
-- The keyboard bar rework (your note): keep only the items you'd actually use, and see if the black keyboard-style background can go. Moved to the M2 follow-ups.
+- The keyboard bar rework (your note): keep only the items you'd actually use, and see if the black keyboard-style background can go.
+- A redesign of every Mac popover and search screen (your note): Aa, icon picker, Open Quickly, completion, Trash.
+- Both are in PLAN §16 "M1 follow-ups".
 - No revision restore UI yet. Revisions are written (edit snapshots, merge losers).
 - Slash commands (`/table`, `/date`) are not in M1. They move to M3 with tables.
 - No share link in the Aa popover until M4 (it needs the server).

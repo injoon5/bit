@@ -2,8 +2,8 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// A page in the iPhone editor. The formatting bar (Q10) is the keyboard's
-/// accessory and turns into the `[[` / `@` suggestion strip; the footer
+/// A page in the iPhone editor. The formatting bar (Q10) floats above the
+/// keyboard and turns into the `[[` / `@` suggestion strip; the footer
 /// (agenda, backlinks) scrolls with the text.
 final class EditorViewController: UIViewController, BitTextViewCompletionDelegate {
 
@@ -47,9 +47,31 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             MainActor.assumeIsolated { self?.layoutFooter() }
         }
 
+        // The bar is not the keyboard's accessory (that draws an opaque band
+        // and clips the text at its top edge): it's a view of the page, pinned
+        // above the keyboard, so the text scrolls under the floating buttons
+        // with the stock soft edge effect behind them (M2-7).
         bar.textView = textView
         bar.onPick = { [weak self] item in self?.accept(item) }
-        textView.inputAccessoryView = bar
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.alpha = 0
+        bar.isHidden = true
+        view.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -4),
+            bar.heightAnchor.constraint(equalToConstant: FormattingBar.height),
+        ])
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = textView
+        edge.edge = .bottom
+        bar.addInteraction(edge)
+        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setBarVisible(showing) }
+            }
+        }
         textView.completionDelegate = self
         textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
         textView.callbacks.openPage = { [weak self] id in self?.openPage(id) }
@@ -79,6 +101,21 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
                 try? await Task.sleep(for: .milliseconds(600))
                 await IOSBench(editor: self).run(options.bench)
             }
+        }
+    }
+
+    /// The bar shows with the keyboard, only while this page's text is being
+    /// edited; the text gets the bar's height as bottom inset so the caret line
+    /// never ends up under it.
+    private func setBarVisible(_ visible: Bool) {
+        let show = visible && textView.isFirstResponder
+        guard show != !bar.isHidden || bar.alpha != (show ? 1 : 0) else { return }
+        if show { bar.isHidden = false }
+        let inset = show ? FormattingBar.height + 4 : 0
+        textView.contentInset.bottom = inset
+        textView.verticalScrollIndicatorInsets.bottom = inset
+        UIView.animate(withDuration: 0.2, animations: { self.bar.alpha = show ? 1 : 0 }) { _ in
+            if !show && self.bar.alpha == 0 { self.bar.isHidden = true }
         }
     }
 
@@ -276,8 +313,11 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 /// you use. Link · Task · Bold · Indent on the left (long-press Indent for
 /// Outdent), Hide Keyboard on the right. It's a clear view, not a keyboard-
 /// style `UIInputView`, so the glass buttons float over the page instead of
-/// sitting on a black strip. While completing, the row shows suggestions.
+/// sitting on a black strip. It lives in the page view, pinned above the
+/// keyboard (`keyboardLayoutGuide`), so the text scrolls under it. While
+/// completing, the row shows suggestions.
 final class FormattingBar: UIView {
+    static let height: CGFloat = 54
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
     private let tools = UIStackView()

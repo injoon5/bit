@@ -154,7 +154,21 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
 
     // MARK: - Reordering (3-2)
 
-    private var dragGhost: NSImageView?
+    private var dragGhost: NSView?
+
+    /// The lifted row: its image on a card of the window's color, with a soft shadow.
+    private func makeGhost(_ rowRect: CGRect) -> NSView {
+        let card = GhostCard(frame: rowRect.insetBy(dx: -6, dy: 0))
+        let image = NSImageView(frame: CGRect(x: 6, y: 0, width: rowRect.width, height: rowRect.height))
+        if let rep = bitmapImageRepForCachingDisplay(in: rowRect) {
+            cacheDisplay(in: rowRect, to: rep)
+            let i = NSImage(size: rowRect.size)
+            i.addRepresentation(rep)
+            image.image = i
+        }
+        card.addSubview(image)
+        return card
+    }
     private let insertionLine = InsertionLineView()
 
     /// A label was dragged: follow the mouse with the row's image, show where
@@ -163,17 +177,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
         guard canReorder, index < items.count, let window else { return }
         let h = Self.rowHeight
         let rowRect = CGRect(x: 0, y: CGFloat(index) * h, width: bounds.width, height: h)
-        let ghost = NSImageView()
-        if let rep = bitmapImageRepForCachingDisplay(in: rowRect) {
-            cacheDisplay(in: rowRect, to: rep)
-            let image = NSImage(size: rowRect.size)
-            image.addRepresentation(rep)
-            ghost.image = image
-        }
-        ghost.frame = rowRect
-        ghost.wantsLayer = true
-        ghost.alphaValue = 0.85
-        ghost.shadow = { let s = NSShadow(); s.shadowBlurRadius = 8; s.shadowOffset = NSSize(width: 0, height: -2); s.shadowColor = .black.withAlphaComponent(0.25); return s }()
+        let ghost = makeGhost(rowRect)
         addSubview(ghost)
         dragGhost = ghost
         labels[index].alphaValue = 0.3
@@ -438,6 +442,43 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
         return def.options.filter { $0.localizedCaseInsensitiveContains(substring) }
     }
 
+    /// Screenshots (`-BitShow propreorder|addproperty`): a row lifted mid-drag
+    /// over the gap it would land in, or the Add Property sheet with `name` typed.
+    public func showForScreenshot(_ what: String, name: String = "Ta") {
+        layoutSubtreeIfNeeded()
+        if what == "addproperty" {
+            askNewProperty(type: nil)
+            guard let alert = window?.attachedSheet, let box = Self.find(NSComboBox.self, in: alert.contentView) else { return }
+            box.stringValue = name
+            // What typing does: the completion, then the type of the name it completes to.
+            if let match = registryForAsk.first(where: { $0.name.lowercased().hasPrefix(name.lowercased()) }) {
+                box.stringValue = match.name
+                presetType(for: match.name)
+                if let editor = alert.fieldEditor(false, for: box) as? NSTextView {
+                    editor.setSelectedRange(NSRange(location: (name as NSString).length, length: (match.name as NSString).length - (name as NSString).length))
+                }
+            }
+            return
+        }
+        guard what == "propreorder", items.count > 2 else { return }
+        let h = Self.rowHeight
+        let rowRect = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+        let ghost = makeGhost(rowRect)
+        ghost.frame.origin.y = h * 1.55
+        addSubview(ghost)
+        labels[0].alphaValue = 0.3
+        cells[0].alphaValue = 0.3
+        insertionLine.frame = CGRect(x: -4, y: 2 * h - 3, width: bounds.width + 4, height: 6)
+        addSubview(insertionLine)
+    }
+
+    static func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+        guard let view else { return nil }
+        if let v = view as? T { return v }
+        for s in view.subviews { if let f = find(type, in: s) { return f } }
+        return nil
+    }
+
     /// `-BitShow cursors`.
     func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
         if let label = labels.first { report("label", label, NSPoint(x: label.bounds.maxX - 6, y: label.bounds.midY)) }
@@ -481,6 +522,25 @@ final class PropertyLabel: NSButton {
     }
 }
 
+/// The card under a dragged row.
+final class GhostCard: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        shadow = { let s = NSShadow(); s.shadowBlurRadius = 10; s.shadowOffset = NSSize(width: 0, height: -3); s.shadowColor = .black.withAlphaComponent(0.22); return s }()
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func draw(_ dirtyRect: NSRect) {
+        // Opaque: the rows it passes over must not show through.
+        NSColor.textBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        NSColor.separatorColor.setStroke()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6).stroke()
+    }
+}
+
 /// The insertion line a drag shows between rows (the look of a table's drop line).
 final class InsertionLineView: NSView {
     override var isFlipped: Bool { true }
@@ -493,6 +553,15 @@ final class InsertionLineView: NSView {
         ring.lineWidth = 1.5
         ring.stroke()
         CGRect(x: 6, y: mid - 1, width: bounds.width - 6, height: 2).fill()
+    }
+}
+#endif
+
+#if os(macOS)
+extension MacPropertiesView {
+    /// The first properties grid in a window (screenshots).
+    public static func first(in window: NSWindow) -> MacPropertiesView? {
+        OverlayChecks.all(MacPropertiesView.self, in: window.contentView ?? NSView()).first
     }
 }
 #endif

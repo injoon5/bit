@@ -94,11 +94,10 @@ public enum SlashCommand: String, Sendable, CaseIterable {
     }
 
     /// Commands matching `query`, best first (all of them for an empty query).
-    public static func matches(_ query: String, includeImage: Bool) -> [SlashCommand] {
-        let all = allCases.filter { includeImage || $0 != .image }
+    public static func matches(_ query: String) -> [SlashCommand] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return all }
-        let scored: [(SlashCommand, Int)] = all.compactMap { c in
+        guard !q.isEmpty else { return allCases }
+        let scored: [(SlashCommand, Int)] = allCases.compactMap { c in
             let best = ([c.title, c.rawValue] + c.aliases).compactMap { FuzzyMatch.score(q, $0) }.max()
             return best.map { (c, $0) }
         }

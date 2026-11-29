@@ -15,7 +15,6 @@ public enum HTMLRenderer {
     public struct Options: Sendable {
         /// `sf` → the system sans (Pretendard-like), `ny` → New York / Nanum Myeongjo.
         public var serif: Bool
-        public var lang: String?
         /// The page's properties grid (Q-E), already in order.
         public var properties: [(name: String, value: PropValue)]
         /// LaTeX → an `<svg>` (display or inline), or nil to show the source.
@@ -33,13 +32,12 @@ public enum HTMLRenderer {
         /// The share's own address, for `og:url` (link previews group by it).
         public var url: String? = nil
 
-        public init(serif: Bool = false, lang: String? = nil, properties: [(name: String, value: PropValue)] = [],
+        public init(serif: Bool = false, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
                     image: @escaping @Sendable (String) -> String? = { _ in nil },
                     collection: @escaping @Sendable (String) -> CollectionSnapshot? = { _ in nil },
                     footer: String? = nil) {
             self.serif = serif
-            self.lang = lang
             self.properties = properties
             self.math = math
             self.image = image
@@ -55,7 +53,7 @@ public enum HTMLRenderer {
         let doc = MarkdownDocument(text: units)
         let korean = PageText.stats(text).isMostlyKorean
         var ctx = Context(options: o, footnoteDefs: TypstRenderer.footnotes(doc, units))
-        ctx.korean = o.lang.map { $0 == "ko" } ?? korean
+        ctx.korean = korean
         let titleLine = doc.lines.first
         let title = titleLine.map { PageText.plain(Array(units[$0.start..<$0.end]), $0.style).trimmingCharacters(in: .whitespaces) } ?? ""
         var body = ""
@@ -76,7 +74,7 @@ public enum HTMLRenderer {
             body += "</ol></section>\n"
         }
         if let footer = o.footer { body += "<footer>\(esc(footer))</footer>\n" }
-        let lang = o.lang ?? (korean ? "ko" : "en")
+        let lang = korean ? "ko" : "en"
         // Link previews (Messages, KakaoTalk): the start of the text. The image and a
         // favicon come with bit's branding (PLAN §21).
         let description = String(PageText.preview(text, maxLength: 180))
@@ -406,7 +404,6 @@ public enum HTMLRenderer {
                         let u = Array(def.utf16)
                         var nested = Context(options: options, footnoteDefs: [:])
                         notes.append(nested.inline(u, LineParser.inline(u)))
-                        blobs += nested.blobs
                         number = notes.count
                         noteIndex[id] = number
                     }

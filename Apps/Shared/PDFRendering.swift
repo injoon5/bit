@@ -44,7 +44,7 @@ enum PDFRendering {
 
     /// What a page prints with: its own choice, or the default.
     static func choice(for page: Page?) -> PrintChoice {
-        PrintChoice(stored: page?.printTemplate, kind: page?.kind ?? .note)
+        PrintChoice(stored: page?.printTemplate)
     }
 
     /// The print font: the explicit choice, else the page's Aa font (SF Pro → Pretendard).

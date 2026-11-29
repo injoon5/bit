@@ -35,9 +35,6 @@ public enum PrintTemplate: String, Sendable, CaseIterable, Codable {
     func file(_ font: TypstRenderer.BodyFont) -> String {
         self == .simple ? (font == .sfPro ? "minimal" : "essay") : rawValue
     }
-
-    /// The default for a page: Simple.
-    public static func `default`(for kind: PageKind) -> PrintTemplate { .simple }
 }
 
 /// The print font for templates that offer one.
@@ -48,7 +45,7 @@ public enum PrintFont: String, Sendable, CaseIterable, Codable {
 
 /// What a page prints with, stored in its `printTemplate` field (synced):
 /// `"simple"`, or with an explicit font `"simple:serif"`. No font: the page's
-/// Aa font decides (SF Pro → Pretendard, New York → New York).
+/// Aa font decides (SF Pro → Pretendard, New York → New York). Nothing stored: Simple.
 public struct PrintChoice: Sendable, Equatable {
     public var template: PrintTemplate
     public var font: PrintFont?
@@ -58,11 +55,11 @@ public struct PrintChoice: Sendable, Equatable {
         self.font = font
     }
 
-    public init(stored: String?, kind: PageKind) {
+    public init(stored: String?) {
         let parts = (stored ?? "").split(separator: ":").map(String.init)
         // Names from earlier builds.
         let legacy = ["essay": PrintTemplate.simple, "minimal": .simple, "letter-sans": .letter, "daily": .simple]
-        template = parts.first.flatMap { PrintTemplate(rawValue: $0) ?? legacy[$0] } ?? .default(for: kind)
+        template = parts.first.flatMap { PrintTemplate(rawValue: $0) ?? legacy[$0] } ?? .simple
         font = parts.count > 1 ? PrintFont(rawValue: parts[1]) : (parts.first == "minimal" || parts.first == "letter-sans" ? .sans : nil)
     }
 
@@ -102,11 +99,6 @@ public enum TypstRenderer {
             return s
         }
         return load("common") + "\n" + load(t.file(font))
-    }
-
-    /// Kept for callers that only pick a font (M0–M2): the Simple template.
-    public static func render(_ markdown: String, font: BodyFont = .newYork) -> String {
-        render(markdown, options: Options(template: .simple, bodyFont: font))
     }
 
     public static func render(_ markdown: String, options: Options) -> String {

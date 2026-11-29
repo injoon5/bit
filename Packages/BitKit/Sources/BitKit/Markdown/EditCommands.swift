@@ -30,9 +30,6 @@ public enum CompletionTrigger: Sendable, Equatable {
     public var range: Range<Int> {
         switch self { case .link(let r, _), .date(let r, _), .slash(let r, _): r }
     }
-    public var query: String {
-        switch self { case .link(_, let q), .date(_, let q), .slash(_, let q): q }
-    }
 }
 
 /// Editor commands as pure functions of (text, parse, selection), shared by
@@ -194,7 +191,6 @@ public enum EditCommands {
 
     // MARK: - Tasks
 
-    /// Flips `[ ]` ↔ `[x]` on a task line (absolute offset of the box character).
     /// Checks or unchecks a task. Checking a repeating task (`@2026-12-01
     /// every week`, 5-4) writes its next date instead and leaves it unchecked.
     public static func toggleTask(text: NSString, document doc: MarkdownDocument, line index: Int,
@@ -229,17 +225,6 @@ public enum EditCommands {
         let doc = MarkdownDocument(text: ns)
         guard let edit = toggleTask(text: ns, document: doc, line: line, today: today) else { return nil }
         return ns.replacingCharacters(in: NSRange(location: edit.range.lowerBound, length: edit.range.count), with: edit.replacement)
-    }
-
-    /// The task line at `offset` whose drawn checkbox covers it, if any.
-    public static func taskLine(at offset: Int, document doc: MarkdownDocument) -> Int? {
-        guard !doc.lines.isEmpty else { return nil }
-        let i = doc.lineIndex(containing: offset)
-        let line = doc.lines[i]
-        guard case .task = line.style.block,
-              let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }) else { return nil }
-        let r = (line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)
-        return r.contains(offset) ? i : nil
     }
 
     // MARK: - ⌘B / ⌘I / ⌘K

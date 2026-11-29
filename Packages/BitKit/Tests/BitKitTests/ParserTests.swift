@@ -134,8 +134,8 @@ extension ParserTests {
             let t = EditCommands.completionTrigger(text: ns, document: MarkdownDocument(text), caret: ns.length)
             if case .slash = t { Testing.Issue.record("\(text) opened slash commands") }
         }
-        #expect(SlashCommand.matches("표", includeImage: true).first == .table)
-        #expect(SlashCommand.matches("todo", includeImage: true).first == .task)
+        #expect(SlashCommand.matches("표").first == .table)
+        #expect(SlashCommand.matches("todo").first == .task)
     }
 }
 

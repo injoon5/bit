@@ -212,34 +212,6 @@ extension MarkdownDocument {
         Self.blocks(self, 0..<lines.count, text)
     }
 
-    /// The table that line `index` belongs to, if any.
-    public func tableBlock(containingLine index: Int, in text: some UTF16Text) -> TableBlock? {
-        guard index < lines.count else { return nil }
-        switch lines[index].style.block {
-        case .tableRow, .tableDelimiter, .tableAttributes: break
-        default: return nil
-        }
-        var start = index
-        while start > 0 {
-            switch lines[start - 1].style.block {
-            case .tableRow, .tableDelimiter: start -= 1
-            default: return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-            }
-        }
-        return tableBlocksFrom(start, text).first { $0.lines.contains(index) }
-    }
-
-    private func tableBlocksFrom(_ start: Int, _ text: some UTF16Text) -> [TableBlock] {
-        var end = start
-        while end < lines.count {
-            switch lines[end].style.block {
-            case .tableRow, .tableDelimiter, .tableAttributes: end += 1
-            default: return Self.blocks(self, start..<end, text)
-            }
-        }
-        return Self.blocks(self, start..<end, text)
-    }
-
     private static func blocks(_ doc: MarkdownDocument, _ r: Range<Int>, _ text: some UTF16Text) -> [TableBlock] {
         var sub: [TableBlock] = []
         var i = r.lowerBound

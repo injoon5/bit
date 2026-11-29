@@ -330,7 +330,7 @@ enum Completion {
     static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
-            return SlashCommand.matches(query, includeImage: supportsImages).prefix(12).map {
+            return SlashCommand.matches(query).prefix(12).map {
                 CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
             }
         case .date(_, let query):
@@ -374,9 +374,6 @@ enum Completion {
             return Array(rows)
         }
     }
-
-    /// `/image` shows once pasting and picking images exist (M3 images).
-    nonisolated(unsafe) static var supportsImages = true
 
     /// The edit a slash command makes, from the text view's current text.
     static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {

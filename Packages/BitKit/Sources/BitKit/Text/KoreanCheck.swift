@@ -14,14 +14,12 @@ import Foundation
 public enum KoreanCheck {
 
     public struct Issue: Sendable, Hashable {
-        public enum Kind: Sendable, Hashable { case spelling, spacing }
         /// UTF-16 range in the checked text.
         public var range: Range<Int>
         /// The flagged text, as written.
         public var text: String
         /// Fixes, best first.
         public var replacements: [String]
-        public var kind: Kind
     }
 
     /// Issues in `text` (one paragraph or line), sorted, non-overlapping.
@@ -118,7 +116,7 @@ public enum KoreanCheck {
         let word = String(decoding: w.s, as: UTF16.self)
         func add(_ offset: Int, _ wrong: String, _ right: [String]) {
             let start = w.range.lowerBound + offset
-            issues.append(Issue(range: start..<(start + wrong.utf16.count), text: wrong, replacements: right, kind: .spelling))
+            issues.append(Issue(range: start..<(start + wrong.utf16.count), text: wrong, replacements: right))
         }
         for (wrong, right) in atWordStart where word.hasPrefix(wrong) {
             if let not = unlessFollowedBy[wrong], word.dropFirst(wrong.count).first == not { continue }
@@ -137,7 +135,7 @@ public enum KoreanCheck {
             let after = w.range.upperBound + 2
             let tail = after < units.count && isHangul(units[after]) ? Character(Unicode.Scalar(units[after])!) : nil
             if tail == nil || "이에은을간동째만쯤도까".contains(tail!) {
-                issues.append(Issue(range: w.range.lowerBound..<(w.range.upperBound + 2), text: "몇 일", replacements: ["며칠"], kind: .spelling))
+                issues.append(Issue(range: w.range.lowerBound..<(w.range.upperBound + 2), text: "몇 일", replacements: ["며칠"]))
             }
         }
         // -ㄹ께(요) → -ㄹ게(요)
@@ -158,7 +156,7 @@ public enum KoreanCheck {
             }
         } else if word == "않", w.spaceAfter, w.range.upperBound + 1 < units.count,
                   let n = Unicode.Scalar(units[w.range.upperBound + 1]), "하해했할되돼된될".unicodeScalars.contains(n) {
-            issues.append(Issue(range: w.range, text: "않", replacements: ["안"], kind: .spelling))
+            issues.append(Issue(range: w.range, text: "않", replacements: ["안"]))
         }
         // 삼가해 주세요 → 삼가 주세요; 삼가하시기 → 삼가시기
         if word.hasPrefix("삼가해") { add(0, "삼가해", ["삼가"]) }
@@ -180,7 +178,7 @@ public enum KoreanCheck {
         let word = String(decoding: s, as: UTF16.self)
         func add(_ r: Range<Int>, _ fixed: String) {
             let wrong = String(decoding: units[r], as: UTF16.self)
-            issues.append(Issue(range: r, text: wrong, replacements: [fixed], kind: .spacing))
+            issues.append(Issue(range: r, text: wrong, replacements: [fixed]))
         }
         let base = w.range.lowerBound
         let su: UInt16 = 0xC218, it: UInt16 = 0xC788, eop: UInt16 = 0xC5C6      // 수 있 없

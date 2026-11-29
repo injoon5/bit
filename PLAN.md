@@ -5,7 +5,7 @@
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
-> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-29 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
+> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-30 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
 
@@ -397,6 +397,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M2-27 | iPhone Library: drag a page to reorder or nest it (diffable reordering); Move… stays in the menus | Your note: move pages |
 | M2-28 | Access application "bit sign-in" covers only `bit.ij5.dev/api/auth`, ij5.dev login only (instant auth), your reusable "hl owner (no puzzle sign-in)" policy; the Worker runs only on the custom domain (`workers_dev: false`) | Defense in depth; one login path |
 | M2-29 | iPhone search: closing doesn't rebuild the results list during the dismiss animation | The hitch you saw on ✕ |
+| M2-30 | A caret on an empty line is a full body line tall (iPhone: `caretRect(for:)`; Mac: the `NSTextInsertionIndicator` frame); blank lines keep their compact 60% height | Your note: the caret looked tiny on empty lines. Blank lines are short by our design (M1), not Apple's, and the caret inherited it |
 
 ## 16. M1 plan (done)
 

@@ -309,6 +309,21 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
             typingAttributes = attributes
             matchEmptyCaret(attributes)
         }
+        DispatchQueue.main.async { [weak self] in self?.growEmptyLineCaret() }
+    }
+
+    /// TextKit 2 draws the caret with an `NSTextInsertionIndicator` sized to
+    /// the line. On an empty (deliberately short) line, make it a full body
+    /// line tall, centered on the line (M2-30).
+    private func growEmptyLineCaret() {
+        let sel = selectedRange()
+        guard sel.length == 0, let h = engine.emptyLineCaretHeight(at: sel.location),
+              let indicator = subviews.first(where: { $0 is NSTextInsertionIndicator }) else { return }
+        var f = indicator.frame
+        guard f.height < h - 0.5 else { return }
+        f.origin.y = f.midY - h / 2
+        f.size.height = h
+        indicator.frame = f
     }
 
     /// With no text there is nothing to take the caret's size from, so TextKit

@@ -121,6 +121,14 @@ public final class BitTextView: UITextView {
 
     /// "Go to top" (M0-14): `scrollRangeToVisible(0,0)` doesn't scroll back to
     /// the start on a TextKit 2 `UITextView` (27.3), so set the offset.
+    /// Full-height caret on an empty line (M2-30).
+    override public func caretRect(for position: UITextPosition) -> CGRect {
+        let r = super.caretRect(for: position)
+        let offset = self.offset(from: beginningOfDocument, to: position)
+        guard let h = engine.emptyLineCaretHeight(at: offset), h > r.height else { return r }
+        return CGRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h)
+    }
+
     public func scrollToTop(animated: Bool = false) {
         setContentOffset(CGPoint(x: 0, y: -adjustedContentInset.top), animated: animated)
     }

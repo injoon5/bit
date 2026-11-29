@@ -128,6 +128,17 @@ public final class EditorEngine: NSObject {
         styler.typingAttributes(in: document, caret: min(caret, storage.length), storage: storage)
     }
 
+    /// A caret on an empty line sits in a deliberately short blank line (60%
+    /// of a line, so blank lines don't open big gaps). The caret there should
+    /// still be a full body line tall: this is that height, or nil when the
+    /// caret's line has text (M2-30).
+    public func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
+        guard !document.lines.isEmpty, caret <= storage.length else { return nil }
+        let line = document.lines[document.lineIndex(containing: caret)]
+        guard case .blank = line.style.block else { return nil }
+        return theme.lineHeight(for: .paragraph, isTitle: false)
+    }
+
     /// `[[query` or `@query` right before `caret`, for completion.
     public func completionTrigger(caret: Int) -> CompletionTrigger? {
         EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)

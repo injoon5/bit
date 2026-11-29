@@ -273,6 +273,7 @@ struct CompletionItem: Hashable {
         case page(id: String, title: String)
         case create(title: String)
         case date(iso: String)
+        case slash(SlashCommand)
     }
     var title: String
     var subtitle: String
@@ -295,6 +296,10 @@ enum Completion {
     /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
     static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
         switch trigger {
+        case .slash(_, let query):
+            return SlashCommand.matches(query, includeImage: supportsImages).prefix(12).map {
+                CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
+            }
         case .date(_, let query):
             return DateQuery.suggestions(for: query).prefix(8).map {
                 CompletionItem(title: $0.label, subtitle: $0.iso == $0.label ? "" : $0.detail, symbol: "calendar",
@@ -327,9 +332,25 @@ enum Completion {
         }
     }
 
+    /// `/image` shows once pasting and picking images exist (M3 images).
+    nonisolated(unsafe) static var supportsImages = false
+
+    /// The edit a slash command makes, from the text view's current text.
+    static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
+        #if os(macOS)
+        let text = textView.string as NSString
+        #else
+        let text = textView.text as NSString
+        #endif
+        guard trigger.range.upperBound <= text.length else { return nil }
+        return EditCommands.slash(command, text: text, document: textView.engine.document, trigger: trigger.range)
+    }
+
     /// The text that replaces the trigger when `item` is picked. Creating a page writes it first.
     static func insertion(for item: CompletionItem, trigger: CompletionTrigger, parentId: String?) async -> String? {
         switch item.action {
+        case .slash:
+            return nil   // handled by `slashEdit`
         case .date(let iso):
             return "@\(iso)"
         case .page(let id, let title):

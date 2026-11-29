@@ -285,8 +285,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             Task { @MainActor in
                 let tv = editor.textView
                 @MainActor func log(_ label: String) {
-                    let ind = tv.subviews.first { $0 is NSTextInsertionIndicator }
-                    benchLog("emptycaret \(label): indicator \(ind.map { "\($0.frame)" } ?? "none") sel \(tv.selectedRange().location)")
+                    func find(_ v: NSView) -> NSView? {
+                        if v is NSTextInsertionIndicator { return v }
+                        for s in v.subviews { if let f = find(s) { return f } }
+                        return nil
+                    }
+                    let ind = tv.window?.contentView.flatMap(find)
+                    benchLog("emptycaret \(label): key \(tv.window?.isKeyWindow ?? false) indicator \(ind.map { "\($0.frame) in \(type(of: $0.superview!)) (tv? \($0.superview === tv))" } ?? "none") sel \(tv.selectedRange().location) emptyH \(tv.engine.emptyLineCaretHeight(at: tv.selectedRange().location) ?? -1)")
                 }
                 // The blank line after the first paragraph.
                 tv.moveRight(nil)

@@ -311,6 +311,11 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 
     private func accept(_ item: CompletionItem) {
         guard let trigger else { return }
+        if case .slash(let command) = item.action {
+            textView.closeCompletion()
+            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            return
+        }
         let parent = pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
         textView.closeCompletion()
         Task { @MainActor in

@@ -63,6 +63,13 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     private func accept(row: Int) {
         guard let trigger, let textView, items.indices.contains(row) else { return }
         let item = items[row]
+        if case .slash(let command) = item.action {
+            close()
+            textView.closeCompletion()
+            // Synchronous, so `/date` → `@` opens date completion right away.
+            if let edit = Completion.slashEdit(command, trigger: trigger, textView: textView) { textView.apply(edit) }
+            return
+        }
         let parent = (textView.window?.windowController as? MainWindowController)?.pageId
             .flatMap { App.store.summary($0) }.flatMap { $0.kind == .note ? $0.parentId : nil }
         close()

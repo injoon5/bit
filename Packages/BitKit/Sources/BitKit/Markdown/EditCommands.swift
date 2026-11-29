@@ -24,12 +24,14 @@ public enum CompletionTrigger: Sendable, Equatable {
     case link(range: Range<Int>, query: String)
     /// `range` covers `@query`.
     case date(range: Range<Int>, query: String)
+    /// `range` covers `/query` (slash commands, M3).
+    case slash(range: Range<Int>, query: String)
 
     public var range: Range<Int> {
-        switch self { case .link(let r, _), .date(let r, _): r }
+        switch self { case .link(let r, _), .date(let r, _), .slash(let r, _): r }
     }
     public var query: String {
-        switch self { case .link(_, let q), .date(_, let q): q }
+        switch self { case .link(_, let q), .date(_, let q), .slash(_, let q): q }
     }
 }
 
@@ -392,6 +394,8 @@ public enum EditCommands {
             }
             i -= 1
         }
+
+        if let slash = slashTrigger(units: units, line: line, caret: caret) { return slash }
 
         // `@` at a word start, then up to 16 date-ish characters with at most one space.
         var j = units.count - 1

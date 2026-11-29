@@ -111,3 +111,30 @@ struct SeededRandom: RandomNumberGenerator {
         return z ^ (z >> 31)
     }
 }
+
+extension ParserTests {
+    /// `/` opens slash commands only at a line start or after a space, and a
+    /// command rewrites the line as plain markdown.
+    @Test func slashCommandsEditTheLine() throws {
+        func run(_ text: String, _ command: SlashCommand) throws -> String {
+            let ns = text as NSString
+            let doc = MarkdownDocument(text)
+            let trigger = try #require(EditCommands.completionTrigger(text: ns, document: doc, caret: ns.length))
+            guard case .slash = trigger else { Testing.Issue.record("not a slash trigger: \(trigger)"); return text }
+            let edit = try #require(EditCommands.slash(command, text: ns, document: doc, trigger: trigger.range))
+            return ns.replacingCharacters(in: NSRange(location: edit.range.lowerBound, length: edit.range.count), with: edit.replacement)
+        }
+        #expect(try run("# T\n/ta", .table) == "# T\n| Column | Column |\n| --- | --- |\n|  |  |")
+        #expect(try run("# T\nBuy milk /task", .task) == "# T\n- [ ] Buy milk")
+        #expect(try run("# T\n- /h", .heading) == "# T\n## ")
+        #expect(try run("# T\nE = mc /math", .math) == "# T\nE = mc\n$$\n\n$$")
+        #expect(try run("# T\n오늘 /날짜", .date) == "# T\n오늘 @")
+        for text in ["# T\nand/or", "# T\nhttps://x", "# T\n`a /b`", "# T\n/two words"] {
+            let ns = text as NSString
+            let t = EditCommands.completionTrigger(text: ns, document: MarkdownDocument(text), caret: ns.length)
+            if case .slash = t { Testing.Issue.record("\(text) opened slash commands") }
+        }
+        #expect(SlashCommand.matches("표", includeImage: true).first == .table)
+        #expect(SlashCommand.matches("todo", includeImage: true).first == .task)
+    }
+}

@@ -77,9 +77,7 @@ final class IOSBench {
         await frames(3)
         var stats = FrameStats()
         stats.expected = 1.0 / Double(tv.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
-        var heights: [CGFloat] = []
-        var knobBack = 0
-        var lastKnob: CGFloat = 0
+        var track = SweepTrack()
         var y: CGFloat = -tv.adjustedContentInset.top
         var last: CFTimeInterval = 0
         let step: CGFloat = 40
@@ -87,27 +85,14 @@ final class IOSBench {
             if last > 0 { stats.intervals.append(ts - last) }
             last = ts
             let h = self.tv.contentSize.height
-            heights.append(h)
             let maxY = max(0, h - self.tv.bounds.height + self.tv.adjustedContentInset.bottom)
-            let knob = maxY > 0 ? y / maxY : 0
-            if knob + 0.0005 < lastKnob { knobBack += 1 }
-            lastKnob = knob
+            track.record(height: h, y: y, maxY: maxY)
             if y >= maxY { return false }
             y = min(maxY, y + step)
             self.tv.contentOffset = CGPoint(x: 0, y: y)
             return true
         }
-        var changes = 0
-        var maxJump: CGFloat = 0
-        for i in 1..<max(1, heights.count) where heights[i] != heights[i - 1] {
-            changes += 1
-            maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
-        }
-        report.set(key, stats.summary.merging([
-            "stepPt": step, "heightChanges": changes, "maxHeightJumpPt": round1(maxJump),
-            "heightMin": round1(heights.min() ?? 0), "heightMax": round1(heights.max() ?? 0),
-            "knobMovedBackwardFrames": knobBack,
-        ]) { a, _ in a })
+        report.set(key, stats.summary.merging(track.summary.merging(["stepPt": step]) { a, _ in a }) { a, _ in a })
     }
 
     /// The escape hatch: full layout on open, then the same sweep and jumps.
@@ -189,7 +174,7 @@ final class IOSBench {
                 tested += 1
                 guard let pos = tv.closestPosition(to: point) else { continue }
                 let got = tv.offset(from: tv.beginningOfDocument, to: pos)
-                if got == index { exact += 1; equivalent += 1 } else if onlyHidden(got, index) { equivalent += 1 } else {
+                if got == index { exact += 1; equivalent += 1 } else if onlyHiddenMarkers(between: got, index, in: tv.textStorage) { equivalent += 1 } else {
                     worst = max(worst, abs(got - index))
                 }
             }
@@ -199,25 +184,10 @@ final class IOSBench {
         report.set("tapToCaret", results)
     }
 
-    private func onlyHidden(_ a: Int, _ b: Int) -> Bool {
-        let lo = min(a, b), hi = max(a, b)
-        for i in lo..<hi {
-            let f = tv.textStorage.attribute(.font, at: i, effectiveRange: nil) as? UIFont
-            if (f?.pointSize ?? 10) >= 1 { return false }
-        }
-        return true
-    }
-
     private func imeProtocol() async {
         enum Step { case mark(String), commit(String) }
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
-        let s = SampleDocuments.editorSample as NSString
-        let spots: [(String, Int)] = [
-            ("after closing ** (bold)", NSMaxRange(s.range(of: "**quiet**"))),
-            ("before [[ link", s.range(of: "[[Craft").location),
-            ("after @date", NSMaxRange(s.range(of: "@2026-11-29"))),
-            ("task start", NSMaxRange(s.range(of: "- [ ] "))),
-        ]
+        let spots = imeSpots(in: SampleDocuments.editorSample)
         var results: [[String: Any]] = []
         for (name, location) in spots {
             tv.load(SampleDocuments.editorSample)
@@ -249,11 +219,6 @@ final class IOSBench {
         }
         tv.resignFirstResponder()
         report.set("imeProtocol", results)
-    }
-
-    private func frames(_ n: Int) async {
-        var c = 0
-        await FrameDriver().run { _ in c += 1; return c < n }
     }
 }
 
@@ -293,11 +258,6 @@ final class CollectionBench {
         tv.deleteBackward()
         report.set("collection", ["rows": rows, "view": view, "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs)])
         report.emit()
-    }
-
-    private func frames(_ n: Int) async {
-        var c = 0
-        await FrameDriver().run { _ in c += 1; return c < n }
     }
 }
 
@@ -373,9 +333,10 @@ final class JournalBench {
         report.emit()
         benchLog("journal done")
     }
+}
 
-    private func frames(_ n: Int) async {
-        var c = 0
-        await FrameDriver().run { _ in c += 1; return c < n }
-    }
+/// Waits `n` display refreshes.
+private func frames(_ n: Int) async {
+    var c = 0
+    await FrameDriver().run { _ in c += 1; return c < n }
 }

@@ -73,6 +73,57 @@ enum LongText {
     static let value = SampleDocuments.longDocument()
 }
 
+/// What a scroll sweep watches besides time: the content height before each
+/// step (estimates settling as text lays out) and the scroll knob moving
+/// backward while scrolling down.
+struct SweepTrack {
+    private(set) var heights: [CGFloat] = []
+    private(set) var knobBackwards = 0
+    private var lastKnob: CGFloat = 0
+
+    mutating func record(height: CGFloat, y: CGFloat, maxY: CGFloat) {
+        heights.append(height)
+        let knob = maxY > 0 ? y / maxY : 0
+        if knob + 0.0005 < lastKnob { knobBackwards += 1 }
+        lastKnob = knob
+    }
+
+    var summary: [String: Any] {
+        var changes = 0
+        var maxJump: CGFloat = 0
+        for i in 1..<max(1, heights.count) where heights[i] != heights[i - 1] {
+            changes += 1
+            maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
+        }
+        return ["heightChanges": changes, "maxHeightJumpPt": round1(maxJump),
+                "heightMin": round1(heights.min() ?? 0), "heightMax": round1(heights.max() ?? 0),
+                "knobMovedBackwardFrames": knobBackwards]
+    }
+}
+
+/// True when every character between `a` and `b` is a collapsed (zero-width)
+/// marker: a caret or tap that lands there is visually right.
+func onlyHiddenMarkers(between a: Int, _ b: Int, in storage: NSAttributedString) -> Bool {
+    let lo = min(a, b), hi = max(a, b)
+    guard hi <= storage.length else { return false }
+    for i in lo..<hi {
+        let f = storage.attribute(.font, at: i, effectiveRange: nil) as? PlatformFont
+        if (f?.pointSize ?? 10) >= 1 { return false }
+    }
+    return true
+}
+
+/// Where both IME benchmarks compose 한글 in the editor sample: next to hidden markers.
+func imeSpots(in sample: String) -> [(name: String, location: Int)] {
+    let s = sample as NSString
+    return [
+        ("after closing ** (bold)", NSMaxRange(s.range(of: "**quiet**"))),
+        ("before [[ link", s.range(of: "[[Craft").location),
+        ("after @date", NSMaxRange(s.range(of: "@2026-11-29"))),
+        ("task start", NSMaxRange(s.range(of: "- [ ] "))),
+    ]
+}
+
 /// Scrolls in fixed steps from `start` toward `end()` (read again before every
 /// step: the content can grow while it lays out), timing each step's
 /// main-thread work. `scroll(y)` scrolls there and forces layout and drawing.

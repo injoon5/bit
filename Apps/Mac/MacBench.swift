@@ -156,48 +156,27 @@ final class MacBench {
         // locked); a step slower than the frame budget is a dropped frame.
         var stats = FrameStats()
         stats.expected = 1.0 / 120
-        var heights: [CGFloat] = []
-        var knobBackwards = 0
-        var lastKnob: CGFloat = 0
+        var track = SweepTrack()
         let step: CGFloat = 40   // ≈ 4,800 pt/s at 120 Hz: a brisk trackpad scroll
         let clip = scrollView.contentView
         var y: CGFloat = 0
-        var i = 0
-        while true {
+        stats.intervals = await sweepSteps(from: 0, to: {
             let height = tv.frame.height
-            heights.append(height)
             let maxY = max(0, height - clip.bounds.height)
-            let knob = maxY > 0 ? y / maxY : 0
-            if knob + 0.0005 < lastKnob { knobBackwards += 1 }
-            lastKnob = knob
-            if y >= maxY { break }
-            y = min(maxY, y + step)
-            let t0 = CACurrentMediaTime()
+            track.record(height: height, y: y, maxY: maxY)
+            return maxY
+        }, by: step, yieldEvery: 8) { next in
+            y = next
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
             tv.window?.layoutIfNeeded()
             tv.window?.displayIfNeeded()
-            stats.intervals.append(CACurrentMediaTime() - t0)
-            i += 1
-            if i % 8 == 0 { await Task.yield() }
         }
-        var changes = 0
-        var maxJump: CGFloat = 0
-        for i in 1..<max(1, heights.count) where heights[i] != heights[i - 1] {
-            changes += 1
-            maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
-        }
-        report.set(key, stats.summary.merging([
+        report.set(key, stats.summary.merging(track.summary.merging([
             "method": "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
             "stepPt": step,
-            "heightChanges": changes,
-            "maxHeightJumpPt": round1(maxJump),
-            "heightMin": round1(heights.min() ?? 0),
-            "heightMax": round1(heights.max() ?? 0),
-            "heightAtEnd": round1(heights.last ?? 0),
-            "knobMovedBackwardFrames": knobBackwards,
-        ]) { a, _ in a })
-
+            "heightAtEnd": round1(track.heights.last ?? 0),
+        ]) { a, _ in a }) { a, _ in a })
     }
 
     private func jumps() async {
@@ -316,7 +295,7 @@ final class MacBench {
             }
             await frames(2)
             let got = tv.selectedRange().location
-            if got == index { clickExact += 1; clickEquivalent += 1 } else if onlyHiddenBetween(got, index) {
+            if got == index { clickExact += 1; clickEquivalent += 1 } else if let storage = tv.textStorage, onlyHiddenMarkers(between: got, index, in: storage) {
                 clickEquivalent += 1
             } else {
                 let d = abs(got - index)
@@ -328,17 +307,6 @@ final class MacBench {
         }
         return ["at": label, "tested": tested, "apiExact": apiExact, "clickExact": clickExact,
                 "clickVisuallyCorrect": clickEquivalent, "worstMissChars": worstChars, "worstExample": worstExample]
-    }
-
-    /// True when every character between a and b is a collapsed (zero-width) marker.
-    private func onlyHiddenBetween(_ a: Int, _ b: Int) -> Bool {
-        let lo = min(a, b), hi = max(a, b)
-        guard let storage = tv.textStorage, hi <= storage.length else { return false }
-        for i in lo..<hi {
-            let f = storage.attribute(.font, at: i, effectiveRange: nil) as? NSFont
-            if (f?.pointSize ?? 10) >= 1 { return false }
-        }
-        return true
     }
 
     private func visibleCharacterRange(in rect: CGRect) -> ClosedRange<Int>? {
@@ -600,13 +568,7 @@ final class MacBench {
         ctx.selectedKeyboardInputSource = id
         await frames(5)
         var results: [[String: Any]] = []
-        let s = tv.string as NSString
-        let spots: [(String, Int)] = [
-            ("after closing ** (bold)", NSMaxRange(s.range(of: "**quiet**"))),
-            ("before [[ link", s.range(of: "[[Craft").location),
-            ("after @date", NSMaxRange(s.range(of: "@2026-11-29"))),
-            ("task start", NSMaxRange(s.range(of: "- [ ] "))),
-        ]
+        let spots = imeSpots(in: tv.string)
         // g k s r m f → ㅎ ㅏ ㄴ ㄱ ㅡ ㄹ = 한글, then space commits.
         let keys: [(UInt16, String)] = [(5, "g"), (40, "k"), (1, "s"), (15, "r"), (46, "m"), (3, "f"), (49, " ")]
         for (name, location) in spots {

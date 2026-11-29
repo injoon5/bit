@@ -28,7 +28,7 @@ extension Store {
 
     // MARK: - Collections
 
-    /// A new collection page with a starter schema and the three views.
+    /// A new collection page with a starter schema and the default views.
     @discardableResult
     public func createCollection(title: String, parentId: String? = nil) async throws -> Page {
         let page = try await createPage(title: title, parentId: parentId, kind: .collection)
@@ -141,11 +141,31 @@ extension Store {
 
 /// A collection page and its rows at one moment.
 public struct CollectionSnapshot: Sendable, Equatable {
-    public var page: Page
+    public var page: Page { didSet { views = CollectionView.complete(page.views) } }
     public var rows: [CollectionRow]
-    public init(page: Page, rows: [CollectionRow]) { self.page = page; self.rows = rows }
+    /// The page's views, one of every kind (`CollectionView.complete`).
+    public private(set) var views: [CollectionView]
+    public init(page: Page, rows: [CollectionRow]) {
+        self.page = page
+        self.rows = rows
+        views = CollectionView.complete(page.views)
+    }
     public var schema: [PropDef] { page.schema ?? [] }
-    public var views: [CollectionView] { CollectionView.complete(page.views) }
+    public var context: CollectionContext { .init(pageId: page.id, schema: schema, views: views) }
+}
+
+/// What the collection menus and writes need of a collection: its id,
+/// schema and views (a collection pane's snapshot, or a row's parent page).
+public struct CollectionContext: Sendable, Equatable {
+    public var pageId: String
+    public var schema: [PropDef]
+    public var views: [CollectionView]
+    public init(pageId: String, schema: [PropDef], views: [CollectionView]) {
+        self.pageId = pageId
+        self.schema = schema
+        self.views = views
+    }
+    public init(page: Page) { self.init(pageId: page.id, schema: page.schema ?? [], views: CollectionView.complete(page.views)) }
 }
 
 /// A page with a share link, as the share uploader watches it.

@@ -19,8 +19,7 @@ import BitKit
 /// a day's empty space adds a row dated that day.
 final class CalendarGridView: NSView, CursorProviding {
 
-    var grid = MonthGrid(year: 2026, month: 1, firstWeekday: 2) { didSet { if grid != oldValue { rebuildDays() } } }
-    var firstWeekday = 2 { didSet { if firstWeekday != oldValue { rebuildDays() } } }
+    var grid = MonthGrid(year: 2026, month: 1, firstWeekday: 2) { didSet { if grid != oldValue { needsDisplay = true } } }
     var byDay: [String: [CollectionRow]] = [:] { didSet { needsDisplay = true } }
     var today = DailyNotes.today() { didSet { if today != oldValue { needsDisplay = true } } }
     /// `bit-view` blocks: shorter days, two chips.
@@ -28,8 +27,8 @@ final class CalendarGridView: NSView, CursorProviding {
     var onOpen: ((String) -> Void)?
     var onNew: ((String) -> Void)?
 
-    /// The 42 days shown (six weeks), and whether each is in the month.
-    private(set) var days: [(iso: String, inMonth: Bool)] = []
+    /// The 42 days shown (six weeks).
+    var days: [MonthGrid.Day] { grid.days }
     private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
 
     static let weeks = 6
@@ -54,7 +53,6 @@ final class CalendarGridView: NSView, CursorProviding {
         super.init(frame: frame)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Calendar")
-        rebuildDays()
     }
 
     @available(*, unavailable)
@@ -64,29 +62,11 @@ final class CalendarGridView: NSView, CursorProviding {
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Six weeks: the month's days with the days around it.
-    private func rebuildDays() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.firstWeekday = firstWeekday
-        let lead = grid.cells.prefix { $0 == nil }.count
-        let first = calendar.date(from: DateComponents(year: grid.year, month: grid.month, day: 1, hour: 12)) ?? Date()
-        days = (0..<(Self.weeks * 7)).map { i in
-            let d = calendar.date(byAdding: .day, value: i - lead, to: first) ?? first
-            let c = calendar.dateComponents([.year, .month, .day], from: d)
-            let iso = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-            return (iso, c.month == grid.month && c.year == grid.year)
-        }
-        needsDisplay = true
-    }
-
     // MARK: - Geometry (whole pixels)
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
-    /// A column's leading edge, on a whole pixel.
-    private func columnX(_ i: Int) -> CGFloat {
-        ((CGFloat(i) * bounds.width / 7) * scale).rounded() / scale
-    }
+    private func columnX(_ i: Int) -> CGFloat { MonthGrid.columnEdge(i, width: bounds.width, scale: scale) }
 
     private func cellIndex(at p: NSPoint) -> Int? {
         guard p.y >= Self.headerHeight, p.x >= 0, p.x < bounds.width else { return nil }
@@ -151,11 +131,7 @@ final class CalendarGridView: NSView, CursorProviding {
         let hair = 1 / scale
 
         // Weekday names, right-aligned on the day numbers' edge.
-        var calendar = Calendar.current
-        calendar.firstWeekday = firstWeekday
-        let symbols = calendar.shortWeekdaySymbols
-        for col in 0..<7 {
-            let name = symbols[(col + firstWeekday - 1) % 7]
+        for (col, name) in grid.weekdays(Calendar.current.shortWeekdaySymbols).enumerated() {
             let s = NSAttributedString(string: name, attributes: [.font: Self.weekdayFont, .foregroundColor: NSColor.secondaryLabelColor])
             let size = s.size()
             s.draw(at: CGPoint(x: columnX(col + 1) - Self.trailing - size.width, y: (Self.headerHeight - size.height) / 2 - 1))
@@ -213,7 +189,7 @@ final class CalendarGridView: NSView, CursorProviding {
     }
 
     private func drawChip(_ row: CollectionRow, in r: CGRect, dimmed: Bool) {
-        let tint = row.iconColor.flatMap(NSColor.bitIcon) ?? .controlAccentColor
+        let tint = IconColor.platformColor(row.iconColor) ?? .controlAccentColor
         tint.withAlphaComponent(dimmed ? 0.08 : 0.15).setFill()
         NSBezierPath(roundedRect: r, xRadius: 3.5, yRadius: 3.5).fill()
         let color: NSColor = dimmed || row.title.isEmpty ? .secondaryLabelColor : .labelColor

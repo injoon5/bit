@@ -207,7 +207,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     @objc func exportCSV(_ sender: Any?) {
         guard let page = session?.page, page.kind == .collection, let window = view.window else { return }
         let snap = CollectionSnapshot(page: page, rows: App.store.collectionRows(page.id))
-        let csv = CollectionCSV.csv(snap, view: CollectionSupport.currentView(snap))
+        let csv = CollectionCSV.csv(snap, view: CollectionSupport.currentView(snap.context))
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = MarkdownExporter.fileName(page.displayTitle) + ".csv"

@@ -2,7 +2,7 @@
 import UIKit
 import BitKit
 
-/// A pipe table on iPhone (D8): a read-only grid over the space its first
+/// A pipe table on iPhone (D8): a drawn grid over the space its first
 /// line reserves, in the same quiet style as the Mac and print (rules above
 /// and below, hairlines between rows, a semibold header). Wide tables scroll
 /// sideways. A tap on a cell edits it in place (M4-1): a field over the cell,
@@ -83,7 +83,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         super.layoutSubviews()
         let m = theme.tableMargin
         let h = theme.tableRowHeight
-        let padding = (theme.bodySize * 0.5).rounded()
+        let padding = TableLook.padding(theme)
         let column = bounds.width - margins.left - margins.right
         let widths = TableCellText.columnWidths(table, theme: theme, available: column, padding: padding)
         self.widths = widths
@@ -150,7 +150,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         endEditing(commit: true, resign: false)
         guard row < table.rows.count, c < table.columnCount else { return }
         editing = (row, c)
-        let padding = (theme.bodySize * 0.5).rounded()
+        let padding = TableLook.padding(theme)
         field.font = BitFonts.font(theme.font, size: theme.tableFontSize)
         field.textAlignment = table.align[c] == .center ? .center : table.align[c] == .right ? .right : .natural
         field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: padding - 2, height: 1))
@@ -159,7 +159,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         field.rightViewMode = .always
         field.text = table.rows[row][c]         // raw markdown while editing, like the Mac
         field.returnKeyType = isLastCell(row: row, column: c) ? .done : .next
-        field.accessibilityLabel = table.header[c].isEmpty ? "Column \(c + 1)" : table.header[c]
+        field.accessibilityLabel = table.columnTitle(c)
         setNeedsLayout()
         layoutIfNeeded()
         field.isHidden = false
@@ -199,31 +199,27 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
     private func move(by step: Int, addingRows: Bool) {
         guard let e = editing else { return }
         let order = table.displayOrder()
-        let n = table.columnCount
         guard let displayRow = order.firstIndex(of: e.row) else { return endEditing(commit: true) }
-        let last = displayRow * n + e.column + step >= table.rows.count * n
-        endEditing(commit: true, resign: last && !addingRows)
-        var index = displayRow * n + e.column + step
-        if index >= table.rows.count * n {
+        let next = table.cell(after: displayRow, column: e.column, step: step)
+        endEditing(commit: true, resign: next == nil && !addingRows)
+        guard let next else {
             guard addingRows else { return }
             var t = table
-            t.rows.append(Array(repeating: "", count: n))
+            t.appendRow()
             table = t
             onChange?(t)
             begin(row: t.rows.count - 1, column: 0)     // empty cells sort last: the new row is the last one shown
             return
         }
-        index = max(0, index)
         let newOrder = table.displayOrder()
-        let r = index / n
-        guard r < newOrder.count else {
+        guard next.displayRow < newOrder.count else {
             field.isHidden = true
             onFieldResigning?(true)
             field.resignFirstResponder()
             DispatchQueue.main.async { [weak self] in self?.onFieldResigning?(false) }
             return
         }
-        begin(row: newOrder[r], column: index % n)
+        begin(row: newOrder[next.displayRow], column: next.column)
     }
 
     private func revealEditingCell() {
@@ -248,12 +244,11 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         UIContextMenuConfiguration(actionProvider: { [weak self] _ in
             guard let self else { return nil }
             let t = self.table
-            let sortActions = t.header.enumerated().map { i, name in
-                UIAction(title: name.isEmpty ? "Column \(i + 1)" : name, state: t.sort?.column == i ? .on : .off) { [weak self] _ in
+            let sortActions = t.header.indices.map { i in
+                UIAction(title: t.columnTitle(i), state: t.sort?.column == i ? .on : .off) { [weak self] _ in
                     guard let self else { return }
                     var n = self.table
-                    // The same column again flips the direction.
-                    n.sort = .init(column: i, descending: n.sort?.column == i ? !(n.sort!.descending) : false)
+                    n.toggleSort(i)
                     self.onChange?(n)
                 }
             }
@@ -268,7 +263,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
                 UIAction(title: "Edit Table", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.onEdit?() },
                 UIAction(title: "Add Row", image: UIImage(systemName: "plus")) { [weak self] _ in
                     guard let self else { return }
-                    var n = self.table; n.rows.append(Array(repeating: "", count: n.columnCount)); self.onChange?(n)
+                    var n = self.table; n.appendRow(); self.onChange?(n)
                 },
                 UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"), children: sortMenu),
                 UIMenu(options: .displayInline, children: [
@@ -369,55 +364,28 @@ private final class GridContent: UIView {
             for (c, cell) in row.enumerated() where c < widths.count {
                 let size = cell.size()
                 var cellRect = CGRect(x: x + padding, y: y + (rowHeight - size.height) / 2, width: widths[c] - 2 * padding, height: size.height)
-                if r == 0, table.sort?.column == c, let arrow = UIImage(systemName: table.sort!.descending ? "chevron.down" : "chevron.up",
-                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold))?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal) {
-                    let a = arrow.size
+                if r == 0, let sort = table.sort, sort.column == c, let arrow = UIImage(systemName: TableLook.chevron(descending: sort.descending),
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: TableLook.chevronPointSize, weight: .semibold))?
+                    .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal) {
+                    let a = arrow.size, gap = TableLook.chevronGap
                     let ax = table.align[c] == .right ? cellRect.minX : cellRect.maxX - a.width
                     arrow.draw(in: CGRect(x: ax, y: y + (rowHeight - a.height) / 2, width: a.width, height: a.height))
-                    cellRect.size.width -= a.width + 4
-                    if table.align[c] == .right { cellRect.origin.x += a.width + 4 }
+                    cellRect.size.width -= a.width + gap
+                    if table.align[c] == .right { cellRect.origin.x += a.width + gap }
                 }
                 cell.draw(with: cellRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 x += widths[c]
             }
         }
-        // Rules: firm above and below, lighter under the header, hairlines between rows.
-        UIColor.label.withAlphaComponent(0.55).setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: 1))
-        ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(cache.count), width: w, height: 1))
-        UIColor.label.withAlphaComponent(0.3).setFill()
-        ctx.fill(CGRect(x: 0, y: rowHeight - hair, width: w, height: max(hair, 0.67)))
+        TableLook.firmRule.setFill()
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: TableLook.firmRuleWidth))
+        ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(cache.count), width: w, height: TableLook.firmRuleWidth))
+        TableLook.headerRule.setFill()
+        ctx.fill(CGRect(x: 0, y: rowHeight - hair, width: w, height: max(hair, TableLook.headerRuleWidth)))
         UIColor.separator.setFill()
         for r in 1..<max(1, cache.count - 1) {
             ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(r + 1) - hair, width: w, height: hair))
         }
-    }
-}
-#endif
-
-#if os(iOS)
-/// A soft edge where a horizontally scrolling view is clipped (your note):
-/// a fade on each side that has hidden content, only while it does. The
-/// system's left/right scroll edge effects don't show without an inset there.
-/// Call from layout and on every scroll (the mask follows the bounds).
-public enum EdgeFade {
-    public static func update(_ scroll: UIScrollView, width: CGFloat = 18) {
-        let b = scroll.bounds
-        let left = b.minX > -scroll.adjustedContentInset.left + 0.5
-        let right = scroll.contentSize.width + scroll.adjustedContentInset.right - b.maxX > 0.5
-        guard left || right, b.width > 2 * width else { scroll.layer.mask = nil; return }
-        let mask = (scroll.layer.mask as? CAGradientLayer) ?? CAGradientLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = b
-        mask.startPoint = CGPoint(x: 0, y: 0.5)
-        mask.endPoint = CGPoint(x: 1, y: 0.5)
-        let f = Double(width / b.width)
-        let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
-        mask.colors = [left ? clear : solid, solid, solid, right ? clear : solid]
-        mask.locations = [0, NSNumber(value: f), NSNumber(value: 1 - f), 1]
-        scroll.layer.mask = mask
-        CATransaction.commit()
     }
 }
 #endif

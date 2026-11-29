@@ -101,7 +101,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         }
         for c in collections {
             for kind in CollectionView.Kind.allCases {
-                let item = MenuAction.item("\(c.displayTitle) — \(kind.title)") { [weak textView] in
+                let item = MenuClosure.item("\(c.displayTitle) — \(kind.title)") { [weak textView] in
                     textView?.insertAttachmentLines([CollectionEmbed.markdown(collection: c.id, view: kind.rawValue)])
                 }
                 item.image = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)
@@ -428,17 +428,4 @@ final class CompletionCell: NSTableCellView {
         let s = item.subtitle.isEmpty ? 0 : (item.subtitle as NSString).size(withAttributes: [.font: font]).width + 8
         return 6 + 18 + 6 + t + s + 8
     }
-}
-
-/// Menu items that run a closure.
-final class MenuAction: NSObject {
-    static let shared = MenuAction()
-    final class Box: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
-    static func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
-        item.target = shared
-        item.representedObject = Box(handler)
-        return item
-    }
-    @objc func run(_ sender: NSMenuItem) { (sender.representedObject as? Box)?.run() }
 }

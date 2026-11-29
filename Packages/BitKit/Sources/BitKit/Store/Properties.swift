@@ -124,6 +124,39 @@ public struct PropValue: Codable, Sendable, Hashable {
         return String(n)
     }
 
+    /// A property of `type` with nothing in it (a new loose property, an emptied one).
+    public static func empty(_ type: PropType) -> PropValue { .init(type: type, value: type == .checkbox ? .bool(false) : .null) }
+
+    /// What clearing a value stores (Q-E): a loose page keeps the property,
+    /// typed and empty, since it's still in its grid; a row drops the value.
+    public static func cleared(_ type: PropType, onLoosePage: Bool) -> PropValue? { onLoosePage ? .empty(type) : nil }
+
+    /// Text typed into a value's field.
+    public enum Parsed: Sendable, Equatable {
+        case value(PropValue)
+        /// Nothing typed: the value is cleared.
+        case empty
+        /// Not a number: the field goes back to the old value.
+        case invalid
+    }
+
+    /// Text typed into a value's field, read as `type`: NFC, trimmed; a
+    /// number may have grouping commas; a multi-select's options are comma
+    /// separated.
+    public static func parse(_ text: String, as type: PropType) -> Parsed {
+        let t = PageText.nfc(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        switch type {
+        case .number:
+            guard !t.isEmpty else { return .empty }
+            return PropValue.text(t).number.map { .value(.number($0)) } ?? .invalid
+        case .multiSelect:
+            let options = t.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return options.isEmpty ? .empty : .value(.multi(options))
+        default:
+            return t.isEmpty ? .empty : .value(PropValue(type: type, value: .string(t)))
+        }
+    }
+
     // Op encoding: `{type, value}` (JSONValue.object).
     public var json: JSONValue { .object(["type": .string(type.rawValue), "value": value]) }
 
@@ -164,9 +197,34 @@ public struct PropDef: Codable, Sendable, Hashable, Identifiable {
         let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
         return "k" + String((0..<6).map { _ in chars.randomElement()! })
     }
+
+    /// A select's or multi-select's menu: its options, then the values it has that aren't options.
+    public func choices(_ value: PropValue?) -> [String] {
+        var options = self.options
+        for v in value?.strings ?? [] where !options.contains(v) { options.append(v) }
+        return options
+    }
+
+    /// The value after picking `option` from that menu: a multi-select
+    /// toggles it (kept in menu order); a select takes it, or clears (nil)
+    /// when it was the one chosen.
+    public func choosing(_ option: String, in value: PropValue?) -> PropValue? {
+        var chosen = Set(value?.strings ?? [])
+        guard type == .multiSelect else { return chosen.contains(option) ? nil : .select(option) }
+        if chosen.contains(option) { chosen.remove(option) } else { chosen.insert(option) }
+        let ordered = choices(value).filter(chosen.contains)
+        return ordered.isEmpty ? nil : .multi(ordered)
+    }
+
+    /// The value after New Option… adds `option`: a multi-select adds it, a select takes it.
+    public func adding(_ option: String, to value: PropValue?) -> PropValue {
+        guard type == .multiSelect else { return .select(option) }
+        let chosen = Set(value?.strings ?? [])
+        return .multi(choices(value).filter(chosen.contains) + [option])
+    }
 }
 
-/// One view of a collection (table, list or gallery), with its sort and filter.
+/// One view of a collection (table, list, gallery or calendar), with its sort and filter.
 public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         case table, list, gallery, calendar
@@ -227,9 +285,11 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
         dateKey = try? c.decodeIfPresent(String.self, forKey: .dateKey)
     }
 
-    /// The default views of a new collection.
+    /// The default views of a new collection, one of each kind. A default
+    /// view's id is its kind's name, so a collection without stored views
+    /// (`views` nil, or a kind added later) shows the same ids every time.
     public static var defaults: [CollectionView] {
-        [.init(kind: .table), .init(kind: .list), .init(kind: .gallery), .init(id: "calendar", kind: .calendar)]
+        Kind.allCases.map { .init(id: $0.rawValue, kind: $0) }
     }
 
     /// A collection's views with one of every kind: collections made before
@@ -237,9 +297,23 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     public static func complete(_ views: [CollectionView]?) -> [CollectionView] {
         guard var views, !views.isEmpty else { return defaults }
         for kind in Kind.allCases where !views.contains(where: { $0.kind == kind }) {
-            views.append(kind == .calendar ? .init(id: "calendar", kind: .calendar) : .init(id: kind.rawValue, kind: kind))
+            views.append(.init(id: kind.rawValue, kind: kind))
         }
         return views
+    }
+
+    /// The view a `bit-view` block names (`view=`): by id or by its kind's
+    /// name. No name, or one no view has, reads as `table`: the collection's
+    /// table view.
+    public static func resolve(_ name: String?, in views: [CollectionView]) -> CollectionView {
+        let name = name ?? Kind.table.rawValue
+        return views.first { $0.id == name || $0.kind.rawValue == name } ?? views.first { $0.kind == .table }
+            ?? .init(id: Kind.table.rawValue, kind: .table)
+    }
+
+    /// Sorts by `key`; the key it already sorts by again flips the direction.
+    public mutating func toggleSort(_ key: String) {
+        sort = .init(key: key, descending: sort.map { $0.key == key && !$0.descending } ?? false)
     }
 }
 
@@ -272,6 +346,20 @@ public struct CollectionRow: Sendable, Hashable, Identifiable {
 
 /// Sorting and filtering rows for a view (pure; tested).
 public enum CollectionQuery {
+    /// A new row's starting values (M4-6): the active filters' values, so it
+    /// stays visible (an `is` filter's value, a checked box); from a calendar
+    /// day (`dated`), that date in the calendar's date column.
+    public static func newRowProps(_ view: CollectionView, schema: [PropDef], dated iso: String?) -> [String: PropValue] {
+        var props: [String: PropValue] = [:]
+        if let iso, let def = calendarDate(view, schema: schema) { props[def.key] = .date(iso) }
+        for f in view.filters where f.op == .is {
+            guard let def = schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
+            props[def.key] = def.type == .multiSelect ? .multi([v]) : PropValue(type: def.type, value: .string(v))
+        }
+        for f in view.filters where f.op == .checked { props[f.key] = .checkbox(true) }
+        return props
+    }
+
     public static func apply(_ view: CollectionView, schema: [PropDef], rows: [CollectionRow]) -> [CollectionRow] {
         let defs = Dictionary(schema.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let filtered = rows.filter { row in

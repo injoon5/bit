@@ -20,7 +20,7 @@ import BitKit
 /// ` ```bit-view ``` ` block inside any page (`embedded`, a fixed view, a
 /// capped number of rows).
 public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableViewDelegate, NSCollectionViewDataSource,
-                                      NSCollectionViewDelegate, NSTextFieldDelegate, NSTokenFieldDelegate, NSMenuDelegate {
+                                      NSCollectionViewDelegate, NSMenuDelegate {
 
     public let collectionId: String
     public var onOpen: ((String) -> Void)?
@@ -35,6 +35,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public var theme: EditorTheme { didSet { if theme != oldValue { reload() } } }
 
     private(set) var snap: CollectionSnapshot?
+    /// The snapshot's collection, for the value cells' writes.
+    private var context: CollectionContext?
     private var rows: [CollectionRow] = []
     private var current = CollectionView(kind: .table)
     private var columns: [PropDef] = []
@@ -65,7 +67,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private let tableScroll = NSScrollView()
     private let table = PaneTableView()
     private let rules = RulesView()
-    private let addProperty = HoverButton(symbol: "plus", label: nil)
+    private let addProperty = HoverButton(symbol: "plus", help: "Add Property")
     private let listScroll = NSScrollView()
     private let list = PaneTableView()
     private let galleryScroll = NSScrollView()
@@ -125,7 +127,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.alignment = .left
         titleLabel.target = self
-        titleLabel.action = #selector(titleClicked)
+        titleLabel.action = #selector(openCollection)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         switcher.segmentCount = CollectionView.Kind.allCases.count
         for (i, kind) in CollectionView.Kind.allCases.enumerated() {
@@ -234,7 +236,6 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         addSubview(rules)
         addProperty.target = self
         addProperty.action = #selector(addPropertyMenu(_:))
-        addProperty.toolTip = "Add Property"
         addSubview(addProperty)
     }
 
@@ -282,6 +283,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     private func apply(_ new: CollectionSnapshot?) {
         snap = new
+        context = new?.context
         reload()
     }
 
@@ -291,10 +293,9 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             needsLayout = true
             return
         }
-        if let fixedViewId { current = snap.views.first { $0.id == fixedViewId || $0.kind.rawValue == fixedViewId } ?? snap.views[0] }
-        else { current = CollectionSupport.currentView(snap) }
+        current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
         rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
-        columns = CollectionSupport.columns(snap, view: current)
+        columns = CollectionSupport.columns(snap.schema, view: current)
         collectionTitle = snap.page.title.isEmpty ? PageText.untitled : snap.page.title
         titleLabel.title = collectionTitle
         titleLabel.toolTip = "Open \(collectionTitle)"
@@ -343,25 +344,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         let first = CollectionSupport.firstWeekday()
         let today = DailyNotes.today()
         let shown = month.map { MonthGrid(year: $0.year, month: $0.month, firstWeekday: first) } ?? MonthGrid.containing(today, firstWeekday: first)
-        calendarGrid.firstWeekday = first
         calendarGrid.grid = shown
         calendarGrid.today = today
         calendarGrid.compact = fixedViewId != nil
         calendarGrid.byDay = CollectionQuery.byDay(current, schema: snap.schema, rows: snap.rows)
-        monthLabel.stringValue = Self.monthTitle(shown)
+        monthLabel.stringValue = shown.title
         addDate.isHidden = def != nil
         if def == nil { monthLabel.isHidden = true; monthNav.isHidden = true }
-    }
-
-    private static let monthFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("MMMMy")
-        return f
-    }()
-
-    static func monthTitle(_ grid: MonthGrid) -> String {
-        let d = Calendar.current.date(from: DateComponents(year: grid.year, month: grid.month, day: 1, hour: 12)) ?? Date()
-        return monthFormatter.string(from: d)
     }
 
     private func configureColumns() {
@@ -412,15 +401,14 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public func fittingHeight(width: CGFloat) -> CGFloat {
         var h = Self.barHeight + 6
         let n = shownRows
-        if isCalendar {
+        switch current.kind {
+        case .calendar:
             if !addDate.isHidden { return h + 64 }
             return h + Self.calendarHeaderHeight + CalendarGridView.height(compact: calendarGrid.compact) + 6
-        }
-        if rows.isEmpty { return h + 44 }
-        switch current.kind {
+        case _ where rows.isEmpty: return h + 44
         // The table's top rule sits just under the bar (your note: the gap was far too tall).
         case .table: h += Self.tableGap - 6 + theme.tableRowHeight * CGFloat(n + 1) + theme.tableMargin + 1
-        case .list, .calendar: h += Self.listRowHeight * CGFloat(n) + 12
+        case .list: h += Self.listRowHeight * CGFloat(n) + 12
         case .gallery:
             let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
             h += CGFloat((n + perRow - 1) / perRow) * (Self.card.height + 12) + 4
@@ -499,25 +487,16 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     @objc private func switchView(_ sender: NSSegmentedControl) {
         guard let snap, sender.selectedSegment >= 0 else { return }
         let kind = CollectionView.Kind.allCases[sender.selectedSegment]
-        if fixedViewId != nil {
-            // A block in a page: its own text says which view it shows.
-            let view = CollectionSupport.view(kind, in: snap)
-            if !snap.views.contains(where: { $0.id == view.id }) { CollectionSupport.save(view, in: snap) }
-            onChangeView?(kind)
-            return
-        }
-        let view = CollectionSupport.view(kind, in: snap)
-        CollectionSupport.setCurrentViewId(view.id, for: snap.page.id)
-        if !snap.views.contains(where: { $0.id == view.id }) { CollectionSupport.save(view, in: snap) }
+        // A block in a page: its own text says which view it shows.
+        if fixedViewId != nil { return onChangeView?(kind) ?? () }
+        CollectionSupport.switchView(to: kind, in: snap.context)
         reload()
     }
 
     @objc private func newRow() {
         // In a calendar, New dates the row today (or the 1st of the month shown), so it lands on the grid.
         if isCalendar, let snap, CollectionQuery.calendarDate(current, schema: snap.schema) != nil {
-            let today = DailyNotes.today()
-            let grid = calendarGrid.grid
-            return newRow(dated: grid.cells.contains(today) ? today : grid.cells.compactMap { $0 }.first ?? today)
+            return newRow(dated: calendarGrid.grid.defaultDay(today: DailyNotes.today()))
         }
         newRow(dated: nil)
     }
@@ -527,25 +506,16 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private func newRow(dated iso: String?) {
         let id = collectionId
         guard let store = CollectionSupport.store else { return }
-        // Filtered by a select value: the new row starts with it, so it shows.
-        var props: [String: PropValue] = [:]
-        if let snap, let iso, let def = CollectionQuery.calendarDate(current, schema: snap.schema) { props[def.key] = .date(iso) }
-        if let snap {
-            for f in current.filters where f.op == .is {
-                guard let def = snap.schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
-                props[def.key] = def.type == .multiSelect ? .multi([v]) : PropValue(type: def.type, value: .string(v))
-            }
-            for f in current.filters where f.op == .checked { props[f.key] = .checkbox(true) }
-        }
-        let starting = props
+        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: iso) } ?? [:]
         Task { @MainActor [weak self] in
-            guard let page = try? await store.addRow(to: id, props: starting) else { return }
-            self?.onOpen?(page.id)
+            do {
+                let page = try await store.addRow(to: id, props: starting)
+                self?.onOpen?(page.id)
+            } catch { CollectionSupport.failed(error) }
         }
     }
 
     @objc private func openCollection() { onOpen?(collectionId) }
-    @objc private func titleClicked() { onOpen?(collectionId) }
 
     @objc private func monthNavClicked(_ sender: NSSegmentedControl) {
         switch sender.selectedSegment {
@@ -556,8 +526,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     private func stepMonth(_ n: Int) {
-        let first = CollectionSupport.firstWeekday()
-        month = calendarGrid.grid.adding(months: n, firstWeekday: first)
+        month = calendarGrid.grid.adding(months: n)
         reloadCalendar()
     }
 
@@ -571,11 +540,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// No date property yet: add one (the calendar then uses it).
     @objc private func addDateProperty() {
         guard let snap else { return }
-        var schema = snap.schema
-        let names = Set(schema.map { $0.name.lowercased() })
-        let name = ["Date", "Due", "When"].first { !names.contains($0.lowercased()) } ?? "Date \(schema.count + 1)"
-        schema.append(PropDef(name: name, type: .date))
-        CollectionSupport.saveSchema(schema, in: snap)
+        CollectionSupport.addDateProperty(in: snap.context)
     }
 
     @objc private func listClicked(_ g: NSClickGestureRecognizer) {
@@ -590,28 +555,14 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     @objc private func addPropertyMenu(_ sender: NSButton) {
         guard let snap else { return }
-        let menu = CollectionSupport.nsMenu(CollectionSupport.addPropertyMenu(snap) { [weak self] type, done in
-            self?.ask(title: "New \(type.title) Property", value: type.title, done: done)
-        } + CollectionSupport.hiddenMenu(snap, view: current).map { var m = $0; m.inline = false; return m })
+        let ctx = snap.context
+        let menu = CollectionSupport.nsMenu(CollectionSupport.addPropertyMenu(ctx, ask: ask) + CollectionSupport.hiddenMenu(ctx, view: current))
         menu.popUp(positioning: nil, at: CGPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
     }
 
-    /// A stock sheet with one text field (rename, new property, options).
-    private func ask(title: String, value: String, done: @escaping (String) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        let multiline = value.contains("\n") || title.hasPrefix("Options")
-        let field: NSTextField = multiline ? NSTextField(string: value) : NSTextField(string: value)
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: multiline ? 96 : 24)
-        if multiline { field.usesSingleLineMode = false; field.cell?.wraps = true; field.lineBreakMode = .byWordWrapping }
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        guard let window else { return }
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { done(PageText.nfc(field.stringValue)) }
-        }
+    /// Prompts as sheets on this pane's window (menus keep it weakly).
+    private var ask: CollectionSupport.Ask {
+        { [weak self] prompt, done in CollectionSupport.ask(prompt, in: self?.window, done: done) }
     }
 
     // MARK: - Menus (sort, filter, header)
@@ -622,30 +573,26 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         if menu === bar.menu {
             items = [.init("Open \(collectionTitle)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }]
             if let remove = onRemove { items += [.init("", inline: true), .init("Remove from Page", symbol: "trash", destructive: true) { remove() }] }
-        } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap, view: current) }
-        else if menu === filterButton.menu { items = CollectionSupport.filterMenu(snap, view: current) }
+        } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap.context, view: current) }
+        else if menu === filterButton.menu { items = CollectionSupport.filterMenu(snap.context, view: current) }
         else if menu === dateButton.menu {
             // Several date properties: which one places rows on the calendar (the view's own `dateKey`).
             let chosen = CollectionQuery.calendarDate(current, schema: snap.schema)?.key
-            let view = current
+            let view = current, ctx = snap.context
             items = snap.schema.filter { $0.type == .date }.map { def in
                 .init(def.name, symbol: "calendar", checked: def.key == chosen) {
                     var v = view
                     v.dateKey = def.key
-                    CollectionSupport.save(v, in: snap)
+                    CollectionSupport.save(v, in: ctx)
                 }
             }
         }
         else if menu === table.headerView?.menu {
             let c = table.headerView.map { $0.column(at: $0.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) } ?? -1
             if c > 0, c < table.tableColumns.count, let def = columns.first(where: { $0.key == table.tableColumns[c].identifier.rawValue }) {
-                items = CollectionSupport.propertyMenu(def, snap: snap, view: current) { [weak self] title, value, done in
-                    self?.ask(title: title, value: value, done: done)
-                }
+                items = CollectionSupport.propertyMenu(def, in: snap.context, view: current, ask: ask)
             }
-            items += [CollectionSupport.MenuItem("", inline: true)] + CollectionSupport.addPropertyMenu(snap) { [weak self] type, done in
-                self?.ask(title: "New \(type.title) Property", value: type.title, done: done)
-            }.map { var m = $0; m.title = "Add \($0.title) Property"; return m }
+            items += [.separator] + CollectionSupport.addPropertyMenu(snap.context, ask: ask).map { var m = $0; m.title = "Add \($0.title) Property"; return m }
         }
         let built = CollectionSupport.nsMenu(items)
         let keepTitle = (menu === sortButton.menu || menu === filterButton.menu || menu === dateButton.menu) ? menu.items.first : nil
@@ -662,15 +609,15 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         guard !configuring, tableView === table, let snap, let d = tableView.sortDescriptors.first, let key = d.key else { return }
         var v = current
         v.sort = .init(key: key, descending: !d.ascending)
-        CollectionSupport.save(v, in: snap)
+        CollectionSupport.save(v, in: snap.context)
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < rows.count else { return nil }
         let r = rows[row]
         if tableView === list { return listCell(r) }
-        guard let key = tableColumn?.identifier.rawValue else { return nil }
-        let padding = (theme.bodySize * 0.45).rounded()
+        guard let key = tableColumn?.identifier.rawValue, let context else { return nil }
+        let padding = TableLook.padding(theme)
         if key == "title" {
             let cell = reuse(tableView, "title") { TitleCell() }
             // The names start on the rules' leading edge (and the block's title's).
@@ -683,7 +630,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         let value = r.value(def)
         // One reuse pool per type: a cell never swaps its control while scrolling.
         let cell = reuse(tableView, "value." + def.type.rawValue) { ValueCell() }
-        cell.configure(def: def, value: value, row: r.id, theme: theme, padding: padding, owner: self)
+        cell.configure(def: def, value: value, row: r.id, theme: theme, padding: padding, collection: context, onLoosePage: false)
         return cell
     }
 
@@ -696,58 +643,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     private func listCell(_ r: CollectionRow) -> NSView {
         let cell = reuse(list, "row") { ListCell() }
-        let meta = columns.prefix(3).compactMap { def -> String? in
-            let t = CollectionSupport.text(r.value(def))
-            return t.isEmpty ? nil : (def.type == .checkbox ? def.name : t)
-        }
-        cell.configure(r, meta: meta.joined(separator: ", "))
+        cell.configure(r, meta: CollectionSupport.metaLine(r, columns: columns, max: 3))
         return cell
     }
 
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { tableView === list }
-
-    // Value edits from cells.
-
-    func set(_ value: PropValue?, row: String, key: String) {
-        CollectionSupport.setValue(value, row: row, key: key)
-    }
-
-    func addOption(_ option: String, key: String) {
-        guard let snap else { return }
-        CollectionSupport.addOption(option, to: key, in: snap)
-    }
-
-    func askOption(_ done: @escaping (String) -> Void) { ask(title: "New Option", value: "", done: done) }
-
-    fileprivate func def(_ key: String) -> PropDef? { columns.first { $0.key == key } }
-
-    public func controlTextDidEndEditing(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, let tag = field.identifier?.rawValue.split(separator: "\t"), tag.count == 2,
-              let def = def(String(tag[1])) else { return }
-        let rowId = String(tag[0])
-        let text = PageText.nfc(field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
-        let old = rows.first { $0.id == rowId }?.value(def)
-        var new: PropValue?
-        switch def.type {
-        case .number:
-            new = text.isEmpty ? nil : PropValue(type: .text, value: .string(text)).number.map { .number($0) }
-            if new == nil, !text.isEmpty { field.stringValue = old?.display ?? ""; return }     // not a number: keep the old value
-        case .multiSelect:
-            let tokens = (field as? NSTokenField)?.objectValue as? [String] ?? text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            let clean = tokens.map { PageText.nfc($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            new = clean.isEmpty ? nil : .multi(clean)
-            for t in clean where !def.options.contains(t) { addOption(t, key: def.key) }
-        default:
-            new = text.isEmpty ? nil : PropValue(type: def.type, value: .string(text))
-        }
-        if new != old { set(new, row: rowId, key: def.key) }
-    }
-
-    public func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String, indexOfToken tokenIndex: Int,
-                           indexOfSelectedItem selectedIndex: UnsafeMutablePointer<Int>?) -> [Any]? {
-        guard let tag = tokenField.identifier?.rawValue.split(separator: "\t"), tag.count == 2, let def = def(String(tag[1])) else { return nil }
-        return def.options.filter { $0.localizedCaseInsensitiveContains(substring) }
-    }
 
     // MARK: - Gallery
 
@@ -757,11 +657,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         let item = collectionView.makeItem(withIdentifier: GalleryCard.id, for: indexPath)
         if let card = item as? GalleryCard, indexPath.item < rows.count {
             let r = rows[indexPath.item]
-            let meta = columns.prefix(2).compactMap { def -> String? in
-                let t = CollectionSupport.text(r.value(def))
-                return t.isEmpty ? nil : t
-            }.joined(separator: ", ")
-            card.configure(r, meta: meta)
+            card.configure(r, meta: CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false))
         }
         return item
     }
@@ -780,16 +676,6 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 }
 
 // MARK: - Pieces
-
-/// Who a value cell writes through: the collection pane or a page's properties grid.
-@MainActor
-protocol ValueCellOwner: AnyObject, NSTextFieldDelegate, NSTokenFieldDelegate {
-    func set(_ value: PropValue?, row: String, key: String)
-    func addOption(_ option: String, key: String)
-    func askOption(_ done: @escaping (String) -> Void)
-}
-
-extension MacCollectionPane: @MainActor ValueCellOwner {}
 
 /// A toolbar pull-down (Sort, Filter, Date) whose click area is the whole
 /// bar height and a little either side of its label, not just the glyphs:
@@ -855,7 +741,7 @@ extension MacCollectionPane {
         }
         if !calendarGrid.isHidden {
             let grid = calendarGrid
-            if let day = grid.byDay.keys.sorted().first(where: { grid.grid.cells.contains($0) }), let i = grid.index(of: day) {
+            if let day = grid.byDay.keys.sorted().first(where: { grid.grid.contains($0) }), let i = grid.index(of: day) {
                 let chip = grid.chipRect(grid.cellRect(i), 0)
                 out.append(HitProbe(name: "calendar.chip(\(day))", view: grid, point: NSPoint(x: chip.midX, y: chip.midY)))
             }
@@ -923,7 +809,7 @@ private final class TitleCell: NSTableCellView {
         ])
         button.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 2, weight: .regular))
-        button.contentTintColor = r.iconColor.flatMap(NSColor.bitIcon) ?? .tertiaryLabelColor
+        button.contentTintColor = IconColor.platformColor(r.iconColor) ?? .tertiaryLabelColor
         button.setAccessibilityLabel("Open \(r.displayTitle)")
         needsLayout = true
     }
@@ -932,208 +818,6 @@ private final class TitleCell: NSTableCellView {
         super.layout()
         // The whole cell opens the row, not only the title's glyphs (PLAN §20.6).
         button.frame = CGRect(x: leading, y: 0, width: max(10, bounds.width - leading - padding + 2), height: bounds.height)
-    }
-}
-
-/// A property cell: the stock control for the type, borderless.
-final class ValueCell: NSTableCellView {
-    private var control: NSView?
-    private var padding: CGFloat = 8
-    private var kind: PropType?
-    private weak var owner: (any ValueCellOwner)?
-    private var rowId = ""
-    private var def: PropDef?
-    private var value: PropValue?
-    private var popupOptions: [String]?
-
-    func configure(def: PropDef, value: PropValue?, row: String, theme: EditorTheme, padding: CGFloat, owner: any ValueCellOwner, fontSize: CGFloat? = nil, numbersRight: Bool = true) {
-        self.padding = padding
-        self.owner = owner
-        self.rowId = row
-        self.def = def
-        self.value = value
-        let font = BitFonts.font(theme.font, size: fontSize ?? theme.tableFontSize)
-        if kind != def.type || control == nil {
-            control?.removeFromSuperview()
-            control = make(def.type)
-            addSubview(control!)
-            kind = def.type
-        }
-        let tag = NSUserInterfaceItemIdentifier("\(row)\t\(def.key)")
-        switch control {
-        case let field as NSTokenField:
-            field.identifier = tag
-            field.font = font
-            field.objectValue = value?.strings ?? []
-            field.delegate = owner
-        case let field as NSTextField:
-            field.identifier = tag
-            field.font = font
-            field.stringValue = value?.display ?? ""
-            field.alignment = def.type == .number && numbersRight ? .right : .natural
-            field.textColor = def.type == .url ? .linkColor : .labelColor
-            field.delegate = owner
-        case let popup as NSPopUpButton:
-            // The menu is rebuilt only when the options change (it was most of a row's cost while scrolling).
-            var options = def.options
-            if let v = value?.display, !v.isEmpty, !options.contains(v) { options.append(v) }
-            if popupOptions != options || popup.font != font {
-                popupOptions = options
-                popup.font = font
-                popup.removeAllItems()
-                popup.addItem(withTitle: "—")
-                popup.lastItem?.representedObject = ""
-                for o in options { popup.addItem(withTitle: o); popup.lastItem?.representedObject = o }
-                popup.menu?.addItem(.separator())
-                popup.addItem(withTitle: "New Option…")
-                popup.lastItem?.representedObject = nil
-            }
-            popup.selectItem(withTitle: value?.display.isEmpty == false ? value!.display : "—")
-        case let box as NSButton where def.type == .checkbox:
-            box.state = value?.bool == true ? .on : .off
-        case let button as NSButton:
-            button.font = font
-            button.title = value?.display.isEmpty == false ? value!.display : "—"
-            button.contentTintColor = value?.isEmpty == false ? .labelColor : .tertiaryLabelColor
-        default: break
-        }
-        control?.setAccessibilityLabel(def.name)
-        needsLayout = true
-    }
-
-    private func make(_ type: PropType) -> NSView {
-        switch type {
-        case .checkbox:
-            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
-            return b
-        case .select:
-            let p = NSPopUpButton(frame: .zero, pullsDown: false)
-            p.isBordered = false
-            p.target = self
-            p.action = #selector(picked(_:))
-            (p.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
-            return p
-        case .date:
-            let b = NSButton(title: "—", target: self, action: #selector(pickDate(_:)))
-            b.isBordered = false
-            b.alignment = .left
-            return b
-        case .multiSelect:
-            let f = NSTokenField()
-            f.isBordered = false
-            f.drawsBackground = false
-            f.focusRingType = .none
-            f.tokenStyle = .squared
-            f.cell?.wraps = false
-            f.cell?.isScrollable = true
-            return f
-        default:
-            let f = NSTextField()
-            f.isBordered = false
-            f.drawsBackground = false
-            f.isEditable = true
-            f.focusRingType = .none
-            f.lineBreakMode = .byTruncatingTail
-            f.cell?.usesSingleLineMode = true
-            f.cell?.isScrollable = true
-            f.placeholderString = ""
-            return f
-        }
-    }
-
-    override func layout() {
-        super.layout()
-        guard let control else { return }
-        let h = min(bounds.height, (control as? NSControl)?.intrinsicContentSize.height ?? 20)
-        var x = padding - 2, w = bounds.width - 2 * padding + 4
-        if kind == .checkbox { let s = control.fittingSize; x = padding; w = s.width }
-        control.frame = CGRect(x: x, y: ((bounds.height - h) / 2).rounded(), width: max(10, w), height: h)
-    }
-
-    @objc private func toggled(_ sender: NSButton) {
-        guard let def else { return }
-        owner?.set(sender.state == .on ? .checkbox(true) : nil, row: rowId, key: def.key)
-    }
-
-    @objc private func picked(_ sender: NSPopUpButton) {
-        guard let def, let item = sender.selectedItem else { return }
-        guard let option = item.representedObject as? String else {
-            // New Option…
-            let row = rowId
-            owner?.askOption { [weak owner] name in
-                let n = name.trimmingCharacters(in: .whitespaces)
-                guard !n.isEmpty else { return }
-                owner?.addOption(n, key: def.key)
-                owner?.set(.select(n), row: row, key: def.key)
-            }
-            return
-        }
-        owner?.set(option.isEmpty ? nil : .select(option), row: rowId, key: def.key)
-    }
-
-    @objc private func pickDate(_ sender: NSButton) {
-        guard let def else { return }
-        let picker = DatePickerController(iso: value?.string) { [weak self] iso in
-            guard let self else { return }
-            self.owner?.set(iso.map { .date($0) }, row: self.rowId, key: def.key)
-        }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = picker
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
-    }
-}
-
-/// A stock graphical date picker with Clear; ISO dates in, ISO dates out.
-final class DatePickerController: NSViewController {
-    private let iso: String?
-    private let done: (String?) -> Void
-    private let picker = NSDatePicker()
-
-    init(iso: String?, done: @escaping (String?) -> Void) {
-        self.iso = iso
-        self.done = done
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    override func loadView() {
-        picker.datePickerStyle = .clockAndCalendar
-        picker.datePickerElements = .yearMonthDay
-        picker.isBordered = false
-        picker.drawsBackground = false
-        picker.dateValue = iso.flatMap(Self.formatter.date(from:)) ?? Date()
-        picker.target = self
-        picker.action = #selector(changed)
-        let clear = NSButton(title: "Clear", target: self, action: #selector(clearDate))
-        clear.controlSize = .small
-        let today = NSButton(title: "Today", target: self, action: #selector(setToday))
-        today.controlSize = .small
-        let buttons = NSStackView(views: [clear, NSView(), today])
-        let stack = NSStackView(views: [picker, buttons])
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        buttons.widthAnchor.constraint(equalTo: picker.widthAnchor).isActive = true
-        view = stack
-    }
-
-    @objc private func changed() { done(Self.formatter.string(from: picker.dateValue)) }
-    @objc private func setToday() { picker.dateValue = Date(); changed() }
-    @objc private func clearDate() {
-        done(nil)
-        view.window?.performClose(nil)
-        presentingViewController?.dismiss(self)
     }
 }
 
@@ -1164,7 +848,7 @@ private final class ListCell: NSTableCellView {
 
     func configure(_ r: CollectionRow, meta text: String) {
         icon.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)
-        icon.contentTintColor = r.iconColor.flatMap(NSColor.bitIcon) ?? .secondaryLabelColor
+        icon.contentTintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabelColor
         title.stringValue = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor
         meta.stringValue = text.isEmpty ? r.preview : text
@@ -1270,11 +954,10 @@ final class GalleryCard: NSCollectionViewItem {
 
 /// A photo still loading in a card: the skeleton (`Skeleton`), static.
 final class SkeletonView: NSView {
-    var radius: CGFloat = 0
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        Skeleton.draw(in: bounds, radius: radius, fill: NSColor.quaternarySystemFill.cgColor,
+        Skeleton.draw(in: bounds, radius: 0, fill: NSColor.quaternarySystemFill.cgColor,
                       glyph: NSColor.tertiaryLabelColor.withAlphaComponent(0.35).cgColor, in: ctx)
     }
 }
@@ -1303,28 +986,6 @@ private final class CardView: NSView {
     override func layout() {
         super.layout()
         layoutHandler?(self)
-    }
-}
-
-extension NSColor {
-    /// A page icon color by name (Q-P), nil for the default tint.
-    static func bitIcon(_ name: String) -> NSColor? {
-        switch IconColor(rawValue: name) {
-        case .red: .systemRed
-        case .orange: .systemOrange
-        case .yellow: .systemYellow
-        case .green: .systemGreen
-        case .mint: .systemMint
-        case .teal: .systemTeal
-        case .cyan: .systemCyan
-        case .blue: .systemBlue
-        case .indigo: .systemIndigo
-        case .purple: .systemPurple
-        case .pink: .systemPink
-        case .brown: .systemBrown
-        case .gray: .systemGray
-        case nil: nil
-        }
     }
 }
 #endif

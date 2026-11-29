@@ -31,7 +31,10 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     private var observation: StoreObservation?
     /// Blank days opened in this visit: they stay until you leave.
     private var opened = Set<String>()
-    private let bar = FormattingBar()
+    /// Made on the first edit: its glass buttons cost ~230 ms the first time
+    /// (Simulator, Release), which opening the stream shouldn't pay.
+    private lazy var bar = FormattingBar()
+    private var barReady = false
     private weak var active: BitTextView?
     private var completionItems: [CompletionItem] = []
     private var trigger: CompletionTrigger?
@@ -80,7 +83,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         configureDataSource()
-        configureBar()
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "calendar"), primaryAction: UIAction { [weak self] _ in
             self?.showDatePicker(from: nil, to: nil)
         })
@@ -104,6 +106,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             MainActor.assumeIsolated {
                 guard let self, let tv, self.cells.allObjects.contains(where: { $0.textView === tv }) else { return }
                 self.active = tv
+                if !self.barReady { self.configureBar() }
                 self.bar.textView = tv
                 self.revealCaret(animated: true)
             }
@@ -305,6 +308,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     // MARK: - Formatting bar (as in the editor)
 
     private func configureBar() {
+        barReady = true
         bar.onPick = { [weak self] item in self?.accept(item) }
         bar.showsAttach = false
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -345,6 +349,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
 
     func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
         active = textView
+        if !barReady { configureBar() }
         bar.textView = textView
         self.trigger = trigger
         let pageId = (cells.allObjects.first { $0.textView === textView })?.session?.pageId

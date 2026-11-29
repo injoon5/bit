@@ -186,18 +186,24 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             context.saveGState()
             let path = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
             switch info.kind {
-            case .image:
+            case .image, .missing:
                 let scale = max(1, context.ctm.a.magnitude)
-                if let image = Attachments.prepared(src, size: r.size, scale: scale, radius: 6) {
+                if info.kind == .image, let image = Attachments.prepared(src, size: r.size, scale: scale, radius: 6) {
+                    // Arriving over its skeleton: fade in once (0.2 s), in place.
+                    let fade = Attachments.fadeFraction(src)
+                    if fade < 1 {
+                        Skeleton.draw(in: r, radius: 6, fill: resolve(.bitFill), glyph: resolve(.bitTertiary).copy(alpha: 0.35) ?? resolve(.bitTertiary), in: context)
+                        context.setAlpha(fade)
+                    }
                     // Cropped, scaled and rounded once (Attachments.prepared): a plain copy here.
                     context.translateBy(x: 0, y: r.minY + r.maxY)
                     context.scaleBy(x: 1, y: -1)
                     context.interpolationQuality = .none
                     context.draw(image, in: r)
                 } else {
-                    context.addPath(path)
-                    context.setFillColor(resolve(.bitFill))
-                    context.fillPath()
+                    // Not downloaded or not decoded yet: the skeleton, at the image's final size.
+                    Skeleton.draw(in: r, radius: 6, fill: resolve(.bitFill), glyph: resolve(.bitTertiary).copy(alpha: 0.35) ?? resolve(.bitTertiary), in: context)
+                    Attachments.noteSkeleton(src)
                 }
             default:
                 // A file chip: a soft card with a page glyph, the name and the kind.

@@ -33,6 +33,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let addRow = HoverButton(symbol: "plus", label: "New Row")
     private let addColumn = HoverButton(symbol: "plus", label: nil)
     private var headerEditor: NSTextField?
+    private var cursorTracker: OverlayCursorTracker?
 
     init(table: PipeTable, theme: EditorTheme) {
         self.table = table
@@ -72,6 +73,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             b.isHidden = true
             addSubview(b)
         }
+        cursorTracker = OverlayCursorTracker(self)
         addRow.target = self
         addRow.action = #selector(appendRow(_:))
         addColumn.target = self
@@ -567,10 +569,13 @@ final class QuietHeaderView: NSTableHeaderView {
 
 final class QuietHeaderCell: NSTableHeaderCell {
     var sortIndicator: String?
+    /// The first column of a collection table starts on the rules' edge.
+    var leadingInset: CGFloat?
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         let padding = (cellFrame.height * 0.28).rounded()
         var textRect = cellFrame.insetBy(dx: padding, dy: 0)
+        if let leadingInset { textRect.size.width += textRect.minX - cellFrame.minX - leadingInset; textRect.origin.x = cellFrame.minX + leadingInset }
         if let symbol = sortIndicator, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
                 .applying(.init(paletteColors: [.secondaryLabelColor]))) {

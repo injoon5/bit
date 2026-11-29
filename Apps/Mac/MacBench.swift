@@ -70,7 +70,7 @@ final class MacBench {
 
     // MARK: - A collection with many rows (M4)
 
-    /// `-BitSeedCollection 500 -BitBench collection [-BitCollectionKind table|list|gallery]`:
+    /// `-BitSeedCollection 500 -BitBench collection [-BitCollectionKind table|list|gallery|calendar]`:
     /// open time, a scroll sweep through the page, and sort + filter time.
     private func collection() async {
         benchLog("collection")
@@ -79,7 +79,9 @@ final class MacBench {
         let t0 = CACurrentMediaTime()
         wc.open(id)
         // Until the pane has laid out its rows.
-        while (scrollView.documentView?.frame.height ?? 0) < 2000, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        // The calendar is six weeks tall whatever the row count; the other views grow with the rows.
+        let calendar = UserDefaults.standard.string(forKey: "BitCollectionKind") == "calendar"
+        while (scrollView.documentView?.frame.height ?? 0) < (calendar ? 900 : 2000), CACurrentMediaTime() - t0 < 5 { await frames(1) }
         await frames(2)
         let openMs = (CACurrentMediaTime() - t0) * 1000
         let clip = scrollView.contentView

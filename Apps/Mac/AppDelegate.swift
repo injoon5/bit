@@ -83,6 +83,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 benchLog("input source \(wc.editor.textView.inputContext?.selectedKeyboardInputSource ?? "nil")")
             }
         }
+        // `-BitShow cursors|hits`: the overlay self-checks (PLAN §20.6), logged.
+        if let what = UserDefaults.standard.string(forKey: "BitShow"), what == "cursors" || what == "hits" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let window = wc.window else { return }
+                let lines = what == "cursors" ? OverlayChecks.cursorReport(in: window) : await OverlayChecks.hitReport(in: window)
+                for line in lines { benchLog("\(what): \(line)") }
+            }
+            return
+        }
+        // `-BitShow propreorder|addproperty [-BitSnapshot path]`: the properties grid mid-drag, or
+        // the Add Property sheet with a name completing (the sheet is drawn to `<path>-sheet.png`).
+        if let what = UserDefaults.standard.string(forKey: "BitShow"), what == "propreorder" || what == "addproperty" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let window = wc.window, let grid = MacPropertiesView.first(in: window) else { benchLog("no properties grid"); return }
+                grid.showForScreenshot(what)
+                try? await Task.sleep(for: .milliseconds(900))
+                if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
+                    if what == "addproperty", let sheet = window.attachedSheet {
+                        let popup = OverlayChecks.all(NSPopUpButton.self, in: sheet.contentView ?? NSView()).first
+                        benchLog("addproperty: type preset to \(popup?.titleOfSelectedItem ?? "none")")
+                        Snapshot.write(window: sheet, to: path.replacingOccurrences(of: ".png", with: "-sheet.png"))
+                    }
+                    Snapshot.write(window: window, to: path)
+                    if UserDefaults.standard.bool(forKey: "BitQuitAfterSnapshot") { NSApp.terminate(nil) }
+                }
+            }
+            return
+        }
         // `-BitShow …` without `-BitSnapshot`: open it for a real screenshot (tools/rectshot.sh).
         if UserDefaults.standard.string(forKey: "BitSnapshot") == nil, let what = UserDefaults.standard.string(forKey: "BitShow") {
             Task { @MainActor in

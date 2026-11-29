@@ -520,10 +520,22 @@ public final class EditorEngine: NSObject {
             MainActor.assumeIsolated {
                 guard let self, let src, !self.isComposing() else { return }
                 for b in self.attachmentBlocks where b.sources.contains(src) { self.restyle(lines: b.lines, selection: self.styledSelection) }
+                // It replaced a skeleton on screen: fade it in over the skeleton (the line keeps its height).
+                guard Attachments.beginFade(src), !MarkerFade.reduceMotion else { Attachments.setFade(src, 1); return }
+                let fade = MarkerFade(duration: Attachments.fadeDuration) { [weak self] fraction in
+                    guard let self else { Attachments.setFade(src, 1); return false }
+                    Attachments.setFade(src, fraction)
+                    if self.isComposing() { return true }
+                    for b in self.attachmentBlocks where b.sources.contains(src) { self.restyle(lines: b.lines, selection: self.styledSelection) }
+                    return true
+                }
+                self.imageFades[src] = fade
+                fade.start()
             }
         }
     }
     private var attachmentObserver: NSObjectProtocol?
+    private var imageFades: [String: MarkerFade] = [:]
 
     private func observeMath() {
         mathObserver = NotificationCenter.default.addObserver(forName: MathImages.didRender, object: nil, queue: .main) { [weak self] note in

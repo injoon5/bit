@@ -27,7 +27,7 @@ while you use the Mac (the typing benchmark uses it). `-BitShow spelling`,
 `tabletest`, `images -BitImages <dir>`, `print`, `export` drive M3 features
 without keystrokes and log what they find.
 
-M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollectionKind table|list|gallery`
+M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollectionKind table|list|gallery|calendar`
 (the view shown), `-BitBench collection` (open, scroll sweep, sort + filter at N rows),
 `-BitSharePage "<title>[:snapshot|live|off]"` (share a page on a scratch vault without clicks).
 `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` adds the feature tour
@@ -39,3 +39,8 @@ weekly repeating one), `-BitPage journal|tasks` (open the journal stream or Task
 `-BitBench journal` (Mac: open the stream, then a scroll sweep over every day).
 Screen Time can shield bit's window from `shot.sh`; `-BitSnapshot <png> -BitQuitAfterSnapshot YES`
 draws the window from inside the app instead (stock checkboxes may be missing in it).
+
+M5 checks (Opus B): `-BitShow cursors` logs the cursor each overlay part resolves to
+(collection panes, `bit-view` blocks, the properties grid, tables); `-BitShow hits`
+sends in-process clicks (never system events) to their parts and logs what opened.
+`-BitDelayImages N` decodes photos N seconds late, to see the loading skeletons.

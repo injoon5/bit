@@ -729,6 +729,31 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return nil
     }
 
+    // MARK: - Cursors (PLAN §20.6)
+
+    /// The cursor of whatever is laid over the text at this event, if it isn't
+    /// the text: subviews (panes, tables, the properties grid) and siblings
+    /// over the text view (a collection page's rows). nil = the text's own.
+    private func overlayCursor(_ event: NSEvent) -> NSCursor? {
+        guard let hit = OverlayCursor.hitView(in: window, at: event.locationInWindow), hit !== self else { return nil }
+        // Something outside the editor's column (the window's other views) never asks the text.
+        return OverlayCursor.cursor(for: hit, windowPoint: event.locationInWindow)
+    }
+
+    override public func mouseMoved(with event: NSEvent) {
+        if let c = overlayCursor(event) { c.set(); return }
+        super.mouseMoved(with: event)
+        // An image or a file chip opens on click: the pointing hand, not the I-beam.
+        if !engine.attachmentBlocks.isEmpty, attachment(at: convert(event.locationInWindow, from: nil)) != nil {
+            NSCursor.pointingHand.set()
+        }
+    }
+
+    override public func cursorUpdate(with event: NSEvent) {
+        if let c = overlayCursor(event) { c.set(); return }
+        super.cursorUpdate(with: event)
+    }
+
     // MARK: - Links, dates, checkboxes
 
     override public func clicked(onLink link: Any, at charIndex: Int) {

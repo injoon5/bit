@@ -441,7 +441,7 @@ Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enab
 - [x] iPhone: the "title pill appears twice" on link taps is gone (confirmed on your phone).
 - [ ] iPhone: closing search (✕) still hitched on device. The results list no longer rebuilds during the dismiss animation; confirm on the phone, and profile if it persists.
 - [x] Revision restore UI: File ▸ Revert To / ⋯ ▸ Revert To (M2-9).
-- [ ] **Later (your note):** redesign the back-and-forth navigation interaction (back/forward history, day ‹ › stepping).
+- [ ] **Later (your note):** redesign how you go back and forth between daily notes (today ‹ › day stepping on both platforms).
 - [x] Per-keystroke work: Latin was already at M0's level when measured side by side; skipping the caret check while composing saves ~0.5 ms on Korean (M2-8).
 - [ ] Print: synthetic oblique for Hangul italics in Typst (screen has it, the SF print doesn't) — with M3 print themes.
 - [ ] Try 3-Set (세벌식) once it's enabled.

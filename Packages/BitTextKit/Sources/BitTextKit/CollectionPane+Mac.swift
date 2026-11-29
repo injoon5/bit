@@ -907,8 +907,8 @@ private final class TitleCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let h = button.intrinsicContentSize.height
-        button.frame = CGRect(x: padding - 2, y: ((bounds.height - h) / 2).rounded(), width: min(bounds.width - 2 * padding, button.intrinsicContentSize.width), height: h)
+        // The whole cell opens the row, not only the title's glyphs (PLAN §20.6).
+        button.frame = CGRect(x: padding - 2, y: 0, width: max(10, bounds.width - 2 * padding + 4), height: bounds.height)
     }
 }
 

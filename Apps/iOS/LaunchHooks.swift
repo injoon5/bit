@@ -27,6 +27,15 @@ enum LaunchHooks {
             await CollectionBench(library: library).run()
             return true
         }
+        // `editoropen` and `searchdismiss` time those two screens (design pass).
+        if o.bench.contains("editoropen") {
+            await ScreenBench.editorOpen(library: library)
+            return true
+        }
+        if o.bench.contains("searchdismiss") {
+            await ScreenBench.searchDismiss(library: library)
+            return true
+        }
         // `pagescroll` measures the page `-BitPage` names (after the usual
         // launch, see `afterLaunch`); the other benchmarks and the export use the
         // sample text, detached from today's page as on the Mac.

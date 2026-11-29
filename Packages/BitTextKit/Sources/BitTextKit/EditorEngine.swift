@@ -48,6 +48,11 @@ public final class EditorEngine: NSObject {
     /// Markers revealed by the last flush (absolute ranges), to fade in only new ones.
     private var revealed: [Range<Int>: MarkerKind] = [:]
     private var fade: MarkerFade?
+    /// Images, formulas and embed heights that arrived while composing: their
+    /// lines restyle at the next flush (styling waits for the commit).
+    private var arrivedSources: Set<String> = []
+    private var arrivedFormulas: Set<String> = []
+    private var embedsChanged = false
 
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
@@ -121,6 +126,7 @@ public final class EditorEngine: NSObject {
             }
         }
         dirty = nil
+        lines.formUnion(takeArrivals())
         let previousSelection = styledSelection
         styledSelection = sel
         // A table, an embed, display math and an attachment run restyle as a
@@ -381,7 +387,7 @@ public final class EditorEngine: NSObject {
 
     /// The views' heights changed (rows arrived): restyle the blocks.
     func invalidateEmbeds() {
-        guard !isComposing() else { return }
+        guard !isComposing() else { embedsChanged = true; return }
         var lines = IndexSet()
         for b in embeds { lines.insert(integersIn: b.lines) }
         for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
@@ -535,16 +541,15 @@ public final class EditorEngine: NSObject {
         attachmentObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
             MainActor.assumeIsolated {
-                guard let self, let src, !self.isComposing() else { return }
+                guard let self, let src else { return }
                 self.refresh(source: src)
                 // It replaced a skeleton on screen: fade it in over the skeleton (the line keeps its height).
                 guard Attachments.beginFade(src), !MarkerFade.reduceMotion else { Attachments.setFade(src, 1); return }
                 let fade = MarkerFade(duration: Attachments.fadeDuration) { [weak self] fraction in
                     guard let self else { Attachments.setFade(src, 1); return false }
                     Attachments.setFade(src, fraction)
-                    if fraction >= 1 { self.imageFades[src] = nil }
-                    if self.isComposing() { return true }
                     self.refresh(source: src)
+                    if fraction >= 1 { self.imageFades[src] = nil }
                     return true
                 }
                 self.imageFades[src]?.cancel()
@@ -561,7 +566,8 @@ public final class EditorEngine: NSObject {
         mathObserver = NotificationCenter.default.addObserver(forName: MathImages.didRender, object: nil, queue: .main) { [weak self] note in
             let latex = note.userInfo?["latex"] as? String
             MainActor.assumeIsolated {
-                guard let self, let latex, !self.isComposing() else { return }
+                guard let self, let latex else { return }
+                guard !self.isComposing() else { self.arrivedFormulas.insert(latex); return }
                 for r in self.lines(showing: latex).rangeView { self.restyle(lines: r, selection: self.styledSelection) }
             }
         }
@@ -569,6 +575,7 @@ public final class EditorEngine: NSObject {
     private var mathObserver: NSObjectProtocol?
 
     private func refresh(source src: String) {
+        guard !isComposing() else { arrivedSources.insert(src); return }
         for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
     }
 
@@ -578,6 +585,19 @@ public final class EditorEngine: NSObject {
         for (n, line) in document.lines.enumerated() where line.style.runs.contains(where: { $0.style.contains(.math) && $0.payload == latex }) {
             lines.insert(n)
         }
+        return lines
+    }
+
+    /// The lines of what arrived while composing (their restyle waited).
+    private func takeArrivals() -> IndexSet {
+        guard !arrivedSources.isEmpty || !arrivedFormulas.isEmpty || embedsChanged else { return [] }
+        var lines = IndexSet()
+        for b in blocks.attachments where !arrivedSources.isDisjoint(with: b.sources) { lines.insert(integersIn: b.lines) }
+        for latex in arrivedFormulas { lines.formUnion(self.lines(showing: latex)) }
+        if embedsChanged { for b in blocks.embeds { lines.insert(integersIn: b.lines) } }
+        arrivedSources = []
+        arrivedFormulas = []
+        embedsChanged = false
         return lines
     }
 

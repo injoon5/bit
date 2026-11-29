@@ -240,8 +240,7 @@ public enum HTMLRenderer {
         /// rows as a table (or a list / cards), read-only.
         mutating func collectionView(_ info: String) -> String {
             guard let embed = CollectionEmbed.parse(info: info), let snap = options.collection(embed.collection) else { return "" }
-            let kind = embed.view ?? "table"
-            let view = snap.views.first { $0.id == kind || $0.kind.rawValue == kind } ?? CollectionView(kind: .table)
+            let view = CollectionView.resolve(embed.view, in: snap.views)
             var images: [String] = []
             let html = HTMLRenderer.collectionHTML(snap, view: view) { src in
                 guard let url = options.image(src) else { return nil }
@@ -353,12 +352,9 @@ public enum HTMLRenderer {
             out += "</ul>"
         case .calendar:
             // A calendar reads as a dated list on a page: by day, earliest first.
-            let byDay = CollectionQuery.byDay(view, schema: snap.schema, rows: snap.rows)
             out += "<ul class=\"rows\">"
-            for day in byDay.keys.sorted() {
-                for r in byDay[day]! {
-                    out += "<li><time>\(esc(day))</time> <span class=\"row-title\">\(esc(r.displayTitle))</span></li>"
-                }
+            for (day, r) in CollectionQuery.datedList(view, schema: snap.schema, rows: snap.rows) {
+                out += "<li><time>\(esc(day))</time> <span class=\"row-title\">\(esc(r.displayTitle))</span></li>"
             }
             out += "</ul>"
         }

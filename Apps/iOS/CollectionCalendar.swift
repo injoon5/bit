@@ -35,7 +35,6 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
     private var month: MonthGrid?
     private var byDay: [String: [CollectionRow]] = [:]
     private var chosen = ""
-    private var firstWeekday = 2
 
     static let headerHeight: CGFloat = 44
     static let weekdayHeight: CGFloat = 22
@@ -108,28 +107,23 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
         return a
     }
 
-    func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String, firstWeekday: Int, animated: Bool = false) {
+    func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String) {
         self.month = month
         self.byDay = byDay
         self.chosen = selected
-        self.firstWeekday = firstWeekday
-        var calendar = Calendar.current
-        calendar.firstWeekday = firstWeekday
-        let letters = calendar.veryShortStandaloneWeekdaySymbols
-        for (i, l) in weekdays.enumerated() { l.text = letters[(i + firstWeekday - 1) % 7] }
+        for (l, letter) in zip(weekdays, month.weekdays(Calendar.current.veryShortStandaloneWeekdaySymbols)) { l.text = letter }
         updateTitle(month)
         for (i, p) in pages.enumerated() {
-            p.configure(month: month.adding(months: i - 1, firstWeekday: firstWeekday), byDay: byDay, selected: selected, firstWeekday: firstWeekday)
+            p.configure(month: month.adding(months: i - 1), byDay: byDay, selected: selected)
         }
-        dayTitle.text = (DailyNotes.date(fromISO: selected)?.formatted(.dateTime.weekday(.wide).month(.wide).day()) ?? selected).uppercased()
+        dayTitle.text = DailyNotes.title(for: selected).uppercased()
         recenter()
         setNeedsLayout()
     }
 
     private func updateTitle(_ month: MonthGrid) {
-        let firstISO = String(format: "%04d-%02d-01", month.year, month.month)
-        title.text = (DailyNotes.date(fromISO: firstISO) ?? Date()).formatted(.dateTime.month(.wide).year())
-        today.isHidden = firstISO.hasPrefix(String(DailyNotes.today().prefix(7)))
+        title.text = month.title
+        today.isHidden = month.contains(DailyNotes.today())
         setNeedsLayout()
     }
 
@@ -149,7 +143,7 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
         // The title follows the page more than half in view.
         guard let month, pager.bounds.width > 0 else { return }
         let page = Int((pager.contentOffset.x / pager.bounds.width).rounded())
-        updateTitle(month.adding(months: page - 1, firstWeekday: firstWeekday))
+        updateTitle(month.adding(months: page - 1))
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
@@ -201,9 +195,9 @@ final class CalendarMonthPage: UIView {
     private var days: [CalendarDayView] = []
     private var rules: [UIView] = []
 
+    /// The eight column edges between `left` and `right` (`MonthGrid.columnEdge`).
     static func columnEdges(left: CGFloat, right: CGFloat, scale: CGFloat) -> [CGFloat] {
-        let width = right - left
-        return (0...7).map { (CGFloat($0) * width / 7 * scale).rounded() / scale + left }
+        (0...7).map { MonthGrid.columnEdge($0, width: right - left, scale: scale) + left }
     }
 
     override init(frame: CGRect) {
@@ -228,15 +222,10 @@ final class CalendarMonthPage: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String, firstWeekday: Int) {
-        let firstISO = String(format: "%04d-%02d-01", month.year, month.month)
-        let lead = month.cells.prefix { $0 == nil }.count
-        let start = DailyNotes.adding(days: -lead, to: firstISO)
+    func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String) {
         let todayISO = DailyNotes.today()
-        let prefix = String(firstISO.prefix(7))
-        for (i, d) in days.enumerated() {
-            let iso = DailyNotes.adding(days: i, to: start)
-            d.configure(iso: iso, inMonth: iso.hasPrefix(prefix), isToday: iso == todayISO, isSelected: iso == selected, rows: byDay[iso] ?? [])
+        for (d, day) in zip(days, month.days) {
+            d.configure(iso: day.iso, inMonth: day.inMonth, isToday: day.iso == todayISO, isSelected: day.iso == selected, rows: byDay[day.iso] ?? [])
         }
     }
 
@@ -294,7 +283,7 @@ final class CalendarDayView: UIControl {
         for (i, chip) in chips.enumerated() {
             guard i < shown else { chip.isHidden = true; continue }
             let r = rows[i]
-            let tint = r.iconColor.flatMap(IconColor.init(rawValue:))?.platformColor ?? .tintColor
+            let tint = IconColor.platformColor(r.iconColor) ?? .tintColor
             chip.isHidden = false
             chip.text = r.displayTitle
             chip.textColor = tint

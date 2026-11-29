@@ -159,24 +159,6 @@ extension Page {
 }
 
 extension IconColor {
-    nonisolated var platformColor: PlatformColor {
-        switch self {
-        case .red: .systemRed
-        case .orange: .systemOrange
-        case .yellow: .systemYellow
-        case .green: .systemGreen
-        case .mint: .systemMint
-        case .teal: .systemTeal
-        case .cyan: .systemCyan
-        case .blue: .systemBlue
-        case .indigo: .systemIndigo
-        case .purple: .systemPurple
-        case .pink: .systemPink
-        case .brown: .systemBrown
-        case .gray: .systemGray
-        }
-    }
-
     var name: String { rawValue.capitalized }
 }
 

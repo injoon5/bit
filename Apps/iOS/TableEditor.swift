@@ -43,8 +43,8 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
         UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(title: "Sort By", children: [
             UIDeferredMenuElement.uncached { [weak self] done in
                 guard let self else { return done([]) }
-                var items: [UIMenuElement] = self.table.header.enumerated().flatMap { i, name -> [UIMenuElement] in
-                    let n = name.isEmpty ? "Column \(i + 1)" : name
+                var items: [UIMenuElement] = self.table.header.indices.flatMap { i -> [UIMenuElement] in
+                    let n = self.table.columnTitle(i)
                     return [UIAction(title: "\(n), Ascending", state: self.table.sort == .init(column: i, descending: false) ? .on : .off) { [weak self] _ in
                         self?.table.sort = .init(column: i, descending: false)
                     }, UIAction(title: "\(n), Descending", state: self.table.sort == .init(column: i, descending: true) ? .on : .off) { [weak self] _ in
@@ -88,10 +88,10 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
         cell.field.delegate = self
         cell.field.tag = s * 1000 + r
         if s == 0 {
-            cell.configure(label: nil, text: table.header[r], placeholder: "Column \(r + 1)")
+            cell.configure(label: nil, text: table.header[r], placeholder: PipeTable.placeholder(column: r))
             cell.accessoryView = alignButton(column: r)
         } else {
-            cell.configure(label: table.header[r].isEmpty ? "Column \(r + 1)" : table.header[r], text: table.rows[s - 1][r], placeholder: "")
+            cell.configure(label: table.columnTitle(r), text: table.rows[s - 1][r], placeholder: "")
             cell.accessoryView = nil
         }
         return cell
@@ -122,15 +122,12 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0, indexPath.row == table.columnCount {
             view.endEditing(true)
-            table.header.append("")
-            table.align.append(.none)
-            for i in table.rows.indices { table.rows[i].append("") }
-            if !table.widths.isEmpty { table.widths.append(table.widths.min() ?? 1) }
+            table.insertColumn(at: table.columnCount)
             tableView.reloadData()
             focus(IndexPath(row: table.columnCount - 1, section: 0))
         } else if indexPath.section == table.rows.count + 1 {
             view.endEditing(true)
-            table.rows.append(Array(repeating: "", count: table.columnCount))
+            table.appendRow()
             tableView.insertSections([table.rows.count], with: .automatic)
             focus(IndexPath(row: 0, section: table.rows.count))
         } else {
@@ -144,11 +141,7 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
             return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete Column") { [weak self] _, _, done in
                 guard let self else { return done(false) }
                 self.view.endEditing(true)
-                self.table.header.remove(at: r)
-                self.table.align.remove(at: r)
-                for i in self.table.rows.indices { self.table.rows[i].remove(at: r) }
-                if r < self.table.widths.count { self.table.widths.remove(at: r) }
-                if let sort = self.table.sort { self.table.sort = sort.column == r ? nil : sort.column > r ? .init(column: sort.column - 1, descending: sort.descending) : sort }
+                self.table.removeColumn(at: r)
                 tableView.reloadData()
                 done(true)
             }])
@@ -164,7 +157,7 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
         let insert = UIContextualAction(style: .normal, title: "Insert Below") { [weak self] _, _, done in
             guard let self else { return done(false) }
             self.view.endEditing(true)
-            self.table.rows.insert(Array(repeating: "", count: self.table.columnCount), at: s)
+            self.table.insertRow(at: s)
             tableView.reloadData()
             self.focus(IndexPath(row: 0, section: s + 1))
             done(true)
@@ -184,8 +177,6 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
 
     // MARK: - Fields
 
-    func textFieldDidChangeSelection(_ textField: UITextField) {}
-
     func textFieldDidEndEditing(_ textField: UITextField) { store(textField) }
 
     private func store(_ f: UITextField) {
@@ -203,7 +194,7 @@ final class TableEditorController: UITableViewController, UITextFieldDelegate {
         store(textField)
         let s = textField.tag / 1000, r = textField.tag % 1000
         var next = IndexPath(row: r + 1, section: s)
-        if s == 0 ? r + 1 >= table.columnCount : r + 1 >= table.columnCount { next = IndexPath(row: 0, section: s + 1) }
+        if r + 1 >= table.columnCount { next = IndexPath(row: 0, section: s + 1) }
         if next.section <= table.rows.count, let cell = tableView.cellForRow(at: next) as? FieldCell {
             cell.field.becomeFirstResponder()
         } else if next.section <= table.rows.count {

@@ -6,6 +6,34 @@ import AppKit
 import UIKit
 #endif
 
+/// The booktabs look every table draws (D8, the print style): pipe tables
+/// and collection tables on both platforms. A firm rule above the header and
+/// under the last row, a lighter one under the header, hairlines between
+/// rows; a sort chevron in the sorted column's header.
+public enum TableLook {
+    public static let firmRuleAlpha: CGFloat = 0.55
+    public static let firmRuleWidth: CGFloat = 1
+    public static let headerRuleAlpha: CGFloat = 0.3
+    #if os(macOS)
+    /// The header rule's width (at least a hairline).
+    public static let headerRuleWidth: CGFloat = 0.75
+    static let paddingFactor: CGFloat = 0.45
+    #else
+    public static let headerRuleWidth: CGFloat = 0.67
+    static let paddingFactor: CGFloat = 0.5
+    #endif
+    public static var firmRule: PlatformColor { PlatformColor.bitText.withAlphaComponent(firmRuleAlpha) }
+    public static var headerRule: PlatformColor { PlatformColor.bitText.withAlphaComponent(headerRuleAlpha) }
+
+    /// A cell's text inset from its column's edges.
+    public static func padding(_ theme: EditorTheme) -> CGFloat { (theme.bodySize * paddingFactor).rounded() }
+
+    /// The sorted column's chevron: 9 pt semibold, 4 pt from the name, before it in a right-aligned column.
+    public static func chevron(descending: Bool) -> String { descending ? "chevron.down" : "chevron.up" }
+    public static let chevronPointSize: CGFloat = 9
+    public static let chevronGap: CGFloat = 4
+}
+
 /// How a table cell's markdown looks inside the table views (D8): inline
 /// styles render (bold, italic, code, links, dates) and the markers hide,
 /// like in the text. Editing a cell shows its raw markdown.

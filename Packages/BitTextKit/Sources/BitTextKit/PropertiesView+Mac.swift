@@ -13,20 +13,17 @@ import BitKit
 /// completes names from the vault's registry (3-1), and a known name brings
 /// its type and options; a loose page's select offers the options that name
 /// has anywhere in the vault.
-public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldDelegate, NSComboBoxDelegate {
+public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDelegate {
 
-    public private(set) var pageId = ""
+    public var pageId: String { grid.page?.id ?? "" }
     public var onHeightChange: (() -> Void)?
     public var theme: EditorTheme = .mac { didSet { if theme != oldValue { rebuild() } } }
 
-    private var page: Page?
-    private var collection: Page?
-    /// The rows as the page has them (before registry options are added).
-    private var rawItems: [(def: PropDef, value: PropValue?)] = []
-    private var items: [(def: PropDef, value: PropValue?)] = []
+    private var grid = PropertyGrid()
+    private var items: [PropertyGrid.Item] { grid.items }
     private var labels: [PropertyLabel] = []
     private var cells: [ValueCell] = []
-    private let add = HoverButton(symbol: "plus", label: "Add Property")
+    private let add = HoverButton(symbol: "plus", title: "Add Property", help: "Add Property")
     private var cursorTracker: OverlayCursorTracker?
 
     public static let rowHeight: CGFloat = 28
@@ -50,37 +47,11 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
 
     /// Shows `page`'s properties; `collection` is its parent collection, if any.
     public func update(page: Page, collection: Page?) {
-        let schema = collection?.schema
-        let new = page.propertyRows(schema: schema)
-        let same = page.id == pageId && new.map(\.def) == rawItems.map(\.def) && new.map(\.value) == rawItems.map(\.value)
-            && collection?.schema == self.collection?.schema
-        self.page = page
-        self.collection = collection
-        pageId = page.id
-        guard !same else { return }
-        rawItems = new
-        let shown = collection == nil ? withRegistryOptions(new) : new
+        switch grid.update(page: page, collection: collection) {
+        case .unchanged: return
         // Don't rebuild under a field being edited: its value comes back as the same row.
-        if let editor = window?.firstResponder as? NSTextView, (editor.delegate as? NSView)?.isDescendant(of: self) == true,
-           shown.map(\.def) == items.map(\.def) {
-            items = shown
-            return
-        }
-        items = shown
-        rebuild()
-    }
-
-    /// A loose page's select and multi-select offer the options its name has
-    /// across the vault (3-1, M5-5). Read only when the rows change.
-    private func withRegistryOptions(_ rows: [(def: PropDef, value: PropValue?)]) -> [(def: PropDef, value: PropValue?)] {
-        guard rows.contains(where: { $0.def.type == .select || $0.def.type == .multiSelect }),
-              let registry = CollectionSupport.store?.propertyRegistry() else { return rows }
-        let byName = Dictionary(registry.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return rows.map { row in
-            guard row.def.type == .select || row.def.type == .multiSelect, let info = byName[row.def.name.lowercased()] else { return row }
-            var def = row.def
-            def.options = info.options
-            return (def, row.value)
+        case .values where (window?.firstResponder as? NSTextView).flatMap({ $0.delegate as? NSView })?.isDescendant(of: self) == true: return
+        default: rebuild()
         }
     }
 
@@ -89,11 +60,10 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
         items.isEmpty ? 0 : CGFloat(items.count) * Self.rowHeight + 30
     }
 
-    private var canReorder: Bool { collection == nil && items.count > 1 }
-
     private func rebuild() {
         let font = BitFonts.font(theme.font, size: theme.tableFontSize)
         while labels.count > items.count { labels.removeLast().removeFromSuperview(); cells.removeLast().removeFromSuperview() }
+        let context = grid.context
         for (i, item) in items.enumerated() {
             if i >= labels.count {
                 let label = PropertyLabel()
@@ -117,8 +87,9 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
             label.image = NSImage(systemSymbolName: item.def.type.symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 3, weight: .regular))
             label.contentTintColor = .tertiaryLabelColor
-            label.toolTip = canReorder ? "\(item.def.name) (\(item.def.type.title)). Drag to reorder." : "\(item.def.name) (\(item.def.type.title))"
-            cells[i].configure(def: item.def, value: item.value, row: pageId, theme: theme, padding: 6, owner: self, numbersRight: false)
+            label.toolTip = grid.canReorder ? "\(item.def.name) (\(item.def.type.title)). Drag to reorder." : "\(item.def.name) (\(item.def.type.title))"
+            cells[i].configure(def: item.def, value: item.value, row: pageId, theme: theme, padding: 6, collection: context,
+                               onLoosePage: grid.onLoosePage, numbersRight: false)
         }
         needsLayout = true
         onHeightChange?()
@@ -174,7 +145,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
     /// A label was dragged: follow the mouse with the row's image, show where
     /// it would land, and write the new order on release (Esc cancels).
     fileprivate func reorder(from index: Int, startingWith event: NSEvent) {
-        guard canReorder, index < items.count, let window else { return }
+        guard grid.canReorder, index < items.count, let window else { return }
         let h = Self.rowHeight
         let rowRect = CGRect(x: 0, y: CGFloat(index) * h, width: bounds.width, height: h)
         let ghost = makeGhost(rowRect)
@@ -212,76 +183,40 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
                 var keys = items.map(\.def.key)
                 let key = keys.remove(at: index)
                 keys.insert(key, at: target > index ? target - 1 : target)
-                commitOrder(keys)
+                grid.reorder(keys)
+                rebuild()
                 return
             default: break
             }
         }
     }
 
-    /// Shows the new order at once, then writes it (synced as `propOrder`).
-    private func commitOrder(_ keys: [String]) {
-        let id = pageId
-        let byKey = Dictionary(items.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
-        items = keys.compactMap { byKey[$0] }
-        let rawByKey = Dictionary(rawItems.map { ($0.def.key, $0) }, uniquingKeysWith: { a, _ in a })
-        rawItems = keys.compactMap { rawByKey[$0] }
-        rebuild()
-        CollectionSupport.write { try await $0.setPropOrder(id, keys) }
-    }
-
     // MARK: - Menus
 
-    private var collectionSnapshot: CollectionSnapshot? {
-        collection.map { CollectionSnapshot(page: $0, rows: []) }
+    /// Prompts as sheets on this view's window (menus keep it weakly).
+    private var ask: CollectionSupport.Ask {
+        { [weak self] prompt, done in CollectionSupport.ask(prompt, in: self?.window, done: done) }
     }
 
     @objc private func labelMenu(_ sender: NSButton) {
-        guard sender.tag < items.count, let page else { return }
-        let def = items[sender.tag].def
-        let menuItems: [CollectionSupport.MenuItem]
-        if let snap = collectionSnapshot {
-            menuItems = CollectionSupport.propertyMenu(def, snap: snap, view: CollectionView(kind: .table)) { [weak self] title, value, done in
-                self?.ask(title, value, done)
-            }.filter { $0.title != "Hide in This View" }
-        } else {
-            let id = page.id, value = items[sender.tag].value
-            let index = sender.tag
-            var list: [CollectionSupport.MenuItem] = [
-                .init("Rename…", symbol: "pencil") { [weak self] in
-                    self?.ask("Rename Property", def.name) { name in
-                        let n = name.trimmingCharacters(in: .whitespaces)
-                        CollectionSupport.write { try await $0.renameProp(id, from: def.key, to: n) }
-                    }
-                },
-                .init("Type", symbol: def.type.symbol, children: PropType.allCases.map { t in
-                    .init(t.title, symbol: t.symbol, checked: def.type == t) {
-                        let v = value?.coerced(to: t) ?? PropValue(type: t, value: .null)
-                        CollectionSupport.setValue(v, row: id, key: def.key)
-                    }
-                }),
+        let index = sender.tag
+        // The keyboard way to reorder (dragging the label is the other).
+        var reorder: [CollectionSupport.MenuItem] = []
+        if items.count > 1 {
+            reorder = [
+                .separator,
+                .init("Move Up", symbol: "arrow.up", action: index > 0 ? { [weak self] in self?.move(index, by: -1) } : nil),
+                .init("Move Down", symbol: "arrow.down", action: index < items.count - 1 ? { [weak self] in self?.move(index, by: 1) } : nil),
             ]
-            // The keyboard way to reorder (dragging the label is the other).
-            if items.count > 1 {
-                list.append(.init("", inline: true))
-                list.append(.init("Move Up", symbol: "arrow.up", action: index > 0 ? { [weak self] in self?.move(index, by: -1) } : nil))
-                list.append(.init("Move Down", symbol: "arrow.down", action: index < items.count - 1 ? { [weak self] in self?.move(index, by: 1) } : nil))
-            }
-            list += [
-                .init("", inline: true),
-                .init("Remove Property", symbol: "trash", destructive: true) { CollectionSupport.setValue(nil, row: id, key: def.key) },
-            ]
-            menuItems = list
         }
+        let menuItems = grid.labelMenu(index, reorder: reorder, ask: ask)
+        guard !menuItems.isEmpty else { return }
         CollectionSupport.nsMenu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: sender.bounds.maxY + 2), in: sender)
     }
 
     private func move(_ index: Int, by delta: Int) {
-        var keys = items.map(\.def.key)
-        let to = index + delta
-        guard keys.indices.contains(index), keys.indices.contains(to) else { return }
-        keys.swapAt(index, to)
-        commitOrder(keys)
+        grid.move(index, by: delta)
+        rebuild()
     }
 
     @objc private func addProperty(_ sender: NSButton) {
@@ -292,43 +227,12 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
     /// Property… asks for a name with completion; the vault's most used names
     /// that this page doesn't have yet are one click away.
     public func addMenu() -> [CollectionSupport.MenuItem] {
-        var items: [CollectionSupport.MenuItem] = [.init("New Property…", symbol: "plus") { [weak self] in self?.askNewProperty(type: nil) }]
-        let suggestions = suggestedProperties().prefix(6)
-        if !suggestions.isEmpty {
-            items.append(.init("", inline: true))
-            for info in suggestions {
-                items.append(.init(info.name, symbol: info.type.symbol) { [weak self] in self?.addProperty(named: info.name, type: info.type) })
-            }
-        }
-        items.append(.init("", inline: true))
-        items.append(.init("Type", symbol: "square.grid.2x2", children: PropType.allCases.map { type in
-            .init(type.title, symbol: type.symbol) { [weak self] in self?.askNewProperty(type: type) }
-        }))
-        return items
-    }
-
-    /// Registry names this page (or its collection) doesn't use yet, most used first.
-    private func suggestedProperties() -> [PropertyInfo] {
-        let have = Set(items.map { $0.def.name.lowercased() })
-        return (CollectionSupport.store?.propertyRegistry() ?? []).filter { !have.contains($0.id) }
-    }
-
-    /// Adds a property: a column for a row (every page in the collection gets
-    /// it), a property at the end for a loose page. A known name keeps its
-    /// type's options.
-    private func addProperty(named name: String, type: PropType) {
-        let n = PageText.nfc(name).trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty else { return }
-        let options = (type == .select || type == .multiSelect)
-            ? (CollectionSupport.store?.propertyRegistry().first { $0.id == n.lowercased() }?.options ?? []) : []
-        if let snap = collectionSnapshot {
-            guard !snap.schema.contains(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { return }
-            CollectionSupport.saveSchema(snap.schema + [PropDef(name: n, type: type, options: options)], in: snap)
-            return
-        }
-        let id = pageId
-        let value = PropValue(type: type, value: type == .checkbox ? .bool(false) : .null)
-        CollectionSupport.write { try await $0.addProp(id, name: n, value) }
+        grid.addMenu(suggesting: 6) { [weak self] in self?.askNewProperty(type: nil) } + [
+            .separator,
+            .init("Type", symbol: "square.grid.2x2", children: PropType.allCases.map { type in
+                .init(type.title, symbol: type.symbol) { [weak self] in self?.askNewProperty(type: type) }
+            }),
+        ]
     }
 
     private var newPropertyType: NSPopUpButton?
@@ -338,10 +242,10 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
     /// properties; choosing a known one sets its type) and the type.
     private func askNewProperty(type: PropType?) {
         guard let window else { return }
-        registryForAsk = suggestedProperties()
+        registryForAsk = grid.suggestions()
         let alert = NSAlert()
-        alert.messageText = collection.map { "New Property in \($0.displayTitle)" } ?? "New Property"
-        alert.informativeText = collection == nil ? "" : "Every page in the collection gets it."
+        alert.messageText = grid.collection.map { "New Property in \($0.displayTitle)" } ?? "New Property"
+        alert.informativeText = grid.onLoosePage ? "" : "Every page in the collection gets it."
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         let name = NSComboBox()
@@ -361,21 +265,21 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
         newPropertyType = typeMenu
         let typeLabel = NSTextField(labelWithString: "Type:")
         let nameLabel = NSTextField(labelWithString: "Name:")
-        let grid = NSGridView(views: [[nameLabel, name], [typeLabel, typeMenu]])
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
-        grid.columnSpacing = 8
-        grid.rowSpacing = 10
+        let gridView = NSGridView(views: [[nameLabel, name], [typeLabel, typeMenu]])
+        gridView.column(at: 0).xPlacement = .trailing
+        gridView.rowAlignment = .firstBaseline
+        gridView.columnSpacing = 8
+        gridView.rowSpacing = 10
         name.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        grid.frame = NSRect(x: 0, y: 0, width: 280, height: 58)
-        alert.accessoryView = grid
+        gridView.frame = NSRect(x: 0, y: 0, width: 280, height: 58)
+        alert.accessoryView = gridView
         alert.window.initialFirstResponder = name
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             self.newPropertyType = nil
             guard response == .alertFirstButtonReturn else { return }
             let chosen = (typeMenu.selectedItem?.representedObject as? String).flatMap(PropType.init(rawValue:)) ?? .text
-            self.addProperty(named: name.stringValue, type: chosen)
+            self.grid.addProperty(named: name.stringValue, type: chosen)
         }
     }
 
@@ -396,50 +300,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
     public func controlTextDidChange(_ obj: Notification) {
         guard let box = obj.object as? NSComboBox else { return }
         presetType(for: box.stringValue)
-    }
-
-    private func ask(_ title: String, _ value: String, _ done: @escaping (String) -> Void) {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(string: value)
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: title.hasPrefix("Options") ? 96 : 24)
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { done(PageText.nfc(field.stringValue)) } }
-    }
-
-    // MARK: - Value edits (the same rules as the collection table)
-
-    public func controlTextDidEndEditing(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, let tag = field.identifier?.rawValue.split(separator: "\t"), tag.count == 2,
-              let item = items.first(where: { $0.def.key == String(tag[1]) }) else { return }
-        let def = item.def
-        let text = PageText.nfc(field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
-        var new: PropValue?
-        switch def.type {
-        case .number:
-            new = text.isEmpty ? PropValue(type: .number, value: .null) : PropValue.text(text).number.map { .number($0) }
-            if new == nil { field.stringValue = item.value?.display ?? ""; return }
-        case .multiSelect:
-            let tokens = ((field as? NSTokenField)?.objectValue as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            new = .multi(tokens)
-            for t in tokens where !def.options.contains(t) { addOption(t, key: def.key) }
-        default:
-            new = PropValue(type: def.type, value: .string(text))
-        }
-        // A loose page keeps an emptied property (it's still in the grid); a row just clears it.
-        if collection != nil, new?.isEmpty == true { new = nil }
-        if new != item.value { set(new, row: pageId, key: def.key) }
-    }
-
-    public func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String, indexOfToken tokenIndex: Int,
-                           indexOfSelectedItem selectedIndex: UnsafeMutablePointer<Int>?) -> [Any]? {
-        guard let tag = tokenField.identifier?.rawValue.split(separator: "\t"), tag.count == 2,
-              let def = items.first(where: { $0.def.key == String(tag[1]) })?.def else { return nil }
-        return def.options.filter { $0.localizedCaseInsensitiveContains(substring) }
     }
 
     /// Screenshots (`-BitShow propreorder|addproperty`): a row lifted mid-drag
@@ -485,20 +345,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
         for (n, cell) in cells.enumerated() { report("value\(n)", cell, NSPoint(x: 20, y: cell.bounds.midY)) }
         report("gap", self, NSPoint(x: Self.labelWidth - 7, y: Self.rowHeight / 2))
     }
-}
-
-extension MacPropertiesView: @MainActor ValueCellOwner {
-    func set(_ value: PropValue?, row: String, key: String) {
-        // A loose page's select keeps its options in the values it has seen.
-        CollectionSupport.setValue(value, row: row, key: key)
-    }
-
-    func addOption(_ option: String, key: String) {
-        guard let snap = collectionSnapshot else { return }
-        CollectionSupport.addOption(option, to: key, in: snap)
-    }
-
-    func askOption(_ done: @escaping (String) -> Void) { ask("New Option", "", done) }
 }
 
 /// A property's name: a click opens its menu; on a loose page a drag moves the row.

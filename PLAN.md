@@ -485,6 +485,7 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M5-15 | Photos still loading: a static card with the SF Symbol `photo` at the final size (a single image at its stored aspect, gallery cells 4:3), one 0.2 s fade-in, no shimmer, the text never moves. A photo still downloading from another device holds 4:3 and takes its shape once on arrival (blobs don't sync their pixel size) | Your note; a server change would be needed to avoid the one reshape |
 | M5-16 | iPhone property order: Reorder… in a property's menu opens a stock list in edit mode (the label is already a menu button, so touch and hold can't be a drag) | Stock, no gesture conflict |
 | M5-17 | iPhone journal: day headers are 22 pt, not the page title's 34 pt (your note); Journal and Tasks are rows under Today, the Library toolbar has no calendar button; a calendar `bit-view` block lists the coming dated rows; the collection screen's nav bar shows the title once the text scrolls away. Journal days have their own undo (reusing a cell for another day never clears another day's history) | Your notes; undo safety |
+| M5-18 | **No Spotlight, Shortcuts or App Intents** (your call, confirms §0.6); the local graph (4-4) is dropped from M7; **stock springs, not Wave** (it has no Swift 6 release and calls back off the main thread on the Mac; `UIView.animate(springDuration:bounce:)` and `NSAnimationContext` springs cover bit's cases); `main` is fast-forwarded to the latest milestone and is the default branch of the public repo | Your answers; research/design-pass/wave.md |
 
 
 ## 16. M1 plan (done)
@@ -679,8 +680,9 @@ Numbers are section-item of the comparison (in this session's conversation). **D
 - **6-5 Reorder a gallery** by drag (and drag an image between galleries).
 - **11-2 Split view on the Mac:** two pages side by side in one window.
 - **9-2 Revision diff:** Revert To shows what changed (paragraph diff, the merge already computes it).
-- **4-4 Local graph:** a small panel of the pages around this one.
 - **10-2 Link previews, final:** an Open Graph image and a favicon once bit has its branding.
 - **6-6 UX pass** (§20.6) and **iOS polish** (§20.7) run alongside.
 
 **Then M8 · Agent API** (§20). It is also how notes come over from Obsidian and Notion: no built-in importer (your call); an agent migrates what you want through the API. So the API needs bulk create with properties, front matter in (3-5), links resolved to `[[Title|p:id]]`, attachments as blobs, and a dry run.
+
+**M9 · Nearby (D15)**: the same op protocol peer to peer over Network.framework + Bonjour (AWDL), so the Mac and the iPhone sync with no internet and no server round trip; presence signals on the same channel ("Mac is near": continue there; a quick capture on the phone shows on the Mac at once); Handoff of the open page (`NSUserActivity`, page id only). The server stays the source of truth for devices that aren't near.

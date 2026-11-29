@@ -161,7 +161,13 @@ public enum PageText {
                 }
             }
             if case .task(_, let checked) = style.block {
-                tasks.append(TaskRef(line: n, text: context(), due: due, checked: checked))
+                // The task's own text: no markers, no date (the agenda groups by day).
+                var drop = style
+                for run in style.runs where run.style.contains(.date) {
+                    drop.markers.append(HiddenMarker(range: run.range, kind: .inline, revealRange: nil))
+                }
+                let text = plain(lineUnits, drop).split(whereSeparator: { $0 == " " }).joined(separator: " ")
+                tasks.append(TaskRef(line: n, text: text, due: due, checked: checked))
             }
         }
         return (links, tasks)

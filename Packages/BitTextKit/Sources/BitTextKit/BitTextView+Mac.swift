@@ -8,7 +8,7 @@ import BitKit
 /// - TextKit 1 fallback is a debug assertion (`willSwitchToNSLayoutManagerNotification`).
 /// - No restyling while marked text (Korean IME) is active; see `EditorEngine.flush`.
 /// - AI is off: Writing Tools, inline predictions, grammar checking.
-public final class BitTextView: NSTextView {
+public final class BitTextView: NSTextView, NSTextViewDelegate {
 
     public let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
@@ -45,6 +45,7 @@ public final class BitTextView: NSTextView {
         fullLayout.onComplete = { [weak self] _ in self?.needsLayout = true }
         configure()
         installFallbackGuard()
+        delegate = self
     }
 
     @available(*, unavailable)
@@ -358,6 +359,29 @@ public final class BitTextView: NSTextView {
             setSelectedRange(keep)
         default:
             super.clicked(onLink: link, at: charIndex)
+        }
+    }
+
+    // MARK: - Spelling
+
+    /// No spelling marks on what markdown hides or never shows as prose: the
+    /// `|p:id` of a link, other hidden markers, code and dates.
+    public func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types checkingTypes: NSTextCheckingTypes,
+                         options: [NSSpellChecker.OptionKey: Any] = [:], results: [NSTextCheckingResult],
+                         orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
+        let doc = engine.document
+        guard !doc.lines.isEmpty else { return results }
+        return results.filter { result in
+            guard result.resultType == .spelling || result.resultType == .grammar else { return true }
+            let r = result.range
+            guard r.location != NSNotFound, NSMaxRange(r) <= doc.utf16Count else { return true }
+            let i = doc.lineIndex(containing: r.location)
+            let line = doc.lines[i]
+            if case .code = line.style.block { return false }
+            let rel = (r.location - line.start)..<(NSMaxRange(r) - line.start)
+            if line.style.markers.contains(where: { $0.range.overlaps(rel) }) { return false }
+            if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date)) && $0.range.overlaps(rel) }) { return false }
+            return true
         }
     }
 

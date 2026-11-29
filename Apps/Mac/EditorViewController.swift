@@ -355,6 +355,9 @@ final class PageFooterView: NSView {
                 title.image = NSImage(systemSymbolName: link.source.symbol, accessibilityDescription: nil)
                 title.imagePosition = .imageLeading
                 title.contentTintColor = link.source.tint ?? .secondaryLabelColor
+                title.attributedTitle = NSAttributedString(string: link.source.displayTitle, attributes: [
+                    .foregroundColor: NSColor.labelColor, .font: title.font!,
+                ])
                 let context = NSTextField(wrappingLabelWithString: link.context)
                 context.textColor = .secondaryLabelColor
                 context.font = .systemFont(ofSize: NSFont.systemFontSize)

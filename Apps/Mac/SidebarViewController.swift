@@ -11,6 +11,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     var onOpen: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
+    /// Chevron center and icon left edge of top-level rows (window coordinates).
+    var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
 
     private let outline = NSOutlineView()
     private var tree = PageTree([])
@@ -144,6 +146,32 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         restoreExpansion(roots)
         if let selectedId { selectRow(for: selectedId) }
         isReloading = false
+        reportCellGeometry()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        reportCellGeometry()
+    }
+
+    /// Reports, in window coordinates, the center of a top-level row's
+    /// disclosure chevron and the left edge of its icon, so the "New Page"
+    /// footer can put its `+` under the `>` and its label under the icons.
+    private func reportCellGeometry() {
+        guard outline.numberOfRows > 0 else { return }
+        outline.layoutSubtreeIfNeeded()
+        let topLevel = (0..<outline.numberOfRows).first { row in
+            guard let i = outline.item(atRow: row) as? Item else { return false }
+            return outline.level(forRow: row) == (i.kind == .page ? 1 : 0) && i.kind != .section && !i.children.isEmpty
+        }
+        guard let row = topLevel,
+              let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView,
+              let icon = cell.imageView, let image = icon.image else { return }
+        let chevron = outline.convert(outline.frameOfOutlineCell(atRow: row), to: nil)
+        let slot = icon.convert(icon.bounds, to: nil)
+        // The glyph is centered in its slot (no scaling), so its left edge is:
+        let glyphLeft = slot.midX - image.size.width / 2
+        onCellGeometry?(chevron.midX, glyphLeft)
     }
 
     private func restoreExpansion(_ items: [Item]) {

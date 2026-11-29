@@ -39,7 +39,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.minimumThickness = 210
         sidebarItem.maximumThickness = 340
         sidebarItem.allowsFullHeightLayout = true
-        sidebarItem.addBottomAlignedAccessoryViewController(SidebarFooterController(target: self))
+        let footer = SidebarFooterController(target: self)
+        sidebarItem.addBottomAlignedAccessoryViewController(footer)
+        sidebar.onCellGeometry = { [weak footer] chevron, icon in footer?.align(chevronCenter: chevron, iconLeft: icon) }
         let editorItem = NSSplitViewItem(viewController: editor)
         editorItem.minimumThickness = 420
         // The editor never slides under the sidebar (research §2, option A).
@@ -285,6 +287,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             ], selectionMode: .momentary, labels: ["Back", "Forward"], target: self, action: #selector(history(_:)))
             group.label = "Back/Forward"
             group.controlRepresentation = .expanded
+            // Like Finder: navigation sits at the leading edge, before the title.
+            group.isNavigational = true
             historyItem = group
             DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
             return group
@@ -323,27 +327,92 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 }
 
-/// The sidebar's bottom bar: "New Page", like the design (a stock split item accessory).
+/// The sidebar's bottom bar: "New Page", like the design (a stock split item
+/// accessory). Lined up with the tree: the `+` sits under the top-level rows'
+/// disclosure chevrons and the label starts where their icons start.
 final class SidebarFooterController: NSSplitViewItemAccessoryViewController {
+    private let row: SidebarActionRow
+    private var plusCenter: NSLayoutConstraint!
+    private var labelLeading: NSLayoutConstraint!
+
     init(target: MainWindowController) {
+        row = SidebarActionRow(title: "New Page", symbol: "plus", target: target, action: #selector(MainWindowController.newPage(_:)))
         super.init(nibName: nil, bundle: nil)
-        let button = NSButton(title: "New Page", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!,
-                              target: target, action: #selector(MainWindowController.newPage(_:)))
-        button.bezelStyle = .accessoryBarAction
-        button.isBordered = false
-        button.imagePosition = .imageLeading
-        button.contentTintColor = .secondaryLabelColor
-        button.translatesAutoresizingMaskIntoConstraints = false
         let root = NSView()
-        root.addSubview(button)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(row)
+        plusCenter = row.icon.centerXAnchor.constraint(equalTo: root.leadingAnchor, constant: 24)
+        labelLeading = row.label.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 44)
         NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            button.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
-            button.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            plusCenter, labelLeading,
+            row.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
         ])
         view = root
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Positions from the outline, in window coordinates.
+    func align(chevronCenter: CGFloat, iconLeft: CGFloat) {
+        guard view.window != nil else {
+            DispatchQueue.main.async { [weak self] in
+                if self?.view.window != nil { self?.align(chevronCenter: chevronCenter, iconLeft: iconLeft) }
+            }
+            return
+        }
+        let c = view.convert(NSPoint(x: chevronCenter, y: 0), from: nil).x.rounded()
+        let l = view.convert(NSPoint(x: iconLeft, y: 0), from: nil).x.rounded()
+        if plusCenter.constant != c { plusCenter.constant = c }
+        if labelLeading.constant != l { labelLeading.constant = l }
+    }
+}
+
+/// A clickable row: a symbol and a title. The owner positions both.
+final class SidebarActionRow: NSControl {
+    let icon = NSImageView()
+    let label: NSTextField
+
+    init(title: String, symbol: String, target: AnyObject, action: Selector) {
+        label = NSTextField(labelWithString: title)
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.imageScaling = .scaleNone
+        icon.contentTintColor = .secondaryLabelColor
+        label.textColor = .secondaryLabelColor
+        for v in [icon, label] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: icon.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+        let hug = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
+        hug.priority = .defaultLow
+        hug.isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func mouseDown(with event: NSEvent) {
+        alphaValue = 0.5
+        guard let window, let next = window.nextEvent(matching: [.leftMouseUp]) else { alphaValue = 1; return }
+        alphaValue = 1
+        if bounds.contains(convert(next.locationInWindow, from: nil)) { sendAction(action, to: target) }
+    }
+
+    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
 }

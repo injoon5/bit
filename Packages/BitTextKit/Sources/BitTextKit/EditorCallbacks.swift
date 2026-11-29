@@ -24,6 +24,8 @@ public struct BitTextViewCallbacks {
     public var openPage: ((String) -> Void)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
+    /// iPhone: a table was tapped. Show an editor; call `save` with the result.
+    public var editTable: ((_ table: PipeTable, _ save: @escaping (PipeTable) -> Void) -> Void)?
     public init() {}
 }
 

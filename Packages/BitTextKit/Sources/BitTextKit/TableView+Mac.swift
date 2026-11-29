@@ -14,12 +14,13 @@ import BitKit
 /// - click a header to sort (`sort=` in the `{: }` line; rows keep their order in the text);
 /// - drag a column edge to resize (`widths=`);
 /// - the context menu inserts and deletes rows and columns, aligns, sorts,
-///   or puts the caret in the table to edit the pipes;
+///   or deletes the table; the text never shows the pipes (your call);
+/// - in a cell: ⌘↩ adds a row below, ⇧⌘↩ above, ⌥⌘→ a column right, ⌥⌘← left;
 /// - hovering shows + buttons to add a row or a column.
 final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSMenuDelegate {
 
     var onChange: ((PipeTable) -> Void)?
-    var onEditAsText: (() -> Void)?
+    var onDelete: (() -> Void)?
 
     private(set) var table: PipeTable
     private var theme: EditorTheme
@@ -325,12 +326,20 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let row = tableView.clickedRow, c = tableView.clickedColumn
         func item(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem { MenuClosure.item(title, action) }
         let storageRow = row >= 0 && row < order.count ? order[row] : nil
-        menu.addItem(item("Insert Row Above") { [unowned self] in self.insertRow(at: storageRow ?? 0) })
-        menu.addItem(item("Insert Row Below") { [unowned self] in self.insertRow(at: (storageRow ?? self.table.rows.count - 1) + 1) })
+        func shortcut(_ i: NSMenuItem, _ key: String, _ mods: NSEvent.ModifierFlags) -> NSMenuItem {
+            i.keyEquivalent = key
+            i.keyEquivalentModifierMask = mods
+            return i
+        }
+        menu.addItem(shortcut(item("Insert Row Above") { [unowned self] in self.insertRow(at: storageRow ?? 0) }, "\r", [.command, .shift]))
+        menu.addItem(shortcut(item("Insert Row Below") { [unowned self] in self.insertRow(at: (storageRow ?? self.table.rows.count - 1) + 1) },
+                              "\r", .command))
         menu.addItem(.separator())
         let col = max(0, c)
-        menu.addItem(item("Insert Column Left") { [unowned self] in self.insertColumn(at: col) })
-        menu.addItem(item("Insert Column Right") { [unowned self] in self.insertColumn(at: col + 1) })
+        menu.addItem(shortcut(item("Insert Column Left") { [unowned self] in self.insertColumn(at: col) },
+                              String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), [.command, .option]))
+        menu.addItem(shortcut(item("Insert Column Right") { [unowned self] in self.insertColumn(at: col + 1) },
+                              String(Character(UnicodeScalar(NSRightArrowFunctionKey)!)), [.command, .option]))
         if c >= 0 { menu.addItem(item("Rename Column") { [unowned self] in self.renameColumn(c) }) }
         menu.addItem(.separator())
         if let storageRow, table.rows.count > 1 || !table.rows.isEmpty {
@@ -368,15 +377,19 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             menu.addItem(sort)
         }
         menu.addItem(.separator())
-        menu.addItem(item("Edit as Text") { [unowned self] in self.onEditAsText?() })
+        menu.addItem(item("Copy as Markdown") { [unowned self] in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(self.table.markdown(), forType: .string)
+        })
+        menu.addItem(item("Delete Table") { [unowned self] in self.onDelete?() })
     }
 
-    private func insertRow(at index: Int) {
+    private func insertRow(at index: Int, column: Int = 0) {
         var t = table
         t.rows.insert(Array(repeating: "", count: t.columnCount), at: max(0, min(index, t.rows.count)))
         commit(t)
         // Rows show in storage order unless sorted; a new empty row sorts last.
-        edit(row: table.sort == nil ? max(0, min(index, t.rows.count - 1)) : t.rows.count - 1, column: 0)
+        edit(row: table.sort == nil ? max(0, min(index, t.rows.count - 1)) : t.rows.count - 1, column: min(column, t.columnCount - 1))
     }
 
     private func insertColumn(at index: Int) {
@@ -389,7 +402,8 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         if !t.types.isEmpty { t.types.insert(.auto, at: i) }
         if let s = t.sort, s.column >= i { t.sort = .init(column: s.column + 1, descending: s.descending) }
         commit(t)
-        renameColumn(i)
+        // After the table reloads (the header text must be the new, empty one).
+        DispatchQueue.main.async { [weak self] in DispatchQueue.main.async { self?.renameColumn(i) } }
     }
 
     private func deleteColumn(_ c: Int) {
@@ -411,6 +425,32 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     }
 
     @objc private func appendColumn(_ sender: Any?) { insertColumn(at: table.columnCount) }
+
+    // MARK: - Keyboard: add rows and columns from a cell
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let cell = editingCell, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad])
+        let key = event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0
+        let storageRow = cell.row < order.count ? order[cell.row] : table.rows.count - 1
+        switch (key, mods) {
+        case (13, [.command]), (3, [.command]):                       // ⌘↩
+            window?.makeFirstResponder(tableView)
+            insertRow(at: storageRow + 1, column: cell.column)
+        case (13, [.command, .shift]), (3, [.command, .shift]):       // ⇧⌘↩
+            window?.makeFirstResponder(tableView)
+            insertRow(at: storageRow, column: cell.column)
+        case (UInt32(NSRightArrowFunctionKey), [.command, .option]):  // ⌥⌘→
+            window?.makeFirstResponder(tableView)
+            insertColumn(at: cell.column + 1)
+        case (UInt32(NSLeftArrowFunctionKey), [.command, .option]):   // ⌥⌘←
+            window?.makeFirstResponder(tableView)
+            insertColumn(at: cell.column)
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
 
     // MARK: - Hover
 

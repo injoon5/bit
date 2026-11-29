@@ -224,10 +224,30 @@ public final class EditorEngine: NSObject {
         return tableCache
     }
 
-    /// The table a caret reveals as raw pipes (while editing, caret only).
-    private func revealedTable(_ selection: Range<Int>?) -> Int? {
-        guard let sel = selection, sel.isEmpty else { return nil }
-        return tables.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }
+    /// A table never shows its pipes (your call, M3): it is always a table,
+    /// edited through the table UI. Kept as a hook in case that changes.
+    private func revealedTable(_ selection: Range<Int>?) -> Int? { nil }
+
+    public enum TableSnap: Equatable {
+        /// Put the caret here instead.
+        case move(Int)
+        /// The table ends the page: add a line after it for the caret.
+        case appendLine
+    }
+
+    /// A caret that landed inside a table's (hidden) text moves past it, in
+    /// the direction it was going, so typing never goes into the pipes.
+    public func tableSnap(from old: Int, to new: Int) -> TableSnap? {
+        guard let t = tables.first(where: { $0.range.lowerBound <= new && new <= $0.range.upperBound }) else { return nil }
+        if new < old { return .move(max(0, t.range.lowerBound - 1)) }      // going up / left: the line before
+        return t.range.upperBound < storage.length ? .move(t.range.upperBound + 1) : .appendLine
+    }
+
+    /// Whether `caret` sits right after a table (start of the next line) or
+    /// right before one (end of the previous line): deleting the newline there
+    /// would merge text into the table.
+    public func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
+        tables.contains { deletingForward ? $0.range.lowerBound == caret + 1 : $0.range.upperBound + 1 == caret }
     }
 
     /// Tables showing as views (not revealed), in document order.

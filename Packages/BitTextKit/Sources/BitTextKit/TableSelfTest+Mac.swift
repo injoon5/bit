@@ -59,10 +59,29 @@ extension BitTextView {
         log("tabletest after tab past the end rows=\(tv.numberOfRows), editing \(view.editingCell.map { "row \($0.row) col \($0.column)" } ?? "nothing"):\n\(tableText())")
         window?.makeFirstResponder(self)
         log("tabletest view frame \(view.frame) text height \(frame.height)")
-        // 6. The caret in the table: the pipes show, the table view goes.
-        if let t = engine.tables.first { setSelectedRange(NSRange(location: t.range.lowerBound + 4, length: 0)) }
+        // 6. Keyboard from a cell: ⌘↩ adds a row below, ⌥⌘→ a column to the right.
+        let rowsBefore = tv.numberOfRows, colsBefore = tv.numberOfColumns
+        tv.editColumn(0, row: 0, with: nil, select: true)
         await pause()
-        log("tabletest caret inside: \(tableViews.count) table views")
+        func key(_ chars: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: window?.windowNumber ?? 0,
+                             context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+        }
+        _ = view.performKeyEquivalent(with: key("\r", 36, .command))
+        await pause()
+        log("tabletest ⌘↩: rows \(rowsBefore) → \(tv.numberOfRows), editing \(view.editingCell.map { "row \($0.row) col \($0.column)" } ?? "nothing")")
+        _ = view.performKeyEquivalent(with: key(String(Character(UnicodeScalar(NSRightArrowFunctionKey)!)), 124, [.command, .option, .function]))
+        await pause()
+        log("tabletest ⌥⌘→: columns \(colsBefore) → \(tv.numberOfColumns)")
+        window?.makeFirstResponder(self)
+
+        // 7. The caret never stops inside the table: arrowing into it lands past it.
+        if let t = engine.tables.first {
+            setSelectedRange(NSRange(location: t.range.lowerBound - 1, length: 0))
+            setSelectedRange(NSRange(location: t.range.lowerBound + 4, length: 0))
+            await pause()
+            log("tabletest caret into the table → \(selectedRange().location) (table \(t.range)), \(tableViews.count) table views")
+        }
     }
 }
 #endif

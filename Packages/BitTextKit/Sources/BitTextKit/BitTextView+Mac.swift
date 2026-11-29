@@ -232,7 +232,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
                 tableViews.append(view)
             }
             view.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
-            view.onEditAsText = { [weak self] in self?.editTableAsText(at: n) }
+            view.onDelete = { [weak self] in self?.deleteTable(at: n) }
             guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
                   let fragment = tlm.textLayoutFragment(for: location) else { continue }
             let f = fragment.layoutFragmentFrame
@@ -264,12 +264,17 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         undoManager?.setActionName("Edit Table")
     }
 
-    /// Context menu ▸ Edit as Text: the caret goes into the table, which shows its pipes.
-    private func editTableAsText(at n: Int) {
+    /// Context menu ▸ Delete Table: the table's lines go (undoable).
+    private func deleteTable(at n: Int) {
         let shown = engine.shownTables
         guard n < shown.count else { return }
+        let r = shown[n].range
+        let length = (string as NSString).length
+        // Take the newline after it too (or the one before, at the end of the page).
+        let range = r.upperBound < length ? r.lowerBound..<(r.upperBound + 1) : max(0, r.lowerBound - 1)..<r.upperBound
         window?.makeFirstResponder(self)
-        setSelectedRange(NSRange(location: shown[n].range.lowerBound, length: 0))
+        apply(TextEdit(range: range, replacement: "", selection: range.lowerBound..<range.lowerBound))
+        undoManager?.setActionName("Delete Table")
     }
 
     // MARK: - Scrolling to a range
@@ -319,6 +324,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         // the line under the mouse.
         guard !stillSelecting else { return }
         snapCaret(from: old)
+        snapOutOfTable(from: old)
         adjustClickedCaret()
         flushStyles()
         updateCompletion(textChanged: false)
@@ -347,6 +353,22 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         isSnapping = true
         setSelectedRange(NSRange(location: to, length: 0))
         isSnapping = false
+    }
+
+    /// The caret never stops inside a table's hidden text (tables are edited in the table view).
+    private func snapOutOfTable(from old: NSRange) {
+        let sel = selectedRange()
+        guard !isSnapping, !isLoading, sel.length == 0, !hasMarkedText(),
+              let snap = engine.tableSnap(from: old.location, to: sel.location) else { return }
+        isSnapping = true
+        defer { isSnapping = false }
+        switch snap {
+        case .move(let to):
+            setSelectedRange(NSRange(location: to, length: 0))
+        case .appendLine:
+            let end = (string as NSString).length
+            apply(TextEdit(range: end..<end, replacement: "\n", selection: (end + 1)..<(end + 1)))
+        }
     }
 
     /// A click right after a bold word or a link puts the caret after the hidden marker.
@@ -501,12 +523,19 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
     }
 
     override public func deleteBackward(_ sender: Any?) {
+        // Backspace at the start of the line after a table would pull that line into it.
+        if !hasMarkedText(), selectedRange().length == 0, engine.isTableEdge(selectedRange().location, deletingForward: false) { return }
         if !hasMarkedText(),
            let edit = EditCommands.deleteBackward(text: string as NSString, document: engine.document, selection: selection) {
             if !edit.isNoOp { apply(edit) }
         } else {
             super.deleteBackward(sender)
         }
+    }
+
+    override public func deleteForward(_ sender: Any?) {
+        if !hasMarkedText(), selectedRange().length == 0, engine.isTableEdge(selectedRange().location, deletingForward: true) { return }
+        super.deleteForward(sender)
     }
 
     /// ⌘B

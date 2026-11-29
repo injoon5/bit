@@ -44,6 +44,7 @@ public final class BitTextView: UITextView {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
+        engine.onTablesChanged = { [unowned self] in setNeedsTableLayout() }
         fullLayout.viewDidComplete = { [weak self] in
             // The content size is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -202,11 +203,115 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func selectionDidChange() {
+        let before = lastCaret
         snapCaret()
+        snapOutOfTable(from: before)
         adjustTappedCaret()
         flushStyles()
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
+    }
+
+    // MARK: - Tables (D8)
+
+    private var tableGrids: [BitTableGrid] = []
+    private var tableLayoutPending = false
+
+    private func setNeedsTableLayout() {
+        guard !tableLayoutPending else { return }
+        tableLayoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.tableLayoutPending = false
+            self?.layoutTables()
+        }
+    }
+
+    override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+        super.textViewportLayoutControllerDidLayout(controller)
+        setNeedsTableLayout()
+    }
+
+    private func layoutTables() {
+        let shown = engine.shownTables
+        while tableGrids.count > shown.count { tableGrids.removeLast().removeFromSuperview() }
+        guard !shown.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        for (n, block) in shown.enumerated() {
+            let grid: BitTableGrid
+            if n < tableGrids.count {
+                grid = tableGrids[n]
+                grid.update(table: block.table, theme: engine.theme)
+            } else {
+                grid = BitTableGrid(table: block.table, theme: engine.theme)
+                addSubview(grid)
+                tableGrids.append(grid)
+            }
+            grid.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
+            grid.onDelete = { [weak self] in self?.deleteTable(at: n) }
+            grid.onEdit = { [weak self] in
+                guard let self else { return }
+                self.callbacks.editTable?(block.table) { [weak self] t in self?.replaceTable(at: n, with: t) }
+            }
+            guard let location = cm.location(cm.documentRange.location, offsetBy: block.range.lowerBound),
+                  let fragment = tlm.textLayoutFragment(for: location) else { continue }
+            let f = fragment.layoutFragmentFrame
+            let frame = CGRect(x: 0, y: textContainerInset.top + f.minY, width: bounds.width,
+                               height: engine.theme.tableHeight(rows: block.table.rows.count))
+            if grid.frame != frame { grid.frame = frame }
+            grid.margins = (textContainerInset.left, textContainerInset.right)
+        }
+    }
+
+    /// Taps and presses on a table belong to the table; scrolling still passes through.
+    override public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g.view === self, !(g is UIPanGestureRecognizer),
+           tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) }) {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(g)
+    }
+
+    /// A change from the grid or the edit sheet: one undoable text edit of the
+    /// table's lines; the caret and scroll position stay.
+    private func replaceTable(at n: Int, with table: PipeTable) {
+        let shown = engine.shownTables
+        guard n < shown.count else { return }
+        let r = shown[n].range
+        replaceTextDirectly(NSRange(location: r.lowerBound, length: r.count), with: table.markdown(), actionName: "Edit Table")
+    }
+
+    private func deleteTable(at n: Int) {
+        let shown = engine.shownTables
+        guard n < shown.count else { return }
+        let r = shown[n].range
+        let length = (text as NSString).length
+        let range = r.upperBound < length ? NSRange(location: r.lowerBound, length: r.count + 1)
+                                          : NSRange(location: max(0, r.lowerBound - 1), length: r.count + (r.lowerBound > 0 ? 1 : 0))
+        replaceTextDirectly(range, with: "", actionName: "Delete Table")
+    }
+
+    /// Edits the storage directly, with our own undo. UIKit's
+    /// `replace(_:withText:)` on a view that isn't first responder (the table
+    /// sheet has the focus) turned `---` into em dashes, whatever the
+    /// text view's smart-dash setting says.
+    private func replaceTextDirectly(_ range: NSRange, with replacement: String, actionName: String) {
+        let ns = text as NSString
+        guard NSMaxRange(range) <= ns.length else { return }
+        let old = ns.substring(with: range)
+        guard old != replacement else { return }
+        var sel = selectedRange
+        let delta = (replacement as NSString).length - range.length
+        if sel.location >= NSMaxRange(range) { sel.location += delta } else if sel.location > range.location { sel = NSRange(location: range.location, length: 0) }
+        let offset = contentOffset
+        isApplying = true
+        engine.storage.replaceCharacters(in: range, with: replacement)
+        isApplying = false
+        selectedRange = sel
+        setContentOffset(offset, animated: false)
+        textDidChange()
+        undoManager?.registerUndo(withTarget: self) { tv in
+            tv.replaceTextDirectly(NSRange(location: range.location, length: (replacement as NSString).length), with: old, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
     }
 
     // MARK: - Korean spelling marks (M3-1)
@@ -339,6 +444,24 @@ public final class BitTextView: UITextView {
         }
     }
 
+    /// The caret never stops inside a table's hidden text (the grid and the sheet edit it).
+    private func snapOutOfTable(from old: Int) {
+        let sel = selectedRange
+        guard !isSnapping, !isLoading, !isApplying, sel.length == 0, markedTextRange == nil,
+              let snap = engine.tableSnap(from: old, to: sel.location) else { return }
+        isSnapping = true
+        defer { isSnapping = false }
+        switch snap {
+        case .move(let to):
+            selectedRange = NSRange(location: to, length: 0)
+            lastCaret = to
+        case .appendLine:
+            let end = (text as NSString).length
+            apply(TextEdit(range: end..<end, replacement: "\n", selection: (end + 1)..<(end + 1)))
+            lastCaret = end + 1
+        }
+    }
+
     /// A tap right after a bold word or a link puts the caret after the hidden marker.
     private func adjustTappedCaret() {
         let sel = selectedRange
@@ -403,6 +526,8 @@ public final class BitTextView: UITextView {
     }
 
     override public func deleteBackward() {
+        // Backspace at the start of the line after a table would pull that line into it.
+        if markedTextRange == nil, selectedRange.length == 0, engine.isTableEdge(selectedRange.location, deletingForward: false) { return }
         if markedTextRange == nil,
            let edit = EditCommands.deleteBackward(text: text as NSString, document: engine.document, selection: selection) {
             if !edit.isNoOp { apply(edit) }

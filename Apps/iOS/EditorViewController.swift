@@ -76,6 +76,12 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
         textView.callbacks.openPage = { [weak self] id in self?.openPage(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.openDay(iso) }
+        textView.callbacks.editTable = { [weak self] table, save in
+            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
+            nav.sheetPresentationController?.detents = [.medium(), .large()]
+            nav.sheetPresentationController?.prefersGrabberVisible = true
+            self?.present(nav, animated: true)
+        }
 
         if let pageId {
             let session = PageSession(pageId: pageId, textView: textView)

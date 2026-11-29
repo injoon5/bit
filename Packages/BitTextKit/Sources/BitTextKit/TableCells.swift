@@ -62,10 +62,6 @@ enum TableCellText {
     static func columnWidths(_ t: PipeTable, theme: EditorTheme, available: CGFloat, padding: CGFloat) -> [CGFloat] {
         let n = t.columnCount
         let minimum = (theme.bodySize * 4.5).rounded()
-        if !t.widths.isEmpty {
-            let total = CGFloat(t.widths.reduce(0, +))
-            return t.widths.map { max(minimum, (available * CGFloat($0) / total).rounded(.down)) }
-        }
         var natural = [CGFloat](repeating: minimum, count: n)
         for c in 0..<n {
             var w = naturalWidth(t.header[c], theme: theme, header: true) + 14   // room for a sort arrow
@@ -73,8 +69,18 @@ enum TableCellText {
             natural[c] = min(max(minimum, (w + 2 * padding).rounded(.up)), (theme.bodySize * 22).rounded())
         }
         let sum = natural.reduce(0, +)
-        guard sum < available else { return natural }
-        let extra = available - sum
+        // Never narrower than the content needs (capped per column): a table
+        // that doesn't fit gets wider and scrolls sideways.
+        let width = max(available, sum)
+        if !t.widths.isEmpty {
+            let total = CGFloat(t.widths.reduce(0, +))
+            let proportional = t.widths.map { width * CGFloat($0) / total }
+            // Relative widths, but a column that would cut its content takes what it needs.
+            let short = zip(proportional, natural).map { max($0, min($1, $0 * 1.6)) }
+            return short.map { max(minimum, $0.rounded(.down)) }
+        }
+        guard sum < width else { return natural }
+        let extra = width - sum
         return natural.map { ($0 + extra * $0 / sum).rounded(.down) }
     }
 }

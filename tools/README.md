@@ -26,3 +26,7 @@ Mac app with `pgrep -f "Release/bit.app/Contents/MacOS/bit"`.
 while you use the Mac (the typing benchmark uses it). `-BitShow spelling`,
 `tabletest`, `images -BitImages <dir>`, `print`, `export` drive M3 features
 without keystrokes and log what they find.
+
+M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollectionKind table|list|gallery`
+(the view shown), `-BitBench collection` (open, scroll sweep, sort + filter at N rows),
+`-BitSharePage "<title>[:snapshot|live|off]"` (share a page on a scratch vault without clicks).

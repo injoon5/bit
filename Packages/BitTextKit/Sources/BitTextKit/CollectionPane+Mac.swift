@@ -901,7 +901,8 @@ private final class ListCell: NSTableCellView {
 /// A gallery card: the first image (cropped) or the first lines, the title, two properties.
 final class GalleryCard: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("card")
-    private let image = NSImageView()
+    /// A plain layer, aspect-filled (NSImageView aspect-fits and insets).
+    private let image = NSView()
     private let preview = NSTextField(wrappingLabelWithString: "")
     private let titleField = NSTextField(labelWithString: "")
     private let meta = NSTextField(labelWithString: "")
@@ -909,7 +910,6 @@ final class GalleryCard: NSCollectionViewItem {
 
     override func loadView() {
         let box = CardView()
-        image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
         image.layer?.contentsGravity = .resizeAspectFill
         image.layer?.masksToBounds = true
@@ -934,10 +934,8 @@ final class GalleryCard: NSCollectionViewItem {
         if let src = r.firstImage {
             let max = MacCollectionPane.card.width * 2
             if let cg = Attachments.cachedImage(src, maxPixel: max) {
-                image.image = NSImage(cgImage: cg, size: .zero)
                 image.layer?.contents = cg
             } else {
-                image.image = nil
                 image.layer?.contents = nil
                 Attachments.request(src, maxPixel: max)
             }

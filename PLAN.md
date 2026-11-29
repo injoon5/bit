@@ -5,7 +5,8 @@
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
-> **M3 is in progress** on branch `m3`: decisions M3-1… are in §15d.
+> **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
+> **M4 is built** on branch `m4` (collections, properties, share links): decisions M4-1…M4-18 in §15e, [results](research/m4/results.md). Server deployed. The M5 plan is in §20.
 > **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
@@ -268,7 +269,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M1 ✓ | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. **Done**: [results](research/m1/results.md), follow-ups in §16 |
 | M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Deployed** at bit.ij5.dev: [results](research/m2/results.md) |
 | M3 | Tables, slash commands, print templates, math, images + R2 attachments, synced revisions, Korean writing. Built on branch `m3`: [results](research/m3/results.md), decisions in §15d |
-| M4 | Collections (table / list / gallery) + share links + read-only web view |
+| M4 | Collections (table / list / gallery), properties, share links (no web view: your call). Built on branch `m4`: [results](research/m4/results.md), decisions in §15e |
 | M5 | Agent API (CLI + MCP, remote) |
 | M6 | P2P sync + signals, Handoff, motion polish, iPad pass |
 
@@ -429,6 +430,29 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M3-18 | Mac attachment clicks use a click recognizer that begins only over an attachment | Overriding `mouseDown` puts NSTextView 27's selection gestures in compatibility mode |
 | M3-19 | Print/Export: Mac File ▸ Print… (⌘P) and Export as PDF… (⇧⌘P) open one AppKit sheet (stock list of templates, live preview on paper, Font control); iPhone ⋯ ▸ Print or Export… opens a picker (live thumbnails, Font control) then the share sheet (Print, Files, AirDrop) | Your notes: no SwiftUI there |
 
+## 15e. Decisions made during M4
+
+| # | Decision | Why |
+|---|---|---|
+| M4-1 | iPhone tables edit in place: a tap on a cell puts a field over it (value selected, raw markdown); Return goes to the next cell and ends on the last one; Tab / ⇧Tab on a hardware keyboard move, and Tab past the end adds a row; each committed cell is one undoable storage edit of one line; the header row opens the sheet (columns, align, rows). While the field resigns, the text view refuses the focus UIKit hands it | Your todo. Without the refusal, UIKit's focus system made the text view first responder and revealed the title's `#` |
+| M4-2 | iPhone keyboard bar: a photo-or-file button (stock menu: Photo Library, Choose File…); attachments replace a line that is only a list/task/quote marker | Your note; `/image` on a fresh task line left an empty checkbox |
+| M4-3 | Properties are typed values (`{type, value}`) in a `props` JSON column, synced **one field per key** (`props.<key>`), so per-key LWW is the existing per-field LWW (client clocks, server snapshot, outbox stripping all unchanged). A removed key sends `null` and keeps its clock. A loose page keys by name; a collection row by the column's stable key | Per-key clocks without a second merge mechanism; renaming a column never touches rows |
+| M4-4 | A column's type change reads every row as the new type (`coerced`), never rewrites rows | A schema change against a row edit can't conflict (test) |
+| M4-5 | Q-E grid: laid over the title's paragraph spacing (the text grows a gap, the grid sits in it), like tables; hidden when empty. A row shows its collection's columns; Add Property on a row adds a column to the collection (and says so on iPhone) | Storage stays markdown; one grid on both platforms |
+| M4-6 | Collections: `schema` and `views` are whole synced fields; each view (Table, List, Gallery) has its own sort and filters; which view you look at is per device (local). New rows start with the active `is`/checked filters, so they stay visible | Notion's model, minus formulas and relations (Q33) |
+| M4-7 | Mac: a collection page shows its rows under its text in a pane (left edge on the text, up to 760 pt wide), with a quiet toolbar: view switcher, Sort and Filter pull-downs, New. Table = stock `NSTableView` in the M3 look, stock control per type (field, pop-up, token field, date popover, checkbox); title click opens the page | D9; the M3 table look and controls |
+| M4-8 | iPhone: a collection opens in its own screen with a stock large title, the views as tabs (segmented control, your call), Sort/Filter/New in the toolbar. Table = a small 2-D grid layout (header pinned, rows reused); List = stock inset-grouped list; Gallery = Photos-style tiles. Touch and hold any row: Open / Move to Trash; stock empty states | Your call after the audit: keep the screen, borrow visible view tabs from Notion/Mac. Inline rows under the text would build every row at once on UIKit |
+| M4-9 | `bit-view` blocks are reserved and collapsed like tables (caret skips, Backspace can't merge); Mac: the full pane (8 rows max, "N more →"), its switcher rewrites `view=`, its menu removes the block; iPhone: a compact view (6 rows / a row of tiles). `/collection` inserts one | §3 dialect; text stays the source |
+| M4-10 | Share links: `ShareSync` (BitKit) makes the server match the synced `share` field. Snapshot uploads once (Update re-uploads), Live re-uploads after changes (2 s debounce), Off deletes; any device without its own upload of a share puts it up; the server's share GC removes shares whose page no longer points at them (1 h grace) | Off works even when the uploading device is offline; tested in FakeVault |
+| M4-11 | Share pages are rendered on the device (`HTMLRenderer`, the editor's parse) with the print structure in CSS, math as SVG from the embedded Typst (sized in em, `currentColor`), system fonts only, no scripts; served with `noindex`, a strict CSP, `no-referrer`. Images are copied server-side to `share/<slug>/b/<sha>`; blobs the server lacks are reported, uploaded, and the page put again | Your call: shared pages include images; the blob store is never exposed |
+| M4-12 | Slugs: random 22 characters by default; **you can set your own** (Edit Link, 3–64 letters/digits/hyphens), claimed on the server first (409 if another page holds it) | Your question "let me set in app?": yes, with the guessability warning |
+| M4-13 | Server: features `props`, `collections`, `shares`; `PUT/DELETE /api/share/<slug>`, public `GET /s/<slug>`; blob GC only touches bare SHA keys; `/api/stats`. **Deployed** (your OK); `/s/*` verified public, `/api/auth` still behind Access | §19.4 |
+| M4-14 | Table sideways scrollers sit under the bottom rule, mini on the Mac | Your note: too prominent over the last row |
+| M4-15 | Mac gallery: cards at least 176 pt, filling the row (4 a row on a collection page); thumbnails aspect-fill on a plain layer | Your note |
+| M4-16 | Row previews cached by `updatedAt`; table cells reused per type; pop-up menus rebuilt only when options change | 500-row refresh 53 → 22 ms; fewer dropped frames |
+| M4-17 | Previews (gallery, Recent cards) skip image lines, fences and table rules | Raw `![…](blob:…)` showed in cards |
+| M4-18 | iPhone design audit: stock large title, system margins, plain row titles, Photos-style tiles in collections and in pages, "Add text…" for an empty collection text | Your notes |
+
 
 ## 16. M1 plan (done)
 
@@ -548,7 +572,9 @@ Goal: the rest of the writing surface. Everything stays "text is text": the stor
 
 PLAN changes this needs: §3 lists slash commands as M3 (already in §8); D8 stays unless the spike says otherwise; §9 gets the theme specs once the examples exist; §5 gets the blob endpoints.
 
-## 19. M4 plan (proposed): collections and share links
+## 19. M4 plan (built): collections and share links
+
+**Status:** built on branch `m4` and the server deployed; see §15e and [results](research/m4/results.md).
 
 Goal: pages as a small database, and pages you can show to someone. Storage stays text: a child page's properties travel as page fields, never inside the body. **No read-only web view** (your call: cancelled).
 
@@ -565,3 +591,14 @@ Goal: pages as a small database, and pages you can show to someone. Storage stay
 6. **Tests:** props per-key LWW across two devices; schema change vs. row edit; HTML renderer on the sample pages (structure, not pixels).
 
 **Q-E decided: grid** (your call): a labeled two-column grid under the title, a row per property, hidden when the page has none. For reference, the options were: one quiet **line** (`Status: Draft · Due 2026-12-03 · #essay`, like a byline; click a value to edit; tidy, but long values truncate) or a labeled **grid** (two columns, a row per property: `Status | Draft`, `Due | 2026-12-03`, like Notion's property table; easier to scan and edit, but takes several lines on every page that has properties). Mockups in Design/components-mac.html suggest the line.
+
+## 20. M5 plan (proposed): agent API
+
+Goal: scripts and agents read and write your notes through a proper API (§7), never the raw database, and their edits sync like yours.
+
+1. **Local (Mac):** a `bit` CLI and an MCP server inside the app bundle, talking to the running app over a Unix socket (falling back to read-only SQLite when the app isn't running). Tools: `search`, `read_page` (markdown + properties), `list_tree`, `create_page`, `update_page` (whole body or an append), `set_property`, `query_collection` (a view's sort/filter, as JSON rows), `append_daily`, `export`.
+2. **Writes** go through the store (outbox, HLC), so an agent edit merges like a device edit. A per-agent device id in the op so revisions say who wrote it.
+3. **Remote:** the same tools over HTTPS on the Worker, with an Access service token. The Worker can't merge bodies, so remote writes are ops an app applies; reads come from the snapshot (bodies as stored).
+4. **Safety:** read-only by default per token; write scopes per tool; every agent write keeps a revision ("agent") so Revert To undoes it.
+5. **M4 follow-ups:** the quiet-machine typing benchmark; the Mac table at 500 rows (p99 ~9 ms: try view recycling for token fields, or a drawn grid for read-only cells); NSCollectionView gallery opening at 500 rows (~540 ms); manual order for loose-page properties; your device checks (collections, share sheet, table edit in place); reinstall on your iPhone (the free profile expires about 2026-12-06).
+6. **Tests:** CLI/MCP round trips against a scratch store; a remote write applied once on two devices.

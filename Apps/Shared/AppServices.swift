@@ -97,6 +97,7 @@ struct PageTree {
     /// Daily notes, newest first.
     let journal: [PageSummary]
     private let parents: [String: String]
+    private let nodes: [String: Node]
     /// Rows per collection (they aren't nodes).
     let rowCounts: [String: Int]
 
@@ -113,11 +114,17 @@ struct PageTree {
         }
         // A collection's rows stay out of the tree (2-1): the collection shows them,
         // and a big one would bury the sidebar. Its row count still shows.
+        var nodes: [String: Node] = [:]
         func build(_ parent: String?, depth: Int) -> [Node] {
             guard depth < 64 else { return [] }
-            return (kids[parent] ?? []).map { Node(summary: $0, children: $0.kind == .collection ? [] : build($0.id, depth: depth + 1)) }
+            return (kids[parent] ?? []).map {
+                let node = Node(summary: $0, children: $0.kind == .collection ? [] : build($0.id, depth: depth + 1))
+                nodes[node.id] = node
+                return node
+            }
         }
         roots = build(nil, depth: 0)
+        self.nodes = nodes
         rowCounts = Dictionary(uniqueKeysWithValues: summaries.filter { $0.kind == .collection }.map { ($0.id, kids[$0.id]?.count ?? 0) })
         pinned = summaries.filter(\.pinned)
         journal = summaries.filter { $0.kind == .daily }.sorted { ($0.dailyDate ?? "") > ($1.dailyDate ?? "") }
@@ -138,13 +145,11 @@ struct PageTree {
         ancestors(of: id).map(\.displayTitle).joined(separator: " › ")
     }
 
+    func node(_ id: String) -> Node? { nodes[id] }
+
+    /// A collection's rows, a page's subpages.
     func childCount(of id: String) -> Int {
-        func find(_ nodes: [Node]) -> Node? {
-            for n in nodes { if n.id == id { return n }; if let f = find(n.children) { return f } }
-            return nil
-        }
-        if let rows = rowCounts[id] { return rows }
-        return find(roots)?.children.count ?? 0
+        rowCounts[id] ?? nodes[id]?.children.count ?? 0
     }
 }
 

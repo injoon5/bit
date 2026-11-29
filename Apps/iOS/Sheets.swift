@@ -609,10 +609,65 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         stats.textColor = .secondaryLabel
         stats.textAlignment = .center
 
+        // Share (D12, M4): Off / Snapshot / Live, then the link and what to do with it.
+        let share = UISegmentedControl(items: ["Off", "Snapshot", "Live"])
+        let setting = ShareSetting(page?.share)
+        share.selectedSegmentIndex = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        share.isEnabled = SyncController.shared.isSignedIn
+        share.accessibilityLabel = "Share link"
+        share.addAction(UIAction { [weak self] action in
+            guard let self else { return }
+            let i = (action.sender as! UISegmentedControl).selectedSegmentIndex
+            self.showLink(ShareService.shared.setMode(i == 0 ? nil : i == 1 ? .snapshot : .live, for: self.pageId))
+        }, for: .valueChanged)
+        let shareLabel = UILabel()
+        shareLabel.text = SyncController.shared.isSignedIn ? "Share Link" : "Share Link (sign in to sync first)"
+        shareLabel.font = .preferredFont(forTextStyle: .footnote).withWeight(.semibold)
+        shareLabel.textColor = .secondaryLabel
+        linkLabel.font = .preferredFont(forTextStyle: .footnote)
+        linkLabel.textColor = .secondaryLabel
+        linkLabel.lineBreakMode = .byTruncatingMiddle
+        func small(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> UIButton {
+            var c = UIButton.Configuration.gray()
+            c.title = title
+            c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12))
+            c.imagePadding = 4
+            c.cornerStyle = .capsule
+            c.buttonSize = .small
+            return UIButton(configuration: c, primaryAction: UIAction { _ in action() })
+        }
+        let copy = small("Copy", "doc.on.doc") { [weak self] in
+            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
+            UIPasteboard.general.url = ShareService.shared.url(slug)
+        }
+        let send = small("Share", "square.and.arrow.up") { [weak self] in
+            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
+            let vc = UIActivityViewController(activityItems: [ShareService.shared.url(slug)], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.linkRow
+            self.present(vc, animated: true)
+        }
+        let edit = small("Edit", "pencil") { [weak self] in self?.editLink() }
+        updateButton = small("Update", "arrow.clockwise") { [weak self] in
+            guard let self else { return }
+            let id = self.pageId
+            Task { try? await ShareService.shared.publish(id) }
+        }
+        let buttons = UIStackView(arrangedSubviews: [copy, send, edit, updateButton!, UIView()])
+        buttons.spacing = 8
+        linkRow.axis = .vertical
+        linkRow.spacing = 8
+        linkRow.addArrangedSubview(linkLabel)
+        linkRow.addArrangedSubview(buttons)
+        showLink(setting)
+
         content.axis = .vertical
         content.spacing = 16
         content.addArrangedSubview(tiles)
         content.addArrangedSubview(width)
+        content.addArrangedSubview(shareLabel)
+        content.addArrangedSubview(share)
+        content.addArrangedSubview(linkRow)
+        content.setCustomSpacing(8, after: shareLabel)
         content.addArrangedSubview(stats)
         content.setCustomSpacing(14, after: width)
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -632,6 +687,45 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             fittingHeight = height
             refit()
         }
+    }
+
+    // MARK: - Share
+
+    private let linkLabel = UILabel()
+    private let linkRow = UIStackView()
+    private var updateButton: UIButton?
+
+    private func showLink(_ setting: ShareSetting?) {
+        linkRow.isHidden = setting == nil
+        updateButton?.isHidden = setting?.mode != .snapshot
+        if let setting { linkLabel.text = ShareService.shared.url(setting.slug).absoluteString.replacingOccurrences(of: "https://", with: "") }
+        view.setNeedsLayout()
+    }
+
+    /// Your own link instead of the random one; checked on the server first.
+    private func editLink() {
+        guard let current = ShareSetting(App.store.page(pageId)?.share) else { return }
+        let alert = UIAlertController(title: "Edit Link", message: "3 to 64 letters, digits or hyphens. A short word is easy to guess.", preferredStyle: .alert)
+        alert.addTextField { $0.text = current.slug; $0.autocapitalizationType = .none; $0.autocorrectionType = .no; $0.clearButtonMode = .whileEditing }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let slug = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespaces)
+            let id = self.pageId
+            Task { @MainActor in
+                do {
+                    guard ShareSetting.isValid(slug) else { throw SyncError.server(400) }
+                    try await ShareService.shared.setSlug(slug, for: id)
+                    self.showLink(ShareSetting(mode: current.mode, slug: slug))
+                } catch {
+                    let a = UIAlertController(title: "Couldn’t use that link", message: ShareSetting.isValid(slug) ? error.localizedDescription
+                                              : "Use 3 to 64 letters, digits or hyphens.", preferredStyle: .alert)
+                    a.addAction(UIAlertAction(title: "OK", style: .default))
+                    self.present(a, animated: true)
+                }
+            }
+        })
+        present(alert, animated: true)
     }
 
     private func pick(_ font: PageFont) {

@@ -343,6 +343,7 @@ final class EmbeddedCollectionView: UIView, EmbedView {
             }
             b.configuration = c
             b.contentHorizontalAlignment = .leading
+            if kind == .gallery { b.contentVerticalAlignment = .bottom }
             let id = r.id
             b.addAction(UIAction { [weak self] _ in self?.onOpen?(id) }, for: .primaryActionTriggered)
             if kind == .gallery { b.widthAnchor.constraint(equalToConstant: 160).isActive = true; b.heightAnchor.constraint(equalToConstant: 150).isActive = true }

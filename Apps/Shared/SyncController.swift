@@ -183,9 +183,12 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         var c = URLComponents(url: server.appendingPathComponent("api/auth/device"), resolvingAgainstBaseURL: false)!
         c.queryItems = [URLQueryItem(name: "name", value: Self.deviceName), URLQueryItem(name: "redirect", value: "bit://auth")]
         let callback: URL = try await withCheckedThrowingContinuation { cont in
-            let session = ASWebAuthenticationSession(url: c.url!, callback: .customScheme("bit")) { url, error in
+            // The completion runs on a background XPC queue: it must not be
+            // main-actor isolated (the app's default), or Swift traps.
+            let completion: @Sendable (URL?, (any Error)?) -> Void = { url, error in
                 if let url { cont.resume(returning: url) } else { cont.resume(throwing: error ?? SyncError.unauthorized) }
             }
+            let session = ASWebAuthenticationSession(url: c.url!, callback: .customScheme("bit"), completionHandler: completion)
             session.presentationContextProvider = self
             authSession = session
             session.start()

@@ -5,6 +5,7 @@
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
+> **M3 is in progress** on branch `m3`: decisions M3-1… are in §15d.
 > **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
@@ -399,6 +400,21 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M2-29 | iPhone search: closing doesn't rebuild the results list during the dismiss animation | The hitch you saw on ✕ |
 | M2-30 | A caret on an empty line is a full body line tall (iPhone: `caretRect(for:)`; Mac: the `NSTextInsertionIndicator` frame); blank lines keep their compact 60% height | Your note: the caret looked tiny on empty lines. Blank lines are short by our design (M1), not Apple's, and the caret inherited it |
 | M2-31 | Korean writing, small fixes: all stored, pasted and exported text is Unicode NFC; counts lead with characters on mostly-Korean pages ("1,234 characters", in English), with "N of …" for a selection on the Mac and "with/without spaces" in Aa; reading time by characters (~500/min); Korean print uses `lang: "ko"` without hyphenation | Your note. NFD Hangul broke search, counts and merges silently; Korean counts 글자 수, not words |
+
+## 15d. Decisions made during M3
+
+| # | Decision | Why |
+|---|---|---|
+| M3-1 | Korean spelling additions: a bundled list of 국립국어원 frequent misspellings (몇일, 금새, 왠만, 되요, 않돼, -ㄹ께, 함으로서…) and dependent-noun spacing rules (수 있다, 것, 거, 데, 만큼, 뿐, 줄, 수밖에), each with an exception list so correct text is never flagged (0 flags on your 36 KB report). Mac: added to the system checker's results for the same changed range and drawn with `setSpellingState` (the view draws only where its own checker flagged); fixes, Ignore, Learn replace the system's section of the context menu. iPhone: checked when typing pauses, for changed lines only, drawn as the system's red dots while editing; a tap opens fixes / Ignore / Learn Spelling. No network, no AI | Your request. Neither SDK lets an app add words to the checker; the Mac's delegate lets us add results, UIKit has no hook |
+| M3-2 | Korean search: a `page_search` shadow table (plain text with spaces removed, and its 초성 form) with its own trigram index; Hangul terms ignore spacing, 초성 terms match bodies; snippets match the same way. The page's own trigram index stays | Cheapest that works for short Korean words too (LIKE for <3 characters) |
+| M3-3 | 원고지 매수 in Aa on Korean pages: rows of 20 squares, a paragraph starts with an indent square and a new row, 10 rows a sheet | How manuscript paper counts, not characters ÷ 200 |
+| M3-4 | A page under a parent another device deleted for good comes back at the top level as a normal local op (test) | Otherwise it dangles, invisible in every tree |
+| M3-5 | Mac empty-line caret: the insertion indicator is watched from the moment AppKit adds it (frame-change notifications) and corrected synchronously | Seen on screen: M2-30's one-shot resize was undone by AppKit every time |
+| M3-6 | Slash commands: `/` at a line start or after a space, letters only; the same completion UI as `[[`/`@`. Block commands rewrite the line (an empty line gets the block; text becomes a task/heading/quote); table/code/math/divider go on their own lines; `/date` → `@`, `/link` → `[[`. English and Korean aliases (표, 할일, 수식…) | PLAN §3; no new UI |
+| M3-7 | `NSTextTable` spike: on macOS 27 and iOS 27 a TextKit 2 view draws the grid and cells are editable, but it falls back to TextKit 1 as soon as the table is drawn. D8 stands | research/m3, screenshots |
+| M3-8 | Tables: the pipe text is the storage; its first line reserves the table's height (fixed row height) and the rest collapse to 0.01 pt; a native view sits over that space (no attachment character in storage). Mac: a stock `NSTableView`, booktabs rules, click-to-edit cells (raw markdown while editing, rendered otherwise), Tab/Return, ⌘↩/⇧⌘↩ rows, ⌥⌘→/⌥⌘← columns, hover +, header sort (`sort=`), resize (`widths=`), rename, context menu. iPhone: a drawn grid (edge to edge, scrolls sideways when wide), tap → stock edit sheet, long-press menu. Every change is one undoable text edit; `markdown()` never pads columns, so a cell edit changes one line | D8 with your notes: beautiful and functional on both |
+| M3-9 | **Tables never show their pipes** (your call): the caret skips over a table; Backspace/Delete at its edges don't merge text into it; Delete Table / Copy as Markdown in its menus | You don't need syntax at the caret for tables; inline markers keep live preview |
+| M3-10 | iPhone edits from a sheet go to the text storage directly with our own undo | UIKit's `replace(_:withText:)` on a view that isn't first responder turned `---` into em dashes regardless of `smartDashesType` |
 
 ## 16. M1 plan (done)
 

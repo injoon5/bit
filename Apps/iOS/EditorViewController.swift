@@ -315,23 +315,61 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         navigationItem.rightBarButtonItems = items
     }
 
+    private var mentions: [Mention] = []
+    private var footerRefresh: (() -> Void)?
+    private var mentionsTask: Task<Void, Never>?
+    private var mentionsTimer: Timer?
+
     private func observeFooter(_ page: Page?) {
         guard let page else { return }
         var backlinks: [Backlink] = []
         var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
         let refresh = { [weak self] in
-            self?.footer.update(backlinks: backlinks, agenda: agenda)
-            self?.layoutFooter()
+            guard let self else { return }
+            self.footer.update(backlinks: backlinks, agenda: agenda, mentions: self.mentions)
+            self.layoutFooter()
         }
+        footerRefresh = refresh
         footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
             backlinks = links
             refresh()
         })
+        // Unlinked mentions (4-1): not for daily notes; read off the main thread,
+        // again whenever the vault changes (debounced).
+        if page.kind != .daily && page.kind != .template {
+            footer.onLinkMention = { [weak self] m in
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self?.mentions.removeAll { $0.id == m.id }
+                self?.footerRefresh?()
+                Task { try? await App.store.linkMention(m, to: page.id) }
+            }
+            footerObservations.append(App.store.observeSummaries { [weak self] _ in self?.scheduleMentions() })
+            refreshMentions()
+        }
         if let date = page.dailyDate {
             footerObservations.append(App.store.observeAgenda(date) { tasks in
                 agenda = tasks.filter { $0.page.id != page.id }
                 refresh()
             })
+        }
+    }
+
+    private func scheduleMentions() {
+        mentionsTimer?.invalidate()
+        mentionsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshMentions() }
+        }
+    }
+
+    private func refreshMentions() {
+        guard let id = pageId else { return }
+        mentionsTask?.cancel()
+        let store = App.store
+        mentionsTask = Task { [weak self] in
+            let found = await Task.detached(priority: .utility) { store.unlinkedMentions(of: id) }.value
+            guard !Task.isCancelled, let self, found != self.mentions else { return }
+            self.mentions = found
+            self.footerRefresh?()
         }
     }
 
@@ -606,9 +644,11 @@ final class FormattingBar: UIView {
     }
 }
 
-/// Under the text: "Due today" (daily notes) and "Linked from N pages".
+/// Under the text: "Due today" (daily notes), "Linked from N pages" and
+/// "Unlinked Mentions" (4-1), each with its own rows.
 final class PageFooterView: UIView {
     var onOpenPage: ((String) -> Void)?
+    var onLinkMention: ((Mention) -> Void)?
     private let stack = UIStackView()
     private(set) var isEmpty = true
 
@@ -630,9 +670,9 @@ final class PageFooterView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func update(backlinks: [Backlink], agenda: [TaskItem]?) {
+    func update(backlinks: [Backlink], agenda: [TaskItem]?, mentions: [Mention] = []) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true)
+        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty
         guard !isEmpty else { return }
         let line = UIView()
         line.backgroundColor = .separator
@@ -640,64 +680,108 @@ final class PageFooterView: UIView {
         stack.addArrangedSubview(line)
         if let agenda, !agenda.isEmpty {
             stack.addArrangedSubview(header("Due today", detail: "\(agenda.filter(\.checked).count) of \(agenda.count)"))
-            for task in agenda {
-                var config = UIButton.Configuration.plain()
-                // A collection row (dated): its page icon, a tap opens it. An overdue task says its date.
-                let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
-                config.image = UIImage(systemName: task.isRow ? (task.page.icon ?? "doc.text") : task.checked ? "checkmark.circle.fill" : "circle")
-                config.imagePadding = 10
-                config.title = task.text
-                config.subtitle = [task.isRow ? task.collection ?? "" : task.page.displayTitle, overdue ? "due \(task.due!)" : ""]
-                    .filter { !$0.isEmpty }.joined(separator: ", ")
-                config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
-                config.baseForegroundColor = task.checked ? .secondaryLabel : .label
-                config.titleAlignment = .leading
-                config.subtitleTextAttributesTransformer = .init { a in
-                    var a = a
-                    a.foregroundColor = .secondaryLabel
-                    a.font = .preferredFont(forTextStyle: .footnote)
-                    return a
-                }
-                let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-                    if task.isRow { self?.onOpenPage?(task.page.id); return }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task { try? await App.store.toggleTask(task.page.id, line: task.line) }
-                })
-                b.configuration?.imageColorTransformer = .init { _ in task.isRow ? .secondaryLabel : task.checked ? .tintColor : overdue ? .systemRed : .tertiaryLabel }
-                b.contentHorizontalAlignment = .leading
-                stack.addArrangedSubview(b)
-            }
+            for task in agenda { stack.addArrangedSubview(agendaRow(task)) }
         }
         if !backlinks.isEmpty {
             let pages = Set(backlinks.map(\.source.id)).count
+            if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
             stack.addArrangedSubview(header(pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages", detail: nil))
             for link in backlinks.prefix(30) {
-                var config = UIButton.Configuration.plain()
-                config.image = UIImage(systemName: link.source.symbol)
-                config.imagePadding = 8
-                config.title = link.source.displayTitle
-                config.subtitle = link.context
-                config.subtitleLineBreakMode = .byTruncatingTail
-                config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
-                config.baseForegroundColor = .label
-                config.titleTextAttributesTransformer = .init { a in
-                    var a = a
-                    a.font = .preferredFont(forTextStyle: .body).withWeight(.medium)
-                    return a
-                }
-                config.subtitleTextAttributesTransformer = .init { a in
-                    var a = a
-                    a.foregroundColor = .secondaryLabel
-                    return a
-                }
-                let id = link.source.id
-                let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onOpenPage?(id) })
-                let tint = link.source.tint ?? .secondaryLabel
-                b.configuration?.imageColorTransformer = .init { _ in tint }
-                b.contentHorizontalAlignment = .leading
+                let b = sourceButton(link.source, context: NSAttributedString(string: link.context, attributes: [.foregroundColor: UIColor.secondaryLabel]))
                 stack.addArrangedSubview(b)
             }
         }
+        if !mentions.isEmpty {
+            if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
+            stack.addArrangedSubview(header("Unlinked Mentions", detail: "\(mentions.count)"))
+            for m in mentions.prefix(30) { stack.addArrangedSubview(mentionRow(m)) }
+        }
+    }
+
+    /// A task due today: the editor's square box (your note: not a radio
+    /// circle), its text, where it's from; a repeating one shows ↻. A dated
+    /// collection row shows its page icon and opens on a tap.
+    private func agendaRow(_ task: TaskItem) -> UIView {
+        var config = UIButton.Configuration.plain()
+        let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
+        config.image = task.isRow ? UIImage(systemName: task.page.icon ?? "doc.text") : BitLook.taskBox(checked: task.checked)
+        config.imagePadding = 10
+        config.title = task.text
+        let source = task.isRow ? task.collection ?? "" : task.page.displayTitle
+        let sub = NSMutableAttributedString(string: source, attributes: [.foregroundColor: UIColor.secondaryLabel])
+        if overdue, let due = task.due {
+            sub.append(NSAttributedString(string: source.isEmpty ? "" : ", ", attributes: [.foregroundColor: UIColor.secondaryLabel]))
+            sub.append(NSAttributedString(string: "due \(BitLook.dueWords(due))", attributes: [.foregroundColor: UIColor.systemRed]))
+        }
+        sub.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .footnote), range: NSRange(location: 0, length: sub.length))
+        config.attributedSubtitle = sub.length > 0 ? AttributedString(sub) : nil
+        config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+        config.baseForegroundColor = task.checked ? .secondaryLabel : .label
+        config.titleAlignment = .leading
+        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            if task.isRow { self?.onOpenPage?(task.page.id); return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Task { try? await App.store.toggleTask(task.page.id, line: task.line) }
+        })
+        if task.isRow { b.configuration?.imageColorTransformer = .init { _ in .secondaryLabel } }
+        b.contentHorizontalAlignment = .leading
+        b.accessibilityValue = task.isRow ? nil : task.checked ? "Done" : "Not done"
+        guard task.repeats != nil else { return b }
+        let symbol = UIImageView(image: UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)))
+        symbol.tintColor = .tertiaryLabel
+        symbol.setContentHuggingPriority(.required, for: .horizontal)
+        symbol.accessibilityLabel = "Repeats \(task.repeats ?? "")"
+        let row = UIStackView(arrangedSubviews: [b, symbol])
+        row.alignment = .center
+        row.spacing = 8
+        return row
+    }
+
+    private func sourceButton(_ source: PageSummary, context: NSAttributedString) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: source.symbol)
+        config.imagePadding = 8
+        config.title = source.displayTitle
+        config.attributedSubtitle = AttributedString(context)
+        config.subtitleLineBreakMode = .byTruncatingTail
+        config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+        config.baseForegroundColor = .label
+        config.titleTextAttributesTransformer = .init { a in
+            var a = a
+            a.font = .preferredFont(forTextStyle: .body).withWeight(.medium)
+            return a
+        }
+        let id = source.id
+        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onOpenPage?(id) })
+        let tint = source.tint ?? .secondaryLabel
+        b.configuration?.imageColorTransformer = .init { _ in tint }
+        b.contentHorizontalAlignment = .leading
+        return b
+    }
+
+    /// An unlinked mention: the source and its line with the name in the
+    /// primary color, then Link (writes `[[text|p:id]]`, M5-6).
+    private func mentionRow(_ m: Mention) -> UIView {
+        let context = NSMutableAttributedString(string: m.context, attributes: [
+            .foregroundColor: UIColor.secondaryLabel, .font: UIFont.preferredFont(forTextStyle: .body)])
+        let r = (m.context as NSString).range(of: m.text, options: .caseInsensitive)
+        if r.location != NSNotFound {
+            context.addAttributes([.foregroundColor: UIColor.label,
+                                   .font: UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)], range: r)
+        }
+        let open = sourceButton(m.source, context: context)
+        var lc = UIButton.Configuration.gray()
+        lc.title = "Link"
+        lc.cornerStyle = .capsule
+        lc.buttonSize = .small
+        let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in self?.onLinkMention?(m) })
+        link.accessibilityLabel = "Link “\(m.text)” in \(m.source.displayTitle)"
+        link.setContentHuggingPriority(.required, for: .horizontal)
+        link.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [open, link])
+        row.alignment = .center
+        row.spacing = 12
+        return row
     }
 
     private func header(_ text: String, detail: String?) -> UIView {

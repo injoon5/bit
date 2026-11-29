@@ -24,6 +24,12 @@ final class CollectionViewController: UICollectionViewController {
     private let tableLayout = TableGridLayout()
     /// The kind the collection view is laid out for.
     private var layoutKind: CollectionView.Kind?
+    // Calendar (2-3): the month shown, the chosen day, rows by day.
+    private var month = MonthGrid.containing(DailyNotes.today(), firstWeekday: JournalSettings.firstWeekday)
+    private var selectedDay = DailyNotes.today()
+    private var byDay: [String: [CollectionRow]] = [:]
+    private var dateDef: PropDef?
+    private var dayRows: [CollectionRow] { byDay[selectedDay] ?? [] }
 
     init(collectionId: String) {
         self.collectionId = collectionId
@@ -45,6 +51,7 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.register(TableRowCell.self, forCellWithReuseIdentifier: TableRowCell.id)
         collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "list")
         collectionView.register(CardCell.self, forCellWithReuseIdentifier: CardCell.id)
+        collectionView.register(CalendarMonthCell.self, forCellWithReuseIdentifier: CalendarMonthCell.id)
         tableLayout.owner = self
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
@@ -87,6 +94,8 @@ final class CollectionViewController: UICollectionViewController {
         current = CollectionSupport.currentView(new)
         rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
         columns = CollectionSupport.columns(new, view: current)
+        dateDef = current.kind == .calendar ? CollectionQuery.calendarDate(current, schema: new.schema) : nil
+        byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
         navigationItem.title = new.page.displayTitle
         navigationItem.backButtonTitle = new.page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
@@ -107,6 +116,23 @@ final class CollectionViewController: UICollectionViewController {
 
     /// Stock empty states: no pages yet, or none that pass the filters.
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
+        // Calendar: the month shows even with no rows (a day's New adds one);
+        // without a date property there's nothing to place them by.
+        if let snap, current.kind == .calendar {
+            guard dateDef == nil else { contentUnavailableConfiguration = nil; return }
+            var c = UIContentUnavailableConfiguration.empty()
+            c.image = UIImage(systemName: "calendar")
+            c.text = "No Dates"
+            c.secondaryText = "A calendar places pages by a date property. Add one to put them on their days."
+            var b = UIButton.Configuration.borderedProminent()
+            b.title = "Add Date Property"
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { _ in
+                CollectionSupport.saveSchema(snap.schema + [PropDef(name: "Date", type: .date)], in: snap)
+            }
+            contentUnavailableConfiguration = c
+            return
+        }
         guard let snap, rows.isEmpty else { contentUnavailableConfiguration = nil; return }
         if snap.rows.isEmpty {
             var c = UIContentUnavailableConfiguration.empty()
@@ -138,8 +164,7 @@ final class CollectionViewController: UICollectionViewController {
     /// Touch and hold a row (any view): open it, or move it to the trash.
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let ip = indexPaths.first, ip.section == 1, ip.item < rows.count else { return nil }
-        let r = rows[ip.item]
+        guard let ip = indexPaths.first, let r = row(at: ip) else { return nil }
         return UIContextMenuConfiguration(identifier: r.id as NSString, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(r.id) },
@@ -158,6 +183,13 @@ final class CollectionViewController: UICollectionViewController {
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(40)))
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
                 return NSCollectionLayoutSection(group: group)
+            }
+            if kind == .calendar {
+                var config = UICollectionLayoutListConfiguration(appearance: .plain)
+                config.showsSeparators = false
+                config.backgroundColor = .systemBackground
+                config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeActions(ip) }
+                return NSCollectionLayoutSection.list(using: config, layoutEnvironment: env)
             }
             if kind == .list {
                 var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
@@ -207,6 +239,22 @@ final class CollectionViewController: UICollectionViewController {
         _ = viewItem
         // The views are tabs under the title (visible, one tap); the toolbar sorts, filters and adds.
         toolbarItems = [sort, filter, .flexibleSpace(), add]
+        // Calendar: which date property places the rows (when there's a choice).
+        let dates = snap.schema.filter { $0.type == .date }
+        if view.kind == .calendar, dates.count > 1 {
+            let chosen = CollectionQuery.calendarDate(view, schema: snap.schema)?.key
+            let menu = UIMenu(title: "Show By", options: .singleSelection, children: dates.map { def in
+                UIAction(title: def.name, state: def.key == chosen ? .on : .off) { [weak self] _ in
+                    guard let self, let snap = self.snap else { return }
+                    var v = self.current
+                    v.dateKey = def.key
+                    CollectionSupport.save(v, in: snap)
+                }
+            })
+            let item = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: menu)
+            item.accessibilityLabel = "Date Property"
+            toolbarItems = [sort, filter, item, .flexibleSpace(), add]
+        }
 
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIAction(title: "Edit Text", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.editText() },
@@ -268,8 +316,9 @@ final class CollectionViewController: UICollectionViewController {
         navigationController?.pushViewController(EditorViewController(pageId: collectionId, textOnly: true), animated: true)
     }
 
-    private func newRow() {
+    private func newRow(dated day: String? = nil) {
         var props: [String: PropValue] = [:]
+        if let day, let def = dateDef { props[def.key] = .date(day) }
         if let snap {
             for f in current.filters where f.op == .is {
                 guard let def = snap.schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
@@ -298,9 +347,18 @@ final class CollectionViewController: UICollectionViewController {
         present(alert, animated: true)
     }
 
+    /// The row at an index path (calendar: the chosen day's rows follow the month).
+    private func row(at ip: IndexPath) -> CollectionRow? {
+        guard ip.section == 1 else { return nil }
+        if current.kind == .calendar {
+            let i = ip.item - 1
+            return i >= 0 && i < dayRows.count ? dayRows[i] : nil
+        }
+        return ip.item < rows.count ? rows[ip.item] : nil
+    }
+
     private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
-        guard ip.section == 1, ip.item < rows.count else { return nil }
-        let id = rows[ip.item].id
+        guard let id = row(at: ip)?.id else { return nil }
         return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
             Task { try? await App.store.trash(id) }
             done(true)
@@ -312,7 +370,9 @@ final class CollectionViewController: UICollectionViewController {
     override func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
 
     override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        section == 0 ? 1 : rows.count
+        if section == 0 { return 1 }
+        if current.kind == .calendar { return dateDef == nil ? 0 : 1 + dayRows.count + 1 }
+        return rows.count
     }
 
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
@@ -323,6 +383,7 @@ final class CollectionViewController: UICollectionViewController {
             cell.onEditText = { [weak self] in self?.editText() }
             return cell
         }
+        if current.kind == .calendar { return calendarCell(at: ip) }
         let r = rows[ip.item]
         switch current.kind {
         case .table:
@@ -409,12 +470,60 @@ final class CollectionViewController: UICollectionViewController {
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {
         collectionView.deselectItem(at: ip, animated: true)
         if ip.section == 0 { return }
+        if current.kind == .calendar {
+            if let r = row(at: ip) { open(r.id) } else if ip.item == 1 + dayRows.count { newRow(dated: selectedDay) }
+            return
+        }
         guard current.kind != .table, ip.item < rows.count else { return }
         open(rows[ip.item].id)
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {
-        current.kind != .table && ip.section == 1
+        current.kind != .table && ip.section == 1 && !(current.kind == .calendar && ip.item == 0)
+    }
+
+    // MARK: - Calendar (2-3)
+
+    private func calendarCell(at ip: IndexPath) -> UICollectionViewCell {
+        if ip.item == 0 {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CalendarMonthCell.id, for: ip) as! CalendarMonthCell
+            cell.configure(month: month, byDay: byDay, selected: selectedDay, firstWeekday: JournalSettings.firstWeekday)
+            cell.onPick = { [weak self] iso in
+                self?.selectedDay = iso
+                self?.collectionView.reloadData()
+            }
+            cell.onMonth = { [weak self] delta in
+                guard let self else { return }
+                self.month = self.month.adding(months: delta, firstWeekday: JournalSettings.firstWeekday)
+                // The chosen day follows: today in its month, else the 1st.
+                let today = DailyNotes.today()
+                self.selectedDay = self.month.cells.contains(today) ? today : (self.month.cells.compactMap { $0 }.first ?? today)
+                UIView.performWithoutAnimation { self.collectionView.reloadData() }
+            }
+            return cell
+        }
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "list", for: ip) as! UICollectionViewListCell
+        var c = UIListContentConfiguration.subtitleCell()
+        if let r = row(at: ip) {
+            c.text = r.displayTitle
+            c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
+            c.secondaryText = meta(r, max: 2)
+            c.secondaryTextProperties.color = .secondaryLabel
+            c.image = UIImage(systemName: r.icon ?? "doc.text")
+            c.imageProperties.tintColor = r.iconColor.flatMap(UIColor.bitIcon) ?? .secondaryLabel
+            cell.accessories = [.disclosureIndicator()]
+        } else {
+            // New: a row dated the chosen day.
+            c = UIListContentConfiguration.cell()
+            c.text = "New Page"
+            c.textProperties.color = .tintColor
+            c.image = UIImage(systemName: "plus")
+            c.imageProperties.tintColor = .tintColor
+            cell.accessories = []
+            cell.accessibilityHint = "Adds a page dated \(selectedDay)"
+        }
+        cell.contentConfiguration = c
+        return cell
     }
 
     override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at ip: IndexPath) -> UICollectionReusableView {

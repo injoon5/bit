@@ -440,6 +440,10 @@ final class JournalDayCell: UICollectionViewCell {
         super.init(frame: frame)
         textView.automaticFullLayout = false
         textView.isScrollEnabled = false
+        // A day's title is a header in the stream, not a page title (your note: too big).
+        var theme = textView.engine.theme
+        theme.titleScale = 22.0 / 17
+        textView.engine.theme = theme
         textView.textContainerInset = UIEdgeInsets(top: 14, left: BitLook.textMargin, bottom: 18, right: BitLook.textMargin)
         textView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(textView)

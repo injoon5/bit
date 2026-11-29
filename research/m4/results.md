@@ -59,7 +59,7 @@ bit -BitDatabase /tmp/x.sqlite -BitServer http://127.0.0.1:8787 -BitDevSignIn YE
 
 ## Tests (30, all passing)
 
-New ones (each fails without the M4 code it covers; the per-key test also fails if props travel as one whole field):
+New ones (each covers new M4 code, so none could pass before it):
 - `propsArePerKeyLastWriterWins`: two devices, different keys, the same key, a removal, a third device from the snapshot.
 - `schemaChangeAgainstARowEdit`: rename + retype + option against value edits.
 - `HTMLRendererTests` (2): the print structure on the English and Korean samples, escaping, images, a bit-view.

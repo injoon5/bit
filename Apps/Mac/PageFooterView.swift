@@ -5,8 +5,6 @@ import BitKit
 /// always open) and unlinked mentions, as `PageFooterModel` has them. Stock
 /// controls only: checkbox buttons and link-style buttons.
 final class PageFooterView: NSView {
-    /// Mentions listed; the header counts them all.
-    static let mentionRows = 20
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private var agenda: [TaskItem] = []
@@ -116,7 +114,7 @@ final class PageFooterView: NSView {
         if !mentions.isEmpty {
             if let last = stack.arrangedSubviews.last, !(last is NSBox) { stack.setCustomSpacing(18, after: last) }
             stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(mentions.count)"))
-            for (i, m) in mentions.prefix(Self.mentionRows).enumerated() {
+            for (i, m) in mentions.prefix(PageFooterModel.Content.mentionRows).enumerated() {
                 let title = linkButton(m.source.displayTitle, id: m.source.id, small: false)
                 title.image = NSImage(systemSymbolName: m.source.symbol, accessibilityDescription: nil)
                 title.imagePosition = .imageLeading

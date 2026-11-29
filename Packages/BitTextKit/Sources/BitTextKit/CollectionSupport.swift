@@ -88,6 +88,27 @@ public enum CollectionSupport {
         setValue(value ?? PropValue.cleared(type, onLoosePage: onLoosePage), row: row, key: key)
     }
 
+    /// Text typed into a value's field, once editing ends.
+    public enum Typed {
+        /// Not a number: the field shows the old value again.
+        case invalid
+        /// What the field holds now (written if it changed).
+        case value(PropValue?)
+    }
+
+    /// Commits text typed into `def`'s field (`PropValue.parse`, then the clear rule).
+    @discardableResult
+    public static func commit(_ text: String, def: PropDef, old: PropValue?, onLoosePage: Bool, row: String) -> Typed {
+        let new: PropValue?
+        switch PropValue.parse(text, as: def.type) {
+        case .invalid: return .invalid
+        case .empty: new = PropValue.cleared(def.type, onLoosePage: onLoosePage)
+        case .value(let v): new = v
+        }
+        if new != old { setValue(new, row: row, key: def.key) }
+        return .value(new)
+    }
+
     /// New options typed into a select or multi-select cell join the column's options.
     public static func addOptions(_ options: [String], to key: String, in ctx: CollectionContext) {
         var schema = ctx.schema

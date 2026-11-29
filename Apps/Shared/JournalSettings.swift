@@ -1,13 +1,20 @@
 import Foundation
 
 /// Journal preferences (your answers): the week starts on Monday unless you
-/// pick Sunday; the daily template is one click away here too.
+/// pick Sunday; the daily template is one click away in Settings too.
 enum JournalSettings {
     static let weekStartKey = "BitWeekStart"
-    /// `Calendar.firstWeekday`: 2 = Monday (the default), 1 = Sunday.
+    /// `Calendar.firstWeekday` values: Monday (the default) or Sunday.
+    static let monday = 2, sunday = 1
+
     static var firstWeekday: Int {
-        let v = UserDefaults.standard.integer(forKey: weekStartKey)
-        return v == 1 ? 1 : 2
+        UserDefaults.standard.integer(forKey: weekStartKey) == sunday ? sunday : monday
     }
-    static let openTemplate = Notification.Name("bit.openDailyTemplate")
+
+    /// The current calendar with that week start (date pickers).
+    static var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.firstWeekday = firstWeekday
+        return calendar
+    }
 }

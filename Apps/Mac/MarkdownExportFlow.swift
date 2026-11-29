@@ -12,8 +12,7 @@ enum MarkdownExportFlow {
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in
                 do {
-                    let pages = App.store.pagesForExport()
-                    let zip = try await Export.zip(pages: pages, rootId: rootId, name: MarkdownExporter.fileName(name))
+                    let zip = try await Export.zip(rootId: rootId, name: name)
                     try? FileManager.default.removeItem(at: url)
                     try FileManager.default.moveItem(at: zip, to: url)
                     NSWorkspace.shared.activateFileViewerSelecting([url])

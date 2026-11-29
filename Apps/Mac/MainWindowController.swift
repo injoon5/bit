@@ -14,7 +14,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let editor = EditorViewController()
     private(set) lazy var content = ContentController(editor: editor)
     private var sidebarItem: NSSplitViewItem!
-    private(set) var pageId: String?
     private var back: [Place] = []
     private var forward: [Place] = []
     private var focusMode = false
@@ -69,8 +68,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
 
-        sidebar.onOpen = { [weak self] id in self?.open(id) }
-        sidebar.onOpenPlace = { [weak self] id in self?.open(id) }
+        sidebar.onOpen = { [weak self] place in self?.open(place) }
         content.journal.onOpenPage = { [weak self] id in self?.open(id) }
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
@@ -85,40 +83,26 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: - Navigation
 
-    var location: Place? {
-        switch content.mode {
-        case .page: pageId.map(Place.page)
-        case .journal: .journal
-        case .tasks: .tasks
-        }
-    }
+    /// What the window shows (nil before its first page).
+    var location: Place? { content.place }
+    var pageId: String? { location?.pageId }
 
     func open(_ id: String) { open(.page(id)) }
 
     func open(_ place: Place, recordHistory: Bool = true) {
-        guard case .page(let id) = place else {
-            guard place != location else { return }
-            if recordHistory, let current = location { back.append(current); forward.removeAll() }
-            editor.close()
-            pageId = nil
-            content.show(place == .journal ? .journal : .tasks)
-            sidebar.reveal(place)
-            window?.title = place == .journal ? "Journal" : "Tasks"
-            window?.subtitle = ""
-            window?.invalidateRestorableState()
-            updateToolbar()
-            return
-        }
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
-        guard place != location, App.store.page(id) != nil else { return }
+        if let id = place.pageId, App.store.page(id) == nil { return }
+        guard place != location else { return }
         if recordHistory, let current = location {
             back.append(current)
             forward.removeAll()
         }
-        content.show(.page)
-        pageId = id
-        editor.show(pageId: id)
+        content.show(place)
         sidebar.reveal(place)
+        if let title = place.title {
+            window?.title = title
+            window?.subtitle = ""
+        }
         window?.invalidateRestorableState()
         updateToolbar()
     }
@@ -133,9 +117,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         picker.isBezeled = false
         picker.drawsBackground = false
         picker.dateValue = Date()
-        var calendar = Calendar.current
-        calendar.firstWeekday = JournalSettings.firstWeekday
-        picker.calendar = calendar
+        picker.calendar = JournalSettings.calendar
         picker.target = self
         picker.action = #selector(datePicked(_:))
         picker.sizeToFit()
@@ -157,7 +139,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var datePopover: NSPopover?
 
     private func dateItemButton() -> NSView? {
-        guard content.mode == .journal, let item = dateItem, !item.isHidden else { return nil }
+        guard location == .journal, let item = dateItem, !item.isHidden else { return nil }
         return item.view
     }
 
@@ -192,8 +174,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func updateToolbar() {
         let page = pageId.flatMap { App.store.summary($0) }
         dayItem?.isHidden = page?.kind != .daily
-        dateItem?.isHidden = content.mode != .journal
-        settingsItem?.isHidden = content.mode != .page
+        dateItem?.isHidden = location != .journal
+        settingsItem?.isHidden = location == .journal || location == .tasks
         historyItem?.subitems.first?.isEnabled = !back.isEmpty
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
         // Only there when there's somewhere to go.
@@ -203,14 +185,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func goBack(_ sender: Any?) {
         guard let previous = back.popLast() else { return }
         if let location { forward.append(location) }
-        pageId = nil
         open(previous, recordHistory: false)
     }
 
     @objc func goForward(_ sender: Any?) {
         guard let next = forward.popLast() else { return }
         if let location { back.append(location) }
-        pageId = nil
         open(next, recordHistory: false)
     }
 
@@ -292,7 +272,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             if wasOpen {
                 // Leave the trashed page: back in history, else today.
                 if let previous = back.last(where: { $0.pageId.map { App.store.page($0)?.trashedAt == nil } ?? true }) {
-                    pageId = nil
                     open(previous, recordHistory: false)
                 } else {
                     goToday(nil)
@@ -340,8 +319,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func windowWillClose(_ notification: Notification) {
-        content.show(.page)
-        editor.close()
+        content.close()
         AppDelegate.shared.windowClosed(self)
     }
 

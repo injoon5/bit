@@ -9,9 +9,7 @@ import BitKit
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate,
                                    NSMenuDelegate, NSTextFieldDelegate {
 
-    var onOpen: ((String) -> Void)?
-    /// The journal stream or Tasks.
-    var onOpenPlace: ((Place) -> Void)?
+    var onOpen: ((Place) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
     /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
@@ -116,12 +114,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         // Never pull the row out from under an inline rename; catch up after.
         if renamingId != nil { pendingReload = true; return }
         let today = item("today", .today)
-        today.title = "Today"
+        today.title = Place.todayTitle
         // The journal is the stream (5-1); its days aren't listed here (your note).
         let journal = item("journal", .journal)
-        journal.title = "Journal"
+        journal.title = Place.journal.title!
         let tasks = item("tasks", .tasks)
-        tasks.title = "Tasks"
+        tasks.title = Place.tasks.title!
         var rows: [Item] = [today, tasks, journal]
         if !tree.pinned.isEmpty {
             let pinned = item("pinned", .section)
@@ -293,9 +291,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let symbol: String
         var tint: NSColor? = nil
         switch i.kind {
-        case .today: symbol = "sun.max"
-        case .journal: symbol = "calendar"
-        case .tasks: symbol = "checklist"
+        case .today: symbol = Place.todaySymbol
+        case .journal: symbol = Place.journal.symbol!
+        case .tasks: symbol = Place.tasks.symbol!
         default:
             symbol = i.summary?.symbol ?? "doc.text"
             tint = i.summary?.tint
@@ -315,18 +313,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         switch i.kind {
         case .today:
             Task { @MainActor in
-                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selected = .page(page.id); onOpen?(page.id) }
+                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selected = .page(page.id); onOpen?(.page(page.id)) }
             }
         case .page:
-            if let id = i.pageId { selected = .page(id); onOpen?(id) }
+            if let id = i.pageId { selected = .page(id); onOpen?(.page(id)) }
         case .journal:
             guard selected != .journal else { return }
             selected = .journal
-            onOpenPlace?(.journal)
+            onOpen?(.journal)
         case .tasks:
             guard selected != .tasks else { return }
             selected = .tasks
-            onOpenPlace?(.tasks)
+            onOpen?(.tasks)
         default:
             break
         }

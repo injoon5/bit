@@ -32,4 +32,26 @@ nonisolated enum Place: Hashable, Sendable {
 
     private static let journalId = ":journal"
     private static let tasksId = ":tasks"
+
+    /// The journal's and Tasks' name and symbol wherever they are listed or
+    /// open (a page has its own title and icon).
+    var title: String? {
+        switch self {
+        case .page: nil
+        case .journal: "Journal"
+        case .tasks: "Tasks"
+        }
+    }
+
+    var symbol: String? {
+        switch self {
+        case .page: nil
+        case .journal: "calendar"
+        case .tasks: "checklist"
+        }
+    }
+
+    /// Today's note, as the sidebar, the Library, menus and quick actions name it.
+    static let todayTitle = "Today"
+    static let todaySymbol = "sun.max"
 }

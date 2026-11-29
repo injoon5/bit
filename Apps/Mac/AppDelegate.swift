@@ -36,7 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             await App.prepare()
             if options.startsSync { SyncController.shared.launch(); ShareService.shared.start() }
-            observeTemplateRequests()
             let launchPlace = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController
@@ -89,10 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var settingsWindow: NSWindow?
 
-    /// bit ▸ Settings… (⌘,): Sync and Devices, a SwiftUI form.
+    /// bit ▸ Settings… (⌘,): Journal, Sync and Devices, a SwiftUI form.
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SyncSettingsView().frame(width: 460).frame(minHeight: 260))
+            let form = SettingsView { [weak self] in
+                self?.editDailyTemplate(nil)
+                self?.current.window?.makeKeyAndOrderFront(nil)
+            }
+            let host = NSHostingController(rootView: form.frame(width: 460).frame(minHeight: 260))
             host.sizingOptions = [.preferredContentSize]
             let window = NSWindow(contentViewController: host)
             window.title = "Settings"
@@ -107,18 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showTrash(_ sender: Any?) {
         if trashWindow == nil { trashWindow = TrashWindowController() }
         trashWindow?.showWindow(nil)
-    }
-
-    private var templateObserver: NSObjectProtocol?
-
-    /// Settings ▸ Journal ▸ Edit Daily Template.
-    func observeTemplateRequests() {
-        templateObserver = NotificationCenter.default.addObserver(forName: JournalSettings.openTemplate, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.editDailyTemplate(nil)
-                self?.current.window?.makeKeyAndOrderFront(nil)
-            }
-        }
     }
 
     @objc func editDailyTemplate(_ sender: Any?) {
@@ -145,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// flight it quits at once: a quit from inside a main-actor task (bench,
     /// export, snapshot) would otherwise wait for a reply that can't run.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        for wc in windows { wc.content.saveNow() }
+        PageSession.saveAll()
         guard PageSession.isWriting else { return .terminateNow }
         Task { @MainActor in
             await PageSession.writesFinished()
@@ -155,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        for wc in windows { wc.content.saveNow() }
+        PageSession.saveAll()
     }
 }
 
@@ -274,14 +265,14 @@ enum MainMenu {
         go.addItem(withTitle: "Back", action: #selector(MainWindowController.goBack(_:)), keyEquivalent: "[")
         go.addItem(withTitle: "Forward", action: #selector(MainWindowController.goForward(_:)), keyEquivalent: "]")
         go.addItem(.separator())
-        go.addItem(withTitle: "Today", action: #selector(MainWindowController.goToday(_:)), keyEquivalent: "t")
+        go.addItem(withTitle: Place.todayTitle, action: #selector(MainWindowController.goToday(_:)), keyEquivalent: "t")
         let prev = go.addItem(withTitle: "Previous Day", action: #selector(MainWindowController.previousDay(_:)), keyEquivalent: "[")
         prev.keyEquivalentModifierMask = [.command, .option]
         let next = go.addItem(withTitle: "Next Day", action: #selector(MainWindowController.nextDay(_:)), keyEquivalent: "]")
         next.keyEquivalentModifierMask = [.command, .option]
-        let journal = go.addItem(withTitle: "Journal", action: #selector(MainWindowController.showJournal(_:)), keyEquivalent: "j")
+        let journal = go.addItem(withTitle: Place.journal.title!, action: #selector(MainWindowController.showJournal(_:)), keyEquivalent: "j")
         journal.keyEquivalentModifierMask = [.command, .shift]
-        let tasks = go.addItem(withTitle: "Tasks", action: #selector(MainWindowController.showTasks(_:)), keyEquivalent: "k")
+        let tasks = go.addItem(withTitle: Place.tasks.title!, action: #selector(MainWindowController.showTasks(_:)), keyEquivalent: "k")
         tasks.keyEquivalentModifierMask = [.command, .shift]
         let date = go.addItem(withTitle: "Go to Date…", action: #selector(MainWindowController.goToDate(_:)), keyEquivalent: "d")
         date.keyEquivalentModifierMask = [.command, .shift]

@@ -219,7 +219,7 @@ final class TaskCell: NSTableCellView {
     func configure(_ item: TaskItem) {
         box.state = item.checked ? .on : .off
         box.isEnabled = !item.checked
-        title.stringValue = item.text.isEmpty ? "Untitled" : item.text
+        title.stringValue = item.text.isEmpty ? PageText.untitled : item.text
         title.textColor = item.checked ? .tertiaryLabelColor : (item.text.isEmpty ? .tertiaryLabelColor : .labelColor)
         detail.stringValue = item.isRow ? item.collection ?? "" : item.page.displayTitle
         repeats.isHidden = item.repeats == nil

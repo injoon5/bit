@@ -148,9 +148,6 @@ final class CollectionViewController: UICollectionViewController {
         session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
         self.session = session
         textPageChanged(session.page)
-        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session?.save() }
-        }
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
             MainActor.assumeIsolated { self?.keyboardMoved(end) }
@@ -731,13 +728,6 @@ extension CollectionViewController: CollectionTableOwner {
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void)
 }
 
-/// Which screen a page opens in: collections in their own (iPhone, M4).
-enum PageRouter {
-    static func controller(for id: String) -> UIViewController {
-        App.store.summary(id)?.kind == .collection ? CollectionViewController(collectionId: id) : EditorViewController(pageId: id)
-    }
-}
-
 // MARK: - Table layout
 
 /// The table on iPhone: rows as wide as their columns (wider than the screen
@@ -1094,13 +1084,9 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
     func textFieldDidEndEditing(_ textField: UITextField) {
         guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
         let def = columns[i - 1], old = r.value(def)
-        let new: PropValue?
-        switch PropValue.parse(textField.text ?? "", as: def.type) {
-        case .invalid: textField.text = old?.formatted; return
-        case .empty: new = PropValue.cleared(def.type, onLoosePage: false)
-        case .value(let v): new = v
+        if case .invalid = CollectionSupport.commit(textField.text ?? "", def: def, old: old, onLoosePage: false, row: r.id) {
+            textField.text = old?.formatted
         }
-        if new != old { CollectionSupport.setValue(new, row: r.id, key: def.key) }
     }
 
     override func draw(_ rect: CGRect) {
@@ -1237,55 +1223,5 @@ final class SkeletonGlyphView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         Skeleton.draw(in: bounds, radius: 0, fill: UIColor.tertiarySystemFill.cgColor,
                       glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).cgColor, in: ctx)
-    }
-}
-
-/// A date: the stock inline calendar, Clear and Done (ISO in, ISO out).
-final class DateSheet: UIViewController, FittingSheet {
-    private let iso: String?
-    private let done: (String?) -> Void
-    private let picker = UIDatePicker()
-    private(set) var fittingHeight: CGFloat = 470
-
-    init(iso: String?, done: @escaping (String?) -> Void) {
-        self.iso = iso
-        self.done = done
-        super.init(nibName: nil, bundle: nil)
-        title = "Date"
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        picker.datePickerMode = .date
-        picker.preferredDatePickerStyle = .inline
-        picker.date = iso.flatMap { DailyNotes.date(fromISO: $0) } ?? Date()
-        picker.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(picker)
-        NSLayoutConstraint.activate([
-            picker.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            picker.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            picker.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-        ])
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Clear", primaryAction: UIAction { [weak self] _ in
-            self?.done(nil)
-            self?.dismiss(animated: true)
-        })
-        let ok = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            self.done(DailyNotes.isoDate(self.picker.date))
-            self.dismiss(animated: true)
-        })
-        ok.style = .prominent
-        navigationItem.rightBarButtonItem = ok
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let h = picker.frame.maxY + 16
-        if abs(h - fittingHeight) > 1, picker.frame.height > 0 { fittingHeight = h; refit() }
     }
 }

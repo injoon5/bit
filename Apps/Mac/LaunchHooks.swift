@@ -113,7 +113,7 @@ enum LaunchHooks {
 
             case .exportMarkdown(let path):
                 do {
-                    let zip = try await Export.zip(pages: App.store.pagesForExport(), rootId: nil, name: "bit-export")
+                    let zip = try await Export.zip(rootId: nil, name: "bit-export")
                     try? FileManager.default.removeItem(atPath: path)
                     try FileManager.default.copyItem(at: zip, to: URL(fileURLWithPath: path))
                     benchLog("markdown export \(path)")

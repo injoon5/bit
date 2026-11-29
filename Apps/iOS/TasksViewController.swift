@@ -20,7 +20,7 @@ final class TasksViewController: UICollectionViewController {
 
     init() {
         super.init(collectionViewLayout: UICollectionViewLayout())
-        title = "Tasks"
+        title = Place.tasks.title
         navigationItem.largeTitleDisplayMode = .always
     }
 
@@ -69,7 +69,7 @@ final class TasksViewController: UICollectionViewController {
     private func configure(_ cell: UICollectionViewListCell, task: TaskItem) {
         let checked = task.checked
         var c = UIListContentConfiguration.subtitleCell()
-        c.text = task.text.isEmpty ? "Untitled" : task.text
+        c.text = task.text.isEmpty ? PageText.untitled : task.text
         c.textProperties.color = checked ? .secondaryLabel : .label
         c.textProperties.numberOfLines = 3
         // The source page (a row's collection), then the date.
@@ -163,16 +163,5 @@ final class TasksViewController: UICollectionViewController {
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(task) }])
         }
-    }
-}
-
-extension UIImageView {
-    /// ↻ after a repeating task (Tasks, the "Due today" footer); nil for one that doesn't repeat.
-    static func repeatSymbol(for task: TaskItem) -> UIImageView? {
-        guard let repeats = task.repeats else { return nil }
-        let symbol = UIImageView(image: UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)))
-        symbol.tintColor = .tertiaryLabel
-        symbol.accessibilityLabel = "Repeats \(repeats)"
-        return symbol
     }
 }

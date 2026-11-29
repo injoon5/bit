@@ -70,137 +70,6 @@ enum App {
     }
 }
 
-/// The Trash (Q26): pages are deleted this many days after they are trashed
-/// (the launch purge, and what both Trash screens say).
-enum Trash {
-    static let retentionDays = 30
-
-    static var note: String { "Pages are deleted after \(retentionDays) days." }
-
-    static func daysLeft(trashedAt: Date) -> Int {
-        max(0, retentionDays - (Calendar.current.dateComponents([.day], from: trashedAt, to: Date()).day ?? 0))
-    }
-}
-
-/// Recently opened pages on this device (local only, like a browser history).
-enum RecentPages {
-    private static let key = "BitRecentPages"
-
-    static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
-
-    static func touch(_ id: String) {
-        var list = ids.filter { $0 != id }
-        list.insert(id, at: 0)
-        UserDefaults.standard.set(Array(list.prefix(40)), forKey: key)
-    }
-}
-
-// MARK: - The page tree
-
-/// The tree as both apps show it: pages nest by `parentId` (Q-Q, no folders).
-struct PageTree {
-    struct Node: Hashable {
-        var summary: PageSummary
-        var children: [Node]
-        var id: String { summary.id }
-    }
-
-    let all: [String: PageSummary]
-    let roots: [Node]
-    let pinned: [PageSummary]
-    /// Daily notes, newest first.
-    let journal: [PageSummary]
-    private let parents: [String: String]
-    private let nodes: [String: Node]
-    /// Rows per collection (they aren't nodes).
-    let rowCounts: [String: Int]
-
-    init(_ summaries: [PageSummary]) {
-        let all = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        self.all = all
-        var kids: [String?: [PageSummary]] = [:]
-        var parents: [String: String] = [:]
-        for s in summaries where s.kind == .note || s.kind == .collection {
-            // A child of a missing or non-page parent shows at the top level.
-            let parent = s.parentId.flatMap { all[$0] != nil ? $0 : nil }
-            kids[parent, default: []].append(s)
-            if let parent { parents[s.id] = parent }
-        }
-        // A collection's rows stay out of the tree (2-1): the collection shows them,
-        // and a big one would bury the sidebar. Its row count still shows.
-        var nodes: [String: Node] = [:]
-        func build(_ parent: String?, depth: Int) -> [Node] {
-            guard depth < 64 else { return [] }
-            return (kids[parent] ?? []).map {
-                let node = Node(summary: $0, children: $0.kind == .collection ? [] : build($0.id, depth: depth + 1))
-                nodes[node.id] = node
-                return node
-            }
-        }
-        roots = build(nil, depth: 0)
-        self.nodes = nodes
-        rowCounts = Dictionary(uniqueKeysWithValues: summaries.filter { $0.kind == .collection }.map { ($0.id, kids[$0.id]?.count ?? 0) })
-        pinned = summaries.filter(\.pinned)
-        journal = summaries.filter { $0.kind == .daily }.sorted { ($0.dailyDate ?? "") > ($1.dailyDate ?? "") }
-        self.parents = parents
-    }
-
-    func ancestors(of id: String) -> [PageSummary] {
-        var result: [PageSummary] = []
-        var current = parents[id]
-        while let p = current, let s = all[p], result.count < 64 {
-            result.insert(s, at: 0)
-            current = parents[p]
-        }
-        return result
-    }
-
-    /// Where a page lives, as lists show it under its title.
-    func locationLabel(of s: PageSummary) -> String {
-        Self.locationLabel(kind: s.kind, ancestors: ancestors(of: s.id))
-    }
-
-    /// "Journal" for a daily note, else the path of its parents. (Trashed
-    /// pages aren't in a tree: their ancestors come from the store.)
-    static func locationLabel(kind: PageKind, ancestors: @autoclosure () -> [PageSummary]) -> String {
-        kind == .daily ? "Journal" : ancestors().map(\.displayTitle).joined(separator: " › ")
-    }
-
-    func node(_ id: String) -> Node? { nodes[id] }
-
-    /// A collection's rows, a page's subpages.
-    func childCount(of id: String) -> Int {
-        rowCounts[id] ?? nodes[id]?.children.count ?? 0
-    }
-}
-
-/// Open Quickly (Mac) and the Library's search (iPhone): fuzzy title matches
-/// first (they also catch 초성 and partial words), then full-text hits from
-/// FTS5. An empty query shows the app's own list.
-enum PageSearch {
-    static func results(query q: String, tree: PageTree, whenEmpty: () -> [PageSummary]) -> [SearchResult] {
-        guard !q.isEmpty else { return whenEmpty().map { SearchResult(summary: $0, snippet: "", titleMatch: true) } }
-        let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
-            .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
-        var seen = Set(fuzzy.map(\.id))
-        return fuzzy + App.store.search(q).filter { seen.insert($0.id).inserted }
-    }
-}
-
-// MARK: - Icon colors (Q-P)
-
-extension PageSummary {
-    nonisolated var tint: PlatformColor? { iconColor.flatMap(IconColor.init(rawValue:))?.platformColor }
-}
-
-extension Page {
-    nonisolated var tint: PlatformColor? { iconColor.flatMap(IconColor.init(rawValue:))?.platformColor }
-}
-
-extension IconColor {
-    var name: String { rawValue.capitalized }
-}
-
 // MARK: - Editor ↔ store
 
 /// Binds one open page to a `BitTextView`.
@@ -233,6 +102,15 @@ final class PageSession {
         textView.load(lastSaved)
         if touchRecent { RecentPages.touch(pageId) }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
+        Self.open.add(self)
+    }
+
+    /// Every session not yet closed, in every window.
+    private static let open = NSHashTable<PageSession>.weakObjects()
+
+    /// Saves every open page and journal day (quitting, resigning active, going to the background).
+    static func saveAll() {
+        for session in open.allObjects { session.save() }
     }
 
     deinit {
@@ -312,6 +190,7 @@ final class PageSession {
 
     func close() {
         save()
+        Self.open.remove(self)
         observation?.cancel()
         observation = nil
     }
@@ -343,24 +222,6 @@ final class PageSession {
         lastSaved = page.body
         textView.applyExternalText(merged.text)
         if PageText.normalizedBody(merged.text) != page.body { textChanged() }
-    }
-}
-
-// MARK: - Export
-
-enum Export {
-    /// Writes a zip of `.md` files (all pages, or one page and its subtree) into a temp folder.
-    @concurrent
-    static func zip(pages: [Page], rootId: String?, name: String) async throws -> URL {
-        let files = MarkdownExporter.files(for: pages, rootId: rootId)
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("bit-export-\(UUID().uuidString)")
-        let folder = base.appendingPathComponent(name)
-        try MarkdownExporter.write(files, to: folder)
-        return try MarkdownExporter.zip(folder, to: base.appendingPathComponent("\(name).zip"))
-    }
-
-    static var allName: String {
-        "bit \(DailyNotes.today())"
     }
 }
 

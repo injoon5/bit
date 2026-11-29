@@ -19,6 +19,12 @@ final class PageFooterModel {
         static let mentionsTitle = "Unlinked mentions"
         /// Backlinks listed; the header counts the pages.
         static let backlinkRows = 30
+        /// Mentions listed; the header counts them all.
+        #if os(macOS)
+        static let mentionRows = 20
+        #else
+        static let mentionRows = 30
+        #endif
 
         /// "2 of 5": the agenda's tasks done.
         var agendaProgress: String {

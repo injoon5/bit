@@ -55,6 +55,46 @@ import Testing
         #expect(store.page(page.id)?.title == "Draft")
     }
 
+    /// The op format is a contract with the server (field names, value
+    /// encodings): a full create sends every synced field, an edit only what
+    /// changed, a property as `props.<key>: {type, value}` (null when removed).
+    @Test func opPayloadsKeepTheirShape() async throws {
+        let store = try makeStore()
+        let page = try await store.createPage(title: "Draft")
+        let create = try #require(store.outbox().first)
+        #expect(create.entity == "page" && create.entityId == page.id)
+        #expect(create.fields == [
+            "parentId": .null, "sortKey": .string(page.sortKey), "kind": .string("note"), "body": .string("# Draft\n"),
+            "icon": .null, "iconColor": .null, "font": .null, "width": .null, "printTemplate": .null, "pinned": .bool(false),
+            "createdAt": .number((page.createdAt.timeIntervalSince1970 * 1000).rounded()), "trashedAt": .null,
+            "dailyDate": .null, "schema": .null, "views": .null, "share": .null, "propOrder": .null,
+        ])
+        func nextOp(_ change: () async throws -> Void) async throws -> [String: JSONValue] {
+            try await store.markSent(store.outbox().map(\.opId))
+            try await change()
+            return try #require(store.outbox().last).fields
+        }
+        let added = try await nextOp { try await store.addProp(page.id, name: "Rating", .number(4)) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(String(decoding: try encoder.encode(added), as: UTF8.self)
+            == #"{"propOrder":["Rating"],"props.Rating":{"type":"number","value":4}}"#)
+        #expect(try await nextOp { try await store.setProp(page.id, key: "Rating", nil) } == ["props.Rating": .null])
+        #expect(try await nextOp { try await store.setPinned(page.id, true) } == ["pinned": .bool(true)])
+
+        let shelf = try await store.createPage(title: "Shelf", kind: .collection)
+        let schema = try await nextOp { try await store.setSchema(shelf.id, [PropDef(key: "k1", name: "Status", type: .select, options: ["Done"])]) }
+        #expect(String(decoding: try encoder.encode(schema), as: UTF8.self)
+            == #"{"schema":[{"key":"k1","name":"Status","options":["Done"],"type":"select"}]}"#)
+        let views = try await nextOp { try await store.setViews(shelf.id, [CollectionView(id: "v1", kind: .calendar, dateKey: "k1")]) }
+        #expect(String(decoding: try encoder.encode(views), as: UTF8.self)
+            == #"{"views":[{"dateKey":"k1","filters":[],"id":"v1","kind":"calendar"}]}"#)
+
+        let daily = try await nextOp { _ = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US")) }
+        #expect(daily["dailyDate"] == .string("2026-11-29") && daily["kind"] == .string("daily") && daily["sortKey"] == .string("2026-11-29"))
+        #expect(Set(daily.keys) == Set(create.fields.keys))
+    }
+
     /// Links, dates and tasks are indexed from the body; trash hides a subtree.
     @Test func indexBacklinksAgendaAndTrash() async throws {
         let store = try makeStore()

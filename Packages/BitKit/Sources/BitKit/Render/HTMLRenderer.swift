@@ -30,6 +30,8 @@ public enum HTMLRenderer {
         public var pageURL: @Sendable (_ pageId: String) -> String? = { _ in nil }
         /// An absolute image URL for link previews (the page's first image), or nil.
         public var ogImage: String? = nil
+        /// The share's own address, for `og:url` (link previews group by it).
+        public var url: String? = nil
 
         public init(serif: Bool = false, lang: String? = nil, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
@@ -91,7 +93,12 @@ public enum HTMLRenderer {
             <meta property="og:type" content="article">
             <meta property="og:title" content="\(esc(title.isEmpty ? "Untitled" : title))">
             <meta name="description" content="\(esc(description))">
-            <meta property="og:description" content="\(esc(description))">\(o.ogImage.map { "\n<meta property=\"og:image\" content=\"\(esc($0))\">" } ?? "")
+            <meta property="og:description" content="\(esc(description))">
+            <meta property="og:site_name" content="bit">
+            <meta property="og:locale" content="\(lang == "ko" ? "ko_KR" : "en_US")">
+            <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+            <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+            <meta name="twitter:card" content="\(o.ogImage == nil ? "summary" : "summary_large_image")">\(o.url.map { "\n<meta property=\"og:url\" content=\"\(esc($0))\">" } ?? "")\(o.ogImage.map { "\n<meta property=\"og:image\" content=\"\(esc($0))\">" } ?? "")
             <style>\(css)</style>
             </head>
             <body class="\(o.serif ? "serif" : "sans")">

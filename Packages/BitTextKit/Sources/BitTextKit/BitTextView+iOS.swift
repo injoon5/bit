@@ -876,6 +876,25 @@ public final class BitTextView: UITextView {
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             owner?.shouldChange(in: range, replacement: text) ?? true
         }
+        /// The edit menu gets bit's markdown formats (best-in-class p935): a
+        /// Format submenu that stays open while you pick, after the system's actions.
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let owner, owner.isEditable else { return nil }
+            let format = UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), options: [], children: [
+                UIAction(title: "Bold", image: UIImage(systemName: "bold")) { [weak owner] _ in owner?.toggleBoldface(nil) },
+                UIAction(title: "Italic", image: UIImage(systemName: "italic")) { [weak owner] _ in owner?.toggleItalics(nil) },
+                UIAction(title: "Code", image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { [weak owner] _ in
+                    guard let owner else { return }
+                    owner.apply(EditCommands.wrap(text: owner.text as NSString, selection: owner.selection, marker: "`"))
+                },
+                UIAction(title: "Link to Page", image: UIImage(systemName: "link")) { [weak owner] _ in owner?.insertPageLink() },
+                UIMenu(options: .displayInline, children: [
+                    UIAction(title: "Heading", image: UIImage(systemName: "textformat.size")) { [weak owner] _ in owner?.formatHeading() },
+                    UIAction(title: "Task", image: UIImage(systemName: "checkmark.square")) { [weak owner] _ in owner?.formatTask() },
+                ]),
+            ])
+            return UIMenu(children: suggestedActions + [format])
+        }
     }
 
     /// A tap recognizer that only begins on a link, date chip or checkbox. The

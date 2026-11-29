@@ -19,9 +19,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     private let emptyDetail = NSTextField(labelWithString: "Tasks you write as - [ ] and dated collection rows show up here.")
     private var rows: [Row] = []
     private var observation: StoreObservation?
-    private var latest = TaskGroups()
-    /// Items just checked here: they stay, checked, for a moment before leaving.
-    private var lingering: [String: TaskItem] = [:]
+    private let linger = TaskLinger()
 
     override func loadView() {
         scrollView.hasVerticalScroller = true
@@ -67,8 +65,9 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     func start() {
         _ = view
         guard observation == nil else { return }
+        linger.onChange = { [weak self] in self?.rebuild() }
         observation = App.store.observeTasks { [weak self] groups in
-            self?.latest = groups
+            self?.linger.update(groups)
             self?.rebuild()
         }
     }
@@ -76,20 +75,14 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     func stop() {
         observation?.cancel()
         observation = nil
-        lingering = [:]
+        linger.reset()
     }
 
     private func rebuild() {
         var out: [Row] = []
-        for g in TaskGroups.Group.allCases {
-            var items = latest[g]
-            // A just-checked item keeps its place until it lingers out.
-            for (id, item) in lingering where !items.contains(where: { $0.id == id }) && group(of: item) == g {
-                items.append(item)
-            }
-            guard !items.isEmpty else { continue }
+        for (g, items) in linger.shown {
             out.append(.header(g, items.filter { !$0.checked }.count))
-            out += items.map { lingering[$0.id] ?? $0 }.map(Row.task)
+            out += items.map(Row.task)
         }
         let scroll = scrollView.contentView.bounds.origin
         rows = out
@@ -99,12 +92,6 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         empty.isHidden = !isEmpty
         emptyDetail.isHidden = !isEmpty
         scrollView.isHidden = isEmpty
-    }
-
-    private func group(of item: TaskItem) -> TaskGroups.Group {
-        let today = DailyNotes.today()
-        guard let due = item.due else { return .noDate }
-        return due < today ? .overdue : due == today ? .today : .upcoming
     }
 
     // MARK: - Table
@@ -131,8 +118,11 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
             return cell
         case .task(let item):
             let cell = tableView.makeView(withIdentifier: TaskCell.id, owner: self) as? TaskCell ?? TaskCell()
-            cell.configure(item, overdue: group(of: item) == .overdue)
-            cell.onToggle = { [weak self] in self?.toggle(item) }
+            cell.configure(item)
+            cell.onToggle = { [weak self] in
+                self?.linger.check(item)
+                self?.rebuild()
+            }
             return cell
         }
     }
@@ -141,21 +131,6 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         let row = table.clickedRow
         guard row >= 0, row < rows.count, case .task(let item) = rows[row] else { return }
         onOpenPage?(item.page.id)
-    }
-
-    private func toggle(_ item: TaskItem) {
-        var checked = item
-        checked.checked = true
-        // Repeating tasks move to their next date: no lingering, they just move.
-        if item.repeats == nil { lingering[item.id] = checked }
-        rebuild()
-        Task { @MainActor in
-            if item.isRow { try? await App.store.setRowDone(item.page.id, true) }
-            else { try? await App.store.toggleTask(item.page.id, line: item.line) }
-            try? await Task.sleep(for: .seconds(1.2))
-            lingering.removeValue(forKey: item.id)
-            rebuild()
-        }
     }
 }
 
@@ -241,17 +216,16 @@ final class TaskCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ item: TaskItem, overdue: Bool) {
+    func configure(_ item: TaskItem) {
         box.state = item.checked ? .on : .off
         box.isEnabled = !item.checked
         title.stringValue = item.text.isEmpty ? "Untitled" : item.text
         title.textColor = item.checked ? .tertiaryLabelColor : (item.text.isEmpty ? .tertiaryLabelColor : .labelColor)
-        detail.stringValue = item.isRow ? [item.collection, item.page.displayTitle == item.text ? nil : item.page.displayTitle].compactMap { $0 }.joined(separator: ", ")
-                                        : item.page.displayTitle
+        detail.stringValue = item.isRow ? item.collection ?? "" : item.page.displayTitle
         repeats.isHidden = item.repeats == nil
-        repeats.toolTip = item.repeats.map { $0.prefix(1).capitalized + $0.dropFirst() }
+        repeats.toolTip = item.repeatsLabel
         date.stringValue = item.due.map { DailyNotes.dueWords($0) } ?? ""
-        date.textColor = overdue && !item.checked ? .systemRed : .secondaryLabelColor
+        date.textColor = item.isOverdue(today: DailyNotes.today()) ? .systemRed : .secondaryLabelColor
     }
 
     @objc private func toggled() { onToggle?() }

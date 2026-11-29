@@ -60,7 +60,7 @@ final class PageFooterView: UIView {
     /// collection row shows its page icon and opens on a tap.
     private func agendaRow(_ task: TaskItem) -> UIView {
         var config = UIButton.Configuration.plain()
-        let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
+        let overdue = task.isOverdue(today: DailyNotes.today())
         config.image = task.isRow ? UIImage(systemName: task.page.icon ?? "doc.text") : BitLook.taskBox(checked: task.checked)
         config.imagePadding = 10
         config.title = task.text
@@ -78,16 +78,13 @@ final class PageFooterView: UIView {
         let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             if task.isRow { self?.onOpenPage?(task.page.id); return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            Task { try? await App.store.toggleTask(task.page.id, line: task.line) }
+            Task { try? await App.store.toggle(task) }
         })
         if task.isRow { b.configuration?.imageColorTransformer = .init { _ in .secondaryLabel } }
         b.contentHorizontalAlignment = .leading
         b.accessibilityValue = task.isRow ? nil : task.checked ? "Done" : "Not done"
-        guard task.repeats != nil else { return b }
-        let symbol = UIImageView(image: UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)))
-        symbol.tintColor = .tertiaryLabel
+        guard let symbol = UIImageView.repeatSymbol(for: task) else { return b }
         symbol.setContentHuggingPriority(.required, for: .horizontal)
-        symbol.accessibilityLabel = "Repeats \(task.repeats ?? "")"
         let row = UIStackView(arrangedSubviews: [b, symbol])
         row.alignment = .center
         row.spacing = 8

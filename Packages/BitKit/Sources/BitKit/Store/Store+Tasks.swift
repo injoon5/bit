@@ -55,6 +55,9 @@ extension TaskItem {
     public func isOverdue(today: String) -> Bool {
         !checked && due.map { $0 < today } == true
     }
+
+    /// A repeating task's rule as a label: "Every week".
+    public var repeatsLabel: String? { repeats.map { $0.prefix(1).capitalized + $0.dropFirst() } }
 }
 
 extension Store {
@@ -202,11 +205,12 @@ extension Store {
         }
     }
 
-    /// Checks a task wherever it lives: a line (ticked, or moved to its next
-    /// date if it repeats) or a collection row (marked done).
-    public func complete(_ item: TaskItem) async throws {
+    /// Checks a task wherever it lives, or unchecks a checked one: a line is
+    /// toggled (a repeating one moves to its next date), a row is marked done
+    /// or not.
+    public func toggle(_ item: TaskItem) async throws {
         if item.isRow {
-            try await setRowDone(item.page.id, true)
+            try await setRowDone(item.page.id, !item.checked)
         } else {
             try await toggleTask(item.page.id, line: item.line)
         }

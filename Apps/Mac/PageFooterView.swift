@@ -6,6 +6,7 @@ import BitKit
 final class PageFooterView: NSView {
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
+    private var agenda: [TaskItem] = []
     private var mentions: [Mention] = []
     private let stack = NSStackView()
     private(set) var isEmpty = true
@@ -38,6 +39,7 @@ final class PageFooterView: NSView {
 
     func update(backlinks: [Backlink], agenda: [TaskItem]?, mentions: [Mention], isDaily: Bool) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        self.agenda = agenda ?? []
         self.mentions = mentions
         isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty
         guard !isEmpty else { return }
@@ -45,14 +47,13 @@ final class PageFooterView: NSView {
         if let agenda, !agenda.isEmpty {
             let done = agenda.filter(\.checked).count
             stack.addArrangedSubview(header("Due today", detail: "\(done) of \(agenda.count)"))
-            for task in agenda {
-                let overdue = (task.due ?? "9999") < DailyNotes.today() && !task.checked
+            for (i, task) in agenda.enumerated() {
                 var views: [NSView]
                 if task.isRow {
                     // A dated collection row: the same checkbox (it marks the row done), its title opens it.
-                    let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRow(_:)))
+                    let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggle(_:)))
                     box.state = task.checked ? .on : .off
-                    box.identifier = NSUserInterfaceItemIdentifier(task.page.id)
+                    box.tag = i
                     let b = linkButton(task.text, id: task.page.id, small: false)
                     b.font = .systemFont(ofSize: NSFont.systemFontSize)
                     b.attributedTitle = NSAttributedString(string: task.text, attributes: [.foregroundColor: NSColor.labelColor, .font: b.font!])
@@ -62,7 +63,7 @@ final class PageFooterView: NSView {
                 } else {
                     let box = NSButton(checkboxWithTitle: task.text, target: self, action: #selector(toggle(_:)))
                     box.state = task.checked ? .on : .off
-                    box.identifier = NSUserInterfaceItemIdentifier("\(task.page.id)\n\(task.line)")
+                    box.tag = i
                     box.lineBreakMode = .byTruncatingTail
                     views = [box]
                 }
@@ -70,11 +71,11 @@ final class PageFooterView: NSView {
                     let r = NSImageView(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: repeats)!)
                     r.symbolConfiguration = .init(pointSize: NSFont.smallSystemFontSize, weight: .regular)
                     r.contentTintColor = .tertiaryLabelColor
-                    r.toolTip = repeats.prefix(1).capitalized + repeats.dropFirst()
+                    r.toolTip = task.repeatsLabel
                     views.append(r)
                 }
                 views.append(linkButton(task.isRow ? (task.collection ?? "") : task.page.displayTitle, id: task.page.id, small: true))
-                if overdue {
+                if task.isOverdue(today: DailyNotes.today()) {
                     let due = NSTextField(labelWithString: "due \(DailyNotes.dueWords(task.due!, midSentence: true))")
                     due.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
                     due.textColor = .systemRed
@@ -195,15 +196,9 @@ final class PageFooterView: NSView {
         onLinkMention?(mentions[sender.tag])
     }
 
-    @objc private func toggleRow(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
-        let done = sender.state == .on
-        Task { try? await App.store.setRowDone(id, done) }
-    }
-
     @objc private func toggle(_ sender: NSButton) {
-        guard let parts = sender.identifier?.rawValue.split(separator: "\n"), parts.count == 2, let line = Int(parts[1]) else { return }
-        let id = String(parts[0])
-        Task { try? await App.store.toggleTask(id, line: line) }
+        guard agenda.indices.contains(sender.tag) else { return }
+        let task = agenda[sender.tag]
+        Task { try? await App.store.toggle(task) }
     }
 }

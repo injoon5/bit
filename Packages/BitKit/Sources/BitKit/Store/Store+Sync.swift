@@ -66,6 +66,24 @@ extension Store {
         }
     }
 
+    // MARK: - Meta
+
+    /// A small local setting kept in the store (e.g. a scratch store's sync credentials).
+    public nonisolated func meta(_ key: String) -> String? {
+        (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]) }) ?? nil
+    }
+
+    public nonisolated func setMeta(_ key: String, _ value: String?) {
+        try? pool.write { db in
+            if let value {
+                try db.execute(sql: "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                               arguments: [key, value])
+            } else {
+                try db.execute(sql: "DELETE FROM meta WHERE key = ?", arguments: [key])
+            }
+        }
+    }
+
     // MARK: - Receiving
 
     public nonisolated var lastSeq: Int {

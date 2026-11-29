@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import BitKit
 import BitTextKit
 
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task { @MainActor in
             await App.prepare()
+            SyncController.shared.launch()
             let launchPage = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController
@@ -161,6 +163,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         QuickOpenController.shared.show(for: wc)
     }
 
+    private var settingsWindow: NSWindow?
+
+    /// bit ▸ Settings… (⌘,): Sync and Devices, a SwiftUI form.
+    @objc func showSettings(_ sender: Any?) {
+        if settingsWindow == nil {
+            let host = NSHostingController(rootView: SyncSettingsView().frame(width: 460).frame(minHeight: 260))
+            host.sizingOptions = [.preferredContentSize]
+            let window = NSWindow(contentViewController: host)
+            window.title = "Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     @objc func showTrash(_ sender: Any?) {
         if trashWindow == nil { trashWindow = TrashWindowController() }
         trashWindow?.showWindow(nil)
@@ -211,6 +230,8 @@ enum MainMenu {
 
         let app = NSMenu(title: "bit")
         app.addItem(withTitle: "About bit", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         app.addItem(.separator())
         let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         services.submenu = NSMenu(title: "Services")

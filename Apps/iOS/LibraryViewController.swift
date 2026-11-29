@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import BitKit
 
 /// The Library home (D18 A, Q-A): Today, Pinned, Recent cards, Pages tree.
@@ -96,6 +97,17 @@ final class LibraryViewController: UICollectionViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
     }
 
+    /// Settings ▸ Sync and Devices (a SwiftUI form in a sheet).
+    func showSettings() {
+        let host = UIHostingController(rootView: NavigationStack {
+            SyncSettingsView()
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { [weak self] in self?.dismiss(animated: true) } } }
+        })
+        present(host, animated: true)
+    }
+
     private func moreMenu() -> UIMenu {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { completion in
@@ -105,6 +117,9 @@ final class LibraryViewController: UICollectionViewController {
                         UIAction(title: "Today", state: Settings.openToToday ? .on : .off) { _ in Settings.openToToday = true },
                     ]),
                 ])
+            },
+            UIAction(title: "Settings", image: UIImage(systemName: "gear")) { [weak self] _ in
+                self?.showSettings()
             },
             UIAction(title: "Daily Template", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
                 Task { @MainActor in

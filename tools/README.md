@@ -16,3 +16,8 @@ your notes.
 Run a Swift script with `swift tools/<name>.swift …` or compile it with
 `swiftc -O`. HID events go to the frontmost app: the scripts bring bit to the
 front first and stop if they can't.
+| `axedit.swift <pid> <find> <replace>` | Edits bit's open page through Accessibility (a normal, undoable edit in bit only; no keystrokes reach other apps). Used for sync latency and offline-merge tests |
+| `bench-typing.sh [runs]` | The Mac typing benchmark, N runs, Latin / Korean / structural p50s |
+
+Note: the iOS Simulator's app is also a host process named `bit`; target the
+Mac app with `pgrep -f "Release/bit.app/Contents/MacOS/bit"`.

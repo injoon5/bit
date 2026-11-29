@@ -189,6 +189,12 @@ final class PageSession {
 
     /// The editor's text changed.
     func textChanged() {
+        // An edit while the app isn't active (dictation, an agent, a test via
+        // Accessibility) saves right away: a background app's timers are
+        // throttled, and the edit should sync now, not when the app wakes.
+        #if os(macOS)
+        if !NSApp.isActive { save(); return }
+        #endif
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.save() }

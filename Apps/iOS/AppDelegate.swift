@@ -1,8 +1,30 @@
 import UIKit
+import BackgroundTasks
 import BitKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    static let refreshTask = "dev.ij5.bit.refresh"
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Background app refresh: a short catch-up when iOS allows one (no APNs, M2-13).
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
+            Self.scheduleRefresh()
+            let work = Task { @MainActor in
+                let ok = await SyncController.shared.backgroundRefresh()
+                task.setTaskCompleted(success: ok)
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+        return true
+    }
+
+    static func scheduleRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: refreshTask)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
@@ -40,6 +62,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let restored = session.stateRestorationActivity?.userInfo?["page"] as? String
         Task { @MainActor in
             await App.prepare()
+            if options.bench.isEmpty { SyncController.shared.launch() }
             if !options.bench.isEmpty || options.exportPDF != nil {
                 library.openDetachedForBench()
                 return
@@ -69,6 +92,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         NotificationCenter.default.post(name: .bitSaveNow, object: nil)
+        // After the editors' saves: send them, then let go of the socket.
+        DispatchQueue.main.async { SyncController.shared.didEnterBackground() }
+        AppDelegate.scheduleRefresh()
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        SyncController.shared.start()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

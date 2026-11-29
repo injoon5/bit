@@ -588,6 +588,12 @@ extension Store {
         }, onChange: onChange)
     }
 
+    /// Rows waiting in the outbox (the Mac holds off App Nap while any are unsent).
+    @MainActor
+    public func observeOutboxCount(_ onChange: @escaping @MainActor (Int) -> Void) -> StoreObservation {
+        observe({ db in try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0 }, onChange: onChange)
+    }
+
     /// Tops of trashed subtrees, newest first.
     @MainActor
     public func observeTrash(_ onChange: @escaping @MainActor ([TrashedPage]) -> Void) -> StoreObservation {

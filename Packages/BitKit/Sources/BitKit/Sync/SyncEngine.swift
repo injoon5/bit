@@ -58,12 +58,18 @@ public actor SyncEngine {
         onUnauthorized = handler
     }
 
+    /// Optional trace for testing (`-BitSyncLog YES`); never shown in the UI.
+    private var log: (@Sendable (String) -> Void)?
+    public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
+
     public var isConnected: Bool { connection != nil }
 
     /// Starts syncing (idempotent). Call when the app comes to the foreground.
     public func start() {
         guard runTask == nil else { return }
-        runTask = Task { await self.run() }
+        generation += 1
+        let gen = generation
+        runTask = Task { await self.run(gen) }
         watchTask = Task { [store] in
             for await _ in store.localChanges {
                 guard !Task.isCancelled else { return }
@@ -74,6 +80,8 @@ public actor SyncEngine {
 
     /// Stops and closes the socket (background, sign-out). Unsent ops stay in the outbox.
     public func stop() async {
+        generation += 1
+        napTask?.cancel()
         runTask?.cancel()
         watchTask?.cancel()
         sendTask?.cancel()
@@ -109,25 +117,43 @@ public actor SyncEngine {
 
     // MARK: - Connection loop
 
-    private func run() async {
+    /// Each `start()` gets a new generation; a loop from an older one (stopped
+    /// while it was awaiting) must never touch the current connection.
+    private var generation = 0
+    private var napTask: Task<Void, any Error>?
+
+    /// Skip the backoff wait and reconnect now (network back, wake). No-op while connected.
+    public func reconnectNow() {
+        napTask?.cancel()
+    }
+
+    private func run(_ gen: Int) async {
         var backoff = 1.0
-        while !Task.isCancelled {
+        func current() -> Bool { gen == generation && !Task.isCancelled }
+        while current() {
+            var conn: (any SyncConnection)?
             do {
                 if store.lastSeq == 0 {
                     let snap = try await transport.snapshot()
+                    guard current() else { return }
                     if !snap.entities.isEmpty || snap.seq > 0 {
                         let r = try await store.applySnapshot(snap.entities, seq: snap.seq)
                         record(r)
                     }
                 }
+                guard current() else { return }
                 state = SyncState(lastSeq: store.lastSeq)
                 caughtUp = false
                 awaiting = [:]
                 resendInFlight = true
-                let conn = try await transport.connect(since: state.lastSeq)
-                connection = conn
+                let c = try await transport.connect(since: state.lastSeq)
+                conn = c
+                guard current() else { await c.close(); return }
+                connection = c
                 stats.connects += 1
-                events: for await event in conn.messages {
+                log?("connected since=\(state.lastSeq)")
+                events: for await event in c.messages {
+                    guard current() else { break events }
                     switch event {
                     case .unauthorized:
                         throw SyncError.unauthorized
@@ -136,25 +162,30 @@ public actor SyncEngine {
                         if try await handle(message) == .reconnect { break events }
                     }
                 }
-                await conn.close()
+                await c.close()
+                guard current() else { return }
                 connection = nil
                 caughtUp = false
-                guard !Task.isCancelled else { return }
                 try await transport.checkToken()
             } catch SyncError.unauthorized {
-                connection = nil
-                runTask = nil
+                await conn?.close()
+                guard current() else { return }
                 await stop()
                 onUnauthorized?()
                 return
             } catch {
+                await conn?.close()
+                guard current() else { return }
                 connection = nil
                 caughtUp = false
-                if Task.isCancelled { return }
             }
             let delay = backoff * initialBackoff * Double.random(in: 0.8...1.2)
+            log?("disconnected; retry in \(String(format: "%.1f", delay)) s")
             backoff = min(backoff * 2, 60)
-            try? await Task.sleep(for: .seconds(delay))
+            let nap = Task { try await Task.sleep(for: .seconds(delay)) }
+            napTask = nap
+            _ = try? await nap.value
+            napTask = nil
         }
     }
 
@@ -168,6 +199,9 @@ public actor SyncEngine {
                 let r = try await store.applyRemote(fresh, lastSeq: state.lastSeq)
                 stats.received += fresh.count
                 record(r)
+                if !fresh.isEmpty {
+                    log?("received \(fresh.count) ops lastSeq=\(state.lastSeq) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count)")
+                }
             }
             if state.hasGap { return .reconnect }   // a missed broadcast: ask again with ?since=
             if state.lastSeq >= head, !caughtUp {
@@ -184,6 +218,7 @@ public actor SyncEngine {
                     stats.ackMs.append(Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15)
                 }
             }
+            log?("acked \(acks.count) ops, last round trip \(String(format: "%.1f", stats.ackMs.last ?? 0)) ms")
             try await store.acknowledge(acks)
             _ = state.apply(message)
             try await store.applyRemote([], lastSeq: state.lastSeq)
@@ -243,6 +278,7 @@ public actor SyncEngine {
                 for op in chunk { awaiting[op.opId] = now }
                 try await connection.push(chunk)
                 stats.pushed += chunk.count
+                log?("pushed \(chunk.count) ops")
             } catch {
                 // The socket is going away; these rows stay in flight and go again on reconnect.
                 return

@@ -548,20 +548,19 @@ Goal: the rest of the writing surface. Everything stays "text is text": the stor
 
 PLAN changes this needs: §3 lists slash commands as M3 (already in §8); D8 stays unless the spike says otherwise; §9 gets the theme specs once the examples exist; §5 gets the blob endpoints.
 
-## 19. M4 plan (proposed): collections, share links, read-only web view
+## 19. M4 plan (proposed): collections and share links
 
-Goal: pages as a small database, and pages you can show to someone. Storage stays text: a child page's properties travel as page fields, never inside the body.
+Goal: pages as a small database, and pages you can show to someone. Storage stays text: a child page's properties travel as page fields, never inside the body. **No read-only web view** (your call: cancelled).
 
-1. **Properties (Q-E, D5).** A synced `props` field on pages (JSON object, per-key LWW: each key gets its own clock in `clocks`, so two devices editing different properties never collide). Types: text, number, date, select, multi-select, checkbox, url. Shown as one quiet line under the title (Q-E default), hidden when empty; edited in a popover (Mac) / sheet (iPhone) with stock controls. Exported as YAML front matter (already the export format).
+1. **Properties (Q-E, D5).** A synced `props` field on pages (JSON object, per-key LWW: each key gets its own clock in `clocks`, so two devices editing different properties never collide). Types: text, number, date, select, multi-select, checkbox, url. Exported as YAML front matter (already the export format). How they show above the text is Q-E (below).
 2. **Collections (D9).** A page of kind `collection` holds the schema (`[{key, name, type, options}]`) and its views (`[{type: table|list|gallery, sort, filter, visibleProps}]`), both synced fields. Its children are the rows.
    - **Table:** the M3 table look (booktabs, stock `NSTableView` on the Mac with sort and resize; the iPhone grid that scrolls sideways), one row per child page, a column per property; click a title to open the page.
-   - **List:** a stock list (`NSTableView` source style / `UICollectionView` list) with the title and 1–2 properties.
+   - **List:** a stock list with the title and 1–2 properties.
    - **Gallery:** cards with the first image of each page (the M3 blob thumbnails) or its first lines; `NSCollectionView` / `UICollectionView` compositional grid.
-   - A collection can also show inside any page with ` ```bit-view collection=p:… view=gallery ``` ` (an attachment block like the M3 tables).
+   - A collection can also show inside any page with ` ```bit-view collection=p:… view=gallery ``` ` (a block like the M3 tables).
    - Sorting/filtering in the view's toolbar (stock menus); no formulas, no relations (Q33).
-3. **Share links (D12).** Aa ▸ Share: Off / Snapshot / Live. The device renders the page to HTML with the same parse (a new `HTMLRenderer`: the Typst templates' structure in CSS, math as SVG from the embedded Typst, images from R2) and uploads it: `PUT /api/share/<slug>` (+ its blobs). The Worker serves `bit.ij5.dev/s/<slug>` publicly (`noindex`, no Access). Snapshot = upload once; Live = re-upload on save (debounced). Turning it off deletes it. The slug is random (22 chars).
-4. **Read-only web view (Q59).** `bit.ij5.dev/` behind Access (the existing "bit sign-in" app extended to `/`, your OIDC): every page as HTML, uploaded by devices on change (the same renderer), a sidebar tree, search over titles. No editing on the web.
-5. **Server:** R2 prefixes `html/` (pages, shares) next to `blobs`; the GC learns share and page HTML; `/api/health` lists `collections`, `shares`, `web`.
-6. **Tests:** props per-key LWW across two devices; schema change vs. row edit; HTML renderer round trip on the sample pages (structure, not pixels).
+3. **Share links (D12).** Aa ▸ Share: Off / Snapshot / Live. The device renders the page to HTML with the same parse (a new `HTMLRenderer`: the print templates' structure in CSS, math as SVG from the embedded Typst) **with its images** (your call: shared pages include images; their blobs are copied to a public, unguessable path under the share and removed with it) and uploads it: `PUT /api/share/<slug>`. The Worker serves `bit.ij5.dev/s/<slug>` publicly (`noindex`, no Access). Snapshot = upload once; Live = re-upload on save (debounced). Turning it off deletes it. The slug is random (22 chars).
+4. **Server:** R2 prefix `share/` next to the blobs; the GC learns shares; `/api/health` lists `collections`, `shares`.
+5. **Tests:** props per-key LWW across two devices; schema change vs. row edit; HTML renderer on the sample pages (structure, not pixels).
 
-**Before M4, decisions from you:** (a) the properties line vs. a labeled grid (Q-E, still open); (b) whether Live share links may include images (they're public URLs once shared); (c) whether the read-only web view should show daily notes.
+**Still open (Q-E):** how a page's properties show above its text: one quiet **line** (`Status: Draft · Due 2026-12-03 · #essay`, like a byline; click a value to edit; tidy, but long values truncate) or a labeled **grid** (two columns, a row per property: `Status | Draft`, `Due | 2026-12-03`, like Notion's property table; easier to scan and edit, but takes several lines on every page that has properties). Mockups in Design/components-mac.html suggest the line.

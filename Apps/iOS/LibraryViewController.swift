@@ -57,6 +57,24 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
+    /// The Recent row scrolls sideways in its own scroll view, which clips to
+    /// the row: a card's press lift then lost its shadow at the edges (your
+    /// note). The row spans the full width, so letting it draw outside only
+    /// frees the shadow.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        for case let scroller as UIScrollView in collectionView.subviews where scroller.clipsToBounds {
+            scroller.clipsToBounds = false
+        }
+    }
+
+    /// A card's row scroller can appear after the view's own layout: free it here too.
+    override func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if cell is RecentCardCell, let scroller = cell.superview as? UIScrollView, scroller !== collectionView {
+            scroller.clipsToBounds = false
+        }
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(false, animated: animated)
@@ -235,6 +253,9 @@ final class LibraryViewController: UICollectionViewController {
                 content.directionalLayoutMargins.trailing = 20
             }
             view.contentConfiguration = content
+            // Headers draw over earlier sections: an opaque one cut off a
+            // Recent card's lift shadow at the "Pages" header (your note).
+            view.backgroundConfiguration = .clear()
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
             switch item {

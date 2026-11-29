@@ -22,6 +22,8 @@ final class CollectionViewController: UICollectionViewController {
     private var observation: StoreObservation?
     private var thumbnailObserver: NSObjectProtocol?
     private let tableLayout = TableGridLayout()
+    /// The kind the collection view is laid out for.
+    private var layoutKind: CollectionView.Kind?
 
     init(collectionId: String) {
         self.collectionId = collectionId
@@ -81,7 +83,6 @@ final class CollectionViewController: UICollectionViewController {
             navigationController?.popViewController(animated: true)
             return
         }
-        let kindBefore = snap.map { CollectionSupport.currentView($0).kind }
         snap = new
         current = CollectionSupport.currentView(new)
         rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
@@ -92,8 +93,11 @@ final class CollectionViewController: UICollectionViewController {
         configureBars()
         // A list is inset-grouped: the whole screen takes its background.
         collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
-        if kindBefore != current.kind {
+        if layoutKind != current.kind {
+            layoutKind = current.kind
             collectionView.setCollectionViewLayout(layout(for: current.kind), animated: false)
+            // A new view starts at its left edge (the list/gallery left a stale sideways offset).
+            collectionView.contentOffset.x = -collectionView.adjustedContentInset.left
         }
         tableLayout.invalidateLayout()
         collectionView.reloadData()
@@ -199,7 +203,9 @@ final class CollectionViewController: UICollectionViewController {
         filter.accessibilityLabel = CollectionSupport.filterTitle(view)
         let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
         add.accessibilityLabel = "New Page"
-        toolbarItems = [viewItem, sort, filter, .flexibleSpace(), add]
+        _ = viewItem
+        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters and adds.
+        toolbarItems = [sort, filter, .flexibleSpace(), add]
 
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIAction(title: "Edit Text", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.editText() },
@@ -226,6 +232,19 @@ final class CollectionViewController: UICollectionViewController {
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
         aa.accessibilityLabel = "Page settings"
         navigationItem.rightBarButtonItems = [more, aa]
+    }
+
+    /// A view tab: that kind's view (made once, then synced like the others).
+    private func switchTo(_ kind: CollectionView.Kind) {
+        guard let snap else { return }
+        let v = CollectionSupport.view(kind, in: snap)
+        CollectionSupport.setCurrentViewId(v.id, for: snap.page.id)
+        if !snap.views.contains(where: { $0.id == v.id }) { CollectionSupport.save(v, in: snap) } else { apply(snap) }
+    }
+
+    /// What the header shows, for the table layout's sizing cell.
+    var headerContent: (page: Page?, count: Int, total: Int, kind: CollectionView.Kind) {
+        (snap?.page, rows.count, snap?.rows.count ?? 0, current.kind)
     }
 
     private func showSettings() {
@@ -287,7 +306,9 @@ final class CollectionViewController: UICollectionViewController {
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         if ip.section == 0 {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HeaderCell.id, for: ip) as! HeaderCell
-            cell.configure(snap?.page, count: rows.count, total: snap?.rows.count ?? 0)
+            cell.configure(snap?.page, count: rows.count, total: snap?.rows.count ?? 0, kind: current.kind)
+            cell.onKind = { [weak self] kind in self?.switchTo(kind) }
+            cell.onEditText = { [weak self] in self?.editText() }
             return cell
         }
         let r = rows[ip.item]
@@ -324,13 +345,13 @@ final class CollectionViewController: UICollectionViewController {
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {
         collectionView.deselectItem(at: ip, animated: true)
-        if ip.section == 0 { editText(); return }
+        if ip.section == 0 { return }
         guard current.kind != .table, ip.item < rows.count else { return }
         open(rows[ip.item].id)
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {
-        current.kind != .table || ip.section == 0
+        current.kind != .table && ip.section == 1
     }
 
     override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at ip: IndexPath) -> UICollectionReusableView {
@@ -426,6 +447,8 @@ final class TableGridLayout: UICollectionViewLayout {
         let available = cv.bounds.width - 2 * margin
         if tableWidth < available, tableWidth > 0 { widths = widths.map { $0 * available / tableWidth } }
         let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        let h = owner.headerContent
+        HeaderCell.sizing.configure(h.page, count: h.count, total: h.total, kind: h.kind)
         let size = HeaderCell.sizing.systemLayoutSizeFitting(CGSize(width: cv.bounds.width, height: 0), withHorizontalFittingPriority: .required,
                                                             verticalFittingPriority: .fittingSizeLevel)
         headerHeight = max(28, size.height)
@@ -475,45 +498,78 @@ final class TableGridLayout: UICollectionViewLayout {
 
 // MARK: - Cells
 
-/// Under the large title: the start of the page's text and the row count.
+/// Under the large title: the start of the page's text (a tap edits it),
+/// the views as tabs (Table · List · Gallery, like Notion's view tabs), and
+/// the row count.
 private final class HeaderCell: UICollectionViewCell {
     static let id = "header"
     static let sizing = HeaderCell(frame: .zero)
     private let preview = UILabel()
+    private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
     private let count = UILabel()
+    var onKind: ((CollectionView.Kind) -> Void)?
+    var onEditText: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         preview.font = .preferredFont(forTextStyle: .body)
         preview.textColor = .secondaryLabel
         preview.numberOfLines = 3
+        preview.isUserInteractionEnabled = true
+        preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(editText)))
+        preview.accessibilityTraits = .button
+        preview.accessibilityHint = "Edits the page’s text"
+        for (i, kind) in CollectionView.Kind.allCases.enumerated() {
+            tabs.setImage(Self.tabImage(kind), forSegmentAt: i)
+        }
+        tabs.addAction(UIAction { [weak self] _ in
+            guard let self, self.tabs.selectedSegmentIndex >= 0 else { return }
+            self.onKind?(CollectionView.Kind.allCases[self.tabs.selectedSegmentIndex])
+        }, for: .valueChanged)
         count.font = .preferredFont(forTextStyle: .footnote)
         count.textColor = .tertiaryLabel
-        let stack = UIStackView(arrangedSubviews: [preview, count])
+        let stack = UIStackView(arrangedSubviews: [preview, tabs, count])
         stack.axis = .vertical
-        stack.spacing = 4
+        stack.spacing = 10
+        stack.setCustomSpacing(8, after: tabs)
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0),
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            tabs.heightAnchor.constraint(equalToConstant: 32),
         ])
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        accessibilityHint = "Edits the page’s text"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ page: Page?, count n: Int, total: Int) {
+    /// A tab: the view's symbol and name in one image (segments take an image or a title, not both).
+    private static func tabImage(_ kind: CollectionView.Kind) -> UIImage {
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        let symbol = UIImage(systemName: kind.symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))!
+        let text = NSAttributedString(string: kind.title, attributes: [.font: font])
+        let ts = text.size()
+        let size = CGSize(width: ceil(symbol.size.width + 5 + ts.width), height: ceil(max(symbol.size.height, ts.height)))
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            symbol.withTintColor(.black).draw(at: CGPoint(x: 0, y: (size.height - symbol.size.height) / 2))
+            text.draw(at: CGPoint(x: symbol.size.width + 5, y: (size.height - ts.height) / 2))
+        }
+        let template = image.withRenderingMode(.alwaysTemplate)
+        template.accessibilityLabel = kind.title
+        return template
+    }
+
+    @objc private func editText() { onEditText?() }
+
+    func configure(_ page: Page?, count n: Int, total: Int, kind: CollectionView.Kind) {
         let text = page.map { PageText.preview($0.body) } ?? ""
         preview.text = text
         preview.isHidden = text.isEmpty
+        tabs.selectedSegmentIndex = CollectionView.Kind.allCases.firstIndex(of: kind) ?? 0
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
-        accessibilityLabel = [text, count.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
     }
 }
 

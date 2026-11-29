@@ -8,24 +8,28 @@
 extern "C" {
 #endif
 
+#pragma clang assume_nonnull begin
+
 /// The result of a compile. Exactly one of `pdf` / `error` is non-null.
 /// Free it with `bit_typst_free`.
 typedef struct {
-    uint8_t *pdf;
+    uint8_t *_Nullable pdf;
     size_t pdf_len;
-    char *error;   // UTF-8, NUL-terminated
+    char *_Nullable error;   // UTF-8, NUL-terminated
 } BitTypstResult;
 
 /// Compiles Typst `source` (UTF-8, NUL-terminated) to a PDF.
 /// `font_paths` are the font files (TTF/OTF/TTC) to use; parsed fonts are
 /// cached per path for the life of the process. `root` (nullable) is a folder
 /// the source may read files from (images), never outside it.
-BitTypstResult bit_typst_compile(const char *source, const char *const *font_paths, size_t font_count, const char *_Nullable root);
+BitTypstResult bit_typst_compile(const char *source, const char *_Nullable const *_Nullable font_paths, size_t font_count, const char *_Nullable root);
 
 void bit_typst_free(BitTypstResult result);
 
 /// The Typst version this library was built with (static string).
 const char *bit_typst_version(void);
+
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

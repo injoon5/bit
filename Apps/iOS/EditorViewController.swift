@@ -56,6 +56,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         // with the stock soft edge effect behind them (M2-7).
         bar.textView = textView
         bar.onPick = { [weak self] item in self?.accept(item) }
+        bar.onAttach = { [weak self] photos in if photos { self?.pickPhotos() } else { self?.pickFiles() } }
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.alpha = 0
         bar.isHidden = true
@@ -358,6 +359,8 @@ final class FormattingBar: UIView {
     static let height: CGFloat = 54
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
+    /// The attach button: true = photos, false = a file.
+    var onAttach: ((Bool) -> Void)?
     private let tools = UIStackView()
     private let strip = UIScrollView()
     private let stack = UIStackView()
@@ -401,12 +404,20 @@ final class FormattingBar: UIView {
             UIAction(title: "Indent", image: UIImage(systemName: "increase.indent")) { [weak self] _ in self?.textView?.indent(outdent: false) },
         ])
         indent.accessibilityHint = "Touch and hold to outdent"
+        // Photo or file (your note): a stock menu straight from the button.
+        let attach = button(symbol: "photo.badge.plus", label: "Add photo or file") {}
+        attach.showsMenuAsPrimaryAction = true
+        attach.menu = UIMenu(children: [
+            UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.onAttach?(true) },
+            UIAction(title: "Choose File…", image: UIImage(systemName: "doc")) { [weak self] _ in self?.onAttach?(false) },
+        ])
         let left = [
             button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
             button(title: "#", label: "Heading") { [weak self] in self?.textView?.formatHeading() },
             button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
             button(symbol: "bold", label: "Bold") { [weak self] in self?.textView?.toggleBoldface(nil) },
             indent,
+            attach,
         ]
         let hide = button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() }
         let spacer = UIView()
@@ -661,9 +672,31 @@ extension EditorViewController: PHPickerViewControllerDelegate {
         }
     }
 
+    /// Choose File…: any file from Files; images show inline, the rest as chips.
+    func pickFiles() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
     private static func load(_ p: NSItemProvider, type: UTType) async -> Data? {
         await withCheckedContinuation { c in
             _ = p.loadDataRepresentation(for: type) { data, _ in c.resume(returning: data) }
+        }
+    }
+}
+
+extension EditorViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            var lines: [String] = []
+            for url in urls {
+                guard let data = try? Data(contentsOf: url) else { continue }
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                if let md = await AttachmentServices.store(data, mime: mime, name: url.deletingPathExtension().lastPathComponent) { lines.append(md) }
+            }
+            textView.insertAttachmentLines(lines)
         }
     }
 }

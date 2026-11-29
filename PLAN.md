@@ -70,6 +70,7 @@ Page
   body          String           (first line = "# Title")
   title         derived from body, cached for lists/search
   icon          SF Symbol name | nil   (nil = default for the kind; Q27, Q-P)
+  iconColor     system color name | nil (nil = sidebar tint; Q-P)
   props         [key: Value]     (typed: text, number, date, select, multi-select, checkbox, url)
   settings      { font: sf|ny, width: narrow|standard|wide, share: off|snapshot|live }
   pinned        Bool              (Q24)
@@ -316,7 +317,7 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 |---|---|
 | Q-N Date chips | **ISO dates** as typed (`2026-11-29`). The chip is styled text only; no display text that differs from storage |
 | Q-O Signing | Real devices soon. Team ID goes in `Config/Local.xcconfig` (gitignored, read by `Config/Signing.xcconfig`); no team id in the repo |
-| Q-P Page icons | **SF Symbols only** (no emoji). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Notes (`doc.text`), pages with children (`folder`) and collections (`square.grid.2x2`) get a default and can be changed per page from a curated symbol picker. A picker is needed because neither SDK has one: a stock `NSCollectionView` grid in an `NSPopover` on the Mac, a `UICollectionView` grid in a sheet on iPhone, each with a search field. Monochrome, in the sidebar's own tint; no per-icon colors for now |
+| Q-P Page icons | **SF Symbols only**: no emoji, no custom icon art (icons are hard to do well). Built-in pages keep fixed symbols: daily notes `calendar`, Today `sun.max`. Notes (`doc.text`), pages with children (`folder`) and collections (`square.grid.2x2`) get a default. What you customize is mainly **color**: each page can take a system color (`.systemRed` … `.systemGray`, or the default tint), plus optionally a different symbol from a curated list. One small picker covers both, because neither SDK has a symbol picker: an `NSPopover` on the Mac, a sheet on iPhone, each with a stock color row and a stock collection-view grid. System colors keep light/dark and Increase Contrast for free |
 
 ## 16. M1 plan (proposed)
 
@@ -345,13 +346,13 @@ Goal: both apps usable every day for local notes. No sync yet, but every write a
    - Real tree in the `NSOutlineView` (drag reorder, new page, rename, trash).
    - ⌘K quick open panel.
    - "Aa" `NSPopover` (font, width).
-   - Page icon picker (Q-P), from the row's context menu.
+   - Page icon color and symbol picker (Q-P), from the row's context menu.
    - Backlinks at the end of the page, word count, multiple windows and restoration.
 5. **iPhone shell.**
    - Library: Today row, Pinned, Recent cards, Pages tree.
    - Toolbar-integrated search that doubles as quick open.
    - Editor with the formatting bar and the "Aa" sheet; context menus and swipe actions on rows.
-   - Page icon picker sheet (Q-P).
+   - Page icon color and symbol sheet (Q-P).
 6. **Daily notes.** UUIDv5 ids, the editable template, a "Due today" mirror of dated tasks.
 7. **Export.** `.md` + front matter, one folder per page tree, zipped.
 

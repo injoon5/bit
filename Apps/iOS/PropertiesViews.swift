@@ -46,7 +46,8 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         let same = page.id == self.page?.id && new.map(\.def) == items.map(\.def) && new.map(\.value) == items.map(\.value)
         self.page = page
         self.collection = collection
-        add.menu = CollectionSupport.uiMenu(addMenu(), title: "Add Property")
+        // A row's new property is a column of its collection: say so.
+        add.menu = CollectionSupport.uiMenu(addMenu(), title: collection.map { "Add a property to every page in \($0.displayTitle)" } ?? "Add Property")
         guard !same else { return }
         if values.contains(where: { $0.isFirstResponder }), new.map(\.def) == items.map(\.def) { items = new; return }
         items = new
@@ -290,6 +291,20 @@ final class EmbeddedCollectionView: UIView, EmbedView {
         scroll.addSubview(stack)
         addSubview(scroll)
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
+        // Thumbnails arrive after the first build.
+        thumbnails = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
+            let src = note.userInfo?["src"] as? String
+            MainActor.assumeIsolated {
+                guard let self, self.kind == .gallery, self.rows.contains(where: { $0.firstImage == src }) else { return }
+                self.build()
+            }
+        }
+    }
+
+    private var thumbnails: NSObjectProtocol?
+
+    isolated deinit {
+        if let thumbnails { NotificationCenter.default.removeObserver(thumbnails) }
     }
 
     @available(*, unavailable)
@@ -312,12 +327,24 @@ final class EmbeddedCollectionView: UIView, EmbedView {
     private func build() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         stack.axis = kind == .gallery ? .horizontal : .vertical
-        stack.spacing = kind == .gallery ? 10 : 0
+        stack.spacing = kind == .gallery ? 12 : 0
         for r in rows {
             let meta = columns.prefix(2).compactMap { d -> String? in
                 let t = CollectionSupport.text(r.value(d))
                 return t.isEmpty ? nil : t
             }.joined(separator: " · ")
+            if kind == .gallery {
+                // The same tiles as the collection's gallery, smaller.
+                let card = CardCell(frame: CGRect(x: 0, y: 0, width: Self.tileWidth, height: CardCell.height(width: Self.tileWidth)))
+                card.configure(r, meta: meta)
+                card.widthAnchor.constraint(equalToConstant: Self.tileWidth).isActive = true
+                card.heightAnchor.constraint(equalToConstant: CardCell.height(width: Self.tileWidth)).isActive = true
+                let id = r.id
+                card.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tileTapped(_:))))
+                card.accessibilityIdentifier = id
+                stack.addArrangedSubview(card)
+                continue
+            }
             let b = UIButton(type: .system)
             var c = kind == .gallery ? UIButton.Configuration.gray() : UIButton.Configuration.plain()
             c.title = r.displayTitle
@@ -358,9 +385,15 @@ final class EmbeddedCollectionView: UIView, EmbedView {
         setNeedsLayout()
     }
 
+    static let tileWidth: CGFloat = 148
+
+    @objc private func tileTapped(_ g: UITapGestureRecognizer) {
+        if let id = g.view?.accessibilityIdentifier { onOpen?(id) }
+    }
+
     func fittingHeight(width: CGFloat) -> CGFloat {
         if rows.isEmpty { return 60 }
-        return kind == .gallery ? 30 + 160 : 30 + CGFloat(rows.count) * 46
+        return kind == .gallery ? 32 + CardCell.height(width: Self.tileWidth) : 30 + CGFloat(rows.count) * 46
     }
 
     override func layoutSubviews() {
@@ -370,7 +403,8 @@ final class EmbeddedCollectionView: UIView, EmbedView {
         let size = stack.systemLayoutSizeFitting(CGSize(width: kind == .gallery ? 0 : bounds.width, height: 0),
                                                  withHorizontalFittingPriority: kind == .gallery ? .fittingSizeLevel : .required,
                                                  verticalFittingPriority: .fittingSizeLevel)
-        stack.frame = CGRect(x: 0, y: 0, width: kind == .gallery ? size.width : bounds.width, height: kind == .gallery ? 150 : size.height)
+        stack.frame = CGRect(x: 0, y: 0, width: kind == .gallery ? size.width : bounds.width,
+                             height: kind == .gallery ? CardCell.height(width: Self.tileWidth) : size.height)
         scroll.contentSize = stack.frame.size
     }
 }

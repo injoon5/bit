@@ -26,7 +26,8 @@ final class CollectionViewController: UICollectionViewController {
     init(collectionId: String) {
         self.collectionId = collectionId
         super.init(collectionViewLayout: UICollectionViewFlowLayout())
-        navigationItem.largeTitleDisplayMode = .never
+        // The stock large title: it collapses into the bar as the rows scroll.
+        navigationItem.largeTitleDisplayMode = .always
         hidesBottomBarWhenPushed = false
     }
 
@@ -76,6 +77,7 @@ final class CollectionViewController: UICollectionViewController {
         current = CollectionSupport.currentView(new)
         rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
         columns = CollectionSupport.columns(new, view: current)
+        navigationItem.title = new.page.displayTitle
         navigationItem.backButtonTitle = new.page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
         configureBars()
@@ -86,6 +88,52 @@ final class CollectionViewController: UICollectionViewController {
         }
         tableLayout.invalidateLayout()
         collectionView.reloadData()
+        setNeedsUpdateContentUnavailableConfiguration()
+    }
+
+    /// Stock empty states: no pages yet, or none that pass the filters.
+    override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
+        guard let snap, rows.isEmpty else { contentUnavailableConfiguration = nil; return }
+        if snap.rows.isEmpty {
+            var c = UIContentUnavailableConfiguration.empty()
+            c.image = UIImage(systemName: "square.grid.2x2")
+            c.text = "No Pages"
+            c.secondaryText = "Each page you add here is a row, with its own properties."
+            var b = UIButton.Configuration.borderedProminent()
+            b.title = "New Page"
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.newRow() }
+            contentUnavailableConfiguration = c
+        } else {
+            var c = UIContentUnavailableConfiguration.search()
+            c.text = "No Matches"
+            c.secondaryText = "No pages pass \(current.filters.count == 1 ? "the filter" : "these filters")."
+            var b = UIButton.Configuration.bordered()
+            b.title = "Clear Filters"
+            c.button = b
+            c.buttonProperties.primaryAction = UIAction { [weak self] _ in
+                guard let self, let snap = self.snap else { return }
+                var v = self.current
+                v.filters = []
+                CollectionSupport.save(v, in: snap)
+            }
+            contentUnavailableConfiguration = c
+        }
+    }
+
+    /// Touch and hold a row (any view): open it, or move it to the trash.
+    override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                                 point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let ip = indexPaths.first, ip.section == 1, ip.item < rows.count else { return nil }
+        let r = rows[ip.item]
+        return UIContextMenuConfiguration(identifier: r.id as NSString, previewProvider: nil) { [weak self] _ in
+            UIMenu(children: [
+                UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(r.id) },
+                UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    Task { try? await App.store.trash(r.id) }
+                },
+            ])
+        }
     }
 
 
@@ -93,7 +141,7 @@ final class CollectionViewController: UICollectionViewController {
         if kind == .table { return tableLayout }
         return UICollectionViewCompositionalLayout { [weak self] section, env in
             if section == 0 {
-                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(120)))
+                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(40)))
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
                 return NSCollectionLayoutSection(group: group)
             }
@@ -104,14 +152,17 @@ final class CollectionViewController: UICollectionViewController {
             }
             // Gallery: two cards a row (three when there's room).
             let perRow = env.container.effectiveContentSize.width > 600 ? 3 : 2
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(perRow)), heightDimension: .fractionalHeight(1)))
-            item.contentInsets = .init(top: 0, leading: 6, bottom: 0, trailing: 6)
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(208)),
+            // Tiles 14 pt apart, edges on the system margins (with the large title).
+            let edge = self?.collectionView.layoutMargins.left ?? 16
+            let width = env.container.effectiveContentSize.width - 2 * edge
+            let tileWidth = ((width - 14 * CGFloat(perRow - 1)) / CGFloat(perRow)).rounded(.down)
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tileWidth), heightDimension: .absolute(CardCell.height(width: tileWidth))))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(CardCell.height(width: tileWidth))),
                                                            subitems: Array(repeating: item, count: perRow))
+            group.interItemSpacing = .fixed(14)
             let s = NSCollectionLayoutSection(group: group)
-            s.interGroupSpacing = 12
-            s.contentInsets = .init(top: 8, leading: 14, bottom: 24, trailing: 14)
-            _ = self
+            s.interGroupSpacing = 18
+            s.contentInsets = .init(top: 4, leading: edge, bottom: 24, trailing: edge)
             return s
         }
     }
@@ -327,7 +378,8 @@ final class TableGridLayout: UICollectionViewLayout {
     weak var owner: CollectionViewController?
     static let header = "columns"
     let rowHeight: CGFloat = 44
-    let margin: CGFloat = 16
+    /// The system's side margin, so the table lines up with the large title.
+    var margin: CGFloat { collectionView?.layoutMargins.left ?? 16 }
     private(set) var widths: [CGFloat] = []
     private var headerHeight: CGFloat = 120
     private var cache: [UICollectionViewLayoutAttributes] = []
@@ -367,7 +419,7 @@ final class TableGridLayout: UICollectionViewLayout {
         let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
         let size = HeaderCell.sizing.systemLayoutSizeFitting(CGSize(width: cv.bounds.width, height: 0), withHorizontalFittingPriority: .required,
                                                             verticalFittingPriority: .fittingSizeLevel)
-        headerHeight = max(80, size.height)
+        headerHeight = max(28, size.height)
         header.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: headerHeight)
         header.zIndex = 2
         cache = [header]
@@ -414,33 +466,30 @@ final class TableGridLayout: UICollectionViewLayout {
 
 // MARK: - Cells
 
-/// The page's title, the start of its text, and the row count.
+/// Under the large title: the start of the page's text and the row count.
 private final class HeaderCell: UICollectionViewCell {
     static let id = "header"
     static let sizing = HeaderCell(frame: .zero)
-    private let title = UILabel()
     private let preview = UILabel()
     private let count = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        title.font = .systemFont(ofSize: 30, weight: .bold)
-        title.numberOfLines = 0
         preview.font = .preferredFont(forTextStyle: .body)
         preview.textColor = .secondaryLabel
         preview.numberOfLines = 3
         count.font = .preferredFont(forTextStyle: .footnote)
         count.textColor = .tertiaryLabel
-        let stack = UIStackView(arrangedSubviews: [title, preview, count])
+        let stack = UIStackView(arrangedSubviews: [preview, count])
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -451,12 +500,11 @@ private final class HeaderCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func configure(_ page: Page?, count n: Int, total: Int) {
-        title.text = page?.displayTitle
         let text = page.map { PageText.preview($0.body) } ?? ""
         preview.text = text
         preview.isHidden = text.isEmpty
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
-        accessibilityLabel = [title.text, text].compactMap { $0 }.joined(separator: ". ")
+        accessibilityLabel = [text, count.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
     }
 }
 
@@ -506,7 +554,7 @@ final class TableHeaderRow: UICollectionReusableView, UIContextMenuInteractionDe
             c.imagePlacement = .trailing
             c.imagePadding = 4
             c.titleLineBreakMode = .byTruncatingTail
-            c.contentInsets = .init(top: 0, leading: 8, bottom: 0, trailing: 8)
+            c.contentInsets = .init(top: 0, leading: i == 0 ? 0 : 8, bottom: 0, trailing: 8)
             b.configuration = c
             b.accessibilityLabel = "Sort by \(names[i])"
             b.frame = CGRect(x: x, y: 0, width: i < widths.count ? widths[i] : 100, height: bounds.height)
@@ -571,13 +619,12 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
         var x: CGFloat = 0
         for (i, v) in views.enumerated() {
             let w = i < widths.count ? widths[i] : 100
-            v.frame = CGRect(x: x + 8, y: 0, width: w - 16, height: bounds.height)
+            v.frame = CGRect(x: x + (i == 0 ? 0 : 8), y: 0, width: w - (i == 0 ? 8 : 16), height: bounds.height)
             x += w
             if i == 0 {
                 var c = UIButton.Configuration.plain()
                 c.attributedTitle = AttributedString(r.displayTitle, attributes: AttributeContainer([
-                    .font: UIFont.systemFont(ofSize: 16, weight: .medium), .underlineStyle: NSUnderlineStyle.single.rawValue,
-                    .underlineColor: UIColor.quaternaryLabel]))
+                    .font: UIFont.systemFont(ofSize: 16, weight: .semibold)]))
                 c.baseForegroundColor = r.title.isEmpty ? .tertiaryLabel : .label
                 c.titleLineBreakMode = .byTruncatingTail
                 c.contentInsets = .zero
@@ -752,29 +799,42 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
     }
 }
 
-/// A gallery card: the first image (cropped 4:3) or the first lines, the title, two properties.
-private final class CardCell: UICollectionViewCell {
+/// A gallery tile, like an album in Photos or a book in Books: a rounded
+/// thumbnail (the first image, or the start of the text on a quiet page-like
+/// fill), then the title and two properties under it.
+final class CardCell: UICollectionViewCell {
     static let id = "card"
+    private let tile = UIView()
     private let image = UIImageView()
     private let preview = UILabel()
+    private let icon = UIImageView()
     private let title = UILabel()
     private let meta = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemBackground
-        contentView.layer.cornerRadius = 14
-        contentView.layer.cornerCurve = .continuous
-        contentView.clipsToBounds = true
+        tile.backgroundColor = .secondarySystemBackground
+        tile.layer.cornerRadius = 12
+        tile.layer.cornerCurve = .continuous
+        tile.layer.borderWidth = 1 / 3
+        tile.layer.borderColor = UIColor.separator.cgColor
+        tile.clipsToBounds = true
         image.contentMode = .scaleAspectFill
         image.clipsToBounds = true
-        preview.font = .preferredFont(forTextStyle: .footnote)
+        preview.font = .preferredFont(forTextStyle: .caption1)
         preview.textColor = .secondaryLabel
-        preview.numberOfLines = 5
+        preview.numberOfLines = 0
+        icon.preferredSymbolConfiguration = .init(textStyle: .caption1)
+        icon.tintColor = .tertiaryLabel
         title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
-        meta.font = .preferredFont(forTextStyle: .caption1)
+        title.lineBreakMode = .byTruncatingTail
+        meta.font = .preferredFont(forTextStyle: .footnote)
         meta.textColor = .secondaryLabel
-        for v in [image, preview, title, meta] { contentView.addSubview(v) }
+        meta.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(tile)
+        for v in [preview, icon, image] { tile.addSubview(v) }
+        contentView.addSubview(title)
+        contentView.addSubview(meta)
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -782,10 +842,17 @@ private final class CardCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        tile.layer.borderColor = UIColor.separator.cgColor
+    }
+
     func configure(_ r: CollectionRow, meta text: String) {
         title.text = r.displayTitle
+        title.textColor = r.title.isEmpty ? .tertiaryLabel : .label
         meta.text = text
         preview.text = r.preview
+        icon.image = UIImage(systemName: r.icon ?? "doc.text")
         image.image = nil
         if let src = r.firstImage {
             let max: CGFloat = 600
@@ -793,19 +860,23 @@ private final class CardCell: UICollectionViewCell {
             else { Attachments.request(src, maxPixel: max) }
         }
         image.isHidden = r.firstImage == nil
-        preview.isHidden = r.firstImage != nil
         accessibilityLabel = [r.displayTitle, text].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    /// The tile is 4:3; title and meta take 44 pt under it.
+    static func height(width: CGFloat) -> CGFloat { (width * 0.75).rounded() + 48 }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let w = contentView.bounds.width, h = contentView.bounds.height
-        image.frame = CGRect(x: 0, y: 0, width: w, height: h - 56)
-        preview.frame = CGRect(x: 12, y: 10, width: w - 24, height: h - 72)
-        preview.sizeToFit()
-        preview.frame.size.width = w - 24
-        title.frame = CGRect(x: 12, y: h - 50, width: w - 24, height: 20)
-        meta.frame = CGRect(x: 12, y: h - 28, width: w - 24, height: 16)
+        let w = contentView.bounds.width
+        let th = (w * 0.75).rounded()
+        tile.frame = CGRect(x: 0, y: 0, width: w, height: th)
+        image.frame = tile.bounds
+        icon.frame = CGRect(x: 10, y: 10, width: 14, height: 14)
+        let size = preview.sizeThatFits(CGSize(width: w - 20, height: th - 40))
+        preview.frame = CGRect(x: 10, y: 30, width: w - 20, height: min(size.height, th - 40))
+        title.frame = CGRect(x: 2, y: th + 7, width: w - 4, height: 20)
+        meta.frame = CGRect(x: 2, y: th + 27, width: w - 4, height: 17)
     }
 }
 

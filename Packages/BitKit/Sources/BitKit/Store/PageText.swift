@@ -166,7 +166,11 @@ public enum PageText {
         var parts: [String] = []
         var length = 0
         for (i, (text, block)) in plainLines(body).enumerated() where i > 0 {
-            if case .codeFence = block { continue }
+            // Words only: no fences, code, image lines (`![…](blob:…)`), table rules or `$$`.
+            switch block {
+            case .codeFence, .code, .image, .tableDelimiter, .tableAttributes, .mathFence: continue
+            default: break
+            }
             if text.isEmpty { continue }
             parts.append(text)
             length += text.count + 1

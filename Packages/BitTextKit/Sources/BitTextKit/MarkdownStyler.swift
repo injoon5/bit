@@ -118,6 +118,14 @@ public final class MarkdownStyler {
                                                    base: base, storage: storage, absolute: range),
                                   range: range)
         }
+        #if os(macOS)
+        // The checkbox is a click target over the drawn box only (`- [`), not the
+        // gap before the text, so a click there places the caret.
+        if let m = style.markers.first(where: { if case .task = $0.kind { return true }; return false }) {
+            storage.addAttribute(.link, value: URL(string: "bit-task:")!,
+                                 range: NSRange(location: line.start + m.range.lowerBound, length: min(3, m.range.count)))
+        }
+        #endif
         // Pad the block marker's last character so its slot has a fixed width.
         if let (location, kern) = slotKern {
             storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
@@ -227,9 +235,6 @@ public final class MarkdownStyler {
                 default: break
                 }
             }
-            #if os(macOS)
-            if case .task = marker.kind { a[.link] = URL(string: "bit-task:") }
-            #endif
             return a   // the slot kern is added at the end of apply(line:)
         }
     }

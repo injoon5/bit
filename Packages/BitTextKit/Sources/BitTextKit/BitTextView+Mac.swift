@@ -239,6 +239,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         // the line under the mouse.
         guard !stillSelecting else { return }
         snapCaret(from: old)
+        adjustClickedCaret()
         flushStyles()
         updateCompletion(textChanged: false)
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
@@ -261,6 +262,18 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         guard let to = EditCommands.snapCaret(from: old.location, to: sel.location, document: engine.document,
                                               length: (string as NSString).length,
                                               hangingHeadings: engine.theme.hangsHeadingMarkers), to != sel.location else { return }
+        isSnapping = true
+        setSelectedRange(NSRange(location: to, length: 0))
+        isSnapping = false
+    }
+
+    /// A click right after a bold word or a link puts the caret after the hidden marker.
+    private func adjustClickedCaret() {
+        let sel = selectedRange()
+        guard sel.length == 0, !isSnapping, !isLoading, !hasMarkedText(),
+              let e = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(e.type),
+              ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5,
+              let to = EditCommands.tapCaret(sel.location, document: engine.document), to != sel.location else { return }
         isSnapping = true
         setSelectedRange(NSRange(location: to, length: 0))
         isSnapping = false

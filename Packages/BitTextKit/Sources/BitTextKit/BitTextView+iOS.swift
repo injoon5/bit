@@ -192,6 +192,7 @@ public final class BitTextView: UITextView {
 
     fileprivate func selectionDidChange() {
         snapCaret()
+        adjustTappedCaret()
         flushStyles()
         updateCompletion(textChanged: false)
     }
@@ -207,6 +208,18 @@ public final class BitTextView: UITextView {
             // With no text, the caret takes the view's own font: give it the title's.
             if engine.storage.length == 0, let font = attributes[.font] as? UIFont, self.font != font { self.font = font }
         }
+    }
+
+    /// A tap right after a bold word or a link puts the caret after the hidden marker.
+    private func adjustTappedCaret() {
+        let sel = selectedRange
+        guard sel.length == 0, !isSnapping, !isLoading, !isApplying, markedTextRange == nil,
+              tapHandler.lastTouchWasTap(),
+              let to = EditCommands.tapCaret(sel.location, document: engine.document), to != sel.location else { return }
+        isSnapping = true
+        selectedRange = NSRange(location: to, length: 0)
+        lastCaret = to
+        isSnapping = false
     }
 
     /// The caret never seems stuck on the hidden `|p:id` of a link.
@@ -361,7 +374,11 @@ public final class BitTextView: UITextView {
         if case .task = line.style.block,
            let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
            let r = textRange((line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)) {
-            let rect = firstRect(for: r).insetBy(dx: -8, dy: -6)
+            // The drawn box sits at the start of the slot; the rest of the slot is
+            // the gap before the text, where a tap should place the caret.
+            let slot = firstRect(for: r)
+            let side = (slot.height * 0.7).rounded()
+            let rect = CGRect(x: slot.minX - 6, y: slot.minY - 6, width: side + 12, height: slot.height + 12)
             if rect.contains(point), engine.storage.length > line.start + marker.range.lowerBound,
                engine.storage.attribute(.bitDecoration, at: line.start + marker.range.lowerBound, effectiveRange: nil) != nil {
                 return .task(line: doc.lineIndex(containing: offset))
@@ -370,6 +387,8 @@ public final class BitTextView: UITextView {
         guard let charRange = characterRange(at: point) else { return nil }
         let index = self.offset(from: beginningOfDocument, to: charRange.start)
         guard index < engine.storage.length else { return nil }
+        // Only a tap on the glyphs counts (characterRange returns the nearest one).
+        guard firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
         if let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: nil) as? String, link.hasPrefix("p:") {
             return .page(String(link.dropFirst(2)))
         }
@@ -454,6 +473,15 @@ public final class BitTextView: UITextView {
             recognizer.addTarget(self, action: #selector(tapped))
             recognizer.delegate = self
             view.addGestureRecognizer(recognizer)
+        }
+
+        private var lastTouch: TimeInterval = 0
+        /// Whether the selection change comes right after a touch (a tap), not a key.
+        func lastTouchWasTap() -> Bool { ProcessInfo.processInfo.systemUptime - lastTouch < 0.6 }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            lastTouch = ProcessInfo.processInfo.systemUptime
+            return true
         }
 
         @objc private func tapped() {

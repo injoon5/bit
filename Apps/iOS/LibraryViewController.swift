@@ -26,6 +26,7 @@ final class LibraryViewController: UICollectionViewController {
     init() {
         super.init(collectionViewLayout: UICollectionViewLayout())
         title = "Library"
+        navigationItem.backButtonDisplayMode = .minimal
     }
 
     @available(*, unavailable)

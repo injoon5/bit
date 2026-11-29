@@ -319,6 +319,35 @@ public enum EditCommands {
         return nil
     }
 
+    /// Where a caret placed by a tap or click should go. A tap right after a
+    /// bold word lands *before* its hidden closing `**` (the two spots look the
+    /// same); the user means after it, outside the formatting. Likewise a tap
+    /// after a link's title lands before its hidden `|p:id]]`: move past `]]`.
+    public static func tapCaret(_ caret: Int, document doc: MarkdownDocument) -> Int? {
+        guard !doc.lines.isEmpty else { return nil }
+        let line = doc.lines[doc.lineIndex(containing: caret)]
+        let rel = caret - line.start
+        let markers = line.style.markers
+        for (k, m) in markers.enumerated() where m.range.lowerBound == rel {
+            switch m.kind {
+            case .linkTarget:
+                // `|p:id` then the closing `]]`.
+                if k + 1 < markers.count, markers[k + 1].range.lowerBound == m.range.upperBound {
+                    return line.start + markers[k + 1].range.upperBound
+                }
+                return line.start + m.range.upperBound
+            case .inline:
+                // A closing marker: it ends its span.
+                if let span = m.revealRange, span.upperBound == m.range.upperBound, span.lowerBound < m.range.lowerBound {
+                    return line.start + m.range.upperBound
+                }
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
     // MARK: - Completion
 
     /// `[[query` or `@query` right before the caret, or `nil`.

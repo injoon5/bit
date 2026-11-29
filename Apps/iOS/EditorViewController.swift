@@ -109,8 +109,10 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
 
     private func pageChanged(_ page: Page?) {
         guard let page else { return }
-        // The title is the first line of the text; the bar stays quiet (like Notes).
+        // The title is the first line of the text; the bar stays quiet (like Notes):
+        // back buttons are a chevron only (M1-x), the menu still lists titles.
         navigationItem.backButtonTitle = page.kind == .template ? "Template" : page.displayTitle
+        navigationItem.backButtonDisplayMode = .minimal
         configureItems(page)
         if (page.font, page.width) != lastSettings {
             lastSettings = (page.font, page.width)

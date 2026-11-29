@@ -255,7 +255,7 @@ public enum HTMLRenderer {
 
         mutating func inline(_ line: [UInt16], _ style: LineStyle) -> String {
             var out = ""
-            for piece in RenderPage.pieces(line, style) {
+            for piece in style.visiblePieces(line) {
                 switch piece {
                 case .text(let s): out += plain(s)
                 case .run(let s, let run): out += wrap(s, run)

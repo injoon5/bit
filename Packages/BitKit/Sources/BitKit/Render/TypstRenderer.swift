@@ -261,7 +261,7 @@ public enum TypstRenderer {
     // MARK: - Inline
 
     static func inline(_ line: [UInt16], _ style: LineStyle, _ o: Options = Options(), footnotes: [String: String] = [:]) -> String {
-        RenderPage.pieces(line, style).map { piece in
+        style.visiblePieces(line).map { piece in
             switch piece {
             case .text(let s): plain(s, footnotes: footnotes)
             case .run(let s, let run): wrap(s, run, footnotes: footnotes)

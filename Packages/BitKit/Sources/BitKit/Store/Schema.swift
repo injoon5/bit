@@ -213,7 +213,25 @@ public struct Revision: Sendable, Hashable, Identifiable {
     public var id: Int64
     public var body: String
     public var at: Date
-    public var reason: String
+    public var reason: Reason
+
+    /// Why a version was kept, as stored and synced (another device may send one this one doesn't know).
+    public struct Reason: RawRepresentable, Sendable, Hashable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        /// Before an edit, at most every 30 minutes (M1-9).
+        public static let edit = Reason(rawValue: "edit")
+        /// Lost a merge with another window on this device.
+        public static let conflict = Reason(rawValue: "conflict")
+        /// Lost a merge with another device.
+        public static let sync = Reason(rawValue: "sync")
+        /// Before reverting to an earlier version.
+        public static let restore = Reason(rawValue: "restore")
+
+        /// A conflict's loser also goes to the other devices (M3).
+        var syncs: Bool { self == .conflict || self == .sync }
+    }
 }
 
 extension JSONValue {

@@ -48,14 +48,11 @@ enum TableCellText {
         p.alignment = align == .center ? .center : align == .right ? .right : .natural
         p.lineBreakMode = .byTruncatingTail
         let out = NSMutableAttributedString()
-        var hidden = [Bool](repeating: false, count: units.count)
-        for m in style.markers { for i in m.range where i < hidden.count { hidden[i] = true } }
-        var i = 0
-        while i < units.count {
-            if hidden[i] { i += 1; continue }
-            let run = style.runs.first { $0.range.contains(i) }
-            var j = i
-            while j < units.count, !hidden[j], style.runs.first(where: { $0.range.contains(j) }) == run { j += 1 }
+        for piece in style.visiblePieces(units) {
+            let (text, run): (String, StyleRun?) = switch piece {
+            case .text(let s): (s, nil)
+            case .run(let s, let r): (s, r)
+            }
             var attrs: [NSAttributedString.Key: Any] = [.font: base, .paragraphStyle: p,
                                                         .foregroundColor: header ? PlatformColor.bitSecondary : PlatformColor.bitText]
             if let r = run?.style {
@@ -70,8 +67,7 @@ enum TableCellText {
                 }
                 if r.contains(.date) || r.contains(.tag) { attrs[.foregroundColor] = PlatformColor.bitAccent }
             }
-            out.append(NSAttributedString(string: String(decoding: units[i..<j], as: UTF16.self), attributes: attrs))
-            i = j
+            out.append(NSAttributedString(string: text, attributes: attrs))
         }
         if out.length == 0 { out.append(NSAttributedString(string: "", attributes: [.font: base, .paragraphStyle: p])) }
         return out

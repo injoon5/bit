@@ -251,7 +251,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(b.store.page(page.id)?.body == final)
         // The losing version is on both devices (M3: revisions sync as their own entity), once each.
         for d in [a, b] {
-            let kept = d.store.revisions(page.id).filter { $0.reason == "sync" }
+            let kept = d.store.revisions(page.id).filter { $0.reason == .sync }
             #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
         }
     }
@@ -336,7 +336,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
             let body = try #require(d.store.page(da.id)?.body)
             #expect(body.contains("From the Mac") && body.contains("From the phone"))
             #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
-            #expect(d.store.revisions(da.id).filter { $0.reason == "sync" }.isEmpty)
+            #expect(d.store.revisions(da.id).filter { $0.reason == .sync }.isEmpty)
         }
         #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
     }

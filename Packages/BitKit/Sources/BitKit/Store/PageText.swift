@@ -118,9 +118,9 @@ public enum PageText {
         /// The Aa sheet's lines (Korean pages add 원고지 매수, in English).
         public var detail: String {
             isMostlyKorean
-                ? "\(Self.plural(characters, "character")) · \(charactersWithoutSpaces.formatted()) without spaces · \(readingMinutes) min read\n"
+                ? "\(Self.plural(characters, "character")), \(charactersWithoutSpaces.formatted()) without spaces, \(readingMinutes) min read\n"
                     + "\(Self.plural(manuscriptSheets, "manuscript sheet")) of 200 characters"
-                : "\(Self.plural(words, "word")) · \(Self.plural(characters, "character")) · \(readingMinutes) min read"
+                : "\(Self.plural(words, "word")), \(Self.plural(characters, "character")), \(readingMinutes) min read"
         }
 
         static func plural(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n.formatted()) \(noun)s" }

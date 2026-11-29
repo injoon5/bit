@@ -149,6 +149,40 @@ public struct LineStyle: Sendable, Hashable {
 }
 
 extension LineStyle {
+    public enum Piece {
+        /// Text outside the parser's runs (the renderers' `Dialect.spans` read the rest).
+        case text(String)
+        /// A run's visible text.
+        case run(String, StyleRun)
+    }
+
+    /// The line's visible content in order: the block marker and every hidden
+    /// marker dropped, runs kept with their style.
+    public func visiblePieces(_ line: [UInt16]) -> [Piece] {
+        var hidden = [Bool](repeating: false, count: line.count)
+        for i in 0..<min(contentStart, line.count) { hidden[i] = true }
+        for m in markers { for i in m.range where i < line.count { hidden[i] = true } }
+        var out: [Piece] = []
+        var i = 0
+        var runIndex = 0
+        while i < line.count {
+            if hidden[i] { i += 1; continue }
+            while runIndex < runs.count, runs[runIndex].range.upperBound <= i { runIndex += 1 }
+            if runIndex < runs.count, runs[runIndex].range.contains(i) {
+                let run = runs[runIndex]
+                let visible = run.range.filter { $0 >= i && !hidden[$0] }.map { line[$0] }
+                out.append(.run(String(decoding: visible, as: UTF16.self), run))
+                i = run.range.upperBound
+            } else {
+                var j = i
+                while j < line.count, !hidden[j], !(runIndex < runs.count && runs[runIndex].range.contains(j)) { j += 1 }
+                out.append(.text(String(decoding: line[i..<j], as: UTF16.self)))
+                i = j
+            }
+        }
+        return out
+    }
+
     /// An `.image` line's name and source: `![name](src)`.
     func attachment(_ line: [UInt16]) -> (alt: String, src: String)? {
         guard case .image = block, let run = runs.first, let src = run.payload, run.range.upperBound <= line.count else { return nil }

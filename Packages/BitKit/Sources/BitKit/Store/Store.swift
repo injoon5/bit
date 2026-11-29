@@ -197,29 +197,25 @@ public actor Store {
             guard page.setBody(body, now: tx.now) else { return }
             let lastRevision = try Date.fetchOne(tx.db, sql: "SELECT max(at) FROM revision WHERE pageId = ?", arguments: [page.id])
             if !previous.isEmpty, lastRevision.map({ tx.now.timeIntervalSince($0) > 30 * 60 }) ?? true {
-                var r = RevisionRow(id: nil, pageId: page.id, body: previous, at: tx.now, device: tx.device, reason: "edit")
+                var r = RevisionRow(id: nil, pageId: page.id, body: previous, at: tx.now, device: tx.device, reason: Revision.Reason.edit.rawValue)
                 try r.insert(tx.db)
             }
         }
     }
 
     /// Keeps a version that lost a merge (PLAN §4) or is about to be replaced.
-    /// A conflict's loser ("conflict", "sync") also goes to the other devices (M3).
-    public func addRevision(_ id: String, body: String, reason: String) async throws {
+    /// A conflict's loser also goes to the other devices (M3).
+    public func addRevision(_ id: String, body: String, reason: Revision.Reason) async throws {
         try await write { tx in try Self.keepRevision(pageId: id, body: body, reason: reason, device: tx.device, tx: tx) }
     }
 
-    /// Revisions whose reason is a conflict sync as their own entity.
-    static let syncedRevisionReasons: Set<String> = ["conflict", "sync"]
-
-    static func keepRevision(pageId: String, body: String, reason: String, device: String, tx: Tx) throws {
-        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason)
-        if syncedRevisionReasons.contains(reason) {
+    static func keepRevision(pageId: String, body: String, reason: Revision.Reason, device: String, tx: Tx) throws {
+        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason.rawValue)
+        if reason.syncs {
             let uid = UUID().uuidString.lowercased()
             r.uid = uid
             try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,
-                          fields: ["pageId": .string(pageId), "body": .string(body), "at": .number((tx.now.timeIntervalSince1970 * 1000).rounded()),
-                                   "reason": .string(reason), "device": .string(device)],
+                          fields: RevisionFields.encode(r),
                           hlc: tx.hlc.description, device: tx.device, createdAt: tx.now, sentAt: nil).insert(tx.db)
         }
         try r.insert(tx.db)
@@ -229,7 +225,7 @@ public actor Store {
     public func restoreRevision(_ pageId: String, revision: Int64) async throws {
         try await modify(pageId) { page, tx in
             guard let rev = try RevisionRow.fetchOne(tx.db, key: revision) else { return }
-            var keep = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: "restore")
+            var keep = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: Revision.Reason.restore.rawValue)
             try keep.insert(tx.db)
             page.setBody(rev.body, now: tx.now)
         }
@@ -520,7 +516,7 @@ public actor Store {
     public nonisolated func revisions(_ id: String) -> [Revision] {
         (try? pool.read { db in
             try RevisionRow.fetchAll(db, sql: "SELECT * FROM revision WHERE pageId = ? ORDER BY at DESC LIMIT 50", arguments: [id])
-                .map { Revision(id: $0.id ?? 0, body: $0.body, at: $0.at, reason: $0.reason) }
+                .map { Revision(id: $0.id ?? 0, body: $0.body, at: $0.at, reason: .init(rawValue: $0.reason)) }
         }) ?? []
     }
 

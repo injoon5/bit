@@ -78,6 +78,10 @@ import Testing
         let daily = try await nextOp { _ = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US")) }
         #expect(daily["dailyDate"] == .string("2026-11-29") && daily["kind"] == .string("daily") && daily["sortKey"] == .string("2026-11-29"))
         #expect(Set(daily.keys) == Set(create.fields.keys))
+
+        let lost = try await nextOp { try await store.addRevision(page.id, body: "# Lost\n", reason: .conflict) }
+        #expect(lost["pageId"] == .string(page.id) && lost["body"] == .string("# Lost\n") && lost["reason"] == .string("conflict"))
+        guard case .number? = lost["at"], case .string? = lost["device"], lost.count == 5 else { Issue.record("revision op: \(lost)"); return }
     }
 
     /// Links, dates and tasks are indexed from the body; trash hides a subtree.

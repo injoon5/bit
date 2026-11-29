@@ -338,7 +338,7 @@ final class PageSession {
         let merged = ParagraphMerge.merge(base: lastSaved, local: current, remote: page.body, winner: .local)
         if merged.conflicts > 0 {
             let id = pageId, loser = page.body
-            Task { try? await App.store.addRevision(id, body: loser, reason: "conflict") }
+            Task { try? await App.store.addRevision(id, body: loser, reason: .conflict) }
         }
         lastSaved = page.body
         textView.applyExternalText(merged.text)
@@ -388,13 +388,13 @@ enum RevisionLabels {
 
     static func detail(_ r: Revision) -> String {
         let why = switch r.reason {
-        case "edit": "Before editing"
-        case "conflict": "Changed in another window"
-        case "sync": "Changed on another device"
-        case "restore": "Before reverting"
-        default: r.reason.capitalized
+        case .edit: "Before editing"
+        case .conflict: "Changed in another window"
+        case .sync: "Changed on another device"
+        case .restore: "Before reverting"
+        default: r.reason.rawValue.capitalized
         }
         let words = PageText.wordCount(r.body)
-        return "\(why) · \(words == 1 ? "1 word" : "\(words.formatted()) words")"
+        return "\(why), \(words == 1 ? "1 word" : "\(words.formatted()) words")"
     }
 }

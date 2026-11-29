@@ -226,7 +226,7 @@ extension Store {
                 let localNewer = page.clocks["body"].map { $0 > op.hlc } ?? false
                 let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
                 if merge.conflicts > 0 {
-                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: "sync",
+                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: .sync,
                                           device: localNewer ? op.device : deviceId, tx: tx(db))
                     result.conflicts += merge.conflicts
                 }
@@ -282,15 +282,8 @@ extension Store {
 
     /// A conflict's losing version from another device (M3): kept once, by uid.
     private static func applyRevisionOp(_ op: SyncOp, db: Database) throws {
-        guard case .string(let pageId)? = op.fields["pageId"], case .string(let body)? = op.fields["body"] else { return }
-        if try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) != nil { return }
-        var at = Date()
-        if case .number(let ms)? = op.fields["at"] { at = Date(timeIntervalSince1970: ms / 1000) }
-        var reason = "sync"
-        if case .string(let r)? = op.fields["reason"] { reason = r }
-        var device = op.device
-        if case .string(let d)? = op.fields["device"] { device = d }
-        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: at, device: device, reason: reason, uid: op.id)
+        guard var r = RevisionFields.decode(op),
+              try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) == nil else { return }
         try r.insert(db)
     }
 

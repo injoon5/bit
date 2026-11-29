@@ -92,6 +92,12 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             context.setFillColor(resolve(.bitSeparator))
             context.addPath(CGPath(roundedRect: rect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
             context.fillPath()
+        case .rule:
+            // `---`: a hairline across the column, in the middle of the line.
+            let spacing = style?.paragraphSpacing ?? 0
+            let y = (point.y + (frame.height - spacing) / 2).rounded() + 0.5
+            context.setFillColor(resolve(.bitSeparator))
+            context.fill(CGRect(x: point.x - frame.minX, y: y, width: containerWidth, height: 1))
         case nil:
             break
         }

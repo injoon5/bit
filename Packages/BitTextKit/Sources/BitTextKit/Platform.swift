@@ -93,4 +93,4 @@ nonisolated extension PlatformColor {
 
 nonisolated public enum DecorationKind: String { case bullet, task, taskDone }
 nonisolated public enum ChipKind: String { case date, code }
-nonisolated public enum BlockDecoration: String { case code, quote }
+nonisolated public enum BlockDecoration: String { case code, quote, rule }

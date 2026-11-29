@@ -222,6 +222,7 @@ public final class MarkdownStyler {
             // (LaTeX has spaces) then only carries zero-width characters along.
             storage.addAttribute(.kern, value: MathImages.inlineWidth(latex, size: size), range: NSRange(location: r.location, length: 1))
         }
+        styleRuleAndFootnotes(line: line, style: style, ctx: ctx, storage: storage, lineSelection: lineSelection)
         #if os(macOS)
         // The checkbox is a click target over the drawn box only (`- [`), not the
         // gap before the text, so a click there places the caret.
@@ -244,6 +245,68 @@ public final class MarkdownStyler {
         // Widen leading spaces of nested list items to one slot per level.
         if let (range, kern) = indentKern(for: style, ctx: ctx, line: line, storage: storage) {
             storage.addAttribute(.kern, value: kern, range: range)
+        }
+    }
+
+    // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
+
+    nonisolated(unsafe) private static let ruleRegex = try! NSRegularExpression(pattern: #"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
+    nonisolated(unsafe) private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](:?)"#)
+
+    /// `---` on its own line is drawn as a hairline (the text shows at the
+    /// caret, like other markers). `[^1]` is a small raised number in the
+    /// accent color; a `[^1]: …` definition line is set smaller and quieter.
+    private func styleRuleAndFootnotes(line: MarkdownDocument.Line, style: LineStyle, ctx: LineContext,
+                                       storage: NSTextStorage, lineSelection: Range<Int>?) {
+        guard line.length > 0 else { return }
+        if case .code = style.block { return }
+        if case .codeFence = style.block { return }
+        let text = (storage.string as NSString).substring(with: NSRange(location: line.start, length: line.length))
+        let ns = text as NSString
+        func touched(_ r: NSRange) -> Bool {
+            guard let sel = lineSelection else { return false }
+            return sel.lowerBound <= NSMaxRange(r) && sel.upperBound >= r.location
+        }
+        let lineRange = NSRange(location: line.start, length: line.length)
+        if case .paragraph = style.block, Self.ruleRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil {
+            if touched(NSRange(location: 0, length: ns.length)) {
+                storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: lineRange)
+            } else {
+                storage.addAttributes([.foregroundColor: PlatformColor.clear, .bitBlock: BlockDecoration.rule.rawValue], range: lineRange)
+            }
+            return
+        }
+        guard text.contains("[^") else { return }
+        let small = BitFonts.font(theme.font, size: (ctx.size * 0.72).rounded(), weight: .semibold)
+        for m in Self.footnoteRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let whole = m.range
+            let isDefinition = whole.location == 0 && m.range(at: 2).length > 0
+            let id = m.range(at: 1)
+            if isDefinition {
+                // The definition line: quieter, a little smaller.
+                let rest = NSRange(location: line.start + NSMaxRange(whole), length: ns.length - NSMaxRange(whole))
+                if rest.length > 0 {
+                    storage.addAttributes([.foregroundColor: PlatformColor.bitSecondary,
+                                           .font: BitFonts.font(theme.font, size: (ctx.size * 0.88).rounded())], range: rest)
+                }
+            }
+            let abs = NSRange(location: line.start + whole.location, length: whole.length)
+            if touched(whole) {
+                storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: abs)
+                continue
+            }
+            // `[^` and `]` (and `:`) collapse; the id is a raised number.
+            let open = NSRange(location: line.start + whole.location, length: id.location - whole.location)
+            let close = NSRange(location: line.start + NSMaxRange(id), length: NSMaxRange(whole) - NSMaxRange(id))
+            for r in [open, close] where r.length > 0 {
+                storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear], range: r)
+            }
+            storage.addAttributes([.font: small, .foregroundColor: PlatformColor.bitAccent,
+                                   .baselineOffset: (ctx.baselineOffset + ctx.size * 0.32).rounded()],
+                                  range: NSRange(location: line.start + id.location, length: id.length))
+            if isDefinition, NSMaxRange(whole) < ns.length {
+                storage.addAttribute(.kern, value: 4, range: NSRange(location: line.start + NSMaxRange(id), length: 1))
+            }
         }
     }
 

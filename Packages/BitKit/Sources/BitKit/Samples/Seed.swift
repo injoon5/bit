@@ -4,18 +4,18 @@ extension Store {
 
     /// Fills an empty store with the sample tree used for screenshots and
     /// benchmarks (`-BitSeed YES`). Does nothing if the store has pages.
-    public func seedSamples(includeLongNote: Bool = true) async throws {
+    public func seedSamples() async throws {
         guard summaries().isEmpty else { return }
         let essays = try await createPage(title: "Essays")
         let craft = try await createPage(body: """
             # Craft, and the cost of whimsy
             Whimsy is a loan against the reader's attention. Apple pays it back with physics: 체크박스가 살짝 튀어 오르는 건 장식이 아니라 피드백이다.
             """, parentId: essays.id)
-        let sample = SampleDocuments.editorSample.replacingOccurrences(of: "p:01JD8Y2K", with: "p:\(craft.id)")
+        let sample = SampleDocuments.editorSample.replacingOccurrences(of: "p:\(SampleDocuments.linkId)", with: "p:\(craft.id)")
         let slowly = try await createPage(body: sample, parentId: essays.id, after: nil)
         try await move(slowly.id, toParent: essays.id, index: 0)
         let native = try await createPage(body: "# Why native still matters\nAppKit and UIKit still do the hard parts: input methods, accessibility, undo.\n", parentId: essays.id)
-        _ = try await createPage(body: "# Notes on AppKit\n- [ ] Window restoration @\(DailyNotes.today())\n- [x] Stock sidebar\n", parentId: native.id)
+        _ = try await createPage(body: "# \(SampleDocuments.Titles.appKitNotes)\n- [ ] Window restoration @\(DailyNotes.today())\n- [x] Stock sidebar\n", parentId: native.id)
 
         let design = try await createPage(title: "bit — design notes")
         try await setIcon(design.id, symbol: "pencil.and.ruler", color: IconColor.orange.rawValue)
@@ -26,7 +26,7 @@ extension Store {
             - [ ] Outbox schema review @\(DailyNotes.today())
             """, parentId: design.id)
         try await setIcon(sync.id, symbol: "arrow.triangle.2.circlepath", color: IconColor.blue.rawValue)
-        _ = try await createPage(body: "# Typography\nSF Pro for UI, New York for long reading. 한글은 나눔명조.\n", parentId: design.id)
+        _ = try await createPage(body: "# \(SampleDocuments.Titles.typography)\nSF Pro for UI, New York for long reading. 한글은 나눔명조.\n", parentId: design.id)
         _ = try await createPage(body: #"""
             # Notes on math
             A circle of radius $r$ has area $A = \pi r^2$, and the mean is $\bar{x} = \frac{1}{n}\sum x_i$ for short.
@@ -72,7 +72,7 @@ extension Store {
         try await setProp(tokyo.id, key: "Aliases", .multi(["Tokyo trip", "도쿄"]))
 
         // A collection (M4) and a page that shows it in a bit-view block.
-        let shelf = try await seedCollection(title: "Bookshelf", rows: Self.books)
+        let shelf = try await seedCollection(title: "Bookshelf", rows: SampleBooks.shelf)
         try await setIcon(shelf.id, symbol: "books.vertical", color: IconColor.brown.rawValue)
         try await setPinned(shelf.id, true)
         _ = try await createPage(body: """
@@ -83,54 +83,31 @@ extension Store {
             Next: pick two for the trip.
             """)
 
-        if includeLongNote {
-            let spikes = try await createPage(title: "Spikes")
-            _ = try await createPage(body: SampleDocuments.longDocument(), parentId: spikes.id)
-        }
+        let spikes = try await createPage(title: "Spikes")
+        _ = try await createPage(body: SampleDocuments.longDocument(), parentId: spikes.id)
         let today = try await dailyPage(DailyNotes.today())
         try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of \(PageLink.markdown(id: slowly.id, title: "On writing slowly"))\n")
     }
 
-    public static let books: [(String, String, String, Int, String?, [String], String)] = [
-        ("Piranesi", "Susanna Clarke", "Reading", 272, nil, ["fantasy"], "The Beauty of the House is immeasurable; its Kindness infinite."),
-        ("The Remains of the Day", "Kazuo Ishiguro", "Done", 258, "2026-10-02", ["novel", "classic"], "Stevens drives west and looks back on a life of service."),
-        ("소년이 온다", "한강", "Done", 216, "2026-11-14", ["novel"], "1980년 5월 광주. 한 소년과 그를 둘러싼 사람들의 이야기."),
-        ("Middlemarch", "George Eliot", "To read", 880, nil, ["classic"], "A study of provincial life."),
-        ("The Dispossessed", "Ursula K. Le Guin", "To read", 387, nil, ["sci-fi", "classic"], "An ambiguous utopia."),
-        ("채식주의자", "한강", "Done", 192, "2026-08-21", ["novel"], "영혜는 어느 날 고기를 먹지 않겠다고 선언한다."),
-    ]
-
-    /// A collection with the book schema and `rows` rows (`-BitSeedCollection` makes a big one).
+    /// A collection with the book schema and `rows` rows, then `extra` more
+    /// made from them (`-BitSeedCollection` makes a big one).
     @discardableResult
-    public func seedCollection(title: String, rows: [(String, String, String, Int, String?, [String], String)], extra: Int = 0) async throws -> Page {
-        let shelf = try await createCollection(title: title)
-        let status = PropDef(name: "Status", type: .select, options: ["To read", "Reading", "Done"])
-        let author = PropDef(name: "Author", type: .text)
-        let pages = PropDef(name: "Pages", type: .number)
-        let finished = PropDef(name: "Finished", type: .date)
-        let tags = PropDef(name: "Tags", type: .multiSelect, options: ["novel", "classic", "fantasy", "sci-fi"])
-        let owned = PropDef(name: "Owned", type: .checkbox)
-        try await setSchema(shelf.id, [status, author, pages, finished, tags, owned])
+    public func seedCollection(title: String, rows: [SampleBook], extra: Int = 0) async throws -> Page {
         var all = rows
         for i in 0..<extra {
-            let b = rows[i % rows.count]
-            all.append(("\(b.0) \(i + 1)", b.1, b.2, b.3 + i, b.4, b.5, b.6))
+            var b = rows[i % rows.count]
+            b.title += " \(i + 1)"
+            b.pages += i
+            all.append(b)
         }
-        for (i, b) in all.enumerated() {
-            var props: [String: PropValue] = [status.key: .select(b.2), author.key: .text(b.1), pages.key: .number(Double(b.3)),
-                                              tags.key: .multi(b.5), owned.key: .checkbox(i % 3 != 2)]
-            if let f = b.4 { props[finished.key] = .date(f) }
-            let row = try await addRow(to: shelf.id, title: b.0, props: props)
-            try await updateBody(row.id, body: "# \(b.0)\n\(b.6)\n")
-        }
-        return shelf
+        return try await addBooks(title: title, all, date: "Finished", tags: SampleBooks.shelfTags)
     }
 }
 
 extension Store {
     /// A journal of `days` daily notes before today (`-BitSeedJournal 365`, the
     /// M5 benchmark): a few lines each, some tasks, a dated mention now and then.
-    public func seedJournal(days: Int, locale: Locale = Locale(identifier: "en_US")) async throws {
+    public func seedJournal(days: Int) async throws {
         let today = DailyNotes.today()
         let lines = [
             "Slow morning. Coffee, then the sync notes.", "도서관에서 두 시간. 생각보다 많이 읽었다.",
@@ -139,7 +116,7 @@ extension Store {
         ]
         for i in 1...max(1, days) {
             let iso = DailyNotes.adding(days: -i, to: today)
-            let page = try await dailyPage(iso, locale: locale)
+            let page = try await dailyPage(iso, locale: Locale(identifier: "en_US"))
             var body = page.body
             for k in 0..<(2 + i % 4) { body += lines[(i * 3 + k) % lines.count] + "\n" }
             if i % 3 == 0 { body += "- [\(i % 2 == 0 ? "x" : " ")] Errand number \(i) @\(DailyNotes.adding(days: 2, to: iso))\n" }

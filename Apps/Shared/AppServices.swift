@@ -48,7 +48,7 @@ enum App {
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = UserDefaults.standard.integer(forKey: "BitSeedCollection")
         if big > 0, !store.summaries().contains(where: { $0.title == "Big collection" }) {
-            _ = try? await store.seedCollection(title: "Big collection", rows: Store.books, extra: max(0, big - Store.books.count))
+            _ = try? await store.seedCollection(title: "Big collection", rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
         let journal = UserDefaults.standard.integer(forKey: "BitSeedJournal")

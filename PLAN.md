@@ -270,8 +270,12 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Deployed** at bit.ij5.dev: [results](research/m2/results.md) |
 | M3 | Tables, slash commands, print templates, math, images + R2 attachments, synced revisions, Korean writing. Built on branch `m3`: [results](research/m3/results.md), decisions in §15d |
 | M4 | Collections (table / list / gallery), properties, share links (no web view: your call). Built on branch `m4`: [results](research/m4/results.md), decisions in §15e |
-| M5 | Agent API (CLI + MCP, remote) |
-| M6 | P2P sync + signals, Handoff, motion polish, iPad pass |
+| M5 | The daily driver: journal stream, Tasks, recurrence, calendar views, property registry and order, unlinked mentions, iPhone pages as one screen, UX pass. Built on branch `m5`: [results](research/m5/results.md), decisions in §15f; then an untangle pass, branding and a design pass |
+| M6 | Collections 2 (§21) |
+| M7 | Editor and links (§21) |
+| M8 | Agent API: CLI + MCP, remote, bulk import for Obsidian/Notion (§20, §21) |
+| M9 | Nearby (D15): P2P sync + presence signals, Handoff (§21) |
+| M10 | iPad (proposed): the Library as a split view, `buildMenu` shortcuts, drag and drop between windows, scenes per window |
 
 ---
 

@@ -2,46 +2,59 @@
 import AppKit
 import BitKit
 
-/// A collection's calendar view on the Mac (2-3, M5-7): one drawn month grid
-/// (weekday header, a cell per day with its number, up to three row chips and
-/// "N more"), not a view per day, so a month with 500 rows draws as fast as an
-/// empty one. A chip opens its row; "N more" lists the day's rows in a menu;
-/// double-clicking a day, or the + that shows in its corner on hover, adds a
-/// row dated that day.
+/// A collection's calendar view on the Mac (2-3, M5-7), drawn like
+/// Calendar.app's month view: one view draws the whole grid (not a view per
+/// day), so a month with 500 rows draws as fast as an empty one.
+///
+/// - Seven equal columns from the width, edges on whole pixels; hairlines
+///   between columns and weeks; six full weeks, the days of the months
+///   around in tertiary color, so the grid never changes height.
+/// - Weekday names and day numbers right-aligned on the same edge of their
+///   column; the day number sits top-trailing at one baseline; today is
+///   a filled accent circle.
+/// - Chips: one line, 11 pt medium, tinted by the row's icon color (else the
+///   accent), 2 pt in from the cell; as many as fit, then "+N more".
+///
+/// A chip opens its row; "+N more" lists the day in a menu; double-clicking
+/// a day's empty space adds a row dated that day.
 final class CalendarGridView: NSView, CursorProviding {
 
-    var grid = MonthGrid(year: 2026, month: 1, firstWeekday: 2) { didSet { if grid != oldValue { invalidate() } } }
-    var firstWeekday = 2 { didSet { if firstWeekday != oldValue { invalidate() } } }
-    var byDay: [String: [CollectionRow]] = [:] { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
+    var grid = MonthGrid(year: 2026, month: 1, firstWeekday: 2) { didSet { if grid != oldValue { rebuildDays() } } }
+    var firstWeekday = 2 { didSet { if firstWeekday != oldValue { rebuildDays() } } }
+    var byDay: [String: [CollectionRow]] = [:] { didSet { needsDisplay = true } }
     var today = DailyNotes.today() { didSet { if today != oldValue { needsDisplay = true } } }
     /// `bit-view` blocks: shorter days, two chips.
-    var compact = false { didSet { if compact != oldValue { invalidate() } } }
+    var compact = false { didSet { if compact != oldValue { needsDisplay = true } } }
     var onOpen: ((String) -> Void)?
     var onNew: ((String) -> Void)?
 
+    /// The 42 days shown (six weeks), and whether each is in the month.
+    private(set) var days: [(iso: String, inMonth: Bool)] = []
     private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
 
-    static let headerHeight: CGFloat = 24
-    static let chipHeight: CGFloat = 18
+    static let weeks = 6
+    static let headerHeight: CGFloat = 22
+    static let chipHeight: CGFloat = 16
     static let chipGap: CGFloat = 2
     static let dayTop: CGFloat = 24
+    static let inset: CGFloat = 2
+    /// Day numbers and weekday names end this far from their column's trailing edge.
+    static let trailing: CGFloat = 7
 
     var chipsPerDay: Int { compact ? 2 : 3 }
     static func cellHeight(compact: Bool) -> CGFloat {
-        // The day number, the chips, then a line for "N more".
-        dayTop + CGFloat(compact ? 2 : 3) * (chipHeight + chipGap) + 18
+        // The day number, the chips, then a line for "+N more".
+        dayTop + CGFloat(compact ? 2 : 3) * (chipHeight + chipGap) + 16
     }
     var cellHeight: CGFloat { Self.cellHeight(compact: compact) }
-    var weeks: Int { (grid.cells.count + 6) / 7 }
 
-    static func height(_ grid: MonthGrid, compact: Bool) -> CGFloat {
-        headerHeight + CGFloat((grid.cells.count + 6) / 7) * cellHeight(compact: compact)
-    }
+    static func height(compact: Bool) -> CGFloat { headerHeight + CGFloat(weeks) * cellHeight(compact: compact) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Calendar")
+        rebuildDays()
     }
 
     @available(*, unavailable)
@@ -51,31 +64,46 @@ final class CalendarGridView: NSView, CursorProviding {
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func invalidate() {
+    /// Six weeks: the month's days with the days around it.
+    private func rebuildDays() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = firstWeekday
+        let lead = grid.cells.prefix { $0 == nil }.count
+        let first = calendar.date(from: DateComponents(year: grid.year, month: grid.month, day: 1, hour: 12)) ?? Date()
+        days = (0..<(Self.weeks * 7)).map { i in
+            let d = calendar.date(byAdding: .day, value: i - lead, to: first) ?? first
+            let c = calendar.dateComponents([.year, .month, .day], from: d)
+            let iso = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+            return (iso, c.month == grid.month && c.year == grid.year)
+        }
         needsDisplay = true
-        invalidateIntrinsicContentSize()
     }
 
-    // MARK: - Geometry
+    // MARK: - Geometry (whole pixels)
 
-    private var columnWidth: CGFloat { bounds.width / 7 }
+    private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
-    /// The cell index (into `grid.cells`, past its end for the last week's blanks) at a point.
+    /// A column's leading edge, on a whole pixel.
+    private func columnX(_ i: Int) -> CGFloat {
+        ((CGFloat(i) * bounds.width / 7) * scale).rounded() / scale
+    }
+
     private func cellIndex(at p: NSPoint) -> Int? {
         guard p.y >= Self.headerHeight, p.x >= 0, p.x < bounds.width else { return nil }
         let row = Int((p.y - Self.headerHeight) / cellHeight)
-        let col = min(6, Int(p.x / columnWidth))
-        guard row < weeks else { return nil }
+        guard row < Self.weeks else { return nil }
+        var col = 6
+        for c in 1...6 where p.x < columnX(c) { col = c - 1; break }
         return row * 7 + col
     }
 
-    private func cellRect(_ i: Int) -> CGRect {
+    func cellRect(_ i: Int) -> CGRect {
         let col = i % 7, row = i / 7
-        let x0 = (CGFloat(col) * columnWidth).rounded(), x1 = (CGFloat(col + 1) * columnWidth).rounded()
+        let x0 = columnX(col), x1 = columnX(col + 1)
         return CGRect(x: x0, y: Self.headerHeight + CGFloat(row) * cellHeight, width: x1 - x0, height: cellHeight)
     }
 
-    private func iso(_ i: Int) -> String? { i < grid.cells.count ? grid.cells[i] : nil }
+    func index(of iso: String) -> Int? { days.firstIndex { $0.iso == iso } }
 
     /// What a day shows: the chips (rows) and how many more there are.
     private func layoutDay(_ rows: [CollectionRow]) -> (chips: ArraySlice<CollectionRow>, more: Int) {
@@ -83,38 +111,35 @@ final class CalendarGridView: NSView, CursorProviding {
         return (rows.prefix(chipsPerDay), rows.count - chipsPerDay)
     }
 
-    private func chipRect(_ cell: CGRect, _ n: Int) -> CGRect {
-        CGRect(x: cell.minX + 4, y: cell.minY + Self.dayTop + CGFloat(n) * (Self.chipHeight + Self.chipGap),
-               width: cell.width - 8, height: Self.chipHeight)
+    func chipRect(_ cell: CGRect, _ n: Int) -> CGRect {
+        CGRect(x: cell.minX + Self.inset + 1, y: cell.minY + Self.dayTop + CGFloat(n) * (Self.chipHeight + Self.chipGap),
+               width: cell.width - 2 * Self.inset - 1, height: Self.chipHeight)
     }
 
     private func moreRect(_ cell: CGRect) -> CGRect {
-        CGRect(x: cell.minX + 4, y: cell.minY + Self.dayTop + CGFloat(chipsPerDay) * (Self.chipHeight + Self.chipGap),
-               width: cell.width - 8, height: 16)
+        CGRect(x: cell.minX + Self.inset + 1, y: cell.minY + Self.dayTop + CGFloat(chipsPerDay) * (Self.chipHeight + Self.chipGap),
+               width: cell.width - 2 * Self.inset - 1, height: 14)
     }
 
-    private func plusRect(_ cell: CGRect) -> CGRect {
-        CGRect(x: cell.maxX - 24, y: cell.minY + 2, width: 22, height: 20)
-    }
-
-    enum Hit: Equatable { case chip(String), more(String), plus(String), day(String), none }
+    enum Hit: Equatable { case chip(String), more(String), day(String), none }
 
     func hit(at p: NSPoint) -> Hit {
-        guard let i = cellIndex(at: p), let iso = iso(i) else { return .none }
+        guard let i = cellIndex(at: p), i < days.count else { return .none }
+        let iso = days[i].iso
         let cell = cellRect(i)
-        if hovered == i, plusRect(cell).contains(p) { return .plus(iso) }
         let (chips, more) = layoutDay(byDay[iso] ?? [])
         for (n, row) in chips.enumerated() where chipRect(cell, n).contains(p) { return .chip(row.id) }
-        if more > 0, moreRect(cell).insetBy(dx: 0, dy: -1).contains(p) { return .more(iso) }
+        if more > 0, moreRect(cell).contains(p) { return .more(iso) }
         return .day(iso)
     }
 
     // MARK: - Drawing
 
     private static let weekdayFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-    private static let dayFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-    private static let todayFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-    private static let chipFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    private static let dayFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private static let todayFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    private static let chipFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+    private static let moreFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
     private static let truncating: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
@@ -123,88 +148,80 @@ final class CalendarGridView: NSView, CursorProviding {
 
     override func draw(_ dirtyRect: NSRect) {
         let w = bounds.width
-        let line = NSColor.separatorColor
-        let scale = window?.backingScaleFactor ?? 2
         let hair = 1 / scale
 
-        // Weekday header.
+        // Weekday names, right-aligned on the day numbers' edge.
         var calendar = Calendar.current
         calendar.firstWeekday = firstWeekday
         let symbols = calendar.shortWeekdaySymbols
         for col in 0..<7 {
             let name = symbols[(col + firstWeekday - 1) % 7]
             let s = NSAttributedString(string: name, attributes: [.font: Self.weekdayFont, .foregroundColor: NSColor.secondaryLabelColor])
-            let r = cellRect(col)
-            s.draw(at: CGPoint(x: r.minX + 6, y: (Self.headerHeight - s.size().height) / 2))
+            let size = s.size()
+            s.draw(at: CGPoint(x: columnX(col + 1) - Self.trailing - size.width, y: (Self.headerHeight - size.height) / 2 - 1))
         }
-        line.setFill()
-        CGRect(x: 0, y: Self.headerHeight - hair, width: w, height: hair).fill()
 
-        let total = weeks * 7
-        for i in 0..<total {
+        // Hovered day: a quiet fill under everything.
+        if let h = hovered {
+            NSColor.quaternarySystemFill.setFill()
+            cellRect(h).insetBy(dx: 0, dy: 0).fill()
+        }
+
+        // Hairlines: under the weekday names, between weeks, between columns.
+        NSColor.separatorColor.setFill()
+        CGRect(x: 0, y: Self.headerHeight - hair, width: w, height: hair).fill()
+        for r in 1..<Self.weeks {
+            CGRect(x: 0, y: Self.headerHeight + CGFloat(r) * cellHeight - hair, width: w, height: hair).fill()
+        }
+        let gridBottom = Self.headerHeight + CGFloat(Self.weeks) * cellHeight
+        for c in 1..<7 {
+            CGRect(x: columnX(c), y: Self.headerHeight, width: hair, height: gridBottom - Self.headerHeight).fill()
+        }
+
+        for (i, day) in days.enumerated() {
             let cell = cellRect(i)
             guard cell.intersects(dirtyRect) else { continue }
-            // Hairlines between days.
-            line.setFill()
-            if i % 7 != 0 { CGRect(x: cell.minX, y: cell.minY, width: hair, height: cell.height).fill() }
-            if i / 7 < weeks - 1 { CGRect(x: cell.minX, y: cell.maxY - hair, width: cell.width, height: hair).fill() }
-            guard let iso = iso(i) else {
-                NSColor.quaternarySystemFill.withAlphaComponent(0.35).setFill()
-                cell.insetBy(dx: i % 7 == 0 ? 0 : hair, dy: 0).insetBy(dx: 0, dy: hair).fill()
-                continue
-            }
-            drawDay(iso, in: cell, hovered: hovered == i)
+            drawDay(day.iso, inMonth: day.inMonth, in: cell)
         }
     }
 
-    private func drawDay(_ iso: String, in cell: CGRect, hovered: Bool) {
-        let day = String(Int(iso.suffix(2)) ?? 0)
+    private func drawDay(_ iso: String, inMonth: Bool, in cell: CGRect) {
+        let number = String(Int(iso.suffix(2)) ?? 0)
         let isToday = iso == today
-        let s = NSAttributedString(string: day, attributes: [
+        let s = NSAttributedString(string: number, attributes: [
             .font: isToday ? Self.todayFont : Self.dayFont,
-            .foregroundColor: isToday ? NSColor.white : NSColor.labelColor,
+            .foregroundColor: isToday ? NSColor.white : inMonth ? NSColor.labelColor : NSColor.tertiaryLabelColor,
         ])
         let size = s.size()
-        let numberCenter = CGPoint(x: cell.minX + 6 + max(size.width, 10) / 2 + 2, y: cell.minY + 12)
+        // Top-trailing, one baseline for every day.
+        let right = cell.maxX - Self.trailing
+        let midY = cell.minY + 12
         if isToday {
             NSColor.controlAccentColor.setFill()
-            let d = max(20, size.width + 10)
-            NSBezierPath(ovalIn: CGRect(x: numberCenter.x - d / 2, y: numberCenter.y - 10, width: d, height: 20)).fill()
+            let d: CGFloat = 20
+            let cx = right - size.width / 2
+            NSBezierPath(ovalIn: CGRect(x: cx - d / 2, y: midY - d / 2, width: d, height: d)).fill()
         }
-        s.draw(at: CGPoint(x: numberCenter.x - size.width / 2, y: numberCenter.y - size.height / 2))
+        s.draw(at: CGPoint(x: right - size.width, y: midY - size.height / 2))
 
         let (chips, more) = layoutDay(byDay[iso] ?? [])
-        for (n, row) in chips.enumerated() { drawChip(row, in: chipRect(cell, n)) }
+        for (n, row) in chips.enumerated() { drawChip(row, in: chipRect(cell, n), dimmed: !inMonth) }
         if more > 0 {
-            let m = NSAttributedString(string: "\(more) more", attributes: [.font: Self.chipFont, .foregroundColor: NSColor.secondaryLabelColor])
-            m.draw(with: moreRect(cell).insetBy(dx: 6, dy: 0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        }
-        if hovered {
-            let p = plusRect(cell)
-            if let image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Page")?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)) {
-                let tinted = image.tinted(.secondaryLabelColor)
-                let r = CGRect(x: p.midX - tinted.size.width / 2, y: p.midY - tinted.size.height / 2, width: tinted.size.width, height: tinted.size.height)
-                tinted.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
+            let m = NSAttributedString(string: "+\(more) more", attributes: [.font: Self.moreFont, .foregroundColor: NSColor.secondaryLabelColor])
+            m.draw(with: moreRect(cell).insetBy(dx: 5, dy: 0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 
-    private func drawChip(_ row: CollectionRow, in r: CGRect) {
-        let tint = row.iconColor.flatMap(NSColor.bitIcon)
-        (tint?.withAlphaComponent(0.2) ?? NSColor.quaternarySystemFill).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
-        if let tint {
-            tint.setFill()
-            NSBezierPath(roundedRect: CGRect(x: r.minX, y: r.minY, width: 3, height: r.height), xRadius: 1.5, yRadius: 1.5).fill()
-        }
+    private func drawChip(_ row: CollectionRow, in r: CGRect, dimmed: Bool) {
+        let tint = row.iconColor.flatMap(NSColor.bitIcon) ?? .controlAccentColor
+        tint.withAlphaComponent(dimmed ? 0.08 : 0.15).setFill()
+        NSBezierPath(roundedRect: r, xRadius: 3.5, yRadius: 3.5).fill()
+        let color: NSColor = dimmed || row.title.isEmpty ? .secondaryLabelColor : .labelColor
         let title = NSAttributedString(string: row.displayTitle, attributes: [
-            .font: Self.chipFont,
-            .foregroundColor: row.title.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
-            .paragraphStyle: Self.truncating,
+            .font: Self.chipFont, .foregroundColor: color, .paragraphStyle: Self.truncating,
         ])
-        let textHeight = ceil(Self.chipFont.ascender - Self.chipFont.descender)
-        title.draw(with: CGRect(x: r.minX + 6, y: r.minY + (r.height - textHeight) / 2, width: r.width - 10, height: textHeight),
+        let textHeight = ceil(Self.chipFont.ascender - Self.chipFont.descender + Self.chipFont.leading)
+        title.draw(with: CGRect(x: r.minX + 5, y: r.minY + ((r.height - textHeight) / 2).rounded(), width: r.width - 8, height: textHeight),
                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
@@ -221,27 +238,27 @@ final class CalendarGridView: NSView, CursorProviding {
         tracking = area
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        hovered = cellIndex(at: p).flatMap { iso($0) != nil ? $0 : nil }
-    }
-
+    override func mouseMoved(with event: NSEvent) { hovered = cellIndex(at: convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { hovered = nil }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         switch hit(at: p) {
         case .chip(let id): onOpen?(id)
-        case .plus(let iso): onNew?(iso)
-        case .more(let iso): showMore(iso, at: p)
+        case .more(let iso): showMore(iso)
         case .day(let iso): if event.clickCount == 2 { onNew?(iso) }
         case .none: break
         }
     }
 
-    /// Every row of a day, in a stock menu under "N more".
-    private func showMore(_ iso: String, at p: NSPoint) {
-        guard let i = grid.cells.firstIndex(of: iso) else { return }
+    /// Every row of a day, in a stock menu under "+N more".
+    private func showMore(_ iso: String) {
+        guard let i = index(of: iso) else { return }
         let menu = NSMenu()
         for row in byDay[iso] ?? [] {
             let id = row.id
@@ -256,19 +273,5 @@ final class CalendarGridView: NSView, CursorProviding {
     }
 
     func cursor(at point: NSPoint) -> NSCursor? { .arrow }
-}
-
-extension NSImage {
-    /// A template symbol drawn in one color (for views that draw it themselves).
-    func tinted(_ color: NSColor) -> NSImage {
-        let image = NSImage(size: size, flipped: false) { rect in
-            self.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
 }
 #endif

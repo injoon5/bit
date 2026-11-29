@@ -54,9 +54,9 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     // The calendar (2-3).
     private let calendarGrid = CalendarGridView()
     private let monthLabel = NSTextField(labelWithString: "")
-    private let previousMonth = NSButton()
-    private let todayButton = NSButton()
-    private let nextMonth = NSButton()
+    /// Back / Today / forward, Calendar.app's momentary segmented control.
+    private let monthNav = NSSegmentedControl()
+    static let calendarHeaderHeight: CGFloat = 34
     private let dateButton = BarPopUpButton(frame: .zero, pullsDown: true)
     private let addDate = NSButton(title: "Add Date Property", target: nil, action: nil)
     /// The month shown; nil = this month.
@@ -159,39 +159,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         newButton.action = #selector(newRow as () -> Void)
         newButton.toolTip = "New page in this collection"
         dateButton.toolTip = "The date property the calendar uses"
-        monthLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        monthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for (button, symbol, label, action) in [(previousMonth, "chevron.left", "Previous Month", #selector(showPreviousMonth)),
-                                                (nextMonth, "chevron.right", "Next Month", #selector(showNextMonth))] {
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-            button.bezelStyle = .accessoryBarAction
-            button.isBordered = false
-            button.showsBorderOnlyWhileMouseInside = true
-            button.controlSize = .small
-            button.contentTintColor = .secondaryLabelColor
-            button.toolTip = label
-            button.target = self
-            button.action = action
-            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        }
-        todayButton.title = "Today"
-        todayButton.bezelStyle = .accessoryBarAction
-        todayButton.showsBorderOnlyWhileMouseInside = true
-        todayButton.controlSize = .small
-        todayButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        todayButton.target = self
-        todayButton.action = #selector(showThisMonth)
-        todayButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for v in [titleLabel, switcher, spacer, monthLabel, previousMonth, todayButton, nextMonth, dateButton, sortButton, filterButton, newButton] {
+        for v in [titleLabel, switcher, spacer, dateButton, sortButton, filterButton, newButton] {
             bar.addArrangedSubview(v)
         }
-        bar.setCustomSpacing(10, after: monthLabel)
-        bar.setCustomSpacing(0, after: previousMonth)
-        bar.setCustomSpacing(0, after: todayButton)
-        bar.setCustomSpacing(8, after: nextMonth)
         for v in [sortButton, filterButton, dateButton] { bar.setCustomSpacing(0, after: v) }
         bar.setCustomSpacing(6, after: filterButton)
         bar.orientation = .horizontal
@@ -203,6 +175,21 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     private func buildCalendar() {
+        // The month's name on the grid's leading edge, back / Today / forward on its trailing edge.
+        monthLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        addSubview(monthLabel)
+        monthNav.trackingMode = .momentary
+        monthNav.segmentCount = 3
+        monthNav.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Month"), forSegment: 0)
+        monthNav.setLabel("Today", forSegment: 1)
+        monthNav.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Month"), forSegment: 2)
+        monthNav.setToolTip("Previous Month", forSegment: 0)
+        monthNav.setToolTip("Next Month", forSegment: 2)
+        monthNav.segmentStyle = .automatic
+        monthNav.target = self
+        monthNav.action = #selector(monthNavClicked(_:))
+        monthNav.setAccessibilityLabel("Month")
+        addSubview(monthNav)
         calendarGrid.onOpen = { [weak self] id in self?.onOpen?(id) }
         calendarGrid.onNew = { [weak self] iso in self?.newRow(dated: iso) }
         addSubview(calendarGrid)
@@ -345,7 +332,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     private func configureCalendar(_ snap: CollectionSnapshot) {
         let on = current.kind == .calendar
-        for v in [monthLabel, previousMonth, todayButton, nextMonth] as [NSView] { v.isHidden = !on }
+        for v in [monthLabel, monthNav] as [NSView] { v.isHidden = !on }
         let dates = snap.schema.filter { $0.type == .date }
         let def = CollectionQuery.calendarDate(current, schema: snap.schema)
         dateButton.isHidden = !on || dates.count < 2
@@ -360,9 +347,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         calendarGrid.compact = fixedViewId != nil
         calendarGrid.byDay = CollectionQuery.byDay(current, schema: snap.schema, rows: snap.rows)
         monthLabel.stringValue = Self.monthTitle(shown)
-        todayButton.isEnabled = !(shown.year == MonthGrid.containing(today, firstWeekday: first).year
-                                  && shown.month == MonthGrid.containing(today, firstWeekday: first).month)
         addDate.isHidden = def != nil
+        if def == nil { monthLabel.isHidden = true; monthNav.isHidden = true }
     }
 
     private static let monthFormatter: DateFormatter = {
@@ -425,7 +411,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         let n = shownRows
         if isCalendar {
             if !addDate.isHidden { return h + 64 }
-            return h + CalendarGridView.height(calendarGrid.grid, compact: calendarGrid.compact) + 6
+            return h + Self.calendarHeaderHeight + CalendarGridView.height(compact: calendarGrid.compact) + 6
         }
         if rows.isEmpty { return h + 44 }
         switch current.kind {
@@ -477,7 +463,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
             contentBottom = listScroll.frame.maxY
         case .calendar:
-            calendarGrid.frame = CGRect(x: 0, y: top, width: w, height: CalendarGridView.height(calendarGrid.grid, compact: calendarGrid.compact))
+            let hh = Self.calendarHeaderHeight
+            monthLabel.sizeToFit()
+            // A label draws 2 pt in from its frame: -2 puts the glyphs on the grid's edge.
+            monthLabel.frame.origin = CGPoint(x: -2, y: top + ((hh - monthLabel.frame.height) / 2).rounded() - 2)
+            monthNav.sizeToFit()
+            monthNav.frame.origin = CGPoint(x: w - monthNav.frame.width, y: top + ((hh - monthNav.frame.height) / 2).rounded() - 2)
+            calendarGrid.frame = CGRect(x: 0, y: top + hh, width: w, height: CalendarGridView.height(compact: calendarGrid.compact))
             contentBottom = calendarGrid.frame.maxY
         case .gallery:
             let perRow = max(1, Int((w + 12) / (Self.card.width + 12)))
@@ -548,9 +540,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     @objc private func openCollection() { onOpen?(collectionId) }
     @objc private func titleClicked() { onOpen?(collectionId) }
 
-    @objc private func showPreviousMonth() { stepMonth(-1) }
-    @objc private func showNextMonth() { stepMonth(1) }
-    @objc private func showThisMonth() { month = nil; reloadCalendar() }
+    @objc private func monthNavClicked(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: stepMonth(-1)
+        case 2: stepMonth(1)
+        default: month = nil; reloadCalendar()
+        }
+    }
 
     private func stepMonth(_ n: Int) {
         let first = CollectionSupport.firstWeekday()
@@ -844,15 +840,16 @@ extension MacCollectionPane {
             out.append(HitProbe(name: "gallery.card(image)", view: item.view, point: NSPoint(x: b.midX, y: b.maxY - 30)))
             out.append(HitProbe(name: "gallery.card(empty corner)", view: item.view, point: NSPoint(x: b.maxX - 4, y: 4)))
         }
-        if !calendarGrid.isHidden, let day = calendarGrid.byDay.keys.sorted().first(where: { calendarGrid.grid.cells.contains($0) }),
-           let i = calendarGrid.grid.cells.firstIndex(of: day) {
-            let w = calendarGrid.bounds.width / 7, h = CalendarGridView.cellHeight(compact: calendarGrid.compact)
-            let x = CGFloat(i % 7) * w, y = CalendarGridView.headerHeight + CGFloat(i / 7) * h
-            out.append(HitProbe(name: "calendar.chip(\(day))", view: calendarGrid, point: NSPoint(x: x + w / 2, y: y + CalendarGridView.dayTop + 8)))
-            if let empty = calendarGrid.grid.cells.firstIndex(where: { $0 != nil && calendarGrid.byDay[$0!] == nil }) {
-                let ex = CGFloat(empty % 7) * w, ey = CalendarGridView.headerHeight + CGFloat(empty / 7) * h
-                out.append(HitProbe(name: "calendar.day(double-click \(calendarGrid.grid.cells[empty]!))", view: calendarGrid,
-                                    point: NSPoint(x: ex + w / 2, y: ey + h - 10), clicks: 2))
+        if !calendarGrid.isHidden {
+            let grid = calendarGrid
+            if let day = grid.byDay.keys.sorted().first(where: { grid.grid.cells.contains($0) }), let i = grid.index(of: day) {
+                let chip = grid.chipRect(grid.cellRect(i), 0)
+                out.append(HitProbe(name: "calendar.chip(\(day))", view: grid, point: NSPoint(x: chip.midX, y: chip.midY)))
+            }
+            if let empty = grid.days.firstIndex(where: { $0.inMonth && grid.byDay[$0.iso] == nil }) {
+                let r = grid.cellRect(empty)
+                out.append(HitProbe(name: "calendar.day(double-click \(grid.days[empty].iso))", view: grid,
+                                    point: NSPoint(x: r.midX, y: r.maxY - 6), clicks: 2))
             }
         }
         if !more.isHidden { out.append(HitProbe(name: "more", view: more, point: NSPoint(x: more.bounds.maxX - 3, y: more.bounds.midY))) }

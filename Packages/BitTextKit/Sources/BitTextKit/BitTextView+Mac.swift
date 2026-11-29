@@ -423,42 +423,6 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             typingAttributes = attributes
             matchEmptyCaret(attributes)
         }
-        DispatchQueue.main.async { [weak self] in self?.growEmptyLineCaret() }
-    }
-
-    /// TextKit 2 draws the caret with an `NSTextInsertionIndicator` sized to
-    /// the line. On an empty (deliberately short) line, make it a full body
-    /// line tall, centered on the line (M2-30). AppKit resets the indicator's
-    /// frame whenever it updates the caret (seen on screen: a one-shot resize
-    /// never stuck), so the indicator is watched from the moment it's added
-    /// and corrected synchronously on every frame change, before it draws.
-    private var caretObserver: NSObjectProtocol?
-    private var isGrowingCaret = false
-
-    override public func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        guard subview is NSTextInsertionIndicator else { return }
-        subview.postsFrameChangedNotifications = true
-        if let caretObserver { NotificationCenter.default.removeObserver(caretObserver) }
-        caretObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: subview,
-                                                               queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.growEmptyLineCaret() }
-        }
-        growEmptyLineCaret()
-    }
-
-    private func growEmptyLineCaret() {
-        guard !isGrowingCaret else { return }
-        let sel = selectedRange()
-        guard sel.length == 0, let h = engine.emptyLineCaretHeight(at: sel.location),
-              let indicator = subviews.first(where: { $0 is NSTextInsertionIndicator }) else { return }
-        var f = indicator.frame
-        guard f.height < h - 0.5 else { return }
-        f.origin.y = (f.midY - h / 2).rounded()
-        f.size.height = h
-        isGrowingCaret = true
-        indicator.frame = f
-        isGrowingCaret = false
     }
 
     /// With no text there is nothing to take the caret's size from, so TextKit

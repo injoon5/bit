@@ -49,13 +49,6 @@ public enum BitFonts {
         return files.filter { ["otf", "ttf"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    /// URLs of the bundled Nanum Myeongjo files (the editor's New York pairing).
-    public static var bundledFontURLs: [URL] {
-        guard let dir = Bundle.module.url(forResource: "Fonts", withExtension: nil) else { return [] }
-        return ["NanumMyeongjo-Regular", "NanumMyeongjo-Bold", "NanumMyeongjo-ExtraBold"]
-            .map { dir.appendingPathComponent("\($0).ttf") }
-    }
-
     struct Key: Hashable {
         var family: PageFont
         var size: CGFloat

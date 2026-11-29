@@ -239,7 +239,7 @@ final class PageSession {
     func save() {
         saveTimer?.invalidate()
         saveTimer = nil
-        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
+        guard let text = textView?.markdown, PageText.normalizedBody(text) != lastSaved else { return }
         lastSaved = PageText.normalizedBody(text)
         let id = pageId
         Task { try? await App.store.updateBody(id, body: text) }
@@ -250,7 +250,7 @@ final class PageSession {
     func saveAndWait() async {
         saveTimer?.invalidate()
         saveTimer = nil
-        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
+        guard let text = textView?.markdown, PageText.normalizedBody(text) != lastSaved else { return }
         lastSaved = PageText.normalizedBody(text)
         try? await App.store.updateBody(pageId, body: text)
     }
@@ -271,10 +271,10 @@ final class PageSession {
         self.page = page
         pageChanged?(page)
         guard let page, let textView else { return }
-        let current = textView.engine.storage.string
+        let current = textView.markdown
         if page.body == lastSaved || page.body == PageText.normalizedBody(current) { return }
         // Changed elsewhere.
-        if textView.engine.isComposing() {
+        if textView.isComposing {
             pendingRemote = page
             retryTimer?.invalidate()
             retryTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
@@ -376,11 +376,7 @@ enum Completion {
 
     /// The edit a slash command makes, from the text view's current text.
     static func slashEdit(_ command: SlashCommand, trigger: CompletionTrigger, textView: BitTextView) -> TextEdit? {
-        #if os(macOS)
-        let text = textView.string as NSString
-        #else
-        let text = textView.text as NSString
-        #endif
+        let text = textView.markdown as NSString
         guard trigger.range.upperBound <= text.length else { return nil }
         return EditCommands.slash(command, text: text, document: textView.engine.document, trigger: trigger.range)
     }

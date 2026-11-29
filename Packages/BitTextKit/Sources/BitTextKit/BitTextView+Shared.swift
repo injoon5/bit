@@ -1,0 +1,455 @@
+import Foundation
+import BitKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// What the Mac and iPhone `BitTextView`s do the same way. Each class keeps
+/// what its SDK forces on it (overrides, gestures and clicks, the system
+/// spell checker, the iPhone's own undo for direct edits) and calls in here
+/// at the same moments. The few platform calls this needs are the shims at
+/// the end of each platform file: `textSelection`, `textOrigin`,
+/// `columnWidth`, `isEditingText`, `hasComposition`, `focusText()`,
+/// `apply(_:)`, `replaceBlock(_:with:actionName:)` and `matchEmptyCaret(_:)`.
+extension BitTextView {
+
+    // MARK: - Setup
+
+    /// The TextKit 2 stack: a container exactly as wide as the text (no
+    /// padding), and the engine on its storage.
+    static func makeStack(theme: EditorTheme) -> (NSTextContainer, EditorEngine) {
+        let contentStorage = NSTextContentStorage()
+        let layoutManager = NSTextLayoutManager()
+        contentStorage.addTextLayoutManager(layoutManager)
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        container.lineFragmentPadding = 0
+        layoutManager.textContainer = container
+        return (container, EditorEngine(storage: contentStorage.textStorage!, theme: theme))
+    }
+
+    /// Hooks the engine, the layout delegate and the full layout to the view (after `super.init`).
+    func wireEngine() {
+        textLayoutManager?.delegate = layoutDelegate
+        layoutDelegate.attachmentWidth = engine.containerWidth
+        layoutDelegate.attachmentMaxHeight = engine.attachmentMaxHeight
+        engine.isComposing = { [unowned self] in composing || hasComposition }
+        engine.onFullRestyle = { [unowned self] in
+            if automaticFullLayout { fullLayout.start(textLayoutManager) }
+        }
+        engine.onOverlaysChanged = { [unowned self] in setNeedsOverlayLayout() }
+        engine.embedHeight = { [unowned self] block in embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight }
+        fullLayout.viewDidComplete = { [weak self] in
+            // The height is the estimate until the viewport lays out again.
+            self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            #if os(macOS)
+            self?.needsLayout = true
+            #else
+            self?.setNeedsLayout()
+            #endif
+        }
+    }
+
+    // MARK: - For the app
+
+    /// The page's text, exactly as stored.
+    public var markdown: String { engine.storage.string }
+
+    /// Whether IME composition (Korean) is going on: the text isn't final yet.
+    public var isComposing: Bool { engine.isComposing() }
+
+    /// Undo of its own (journal days, M5): reusing a view for another day
+    /// clears only its history, never the window's or another day's.
+    public var ownsUndo: Bool {
+        get { ownUndo != nil }
+        set { ownUndo = newValue ? UndoManager() : nil }
+    }
+
+    /// The page's font and width (the Aa settings). False when they didn't change.
+    @discardableResult
+    public func setPage(font: PageFont, width: PageWidth) -> Bool {
+        var theme = engine.theme
+        theme.font = font
+        theme.width = width
+        guard theme != engine.theme else { return false }
+        engine.theme = theme
+        #if os(macOS)
+        updateColumnInsets()
+        #endif
+        let sel = textSelection
+        if sel.length == 0, !isComposing { typingAttributes = engine.typingAttributes(at: sel.location) }
+        return true
+    }
+
+    /// Focuses the text with the caret at the end of the title (the first line).
+    public func focusEndOfTitle() {
+        focusText()
+        textSelection = NSRange(location: engine.document.lines.first?.end ?? engine.storage.length, length: 0)
+    }
+
+    /// Focuses the text with the caret at the end of line `n` (the last line
+    /// when there are fewer), scrolled into view.
+    public func caretToEnd(ofLine n: Int) {
+        let lines = engine.document.lines
+        let caret = lines.isEmpty ? engine.storage.length : lines[min(n, lines.count - 1)].end
+        focusText()
+        textSelection = NSRange(location: caret, length: 0)
+        scrollRangeToVisible(textSelection)
+    }
+
+    /// Inserts attachment lines picked elsewhere (the /image picker) at the caret.
+    public func insertAttachmentLines(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
+                                    caret: min(textSelection.location, engine.storage.length)))
+    }
+
+    // MARK: - Width
+
+    /// A new width rewraps everything: lay it all out again.
+    func widthDidChange() {
+        if automaticFullLayout, !isLoading, engine.storage.length > 0, fullLayout.isComplete {
+            fullLayout.start(textLayoutManager)
+        }
+    }
+
+    /// The text column is `width` wide now: the engine sizes attachment blocks
+    /// to it and the fragments draw them with the same numbers.
+    func columnWidthDidChange(_ width: CGFloat) {
+        guard width > 0 else { return }
+        layoutDelegate.attachmentWidth = width
+        layoutDelegate.attachmentMaxHeight = engine.attachmentMaxHeight
+        if abs(engine.containerWidth - width) > 0.5 { engine.containerWidth = width }
+    }
+
+    // MARK: - Overlays: the title accessory, embeds and tables
+
+    /// Lays the overlays out on the next turn: laying views out inside
+    /// TextKit's viewport layout re-enters it (M1-13).
+    func setNeedsOverlayLayout() {
+        guard !overlayLayoutPending else { return }
+        overlayLayoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.overlayLayoutPending = false
+            self?.layoutOverlays()
+        }
+    }
+
+    /// The layout frame (container coordinates) of the line that starts at `location`.
+    func fragmentFrame(at location: Int) -> CGRect? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let loc = cm.location(cm.documentRange.location, offsetBy: location) else { return nil }
+        return tlm.textLayoutFragment(for: loc)?.layoutFragmentFrame
+    }
+
+    /// The view over the space after the title (the properties grid, M4):
+    /// just above the second line, where the title's paragraph spacing holds it.
+    func layoutTitleAccessory(_ accessory: PlatformView?) {
+        guard let accessory else { return }
+        let gap = engine.titleAccessoryHeight
+        accessory.isHidden = gap < 1 || engine.document.lines.count < 2
+        guard !accessory.isHidden, let f = fragmentFrame(at: engine.document.lines[1].start) else { return }
+        let spacing = EditorMetrics.titleSpacing(bodySize: engine.theme.bodySize)
+        let origin = textOrigin
+        let frame = CGRect(x: origin.x, y: origin.y + f.minY - gap - spacing / 2, width: columnWidth, height: gap)
+        if accessory.frame != frame { accessory.frame = frame }
+    }
+
+    /// An embed's view measured `height`: its block reserves that plus the
+    /// padding, restyled when it changed.
+    func embedMeasured(_ key: String, height: CGFloat) {
+        let h = height + 2 * EditorMetrics.embedPadding
+        if abs((embedHeights[key] ?? 0) - h) > 0.5 {
+            embedHeights[key] = h
+            engine.invalidateEmbeds()
+        }
+    }
+
+    /// Where an embed's view goes: inside its block's reserved line, between
+    /// the padding. The platform picks `x` and `width`.
+    func embedFrame(_ block: EditorEngine.EmbedBlock, x: CGFloat, width: CGFloat) -> CGRect? {
+        guard let f = fragmentFrame(at: block.range.lowerBound) else { return nil }
+        let reserved = embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight
+        return CGRect(x: x, y: textOrigin.y + f.minY + EditorMetrics.embedPadding, width: width,
+                      height: max(EditorMetrics.embedMinHeight, reserved - 2 * EditorMetrics.embedPadding))
+    }
+
+    /// A change made in a table's view (or the iPhone's table sheet): one
+    /// undoable edit of the table's lines; the caret and scroll position stay.
+    func replaceTable(at n: Int, with table: PipeTable) {
+        let tables = engine.tables
+        guard n < tables.count else { return }
+        let r = tables[n].range
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: table.markdown(), actionName: "Edit Table")
+    }
+
+    /// What deleting a block takes: its lines and the newline after them (or
+    /// the one before, at the end of the page).
+    func deletionRange(of r: Range<Int>) -> Range<Int> {
+        r.upperBound < engine.storage.length ? r.lowerBound..<(r.upperBound + 1) : max(0, r.lowerBound - 1)..<r.upperBound
+    }
+
+    /// `selection` after `range` was replaced by `length` characters: a
+    /// selection after it moves with the text, a caret inside it goes to the
+    /// end of the new text.
+    static func shiftedSelection(_ selection: NSRange, afterReplacing range: NSRange, withLength length: Int) -> NSRange {
+        var sel = selection
+        if sel.location >= NSMaxRange(range) {
+            sel.location += length - range.length
+        } else if sel.location > range.location {
+            sel = NSRange(location: range.location + length, length: 0)
+        }
+        return sel
+    }
+
+    // MARK: - Geometry
+
+    /// The bounding rect of `range` in view coordinates (a caret rect for an empty range).
+    public func rect(for range: NSRange) -> CGRect? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: range.location),
+              let end = cm.location(start, offsetBy: range.length),
+              let textRange = NSTextRange(location: start, end: end) else { return nil }
+        tlm.ensureLayout(for: textRange)
+        var result: CGRect?
+        tlm.enumerateTextSegments(in: textRange, type: range.length == 0 ? .selection : .standard, options: []) { _, frame, _, _ in
+            result = result.map { $0.union(frame) } ?? frame
+            return true
+        }
+        let origin = textOrigin
+        return result.map { CGRect(x: $0.minX + origin.x, y: $0.minY + origin.y, width: max($0.width, 1), height: max($0.height, 1)) }
+    }
+
+    /// Before jumping to `range`: if the idle layout hasn't reached it yet,
+    /// positions there are only estimates, so finish it now. True if it did.
+    func finishLayout(before range: NSRange) -> Bool {
+        guard NSMaxRange(range) > fullLayout.laidOutOffset else { return false }
+        fullLayout.finishNow()
+        return true
+    }
+
+    /// The attachment (image or file chip) under a point in view coordinates.
+    func attachment(at point: CGPoint) -> String? {
+        let origin = textOrigin
+        for run in engine.attachmentRuns {
+            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y - f.minY)
+            guard local.y >= 0, local.y <= f.height else { continue }
+            if let src = engine.attachment(in: run, at: local) { return src }
+        }
+        return nil
+    }
+
+    // MARK: - Caret
+
+    /// Arrow keys never seem stuck on zero-width characters (`|p:id`, a hanging `## `).
+    func snapCaret(from old: Int) {
+        let sel = textSelection
+        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
+              let to = EditCommands.snapCaret(from: old, to: sel.location, document: engine.document, length: engine.storage.length,
+                                              hangingHeadings: engine.theme.hangsHeadingMarkers),
+              to != sel.location else { return }
+        moveCaret(to)
+    }
+
+    /// The caret never stops inside a table's hidden text (tables are edited in their own view).
+    func snapOutOfTable(from old: Int) {
+        let sel = textSelection
+        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
+              let snap = engine.tableSnap(from: old, to: sel.location) else { return }
+        isSnapping = true
+        defer { isSnapping = false }
+        switch snap {
+        case .move(let to):
+            textSelection = NSRange(location: to, length: 0)
+        case .appendLine:
+            let end = engine.storage.length
+            apply(TextEdit(range: end..<end, replacement: "\n", selection: (end + 1)..<(end + 1)))
+        }
+    }
+
+    /// A click or tap right after a bold word or a link puts the caret after the hidden marker.
+    func adjustTappedCaret() {
+        let sel = textSelection
+        guard sel.length == 0, !isSnapping, !isLoading, !hasComposition,
+              let to = EditCommands.tapCaret(sel.location, document: engine.document), to != sel.location else { return }
+        moveCaret(to)
+    }
+
+    private func moveCaret(_ to: Int) {
+        isSnapping = true
+        textSelection = NSRange(location: to, length: 0)
+        isSnapping = false
+    }
+
+    // MARK: - Styling
+
+    /// Applies pending styles and marker reveals, and the typing attributes for the caret.
+    func flushStyles() {
+        #if os(macOS)
+        // Never style inside an editing transaction; didChangeText follows it.
+        guard textStorage?.editedMask.isEmpty ?? true else { return }
+        #else
+        assertTextKit2()
+        #endif
+        let sel = textSelection
+        // Markers reveal only while editing (live preview), never in a read-only glance.
+        engine.flush(selection: isEditingText ? sel : nil)
+        if sel.length == 0, !engine.isComposing() {
+            let attributes = engine.typingAttributes(at: sel.location)
+            typingAttributes = attributes
+            matchEmptyCaret(attributes)
+        }
+    }
+
+    // MARK: - Completion
+
+    func updateCompletion(textChanged: Bool) {
+        guard let delegate = completionDelegate, !isLoading else { return }
+        let sel = textSelection
+        let trigger = sel.length == 0 && isEditingText ? engine.completionTrigger(caret: sel.location) : nil
+        // Open only while typing; caret moves can only keep it open or close it.
+        guard completionActive || (textChanged && trigger != nil) else { return }
+        completionActive = trigger != nil
+        delegate.textView(self, completionChanged: trigger)
+    }
+
+    public func closeCompletion() {
+        guard completionActive else { return }
+        completionActive = false
+        completionDelegate?.textView(self, completionChanged: nil)
+    }
+
+    // MARK: - Commands (PLAN §16.2)
+
+    var selectionRange: Range<Int> {
+        let r = textSelection
+        return r.location..<(r.location + r.length)
+    }
+
+    /// Runs an editing command on the text and selection. False when it doesn't apply here.
+    @discardableResult
+    func runCommand(_ make: (_ text: NSString, _ document: MarkdownDocument, _ selection: Range<Int>) -> TextEdit?) -> Bool {
+        guard let edit = make(engine.storage.string as NSString, engine.document, selectionRange) else { return false }
+        apply(edit)
+        return true
+    }
+
+    /// Backspace. False when the platform's own delete should run.
+    func handleDeleteBackward() -> Bool {
+        guard !hasComposition else { return false }
+        let sel = textSelection
+        // Backspace at the start of the line after a table would pull that line into it.
+        if sel.length == 0, engine.isTableEdge(sel.location, deletingForward: false) { return true }
+        guard let edit = EditCommands.deleteBackward(text: engine.storage.string as NSString, document: engine.document,
+                                                     selection: selectionRange) else { return false }
+        if !edit.isNoOp { apply(edit) }
+        return true
+    }
+
+    /// Forward delete at the end of the line before a table would pull the
+    /// table's first line up into it: it does nothing there.
+    var forwardDeleteWouldMergeTable: Bool {
+        let sel = textSelection
+        return !hasComposition && sel.length == 0 && engine.isTableEdge(sel.location, deletingForward: true)
+    }
+
+    /// Bold, italic or code: markdown around the selection, not rich text.
+    func wrapSelection(_ marker: String) {
+        runCommand { text, _, selection in EditCommands.wrap(text: text, selection: selection, marker: marker) }
+    }
+
+    /// Starts a page link (`[[`), which opens link completion.
+    func startPageLink() {
+        runCommand { text, _, selection in EditCommands.link(text: text, selection: selection) }
+    }
+
+    /// Turns the line into a task (or back).
+    func toggleTaskLine() {
+        runCommand { EditCommands.makeTask(text: $0, document: $1, selection: $2) }
+    }
+
+    /// Plain text only, with line endings normalized and Unicode NFC
+    /// (decomposed Hangul from some apps), §16.2.
+    static func cleanPastedText(_ s: String) -> String {
+        PageText.nfc(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+    }
+
+    /// Opens what a click or tap hit; a task is checked or unchecked, and the
+    /// selection stays where it was. False when there was nothing to do.
+    @discardableResult
+    func open(_ target: EditorEngine.Target) -> Bool {
+        switch target {
+        case .page(let id): callbacks.openPage?(id)
+        case .date(let iso): callbacks.openDate?(iso)
+        case .attachment(let src): callbacks.openAttachment?(src)
+        case .task(let line):
+            guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
+            let keep = textSelection
+            apply(edit)
+            textSelection = keep
+        }
+        return true
+    }
+
+    // MARK: - Attachments (M3)
+
+    /// A pasted or dropped file to store as a blob.
+    struct IncomingFile {
+        var data: Data
+        var mime: String
+        var name: String?
+    }
+
+    /// A pasted image without a file: PNG when it has transparency, else JPEG (photos stay small).
+    static func imageFile(hasAlpha: Bool, png: () -> Data?, jpeg: (_ quality: CGFloat) -> Data?) -> IncomingFile? {
+        hasAlpha ? png().map { IncomingFile(data: $0, mime: "image/png") } : jpeg(0.88).map { IncomingFile(data: $0, mime: "image/jpeg") }
+    }
+
+    /// Stores the files as blobs, then inserts their lines at `caret` (one
+    /// line each). False when there is nothing to store (then it's text).
+    func storeAttachments(_ files: [IncomingFile], at caret: Int) -> Bool {
+        guard let store = callbacks.storeAttachment, !files.isEmpty else { return false }
+        Task { @MainActor in
+            var lines: [String] = []
+            for file in files { if let md = await store(file.data, file.mime, file.name) { lines.append(md) } }
+            guard !lines.isEmpty else { return }
+            apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
+                                        caret: min(caret, engine.storage.length)))
+        }
+        return true
+    }
+
+    // MARK: - Marked text (IME)
+
+    /// After the platform set marked text: styling resumes once nothing is
+    /// marked, and completion follows the composing syllable (`[[도` while typing 도쿄).
+    func markedTextDidChange() {
+        if !hasComposition {
+            composing = false
+            flushStyles()
+        }
+        updateCompletion(textChanged: true)
+    }
+
+    /// After the platform committed or inserted text.
+    func compositionDidEnd(force: Bool) {
+        guard force || !hasComposition else { return }
+        composing = false
+        flushStyles()
+    }
+
+    // MARK: - Korean spelling (M3-1)
+
+    /// Replaces a flagged word with a fix, if the text there is still that
+    /// word; the caret goes after it.
+    func applySpellingFix(_ range: NSRange, original: String, replacement: String) {
+        guard NSMaxRange(range) <= engine.storage.length,
+              (engine.storage.string as NSString).substring(with: range) == original else { return }
+        let after = range.location + (replacement as NSString).length
+        apply(TextEdit(range: range.location..<NSMaxRange(range), replacement: replacement, selection: after..<after))
+    }
+}

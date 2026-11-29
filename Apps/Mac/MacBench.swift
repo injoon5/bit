@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import BitKit
-import BitTextKit
+@_spi(Checks) import BitTextKit
 
 /// M0 measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
 /// or Debug ▸ Run Editor Benchmarks. Prints one JSON report (`BITBENCH-BEGIN`).

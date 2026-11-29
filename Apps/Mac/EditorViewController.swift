@@ -127,9 +127,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     func focusTitle() {
-        view.window?.makeFirstResponder(textView)
-        let firstLineEnd = (textView.string as NSString).range(of: "\n").location
-        textView.setSelectedRange(NSRange(location: firstLineEnd == NSNotFound ? (textView.string as NSString).length : firstLineEnd, length: 0))
+        textView.focusEndOfTitle()
     }
 
     func focusEnd() {
@@ -225,13 +223,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private func applySettings(_ page: Page?) {
         lastSettings = (page?.font, page?.width)
-        var theme = textView.engine.theme
-        theme.font = page?.font.flatMap(PageFont.init(rawValue:)) ?? defaultTheme.font
-        theme.width = page?.width.flatMap(PageWidth.init(rawValue:)) ?? defaultTheme.width
-        guard theme != textView.engine.theme else { return }
-        textView.engine.theme = theme
-        textView.updateColumnInsets()
-        textView.typingAttributes = textView.engine.typingAttributes(at: textView.selectedRange().location)
+        guard textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? defaultTheme.font,
+                               width: page?.width.flatMap(PageWidth.init(rawValue:)) ?? defaultTheme.width) else { return }
         document.layoutContents()
     }
 
@@ -327,9 +320,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     func setFont(_ font: PageFont) {
         defaultTheme.font = font
-        var theme = textView.engine.theme
-        theme.font = font
-        textView.engine.theme = theme
+        textView.setPage(font: font, width: textView.engine.theme.width)
     }
 
     private func saveSettings(font: PageFont? = nil, width: PageWidth? = nil) {

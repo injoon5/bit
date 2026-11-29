@@ -166,25 +166,11 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
         super.viewDidAppear(animated)
         if startEditingTitle {
             startEditingTitle = false
-            textView.becomeFirstResponder()
-            let end = (textView.text as NSString).range(of: "\n").location
-            textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
+            textView.focusEndOfTitle()
         }
         if let line = startLine {
             startLine = nil
-            let text = textView.text as NSString
-            var start = 0
-            for _ in 0..<line {
-                let nl = text.range(of: "\n", range: NSRange(location: start, length: text.length - start)).location
-                guard nl != NSNotFound else { break }
-                start = nl + 1
-            }
-            let end = text.lineRange(for: NSRange(location: min(start, text.length), length: 0))
-            let caret = NSMaxRange(end) > start && NSMaxRange(end) <= text.length && text.character(at: NSMaxRange(end) - 1) == 10
-                ? NSMaxRange(end) - 1 : NSMaxRange(end)
-            textView.becomeFirstResponder()
-            textView.selectedRange = NSRange(location: min(caret, text.length), length: 0)
-            textView.scrollRangeToVisible(textView.selectedRange)
+            textView.caretToEnd(ofLine: line)
         }
     }
 
@@ -222,10 +208,7 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
     }
 
     private func setTheme(font: PageFont, width: PageWidth?) {
-        var theme = textView.engine.theme
-        theme.font = font
-        if let width { theme.width = width }
-        textView.engine.theme = theme
+        textView.setPage(font: font, width: width ?? textView.engine.theme.width)
         layoutFooter()
     }
 

@@ -2,14 +2,14 @@ import Foundation
 
 /// How long bit's Korean check takes per run (M3-1: it must never touch
 /// typing latency). Read by the benchmarks.
-public final class KoreanCheckStats {
+@_spi(Checks) public final class KoreanCheckStats {
     public static let shared = KoreanCheckStats()
     public private(set) var runs = 0
     public private(set) var lines = 0
     public private(set) var totalMs: Double = 0
     public private(set) var maxMs: Double = 0
 
-    public func record(ms: Double, lines n: Int) {
+    func record(ms: Double, lines n: Int) {
         runs += 1
         lines += n
         totalMs += ms

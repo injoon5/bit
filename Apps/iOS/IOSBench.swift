@@ -1,7 +1,7 @@
 import UIKit
 import QuartzCore
 import BitKit
-import BitTextKit
+@_spi(Checks) import BitTextKit
 
 /// M0 measurements for the iPhone editor. Launch with
 /// `-BitPage long -BitBench open,scroll,caret,ime`. Prints one JSON report.

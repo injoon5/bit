@@ -16,7 +16,7 @@ import UIKit
 /// in the default mode, so typing, scrolling and IME events go first.
 public final class FullLayoutScheduler {
 
-    public struct Report: Sendable {
+    @_spi(Checks) public struct Report: Sendable {
         public var totalMs: Double
         public var chunks: Int
         public var wallMs: Double
@@ -31,9 +31,9 @@ public final class FullLayoutScheduler {
     private var workMs: Double = 0
     private var chunks = 0
     public private(set) var isComplete = true
-    public var budgetMs: Double = 6
+    private let budgetMs: Double = 6
     /// Called once the whole document is laid out (the height is now exact).
-    public var onComplete: ((Report) -> Void)?
+    @_spi(Checks) public var onComplete: ((Report) -> Void)?
     /// The owning view's own hook (refreshes its size); observers can't replace it.
     var viewDidComplete: (() -> Void)?
 

@@ -7,40 +7,56 @@ import BitKit
 /// styler underlines a line only when its exact text was checked, so a line
 /// being typed shows no stale marks, and the idle pass fills the cache for
 /// the lines that changed.
-public final class SpellingMarks {
+final class SpellingMarks {
 
     /// Says whether a flagged string was learned or ignored.
-    public var accepted: (String) -> Bool = { _ in false }
+    var accepted: (String) -> Bool = { _ in false }
 
     private var cache: [String: [KoreanCheck.Issue]] = [:]
-
-    public init() {}
+    /// Text changed since the last pass (new-text coordinates).
+    private(set) var dirty: Range<Int>? = nil
 
     /// Cached issues for a line, or nil if it hasn't been checked yet.
-    public func issues(forLine text: String) -> [KoreanCheck.Issue]? { cache[text] }
+    func issues(forLine text: String) -> [KoreanCheck.Issue]? { cache[text] }
+
+    /// All of the text is new (a page was loaded).
+    func markAllDirty(length: Int) { dirty = 0..<length }
+
+    /// An edit replaced `old` with `new` (`delta` longer); `lines` is the
+    /// range of whole lines it touched, in new-text coordinates.
+    func textChanged(old: Range<Int>, new: Range<Int>, delta: Int, lines: Range<Int>) {
+        guard let d = dirty else { dirty = lines; return }
+        let shift: (Int) -> Int = { $0 >= old.upperBound ? $0 + delta : min($0, new.upperBound) }
+        dirty = min(shift(d.lowerBound), lines.lowerBound)..<max(shift(d.upperBound), lines.upperBound)
+    }
+
+    /// Takes up to `maxLines` lines of text that changed since the last pass;
+    /// the rest stays for the next one.
+    func takeDirtyLines(of document: MarkdownDocument, length: Int, maxLines: Int) -> Range<Int>? {
+        guard let d = dirty, !document.lines.isEmpty else { return nil }
+        let r = document.lineIndices(touching: min(d.lowerBound, length)..<min(d.upperBound, length))
+        let end = min(r.upperBound + 1, r.lowerBound + maxLines)
+        if end <= r.upperBound {
+            dirty = document.lines[end].start..<min(d.upperBound, length)
+        } else {
+            dirty = nil
+        }
+        return r.lowerBound..<end
+    }
 
     /// Checks `lines` of the engine's document. Returns the indices whose
     /// marks changed (they need a restyle).
-    public func check(_ engine: EditorEngine, lines: Range<Int>) -> [Int] {
+    func check(_ engine: EditorEngine, lines: Range<Int>) -> [Int] {
         let t0 = CACurrentMediaTime()
         let doc = engine.document
         let text = engine.storage.string as NSString
         if cache.count > 4000 { cache.removeAll(keepingCapacity: true) }
         var changed: [Int] = []
-        for i in lines where i < doc.lines.count {
+        for i in lines where i < doc.lines.count && engine.isProseLine(i) {
             let line = doc.lines[i]
-            if case .code = line.style.block { continue }
-            if case .codeFence = line.style.block { continue }
-            if case .math = line.style.block { continue }
-            if case .mathLine = line.style.block { continue }
-            if case .image = line.style.block { continue }
             let s = text.substring(with: NSRange(location: line.start, length: line.length))
             if cache[s] != nil { continue }
-            let found = KoreanCheck.check(s, accepted: accepted).filter { issue in
-                // Prose only: not over hidden markers, code or dates.
-                !line.style.markers.contains { $0.range.overlaps(issue.range) }
-                    && !line.style.runs.contains { ($0.style.contains(.code) || $0.style.contains(.date) || $0.style.contains(.link) || $0.style.contains(.math)) && $0.range.overlaps(issue.range) }
-            }
+            let found = engine.koreanIssues(line: i, text: s, accepted: accepted)
             cache[s] = found
             if !found.isEmpty { changed.append(i) }
         }
@@ -49,7 +65,7 @@ public final class SpellingMarks {
     }
 
     /// Forgets cached results (after Learn / Ignore), so the next pass rechecks.
-    public func invalidate(_ text: String? = nil) {
+    func invalidate(_ text: String? = nil) {
         if let text { cache = cache.filter { !$0.key.contains(text) } } else { cache.removeAll() }
     }
 }

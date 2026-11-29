@@ -21,16 +21,16 @@ import UIKit
 ///   revealed, are drawn by `BitLayoutFragment` hanging in the margin left of
 ///   the column. The text container is exactly the column, so selections line
 ///   up with the text. On iPhone they show inline.
-public final class MarkdownStyler {
+final class MarkdownStyler {
 
-    public var theme: EditorTheme { didSet { if theme != oldValue { caches.removeAll() } } }
+    var theme: EditorTheme { didSet { if theme != oldValue { widths.removeAll() } } }
 
     /// iPhone: bit's own Korean spelling marks (the Mac adds them to the system checker instead).
-    public var spelling: SpellingMarks?
+    var spelling: SpellingMarks?
     /// Extra space after the title for the properties grid (M4).
-    public var titleGap: CGFloat = 0
+    var titleGap: CGFloat = 0
 
-    public init(theme: EditorTheme) {
+    init(theme: EditorTheme) {
         self.theme = theme
     }
 
@@ -46,11 +46,8 @@ public final class MarkdownStyler {
         var base: [NSAttributedString.Key: Any]
     }
 
-    private var caches = Caches()
-    private struct Caches {
-        var widths: [String: CGFloat] = [:]
-        mutating func removeAll() { widths.removeAll() }
-    }
+    /// Text widths by font and string (`width(_:font:)`).
+    private var widths: [String: CGFloat] = [:]
 
     func context(for style: LineStyle) -> LineContext {
         let block = style.block
@@ -83,63 +80,54 @@ public final class MarkdownStyler {
 
     // MARK: - Applying styles
 
-    /// How a line of a table shows (D8). While the caret is outside the
-    /// table, its text is collapsed and a native table view sits over the
-    /// space the first line reserves; with the caret inside, the pipes show.
-    public enum TableLineMode: Equatable {
-        /// The first line: reserves `height` for the table view.
-        case first(height: CGFloat)
-        /// Every other line of the table: collapsed to nothing.
-        case collapsed
-    }
-
-    /// Display math (M3) while the caret is outside it: the first line
-    /// reserves the formula's height (the fragment draws it), the rest collapse.
-    public enum MathLineMode: Equatable {
-        case first(latex: String, height: CGFloat)
-        /// An attachment block (images, a gallery, file chips): its sources.
+    /// How a line of a block that doesn't show as text is styled: its text is
+    /// hidden, and the block's first line reserves the block's height.
+    enum BlockLineMode {
+        /// The first line of a table (D8) or a `bit-view` embed (M4): a view
+        /// lies over the `height` it reserves.
+        case overlay(height: CGFloat)
+        /// Every other line of a table or an embed: collapsed to nothing.
+        case overlayRest
+        /// The first line of display math (M3) while the caret is outside it:
+        /// the fragment draws the formula in the `height` it reserves.
+        case math(MathDrawing, height: CGFloat)
+        /// The first line of an attachment run (images, a gallery, file chips)
+        /// while the caret is outside it: the fragment draws them.
         case attachments(sources: [String], height: CGFloat)
+        /// Every other line of display math or an attachment run.
         case collapsed
     }
 
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, table: TableLineMode? = nil,
-               math: MathLineMode? = nil) {
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
         guard full.length > 0 else { return }
-        if let math {
+        if let mode {
             let p = NSMutableParagraphStyle()
             var a: [NSAttributedString.Key: Any] = [.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear]
-            switch math {
-            case .first(let latex, let height):
-                p.minimumLineHeight = height
-                p.maximumLineHeight = height
-                a[.bitMathBlock] = latex
-            case .attachments(let sources, let height):
-                p.minimumLineHeight = height
-                p.maximumLineHeight = height
+            let height: CGFloat
+            switch mode {
+            case .overlay(let h):
+                height = h
+                a[.bitTable] = "t"
+            case .overlayRest:
+                height = 0.01
+                a[.bitTable] = "c"
+            case .math(let drawing, let h):
+                height = h
+                a[.bitMathBlock] = drawing
+            case .attachments(let sources, let h):
+                height = h
                 a[.bitAttachments] = sources
             case .collapsed:
-                p.minimumLineHeight = 0.01
-                p.maximumLineHeight = 0.01
+                height = 0.01
             }
+            p.minimumLineHeight = height
+            p.maximumLineHeight = height
             a[.paragraphStyle] = p
             storage.setAttributes(a, range: full)
-            return
-        }
-        if let table {
-            let p = NSMutableParagraphStyle()
-            let h: CGFloat
-            switch table {
-            case .first(let height): h = height
-            case .collapsed: h = 0.01
-            }
-            p.minimumLineHeight = h
-            p.maximumLineHeight = h
-            storage.setAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear, .paragraphStyle: p,
-                                   .bitTable: table == .collapsed ? "c" : "t"], range: full)
             return
         }
 
@@ -168,7 +156,8 @@ public final class MarkdownStyler {
                                       range: NSRange(location: line.start + style.contentStart, length: end - style.contentStart))
             }
         }
-        // Raw table lines (the caret is inside): pipes and the delimiter row recede.
+        // Image lines with the caret in them, and table syntax that isn't a
+        // table (yet): the source recedes, pipes and the delimiter row too.
         switch style.block {
         case .image:
             storage.addAttribute(.foregroundColor, value: PlatformColor.bitTertiary, range: full)
@@ -216,7 +205,8 @@ public final class MarkdownStyler {
                 continue
             }
             let size = ctx.size
-            storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear, .bitMath: latex], range: r)
+            storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear,
+                                   .bitMath: MathDrawing(latex: latex, size: size)], range: r)
             storage.removeAttribute(.bitChip, range: r)
             // The width goes on the first character: a wrap inside the hidden source
             // (LaTeX has spaces) then only carries zero-width characters along.
@@ -224,11 +214,9 @@ public final class MarkdownStyler {
         }
         styleRuleAndFootnotes(line: line, style: style, ctx: ctx, storage: storage, lineSelection: lineSelection)
         #if os(macOS)
-        // The checkbox is a click target over the drawn box only (`- [`), not the
-        // gap before the text, so a click there places the caret.
         if let m = style.markers.first(where: { if case .task = $0.kind { return true }; return false }) {
-            storage.addAttribute(.link, value: URL(string: "bit-task:")!,
-                                 range: NSRange(location: line.start + m.range.lowerBound, length: min(3, m.range.count)))
+            storage.addAttribute(.link, value: EditorLinkURL.task,
+                                 range: NSRange(location: line.start + m.range.lowerBound, length: min(EditorMetrics.taskClickCharacters, m.range.count)))
         }
         #endif
         if let spelling, line.length > 0,
@@ -250,8 +238,8 @@ public final class MarkdownStyler {
 
     // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
 
-    nonisolated(unsafe) private static let ruleRegex = try! NSRegularExpression(pattern: #"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
-    nonisolated(unsafe) private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](:?)"#)
+    private static let ruleRegex = try! NSRegularExpression(pattern: #"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
+    private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](:?)"#)
 
     /// `---` on its own line is drawn as a hairline (the text shows at the
     /// caret, like other markers). `[^1]` is a small raised number in the
@@ -328,7 +316,7 @@ public final class MarkdownStyler {
             if let payload {
                 a[.bitDate] = payload
                 #if os(macOS)
-                a[.link] = URL(string: "bit-date:" + payload)
+                a[.link] = EditorLinkURL.date(payload)
                 #endif
             }
             family = .sfPro
@@ -344,7 +332,7 @@ public final class MarkdownStyler {
             if let payload {
                 a[.bitLink] = payload
                 #if os(macOS)
-                if payload.hasPrefix("p:") { a[.link] = URL(string: "bit-page:" + payload.dropFirst(2)) }
+                if payload.hasPrefix("p:") { a[.link] = EditorLinkURL.page(payload.dropFirst(2)) }
                 #endif
             }
         }
@@ -422,13 +410,9 @@ public final class MarkdownStyler {
         let p = NSMutableParagraphStyle()
         var slotKern: (Int, CGFloat)? = nil
         // The text container is the column itself; nothing is indented into a margin.
-        let m: CGFloat = 0
         let lh = theme.lineHeight(for: style.block, isTitle: style.isTitle)
         p.minimumLineHeight = lh
         p.maximumLineHeight = lh
-        p.firstLineHeadIndent = m
-        p.headIndent = m
-        p.tailIndent = -m
         p.paragraphSpacing = (theme.bodySize * 0.25).rounded()
         p.lineBreakStrategy = .standard
 
@@ -436,7 +420,7 @@ public final class MarkdownStyler {
         case .heading(let level):
             if style.isTitle {
                 // The properties grid (Q-E, M4) sits in the space after the title.
-                p.paragraphSpacing = (theme.bodySize * 0.6).rounded() + titleGap
+                p.paragraphSpacing = EditorMetrics.titleSpacing(bodySize: theme.bodySize) + titleGap
             } else {
                 p.paragraphSpacingBefore = (theme.bodySize * (level <= 1 ? 1.1 : level == 2 ? 0.9 : 0.6)).rounded()
                 p.paragraphSpacing = (theme.bodySize * 0.3).rounded()
@@ -452,30 +436,29 @@ public final class MarkdownStyler {
             // `- [x] ` and `- [ ] ` (or `-`, `*`, `+`) line up.
             let slot: CGFloat
             switch marker.kind {
-            case .bullet: slot = max(natural, width("- ", font: ctx.font), (ctx.size * 1.25).rounded())
-            case .quote: slot = max(natural, width("> ", font: ctx.font), (ctx.size * 1.0).rounded())
-            default: slot = max(natural, width("- [x] ", font: ctx.font), (ctx.size * 1.7).rounded())
+            case .bullet: slot = max(natural, width("- ", font: ctx.font), EditorMetrics.bulletSlot(size: ctx.size))
+            case .quote: slot = max(natural, width("> ", font: ctx.font), EditorMetrics.quoteSlot(size: ctx.size))
+            default: slot = max(natural, width("- [x] ", font: ctx.font), EditorMetrics.taskSlot(size: ctx.size))
             }
             // Pad the marker's last character so the slot is the same whether
             // the marker is hidden (drawn glyph) or revealed (raw text).
             if marker.range.count > 0 {
                 slotKern = (line.start + marker.range.upperBound - 1, slot - natural)
             }
-            p.headIndent = m + indentWidth + slot
-            if case .quote = style.block { p.firstLineHeadIndent = m }
+            p.headIndent = indentWidth + slot
 
         case .ordered:
             let prefix = substring(storage, line, 0..<style.contentStart)
             let natural = width(prefix.trimmingCharacters(in: .whitespaces) + " ", font: ctx.font)
             let lead = visualIndent(String(prefix.prefix(while: { $0 == " " || $0 == "\t" })), ctx: ctx)
-            let slot = max(natural, (ctx.size * 1.6).rounded())
-            p.headIndent = m + lead + slot
+            let slot = max(natural, EditorMetrics.orderedSlot(size: ctx.size))
+            p.headIndent = lead + slot
             slotKern = (line.start + style.contentStart - 1, slot - natural)
 
         case .code, .codeFence, .math, .mathFence, .mathLine:
-            p.firstLineHeadIndent = m + 12
-            p.headIndent = m + 12
-            p.tailIndent = -(m + 12)
+            p.firstLineHeadIndent = EditorMetrics.codeInset
+            p.headIndent = EditorMetrics.codeInset
+            p.tailIndent = -EditorMetrics.codeInset
             p.paragraphSpacing = 0
 
         case .blank, .tableRow, .tableDelimiter, .tableAttributes, .image:
@@ -490,7 +473,7 @@ public final class MarkdownStyler {
     /// Width of one nesting level: a bullet slot. Two leading spaces are one level
     /// in bit's markdown (three under an ordered item), so a space is half a slot.
     private func levelWidth(_ ctx: LineContext) -> CGFloat {
-        max(width("- ", font: ctx.font), (ctx.size * 1.25).rounded())
+        max(width("- ", font: ctx.font), EditorMetrics.bulletSlot(size: ctx.size))
     }
 
     private func visualIndent(_ leading: String, ctx: LineContext) -> CGFloat {
@@ -525,9 +508,9 @@ public final class MarkdownStyler {
         // Fonts come from BitFonts' cache, so identity is stable (system fonts
         // share one name across weights, so the name is not a usable key).
         let key = "\(ObjectIdentifier(font).hashValue)|\(s)"
-        if let w = caches.widths[key] { return w }
+        if let w = widths[key] { return w }
         let w = NSAttributedString(string: s, attributes: [.font: font]).size().width
-        caches.widths[key] = w
+        widths[key] = w
         return w
     }
 

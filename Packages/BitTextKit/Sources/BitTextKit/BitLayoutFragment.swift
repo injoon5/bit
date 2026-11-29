@@ -7,14 +7,19 @@ import AppKit
 import UIKit
 #endif
 
-/// Hands out `BitLayoutFragment`s. Set as the text layout manager's delegate.
-public final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
+/// Hands out `BitLayoutFragment`s, and holds what they need from their view.
+/// Set as the text layout manager's delegate (one per view).
+final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
-    nonisolated(unsafe) public var showsSpelling = false
+    nonisolated(unsafe) var showsSpelling = false
+    /// Where attachment blocks lay out: the engine reserved their height (and
+    /// asked for their decodes) with these same numbers.
+    nonisolated(unsafe) var attachmentWidth: CGFloat = 680
+    nonisolated(unsafe) var attachmentMaxHeight: CGFloat = 416
 
-    nonisolated public func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
-                                              textLayoutFragmentFor location: any NSTextLocation,
-                                              in textElement: NSTextElement) -> NSTextLayoutFragment {
+    nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
+                                       textLayoutFragmentFor location: any NSTextLocation,
+                                       in textElement: NSTextElement) -> NSTextLayoutFragment {
         BitLayoutFragment(textElement: textElement, range: textElement.elementRange)
     }
 }
@@ -24,13 +29,13 @@ public final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate 
 /// place of hidden list markers. Text itself is drawn by `super`.
 nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
-    /// How far left of the container a hanging heading marker may draw.
-    static let hangReach: CGFloat = 64
     static let overdraw: CGFloat = 14
 
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
     }
+
+    private var layoutDelegate: BitTextLayoutDelegate? { textLayoutManager?.delegate as? BitTextLayoutDelegate }
 
     override var renderingSurfaceBounds: CGRect {
         // Allow drawing across the whole container width (code block
@@ -40,8 +45,8 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         // Vertical room too: an inline formula (a fraction) may be taller than its line.
         // (Checking each paragraph for math here cost ~4 ms a keystroke: this is called a lot.)
         let over = Self.overdraw
-        let full = CGRect(x: -frame.minX - Self.hangReach, y: -over,
-                          width: containerWidth + Self.hangReach, height: frame.height + 2 * over)
+        let full = CGRect(x: -frame.minX - EditorMetrics.hangReach, y: -over,
+                          width: containerWidth + EditorMetrics.hangReach, height: frame.height + 2 * over)
         return super.renderingSurfaceBounds.union(full)
     }
 
@@ -80,8 +85,8 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         let frame = layoutFragmentFrame
         switch BlockDecoration(rawValue: block) {
         case .code:
-            let left = (style?.headIndent ?? 0) - 12
-            let right = containerWidth + (style?.tailIndent ?? 0) + 12
+            let left = (style?.headIndent ?? 0) - EditorMetrics.codeInset
+            let right = containerWidth + (style?.tailIndent ?? 0) + EditorMetrics.codeInset
             let rect = CGRect(x: point.x - frame.minX + left, y: point.y,
                               width: right - left, height: frame.height)
             context.setFillColor(resolve(.bitFill))
@@ -139,9 +144,8 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     /// with the text colour.
     private func drawMath(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         let ink = resolve(.bitText)
-        if text.length > 0, let latex = text.attribute(.bitMathBlock, at: 0, effectiveRange: nil) as? String {
-            let size = ((text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont).map { _ in BitLayoutFragment.bodySize } ?? 16)
-            if let image = MathImages.cachedImage(latex, display: true, size: (size * 1.1).rounded()) {
+        if text.length > 0, let math = text.attribute(.bitMathBlock, at: 0, effectiveRange: nil) as? MathDrawing {
+            if let image = MathImages.cachedImage(math.latex, display: true, size: math.size) {
                 let frame = layoutFragmentFrame
                 let w = min(image.size.width, containerWidth)
                 let h = image.size.height * (w / image.size.width)
@@ -150,11 +154,9 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
             }
         }
         text.enumerateAttribute(.bitMath, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let latex = value as? String else { return }
-            let next = NSMaxRange(range) < text.length ? NSMaxRange(range) : range.location
-            let font = text.attribute(.font, at: next, effectiveRange: nil) as? PlatformFont
-            let size = font.map { $0.pointSize > 1 ? $0.pointSize : BitLayoutFragment.bodySize } ?? BitLayoutFragment.bodySize
-            guard let image = MathImages.cachedImage(latex, display: false, size: size) else { return }
+            guard let math = value as? MathDrawing,
+                  let image = MathImages.cachedImage(math.latex, display: false, size: math.size) else { return }
+            let size = math.size
             for line in textLineFragments {
                 let lr = line.characterRange
                 guard range.location >= lr.location, range.location < NSMaxRange(lr) else { continue }
@@ -170,15 +172,13 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         }
     }
 
-    nonisolated(unsafe) static var bodySize: CGFloat = 16
-    nonisolated(unsafe) static var attachmentMaxHeight: CGFloat = 416
-
     // MARK: - Attachments (M3)
 
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
-        guard text.length > 0, let sources = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? [String] else { return }
+        guard text.length > 0, let sources = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? [String],
+              let metrics = layoutDelegate else { return }
         let infos = sources.map { Attachments.describe($0) }
-        let rects = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: Self.attachmentMaxHeight).rects
+        let rects = AttachmentLayout.layout(infos, width: metrics.attachmentWidth, maxHeight: metrics.attachmentMaxHeight).rects
         let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: point.y)
         for (i, src) in sources.enumerated() {
             let r = rects[i].offsetBy(dx: origin.x, dy: origin.y)
@@ -280,7 +280,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
     /// Round red dots under the flagged text, the way iOS marks a misspelling.
     private func drawSpellingMarks(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
-        guard (textLayoutManager?.delegate as? BitTextLayoutDelegate)?.showsSpelling == true else { return }
+        guard layoutDelegate?.showsSpelling == true else { return }
         text.enumerateAttribute(.bitSpelling, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard value != nil else { return }
             let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
@@ -353,34 +353,12 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
             switch kind {
             case .bullet:
-                let r = max(2.2, size * 0.15)
-                context.setFillColor(resolve(.bitSecondary))
-                context.fillEllipse(in: CGRect(x: x + size * 0.3 - r, y: centerY - r, width: 2 * r, height: 2 * r))
+                ListMarks.drawBullet(center: CGPoint(x: x + EditorMetrics.bulletCenterX(size: size), y: centerY), size: size,
+                                     color: resolve(.bitSecondary), in: context)
             case .task, .taskDone:
-                let side = (size * 0.95).rounded()
-                let box = CGRect(x: x + 1, y: centerY - side / 2, width: side, height: side)
-                let path = CGPath(roundedRect: box, cornerWidth: side * 0.3, cornerHeight: side * 0.3, transform: nil)
-                if kind == .taskDone {
-                    context.setFillColor(resolve(.bitAccent))
-                    context.addPath(path)
-                    context.fillPath()
-                    let check = CGMutablePath()
-                    check.move(to: CGPoint(x: box.minX + side * 0.27, y: box.midY + side * 0.02))
-                    check.addLine(to: CGPoint(x: box.minX + side * 0.44, y: box.minY + side * 0.70))
-                    check.addLine(to: CGPoint(x: box.minX + side * 0.75, y: box.minY + side * 0.31))
-                    context.setStrokeColor(CGColor(gray: 1, alpha: 1))
-                    context.setLineWidth(max(1.6, side * 0.13))
-                    context.setLineCap(.round)
-                    context.setLineJoin(.round)
-                    context.addPath(check)
-                    context.strokePath()
-                } else {
-                    context.setStrokeColor(resolve(.bitTertiary))
-                    context.setLineWidth(1.3)
-                    context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.65, dy: 0.65),
-                                           cornerWidth: side * 0.28, cornerHeight: side * 0.28, transform: nil))
-                    context.strokePath()
-                }
+                let checked = kind == .taskDone
+                ListMarks.drawTaskBox(EditorMetrics.taskBox(x: x, centerY: centerY, size: size), checked: checked,
+                                      color: resolve(checked ? .bitAccent : .bitTertiary), in: context)
             }
         }
     }
@@ -393,5 +371,43 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         #else
         return color.resolvedColor(with: UITraitCollection.current).cgColor
         #endif
+    }
+}
+
+/// The list marks the fragment draws in place of hidden markers, for drawing
+/// them outside the text too (the iPhone's task and page lists, `BitLook`).
+nonisolated public enum ListMarks {
+    /// A bullet's dot (`EditorMetrics.bulletRadius`) around `center`.
+    public static func drawBullet(center: CGPoint, size: CGFloat, color: CGColor, in context: CGContext) {
+        let r = EditorMetrics.bulletRadius(size: size)
+        context.setFillColor(color)
+        context.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
+    }
+
+    /// A task's checkbox in `box`: rounded, a hairline in `color` (the
+    /// tertiary color), or filled with `color` (the accent) and checked.
+    public static func drawTaskBox(_ box: CGRect, checked: Bool, color: CGColor, in context: CGContext) {
+        let side = box.width
+        if checked {
+            context.setFillColor(color)
+            context.addPath(CGPath(roundedRect: box, cornerWidth: side * 0.3, cornerHeight: side * 0.3, transform: nil))
+            context.fillPath()
+            let check = CGMutablePath()
+            check.move(to: CGPoint(x: box.minX + side * 0.27, y: box.midY + side * 0.02))
+            check.addLine(to: CGPoint(x: box.minX + side * 0.44, y: box.minY + side * 0.70))
+            check.addLine(to: CGPoint(x: box.minX + side * 0.75, y: box.minY + side * 0.31))
+            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+            context.setLineWidth(max(1.6, side * 0.13))
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.addPath(check)
+            context.strokePath()
+        } else {
+            context.setStrokeColor(color)
+            context.setLineWidth(1.3)
+            context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.65, dy: 0.65),
+                                   cornerWidth: side * 0.28, cornerHeight: side * 0.28, transform: nil))
+            context.strokePath()
+        }
     }
 }

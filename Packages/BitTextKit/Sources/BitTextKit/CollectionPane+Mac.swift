@@ -488,7 +488,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         guard let snap, sender.selectedSegment >= 0 else { return }
         let kind = CollectionView.Kind.allCases[sender.selectedSegment]
         // A block in a page: its own text says which view it shows.
-        if fixedViewId != nil { return onChangeView?(kind) ?? () }
+        if fixedViewId != nil { onChangeView?(kind); return }
         CollectionSupport.switchView(to: kind, in: snap.context)
         reload()
     }

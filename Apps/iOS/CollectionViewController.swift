@@ -24,6 +24,12 @@ final class CollectionViewController: UICollectionViewController {
     private let tableLayout = TableGridLayout()
     /// The kind the collection view is laid out for.
     private var layoutKind: CollectionView.Kind?
+    /// The views (your note: the stock control, its thumb sliding): made once,
+    /// owned here and pinned under the navigation bar, outside the reloaded
+    /// content, so nothing reconfigures it while it animates.
+    private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
+    private let tabBar = UIView()
+    private static let tabBarHeight: CGFloat = 48
     // Calendar (2-3): the month shown, the chosen day, rows by day.
     private var month = MonthGrid.containing(DailyNotes.today(), firstWeekday: JournalSettings.firstWeekday)
     private var selectedDay = DailyNotes.today()
@@ -53,6 +59,28 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.register(CardCell.self, forCellWithReuseIdentifier: CardCell.id)
         collectionView.register(CalendarMonthCell.self, forCellWithReuseIdentifier: CalendarMonthCell.id)
         tableLayout.owner = self
+        tabs.addAction(UIAction { [weak self] _ in
+            guard let self, self.tabs.selectedSegmentIndex >= 0 else { return }
+            let kind = CollectionView.Kind.allCases[self.tabs.selectedSegmentIndex]
+            // After the control's own turn: its slide starts first.
+            DispatchQueue.main.async { self.switchTo(kind) }
+        }, for: .valueChanged)
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.addSubview(tabs)
+        NSLayoutConstraint.activate([
+            tabs.leadingAnchor.constraint(equalTo: tabBar.layoutMarginsGuide.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: tabBar.layoutMarginsGuide.trailingAnchor),
+            tabs.centerYAnchor.constraint(equalTo: tabBar.centerYAnchor),
+            tabs.heightAnchor.constraint(equalToConstant: 32),
+        ])
+        tabBar.preservesSuperviewLayoutMargins = true
+        tabBar.layer.zPosition = 20
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = collectionView
+        edge.edge = .top
+        tabBar.addInteraction(edge)
+        collectionView.addSubview(tabBar)
+        collectionView.contentInset.top = Self.tabBarHeight
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
@@ -92,6 +120,8 @@ final class CollectionViewController: UICollectionViewController {
         }
         snap = new
         current = CollectionSupport.currentView(new)
+        let index = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
+        if tabs.selectedSegmentIndex != index { tabs.selectedSegmentIndex = index }
         rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
         columns = CollectionSupport.columns(new, view: current)
         dateDef = current.kind == .calendar ? CollectionQuery.calendarDate(current, schema: new.schema) : nil
@@ -379,7 +409,6 @@ final class CollectionViewController: UICollectionViewController {
         if ip.section == 0 {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HeaderCell.id, for: ip) as! HeaderCell
             cell.configure(snap?.page, count: rows.count, total: snap?.rows.count ?? 0, kind: current.kind)
-            cell.onKind = { [weak self] kind in self?.switchTo(kind) }
             cell.onEditText = { [weak self] in self?.editText() }
             return cell
         }
@@ -421,11 +450,23 @@ final class CollectionViewController: UICollectionViewController {
     /// window behind this full-screen scroll view).
     private lazy var fades: [CAGradientLayer] = [CAGradientLayer(), CAGradientLayer()]
 
-    override func scrollViewDidScroll(_ scrollView: UIScrollView) { updateFades() }
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        placeTabBar()
+        updateFades()
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        placeTabBar()
         updateFades()
+    }
+
+    /// The switcher stays right under the navigation bar (and on screen when a wide table scrolls sideways).
+    private func placeTabBar() {
+        guard let cv = collectionView else { return }
+        tabBar.frame = CGRect(x: cv.contentOffset.x, y: cv.contentOffset.y + cv.safeAreaInsets.top,
+                              width: cv.bounds.width, height: Self.tabBarHeight)
+        if cv.subviews.last !== tabBar { cv.bringSubviewToFront(tabBar) }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -672,16 +713,13 @@ final class TableGridLayout: UICollectionViewLayout {
 
 // MARK: - Cells
 
-/// Under the large title: the start of the page's text (a tap edits it),
-/// the views as tabs (Table · List · Gallery, like Notion's view tabs), and
-/// the row count.
+/// Under the view switcher: the start of the page's text (a tap edits it)
+/// and the row count.
 private final class HeaderCell: UICollectionViewCell {
     static let id = "header"
     static let sizing = HeaderCell(frame: .zero)
     private let preview = UILabel()
-    private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
     private let count = UILabel()
-    var onKind: ((CollectionView.Kind) -> Void)?
     var onEditText: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -693,48 +731,23 @@ private final class HeaderCell: UICollectionViewCell {
         preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(editText)))
         preview.accessibilityTraits = .button
         preview.accessibilityHint = "Edits the page’s text"
-        for (i, kind) in CollectionView.Kind.allCases.enumerated() {
-            tabs.setImage(Self.tabImage(kind), forSegmentAt: i)
-        }
-        tabs.addAction(UIAction { [weak self] _ in
-            guard let self, self.tabs.selectedSegmentIndex >= 0 else { return }
-            self.onKind?(CollectionView.Kind.allCases[self.tabs.selectedSegmentIndex])
-        }, for: .valueChanged)
         count.font = .preferredFont(forTextStyle: .footnote)
         count.textColor = .tertiaryLabel
-        let stack = UIStackView(arrangedSubviews: [preview, tabs, count])
+        let stack = UIStackView(arrangedSubviews: [preview, count])
         stack.axis = .vertical
-        stack.spacing = 10
-        stack.setCustomSpacing(8, after: tabs)
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
-            tabs.heightAnchor.constraint(equalToConstant: 32),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    /// A tab: the view's symbol and name in one image (segments take an image or a title, not both).
-    private static func tabImage(_ kind: CollectionView.Kind) -> UIImage {
-        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
-        let symbol = UIImage(systemName: kind.symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))!
-        let text = NSAttributedString(string: kind.title, attributes: [.font: font])
-        let ts = text.size()
-        let size = CGSize(width: ceil(symbol.size.width + 5 + ts.width), height: ceil(max(symbol.size.height, ts.height)))
-        let image = UIGraphicsImageRenderer(size: size).image { _ in
-            symbol.withTintColor(.black).draw(at: CGPoint(x: 0, y: (size.height - symbol.size.height) / 2))
-            text.draw(at: CGPoint(x: symbol.size.width + 5, y: (size.height - ts.height) / 2))
-        }
-        let template = image.withRenderingMode(.alwaysTemplate)
-        template.accessibilityLabel = kind.title
-        return template
-    }
 
     @objc private func editText() { onEditText?() }
 
@@ -744,7 +757,6 @@ private final class HeaderCell: UICollectionViewCell {
         preview.text = text.isEmpty ? "Add text…" : text
         preview.textColor = text.isEmpty ? .tertiaryLabel : .secondaryLabel
         preview.isHidden = page == nil
-        tabs.selectedSegmentIndex = CollectionView.Kind.allCases.firstIndex(of: kind) ?? 0
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
     }
 }

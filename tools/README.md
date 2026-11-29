@@ -12,35 +12,83 @@ your notes.
 | `realinput.swift ime\|clicks <pid>` | Real 2-Set Korean typing next to hidden markers, and real clicks deep in the long note (HID `CGEvent`s + AX to place and read the caret). Run the app with `-BitInputSource com.apple.inputmethod.Korean.2SetKorean` |
 | `jumps.swift <pid>` | ⌘↓ / ⌘↑ with real key events; checks the caret stays visible |
 | `axdump.swift <pid>` | Dumps the AX tree (to find elements) |
+| `axedit.swift <pid> <find> <replace>` | Edits bit's open page through Accessibility (a normal, undoable edit in bit only; no keystrokes reach other apps). Used for sync latency and offline-merge tests |
+| `bench-typing.sh [runs]` | The Mac typing benchmark, N runs, Latin / Korean / structural p50s |
 
 Run a Swift script with `swift tools/<name>.swift …` or compile it with
 `swiftc -O`. HID events go to the frontmost app: the scripts bring bit to the
 front first and stop if they can't.
-| `axedit.swift <pid> <find> <replace>` | Edits bit's open page through Accessibility (a normal, undoable edit in bit only; no keystrokes reach other apps). Used for sync latency and offline-merge tests |
-| `bench-typing.sh [runs]` | The Mac typing benchmark, N runs, Latin / Korean / structural p50s |
 
 Note: the iOS Simulator's app is also a host process named `bit`; target the
 Mac app with `pgrep -f "Release/bit.app/Contents/MacOS/bit"`.
 
-`-BitBackground YES` launches the app without activating it, so checks run
-while you use the Mac (the typing benchmark uses it). `-BitShow spelling`,
-`tabletest`, `images -BitImages <dir>`, `print`, `export` drive M3 features
-without keystrokes and log what they find.
-
-M4 flags: `-BitSeedCollection N` (a "Big collection" with N rows), `-BitCollectionKind table|list|gallery|calendar`
-(the view shown), `-BitBench collection` (open, scroll sweep, sort + filter at N rows),
-`-BitSharePage "<title>[:snapshot|live|off]"` (share a page on a scratch vault without clicks).
-`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` adds the feature tour
-("Start here", pinned, and a page per feature) to whatever store it runs on;
-it skips if "Start here" already exists. Added to your own vault on 2026-11-29.
-
-M5 flags: `-BitSeedJournal N` (N daily notes before today, a few lines each, some tasks and a
-weekly repeating one), `-BitPage journal|tasks` (open the journal stream or Tasks),
-`-BitBench journal` (Mac: open the stream, then a scroll sweep over every day).
 Screen Time can shield bit's window from `shot.sh`; `-BitSnapshot <png> -BitQuitAfterSnapshot YES`
 draws the window from inside the app instead (stock checkboxes may be missing in it).
 
-M5 checks (Opus B): `-BitShow cursors` logs the cursor each overlay part resolves to
-(collection panes, `bit-view` blocks, the properties grid, tables); `-BitShow hits`
-sends in-process clicks (never system events) to their parts and logs what opened.
-`-BitDelayImages N` decodes photos N seconds late, to see the loading skeletons.
+## Launch flags
+
+Every flag the apps read, parsed once in `Apps/Shared/LaunchOptions.swift`. What a
+test launch does is decided in `Apps/Mac/LaunchHooks.swift` and `Apps/iOS/LaunchHooks.swift`.
+Use them on scratch stores only (`-BitDatabase`). Sync and share links don't start
+while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportMarkdown`).
+
+**Store and sync**
+
+| Flag | What it does |
+|---|---|
+| `-BitDatabase <path>` | A separate store (a relative path goes to tmp/). Its sync token lives in its own `meta` table, not the Keychain |
+| `-BitServer <url>` | The sync server (also read as a `BitServer` default), e.g. `http://127.0.0.1:8787` for `wrangler dev` |
+| `-BitDevSignIn YES` | Signs in without a browser (wrangler dev only) |
+| `-BitSyncLog YES` | Sync's log on stderr, and in `<database>.synclog` next to a scratch store |
+| `-BitSharePage "<title>[:snapshot\|live\|off]"` | Shares a page on a scratch vault without clicks (prints `BITSHARE`) |
+
+**Seeding** (`App.prepare`)
+
+| Flag | What it does |
+|---|---|
+| `-BitSeed YES` | The sample pages |
+| `-BitSeedExtra N` | N extra empty pages |
+| `-BitSeedCollection N` | A "Big collection" with N rows (M4 benchmark); the iPhone collection screen then logs its open and relayout times |
+| `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
+| `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
+
+**What shows**
+
+| Flag | What it does |
+|---|---|
+| `-BitPage <title>\|sample\|long\|today\|journal\|tasks` | The page (a title prefix) or place to open |
+| `-BitFont ny\|sf` | The editor font (Mac: for pages without their own; iPhone: every editor until its page's settings change); also the `-BitExportPDF` face |
+| `-BitAppearance dark\|light` | Dark or light, whatever the system uses |
+| `-BitBackground YES` | Mac: launches without activating, so checks run while you use the Mac (the typing benchmark uses it) |
+| `-BitCollectionKind table\|list\|gallery\|calendar` | The view every collection shows |
+| `-BitDelayImages N` | Images decode N seconds late, to see the loading skeletons |
+
+**Screenshots and checks** (Mac unless noted). One action per launch; when several
+are given, the first in this order wins: `-BitShow cursors|hits`,
+`-BitShow propreorder|addproperty`, `-BitSnapshot`, any other `-BitShow`,
+`-BitExportMarkdown`, `-BitExportPDF`, `-BitBench`. `-BitInputSource` combines with any of them.
+
+| Flag | What it does |
+|---|---|
+| `-BitShow cursors` | Logs the cursor each overlay part resolves to (collection panes, `bit-view` blocks, the properties grid, tables) |
+| `-BitShow hits` | Sends in-process clicks (never system events) to those parts and logs what opened |
+| `-BitShow propreorder\|addproperty` | The properties grid mid-drag, or the Add Property sheet completing "Ta" (with `-BitSnapshot <png>`, the sheet also goes to `<png>-sheet.png`). iPhone: the Reorder and Add Property sheets |
+| `-BitShow settings\|icon\|quickopen\|completion\|trash\|print\|export` | Opens that panel for a screenshot (`trash` first trashes two sample pages) |
+| `-BitShow newpage\|emptycaret\|spelling\|tabletest\|images` | M2/M3 checks that log what they find (`images` inserts the files in `-BitImages <dir>`) |
+| `-BitShow search\|journal\|tasks` | iPhone: the Library's search, the journal, Tasks |
+| `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
+| `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
+| `-BitQuitAfterSnapshot YES` | Quits after the snapshot |
+| `-BitCaretAfter <text> [-BitSelectThrough <text>]` | The caret after a text, or a selection through another (snapshots, `emptycaret`) |
+| `-BitScrollFraction 0…1` | How far down the page the snapshot is taken |
+| `-BitInputSource <id>` | This editor's input source, e.g. `com.apple.inputmethod.Korean.2SetKorean` (real-input tests; the system's isn't touched) |
+| `-BitTripTextKit1 YES` | The TextKit 1 guard self-test: touches `layoutManager`, logs, quits |
+
+**Benchmarks and exports**
+
+| Flag | What it does |
+|---|---|
+| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal` (`pagescroll` sweeps the `-BitPage` page). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
+| `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
+| `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
+| `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |

@@ -290,7 +290,7 @@ public enum HTMLRenderer {
 
         /// A `bit-view collection=p:<id> view=<kind>` block: the collection's
         /// rows as a table (or a list / cards), read-only.
-        func collectionView(_ info: String) -> String {
+        mutating func collectionView(_ info: String) -> String {
             var id: String?, kind = "table"
             for part in info.split(separator: " ") {
                 let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
@@ -300,7 +300,14 @@ public enum HTMLRenderer {
             }
             guard let id, let snap = options.collection(id) else { return "" }
             let view = snap.views.first { $0.id == kind || $0.kind.rawValue == kind } ?? CollectionView(kind: .table)
-            return HTMLRenderer.collectionHTML(snap, view: view)
+            var images: [String] = []
+            let html = HTMLRenderer.collectionHTML(snap, view: view) { src in
+                guard let url = options.image(src) else { return nil }
+                if src.hasPrefix("blob:") { images.append(String(src.dropFirst(5))) }
+                return url
+            }
+            blobs += images
+            return html
         }
 
         // MARK: Inline
@@ -393,10 +400,10 @@ public enum HTMLRenderer {
     // MARK: - Pieces
 
     /// A collection's rows under a view (sort and filter applied), read-only.
-    public static func collectionHTML(_ snap: CollectionSnapshot, view: CollectionView) -> String {
+    public static func collectionHTML(_ snap: CollectionSnapshot, view: CollectionView, image: (String) -> String? = { _ in nil }) -> String {
         let rows = CollectionQuery.apply(view, schema: snap.schema, rows: snap.rows)
         let columns = view.visible.map { keys in keys.compactMap { k in snap.schema.first { $0.key == k } } } ?? snap.schema
-        var out = "<div class=\"collection \(view.kind.rawValue)\"><p class=\"collection-title\">\(esc(snap.page.title))</p>"
+        var out = "<div class=\"collection cv-\(view.kind.rawValue)\"><p class=\"collection-title\">\(esc(snap.page.title))</p>"
         switch view.kind {
         case .table:
             out += "<div class=\"table\"><table><thead><tr><th>Name</th>"
@@ -412,8 +419,12 @@ public enum HTMLRenderer {
             out += "<ul class=\"rows\">"
             for r in rows {
                 let meta = columns.prefix(2).compactMap { c in r.value(c).flatMap { $0.isEmpty ? nil : propHTML($0) } }.joined(separator: " · ")
-                out += "<li><span class=\"row-title\">\(esc(r.displayTitle))</span>\(meta.isEmpty ? "" : " <span class=\"meta\">\(meta)</span>")"
-                if view.kind == .gallery, !r.preview.isEmpty { out += "<p class=\"preview\">\(esc(r.preview))</p>" }
+                out += "<li>"
+                if view.kind == .gallery {
+                    if let src = r.firstImage, let url = image(src) { out += "<img src=\"\(esc(url))\" alt=\"\" loading=\"lazy\">" }
+                    else if !r.preview.isEmpty { out += "<p class=\"preview\">\(esc(r.preview))</p>" }
+                }
+                out += "<span class=\"row-title\">\(esc(r.displayTitle))</span>\(meta.isEmpty ? "" : " <span class=\"meta\">\(meta)</span>")"
                 out += "</li>"
             }
             out += "</ul>"
@@ -521,6 +532,11 @@ public enum HTMLRenderer {
         .collection-title{font-weight:600;margin-bottom:.2em}
         ul.rows{list-style:none;padding:0}ul.rows li{padding:6px 0;border-top:1px solid var(--rule)}
         .meta{color:var(--secondary);font-size:.9em}.preview{color:var(--secondary);font-size:.9em;margin:.2em 0 0}
+        .cv-gallery ul.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+        .cv-gallery ul.rows li{border:1px solid var(--rule);border-radius:10px;padding:0 12px 10px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;min-height:150px}
+        .cv-gallery ul.rows li img{margin:0 -12px 8px;width:calc(100% + 24px);aspect-ratio:4/3;object-fit:cover}
+        .cv-gallery ul.rows li .preview{flex:1;margin:10px 0 8px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+        .cv-gallery .row-title{font-weight:600;display:block}.cv-gallery .meta{display:block}
         .footnotes{font-size:.88em;color:var(--secondary);margin-top:2.5em}
         .footnotes hr{margin:0 0 1em;width:30%}
         .fnref a{font-size:.75em;margin-left:1px}

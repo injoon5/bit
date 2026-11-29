@@ -15,6 +15,10 @@ public protocol SyncTransport: Sendable {
     /// Attachments (M3): upload once by SHA-256; download on demand.
     func putBlob(_ sha: String, data: Data, mime: String) async throws
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
+    /// Share links (M4): the rendered page and the blobs it shows; returns the
+    /// blobs the server doesn't have yet. Throws `.conflict` if another page holds the slug.
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String]
+    func deleteShare(_ slug: String) async throws
 }
 
 /// Fields and entities newer than the M2 server (M3). The engine sends them
@@ -61,9 +65,19 @@ public struct SyncSnapshot: Codable, Sendable {
     public var seq: Int
 }
 
-public enum SyncError: Error, Sendable, Equatable {
+public enum SyncError: Error, Sendable, Equatable, LocalizedError {
     case unauthorized
     case server(Int)
+    /// A share link another page already uses (409).
+    case conflict
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized: "Not signed in."
+        case .server(let s): "The server answered \(s)."
+        case .conflict: "That link is already used by another page."
+        }
+    }
 }
 
 /// The Worker at `base` (e.g. `https://bit.ij5.dev` or `http://127.0.0.1:8787`),
@@ -128,6 +142,30 @@ public struct HTTPSyncTransport: SyncTransport {
         if http?.statusCode == 401 { throw SyncError.unauthorized }
         guard http?.statusCode == 200 else { throw SyncError.server(http?.statusCode ?? 0) }
         return (data, http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
+    }
+
+    public func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String] {
+        var r = request("api/share/\(slug)")
+        r.httpMethod = "PUT"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        struct Body: Encodable { let pageId: String; let html: String; let blobs: [String] }
+        struct Reply: Decodable { let missing: [String]? }
+        r.httpBody = try JSONEncoder().encode(Body(pageId: pageId, html: html, blobs: Array(Set(blobs)).sorted()))
+        let (data, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SyncError.unauthorized }
+        if status == 409 { throw SyncError.conflict }
+        guard status == 200 else { throw SyncError.server(status) }
+        return (try? JSONDecoder().decode(Reply.self, from: data))?.missing ?? []
+    }
+
+    public func deleteShare(_ slug: String) async throws {
+        var r = request("api/share/\(slug)")
+        r.httpMethod = "DELETE"
+        let (_, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SyncError.unauthorized }
+        guard status == 204 || status == 404 else { throw SyncError.server(status) }
     }
 
     public func features() async -> Set<String> {

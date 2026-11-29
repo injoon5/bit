@@ -79,6 +79,32 @@ actor FakeVault: SyncTransport {
     }
 
     func remove(_ c: FakeConnection) { connections.removeAll { $0 === c } }
+
+    // Share links, as the Worker does them (M4): a claim per page, images
+    // copied from the blob store (missing ones reported), Off deletes.
+    struct Share { var pageId: String; var html: String; var images: Set<String> }
+    private(set) var shares: [String: Share] = [:]
+
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String] {
+        if let held = shares[slug], held.pageId != pageId, shareFieldSlug(held.pageId) == slug { throw SyncError.conflict }
+        let missing = blobs.filter { self.blobs[$0] == nil }
+        shares[slug] = Share(pageId: pageId, html: html, images: Set(blobs).subtracting(missing))
+        return missing
+    }
+
+    func deleteShare(_ slug: String) async throws { shares.removeValue(forKey: slug) }
+
+    /// The slug a page's synced `share` field names (the server reads its snapshot).
+    private func shareFieldSlug(_ pageId: String) -> String? {
+        guard let e = makeSnapshot().entities.first(where: { $0.id == pageId }), !e.deleted,
+              case .string(let s)? = e.fields["share"], e.fields["trashedAt"] == nil || e.fields["trashedAt"] == .null else { return nil }
+        return ShareSetting(s)?.slug
+    }
+
+    /// The share GC (the hourly alarm, without its grace period).
+    func collectShares() {
+        for (slug, share) in shares where shareFieldSlug(share.pageId) != slug { shares.removeValue(forKey: slug) }
+    }
 }
 
 final class FakeConnection: SyncConnection, @unchecked Sendable {
@@ -400,5 +426,73 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
             #expect(r.value(s[2]) == .number(288))          // read as the new type, not rewritten
             #expect(d.store.schema(forRow: row.id)?.count == 3)
         }
+    }
+
+    /// A share's whole life: Live uploads (with its image, uploaded first
+    /// when the server lacks it) and follows edits; another page can't take
+    /// its link; a custom link moves it; Off on one device removes it even
+    /// though the other device uploaded it (the GC), and Off on the device
+    /// that uploaded it deletes it at once.
+    @Test func shareLifecycle() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let render: ShareSync.Renderer = { page, slug in
+            HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
+        }
+        let shareA = ShareSync(store: a.store, transport: vault, render: render)
+        let png = Data((0..<2048).map { UInt8($0 % 13) })
+        let image = try await a.store.addBlob(png, mime: "image/png", name: "pic.png")
+        let sha = Store.sha256(png)
+        let page = try await a.store.createPage(body: "# Trip\nDay one\n\(image)\n")
+        try await a.store.setShare(page.id, ShareSetting(mode: .live, slug: "AbCdEfGhIjKlMnOpQrStUv"))
+        // Upload before sync ran: the image isn't on the server yet.
+        var pass = await shareA.reconcile()
+        #expect(pass.uploaded == ["AbCdEfGhIjKlMnOpQrStUv"])
+        var share = try #require(await vault.shares["AbCdEfGhIjKlMnOpQrStUv"])
+        #expect(share.html.contains("Day one") && share.images == [sha])
+        #expect(await vault.shares.count == 1)
+
+        // Nothing changed: nothing to do. An edit: Live uploads again.
+        pass = await shareA.reconcile()
+        #expect(pass.uploaded.isEmpty)
+        try await Task.sleep(for: .milliseconds(5))
+        try await a.store.updateBody(page.id, body: "# Trip\nDay one, then two\n\(image)\n")
+        pass = await shareA.reconcile()
+        #expect(pass.uploaded.count == 1)
+        share = try #require(await vault.shares["AbCdEfGhIjKlMnOpQrStUv"])
+        #expect(share.html.contains("then two"))
+        await settle([a, b])
+
+        // Another page can't take a link that's in use.
+        let other = try await b.store.createPage(title: "Other")
+        try await b.store.setShare(other.id, ShareSetting(mode: .snapshot, slug: "mine"))
+        await settle([a, b])
+        let shareB = ShareSync(store: b.store, transport: vault, render: render)
+        await #expect(throws: SyncError.conflict) { try await shareB.claim("AbCdEfGhIjKlMnOpQrStUv", for: other.id) }
+        // A custom link: claimed, then the old one goes.
+        try await shareA.claim("trip-2026", for: page.id)
+        await shareA.reconcile()
+        #expect(await vault.shares["AbCdEfGhIjKlMnOpQrStUv"] == nil)
+        #expect(await vault.shares["trip-2026"]?.pageId == page.id)
+        #expect(a.store.page(page.id)?.share == "live:trip-2026")
+
+        // Off on B (which never uploaded it): A deletes it when it syncs; the GC is the backstop.
+        await settle([a, b])
+        try await b.store.setShare(page.id, nil)
+        await settle([a, b])
+        await vault.collectShares()          // the share's page no longer points at it
+        #expect(await vault.shares["trip-2026"] == nil)
+        pass = await shareA.reconcile()
+        #expect(pass.deleted == ["trip-2026"])
+        // (A also uploaded B's shared page: any device without its own upload of a share puts it up.)
+        #expect(a.store.meta("share.uploaded." + page.id) == nil)
+
+        // Off on the device that uploaded: deleted at once.
+        await shareB.reconcile()
+        #expect(await vault.shares["mine"]?.pageId == other.id)
+        try await b.store.setShare(other.id, nil)
+        pass = await shareB.reconcile()
+        let left = await vault.shares
+        #expect(pass.deleted == ["mine"] && left.isEmpty)
     }
 }

@@ -20,9 +20,6 @@ final class ShareService {
     static let shared = ShareService()
 
     private var observation: StoreObservation?
-    private var pending: [String: Task<Void, Never>] = [:]
-    /// What this device last uploaded per page: `slug|updatedAt|mode`.
-    private static func metaKey(_ id: String) -> String { "share.uploaded." + id }
 
     /// The public URL of a slug.
     func url(_ slug: String) -> URL { SyncController.shared.server.appendingPathComponent("s/\(slug)") }
@@ -52,54 +49,31 @@ final class ShareService {
 
     private var latest: [SharedPageState] = []
 
-    /// Uploads what needs uploading; deletes what this device shared and no longer does.
+    /// The uploader for the signed-in server (BitKit's `ShareSync`).
+    private var sync: ShareSync? {
+        guard let token = SyncController.shared.credentials?.token else { return nil }
+        if let cached, cached.token == token { return cached.sync }
+        let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.shared.server, token: token),
+                          render: { page, slug in ShareService.render(page, slug: slug) })
+        cached = (token, s)
+        return s
+    }
+    private var cached: (token: String, sync: ShareSync)?
+    private var pass: Task<Void, Never>?
+
+    /// A change to a shared page: one pass after the edits settle (Live), or at once.
     private func reconcile(_ pages: [SharedPageState]) {
-        guard SyncController.shared.isSignedIn else { return }
-        let live = Set(pages.map(\.id))
-        for p in pages {
-            guard let setting = ShareSetting(p.share) else { continue }
-            let last = App.store.meta(Self.metaKey(p.id))?.split(separator: "|").map(String.init) ?? []
-            let lastSlug = last.first, lastTime = last.count > 1 ? Double(last[1]) ?? 0 : 0
-            if lastSlug != setting.slug {
-                if let old = lastSlug { Task { try? await self.delete(slug: old) } }      // the link changed
-                schedule(p.id, delay: 0)
-            } else if setting.mode == .live, p.updatedAt.timeIntervalSince1970 > lastTime + 0.5 {
-                schedule(p.id, delay: 2)
-            }
-        }
-        // Turned off (here or on another device): remove what this device put up.
-        for key in App.store.metaKeys(prefix: "share.uploaded.") {
-            let id = String(key.dropFirst("share.uploaded.".count))
-            guard !live.contains(id), let slug = App.store.meta(key)?.split(separator: "|").first.map(String.init) else { continue }
-            Task {
-                do {
-                    try await self.delete(slug: slug)
-                    App.store.setMeta(key, nil)
-                } catch { /* offline: the next change retries, the server GC is the backstop */ }
-            }
+        pass?.cancel()
+        pass = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let sync = self?.sync else { return }
+            await sync.reconcile()
         }
     }
 
-    private func schedule(_ id: String, delay: Double) {
-        pending[id]?.cancel()
-        pending[id] = Task { [weak self] in
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard !Task.isCancelled else { return }
-            try? await self?.publish(id)
-        }
-    }
-
-    /// Renders and uploads the page now (Update Snapshot, and the automatic uploads).
+    /// Update Snapshot.
     func publish(_ id: String) async throws {
-        guard let page = App.store.page(id), let setting = ShareSetting(page.share) else { return }
-        let (html, blobs) = Self.render(page, slug: setting.slug)
-        var missing = try await put(slug: setting.slug, pageId: id, html: html, blobs: blobs)
-        if !missing.isEmpty {
-            // Images the server doesn't have yet: upload them, then once more.
-            try await uploadBlobs(missing)
-            missing = try await put(slug: setting.slug, pageId: id, html: html, blobs: blobs)
-        }
-        App.store.setMeta(Self.metaKey(id), "\(setting.slug)|\(page.updatedAt.timeIntervalSince1970)|\(setting.mode.rawValue)")
+        try await sync?.publish(id)
     }
 
     // MARK: - Rendering
@@ -149,50 +123,6 @@ final class ShareService {
         return svg.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // MARK: - HTTP
-
-    private func request(_ path: String, method: String) throws -> URLRequest {
-        guard let token = SyncController.shared.credentials?.token else { throw SyncError.unauthorized }
-        var r = URLRequest(url: SyncController.shared.server.appendingPathComponent(path))
-        r.httpMethod = method
-        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        r.timeoutInterval = 30
-        return r
-    }
-
-    /// `PUT /api/share/<slug>`: returns the blobs the server didn't have.
-    private func put(slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String] {
-        var r = try request("api/share/\(slug)", method: "PUT")
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: ["pageId": pageId, "html": html, "blobs": Array(Set(blobs))])
-        let (data, response) = try await URLSession.shared.data(for: r)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 409 { throw ShareError.slugTaken }
-        guard status == 200 else { throw SyncError.server(status) }
-        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["missing"] as? [String] ?? []
-    }
-
-    func delete(slug: String) async throws {
-        let r = try request("api/share/\(slug)", method: "DELETE")
-        let (_, response) = try await URLSession.shared.data(for: r)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 204 || status == 404 else { throw SyncError.server(status) }
-    }
-
-    private func uploadBlobs(_ shas: [String]) async throws {
-        guard let token = SyncController.shared.credentials?.token else { return }
-        let transport = HTTPSyncTransport(base: SyncController.shared.server, token: token)
-        for sha in shas {
-            guard let url = App.store.localBlob(sha), let data = try? Data(contentsOf: url) else { continue }
-            try await transport.putBlob(sha, data: data, mime: App.store.blob(sha)?.mime ?? "application/octet-stream")
-        }
-    }
-
-    enum ShareError: LocalizedError {
-        case slugTaken
-        var errorDescription: String? { "That link is already used by another page." }
-    }
-
     // MARK: - Changing the setting (Aa ▸ Share)
 
     /// Off / Snapshot / Live; a new link gets a random 22-character slug.
@@ -204,11 +134,9 @@ final class ShareService {
         return setting
     }
 
-    /// A link you choose (`bit.ij5.dev/s/<slug>`): checked on the server first.
+    /// A link you choose (`bit.ij5.dev/s/<slug>`): claimed on the server first.
     func setSlug(_ slug: String, for id: String) async throws {
-        guard ShareSetting.isValid(slug), let page = App.store.page(id), let current = ShareSetting(page.share) else { return }
-        let (html, blobs) = Self.render(page, slug: slug)
-        _ = try await put(slug: slug, pageId: id, html: html, blobs: blobs)      // claims it, or throws slugTaken
-        try await App.store.setShare(id, ShareSetting(mode: current.mode, slug: slug))
+        guard let sync else { throw SyncError.unauthorized }
+        try await sync.claim(slug, for: id)
     }
 }

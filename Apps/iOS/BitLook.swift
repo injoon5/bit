@@ -3,8 +3,8 @@ import BitKit
 import BitTextKit
 
 /// Pieces of the editor's own look, for screens outside the text: the task
-/// checkbox and the list bullet (drawn by the editor's own `ListMarks` at the
-/// iPhone's body size), and the words a task's date reads as.
+/// checkbox and the list bullet, drawn by the editor's own `ListMarks` at the
+/// iPhone's body size.
 enum BitLook {
     /// The iPhone editor's body size and its list geometry.
     static let bodySize: CGFloat = EditorTheme.iPhone.bodySize
@@ -33,20 +33,6 @@ enum BitLook {
             asset.register(image, with: traits)
         }
         return asset.image(with: UITraitCollection.current).withRenderingMode(.alwaysOriginal)
-    }
-
-    /// A task's date in words: Today, Tomorrow, Yesterday, else a short date
-    /// (with the weekday within the coming week, the year when it isn't this one).
-    static func dueWords(_ iso: String, today: String = DailyNotes.today()) -> String {
-        if iso == today { return "Today" }
-        if iso == DailyNotes.adding(days: 1, to: today) { return "Tomorrow" }
-        if iso == DailyNotes.adding(days: -1, to: today) { return "Yesterday" }
-        guard let date = DailyNotes.date(fromISO: iso) else { return iso }
-        if iso > today, iso <= DailyNotes.adding(days: 6, to: today) {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        if iso.prefix(4) == today.prefix(4) { return date.formatted(.dateTime.month(.abbreviated).day()) }
-        return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 }
 

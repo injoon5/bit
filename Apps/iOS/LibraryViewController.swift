@@ -54,9 +54,6 @@ final class LibraryViewController: UICollectionViewController {
             self?.applySnapshot()
         })
         startAgenda()
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startAgenda() }
-        }
     }
 
     /// The Recent row scrolls sideways in its own scroll view, which clips to
@@ -83,7 +80,7 @@ final class LibraryViewController: UICollectionViewController {
     }
 
     private func startAgenda() {
-        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+        agendaObservation = App.store.observeTodaysAgenda { [weak self] tasks in
             guard let self else { return }
             todayTasks = (tasks.filter(\.checked).count, tasks.count)
             var snap = dataSource.snapshot()

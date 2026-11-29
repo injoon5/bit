@@ -126,8 +126,13 @@ import Testing
         // Another day: only what is dated that day, nothing overdue.
         #expect(store.agenda("2026-11-25", today: "2026-11-29").map(\.text) == ["Return book"])
         // Checking from the agenda: a line is ticked, a row takes its Done option.
-        for item in today where item.text != "Today's" { try await store.complete(item) }
+        for item in today where item.text != "Today's" { try await store.toggle(item) }
         #expect(store.agenda("2026-11-29", today: "2026-11-29").map(\.text) == ["Today's"])
+        // Unchecking a done row (the Mac footer's box) opens it again.
+        let returned = try #require(store.agenda("2026-11-25", today: "2026-11-29").first)
+        #expect(returned.checked)
+        try await store.toggle(returned)
+        #expect(Set(store.agenda("2026-11-29", today: "2026-11-29").map(\.text)) == ["Return book", "Today's"])
     }
 
     /// Search finds property values (M4, 3-4), with the property in the snippet.

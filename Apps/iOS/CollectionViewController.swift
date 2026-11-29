@@ -525,21 +525,46 @@ final class CollectionViewController: UICollectionViewController {
 
     // MARK: - Calendar (2-3)
 
+    /// A new chosen day (or month): the grid updates in place (a crossfade for
+    /// a month), the day's rows under it are swapped without moving the grid.
+    private func selectDay(_ iso: String, cell: CalendarMonthCell?, animated: Bool) {
+        let before = dayRows.count
+        selectedDay = iso
+        cell?.configure(month: month, byDay: byDay, selected: iso, firstWeekday: JournalSettings.firstWeekday, animated: animated)
+        let after = dayRows.count
+        UIView.performWithoutAnimation {
+            collectionView.performBatchUpdates {
+                collectionView.deleteItems(at: (1...(before + 1)).map { IndexPath(item: $0, section: 1) })
+                collectionView.insertItems(at: (1...(after + 1)).map { IndexPath(item: $0, section: 1) })
+            }
+        }
+    }
+
     private func calendarCell(at ip: IndexPath) -> UICollectionViewCell {
         if ip.item == 0 {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: CalendarMonthCell.id, for: ip) as! CalendarMonthCell
             cell.configure(month: month, byDay: byDay, selected: selectedDay, firstWeekday: JournalSettings.firstWeekday)
-            cell.onPick = { [weak self] iso in
-                self?.selectedDay = iso
-                self?.collectionView.reloadData()
+            cell.onPick = { [weak self, weak cell] iso in
+                guard let self else { return }
+                // A neighbouring month's day: go to its month.
+                if !iso.hasPrefix(String(format: "%04d-%02d", self.month.year, self.month.month)) {
+                    self.month = MonthGrid.containing(iso, firstWeekday: JournalSettings.firstWeekday)
+                    self.selectDay(iso, cell: cell, animated: true)
+                } else {
+                    self.selectDay(iso, cell: cell, animated: false)
+                }
             }
-            cell.onMonth = { [weak self] delta in
+            cell.onMonth = { [weak self, weak cell] delta in
                 guard let self else { return }
                 self.month = self.month.adding(months: delta, firstWeekday: JournalSettings.firstWeekday)
                 // The chosen day follows: today in its month, else the 1st.
                 let today = DailyNotes.today()
-                self.selectedDay = self.month.cells.contains(today) ? today : (self.month.cells.compactMap { $0 }.first ?? today)
-                UIView.performWithoutAnimation { self.collectionView.reloadData() }
+                self.selectDay(self.month.cells.contains(today) ? today : (self.month.cells.compactMap { $0 }.first ?? today), cell: cell, animated: true)
+            }
+            cell.onToday = { [weak self, weak cell] in
+                guard let self else { return }
+                self.month = MonthGrid.containing(DailyNotes.today(), firstWeekday: JournalSettings.firstWeekday)
+                self.selectDay(DailyNotes.today(), cell: cell, animated: true)
             }
             return cell
         }

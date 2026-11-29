@@ -5,7 +5,7 @@
 > Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
-> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-22 are in §15c; the deploy to bit.ij5.dev waits on Access (§17). The M3 plan is in §18.
+> **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-29 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
 
@@ -261,7 +261,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | P | **Prototypes (now).** HTML mockups → you pick → I make a second round of variants of your picks |
 | M0 ✓ | Spikes: TextKit 2 live-preview editor (Korean IME next to hidden markers, 20k-word scroll stability, tap-to-caret accuracy, TextKit 1 fallback guard), Typst → PDF on iOS, DO WebSocket echo. **Done**: [results](research/m0/results.md) |
 | M1 ✓ | Mac + iPhone, local only: store, tree, daily notes, links + completion, backlinks, search, per-page settings, export. **Done**: [results](research/m1/results.md), follow-ups in §16 |
-| M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Built**: [results](research/m2/results.md); deploy pending (§17) |
+| M2 ✓ | Sync: outbox → Vault DO over WebSocket, per-field LWW + 3-way body merge, tombstones, snapshot + compaction, Access + device tokens, Settings ▸ Devices, Revert To; M1 follow-ups. No APNs (free account). **Deployed** at bit.ij5.dev: [results](research/m2/results.md) |
 | M3 | Tables, slash commands, print themes (Essay / Report), math, images + R2 attachments. Plan in §18 |
 | M4 | Collections (table / list / gallery) + share links + read-only web view |
 | M5 | Agent API (CLI + MCP, remote) |
@@ -390,6 +390,13 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M2-20 | Sends wait ~0.8 s after local writes settle | Typing doesn't become one op per save; ~1–1.2 s end to end is within §0.3 |
 | M2-21 | `bit-sync-probe` (M0) removed | The engine tests and the end-to-end run replace it |
 | M2-22 | Settings is a SwiftUI form: bit ▸ Settings… (⌘,) on the Mac, Library ⋯ ▸ Settings on iPhone: Sync (sign in/out) and Devices (remove) | The plan allows SwiftUI for Settings |
+| M2-23 | iPhone Journal: a small custom month grid (44 pt rows, a dot under days with a note, today in the accent color, swipe or chevrons), in a sheet that fits the month | `UICalendarView`'s ~67 pt rows can't be changed, and the inline date picker can't mark days; you allowed a custom component |
+| M2-24 | iPhone Aa sheet: two font tiles that preview themselves, the width segmented control, counts; every small sheet (`FittingSheet`) is exactly its content's height | Your note: too much empty space |
+| M2-25 | Keyboard bar gets `#` (paragraph → H2 → H3 → paragraph); all tools are equal 46 pt circles | Your notes: add #; icons looked off-center |
+| M2-26 | `[[` suggestions: pills align to the top; **New Page** / **Create "…"** is a button pinned at the trailing end, always there | Your note |
+| M2-27 | iPhone Library: drag a page to reorder or nest it (diffable reordering); Move… stays in the menus | Your note: move pages |
+| M2-28 | Access application "bit sign-in" covers only `bit.ij5.dev/api/auth`, ij5.dev login only (instant auth), your reusable "hl owner (no puzzle sign-in)" policy; the Worker runs only on the custom domain (`workers_dev: false`) | Defense in depth; one login path |
+| M2-29 | iPhone search: closing doesn't rebuild the results list during the dismiss animation | The hitch you saw on ✕ |
 
 ## 16. M1 plan (done)
 
@@ -448,7 +455,7 @@ Carry-overs from M0 (run on an unlocked Mac): real 2-Set (and 3-Set, if you enab
 
 ## 17. M2 plan: sync (built; deploy pending)
 
-**Status:** everything below is built and tested locally (Mac + iPhone Simulator against `wrangler dev`, [results](research/m2/results.md)). Decision 1: no paid program, so no APNs (M2-13). Decision 2: ij5.dev is an OIDC provider (issuer `https://ij5.dev`, one client: Access). Left: deploy the Worker with `bit.ij5.dev` as custom domain, create the Access application for `bit.ij5.dev/api/auth`, set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`, then the real-iPhone run.
+**Status:** built, tested locally (Mac + iPhone Simulator against `wrangler dev`) and **deployed** at `bit.ij5.dev` with the Access application "bit sign-in" (M2-28). [Results](research/m2/results.md). Decision 1: no paid program, so no APNs (M2-13). Decision 2: ij5.dev is an OIDC provider (issuer `https://ij5.dev`, one client: Access).
 
 Goal: edits on one device show up on the other within a couple of seconds, offline edits merge, nothing is lost. The store already writes every change to the outbox (M1-2), the editor already merges changes made elsewhere (M1-8), and the M0 server spike already sequences ops. M2 connects them.
 

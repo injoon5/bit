@@ -1,7 +1,7 @@
 # M2 results (M1 follow-ups + sync), 2026-11-29
 
 Machine: macOS 27.3, Xcode 27.3 beta 2, Swift 6.4.4, wrangler 4.169.0. iPhone 17 Simulator (iOS 27.3); physical iPhone 17 for the follow-up checks.
-Branch `m2` (from `m1`). Decisions M2-1…M2-22 are in PLAN §15c.
+Branch `m2` (from `m1`). Decisions M2-1…M2-29 are in PLAN §15c.
 
 Raw data: [bench-mac-release.json](bench-mac-release.json). Screenshots: [screenshots/before](screenshots/before) and [screenshots/after](screenshots/after).
 
@@ -63,7 +63,25 @@ The before shots showed real bugs, not just style: the **Aa popover and the icon
 Screenshots are taken with ScreenCaptureKit filtered to bit's own windows (`tools/shot.swift`), so other apps never appear in them (M2-6). The clipped glass of Open Quickly isn't captured that way, so that one is a screen capture, taken only while bit is frontmost.
 
 ### 3. iPhone link pill and search stutter
-A Release build is on your iPhone 17. These two need your hands, and are **waiting on your answer**. The Simulator doesn't reproduce either.
+Checked by you on the iPhone 17:
+- **Link pill:** gone.
+- **Search:** opening is fine, but closing (✕) still hitched. Closing clears the field, and the results list was rebuilt during the dismiss animation; it no longer is (M2-29). The new build is on the phone; it isn't profiled on the device yet.
+
+### Your notes during M2 (all done)
+| Note | Change |
+|---|---|
+| Keyboard bar: drop the black background | The bar is a view of the page pinned above the keyboard (M2-7) |
+| Add `#` to it; icons not centered | `#` cycles H2/H3; all tools are equal circles (M2-25) |
+| Suggestions: align to top; create a new page from here | Top-aligned pills; a pinned New Page / Create button (M2-26) |
+| Journal: tighter; too much space between dates; dot placement | A compact custom month grid with the dot in its own space (M2-23) |
+| Redesign the Aa sheet | Font tiles + width + counts, sized to content (M2-24) |
+| Move pages | Drag in the Library (M2-27) |
+| Recent doesn't match | Its header and card corners match the lists |
+| Mac: count at default size | The sidebar count uses the row's size |
+| Mac: Open Quickly centered; corners; smaller icon picker; completion placement | M2-2, M2-3, M2-4 |
+| Daily notes: redesign going back and forth | A todo for later (PLAN §16) |
+
+[iphone-journal.png](screenshots/after/iphone-journal.png) · [iphone-aa-sheet.png](screenshots/after/iphone-aa-sheet.png)
 
 ### 4. Per-keystroke work (M2-8)
 I profiled each keystroke. The completion-trigger check costs ~0 ms. The caret-visibility rect (`ensureLayout` + segment enumeration) costs ~1 ms when timed alone, but it mostly *moves* layout work that display does anyway. Removing it entirely saves only ~0.1 ms for Latin typing. A cheaper "is the paragraph visible" fast path was *slower* (it forced its own layout), so it was dropped.
@@ -141,7 +159,13 @@ Two scratch stores. Edits on the Mac went through Accessibility (`tools/axedit`,
 2. **App Nap stalls the Mac's save timer.** An edit made while bit is in the background (dictation, an agent, or this test) saved only after tens of seconds. Fix: a page edited while the app is inactive saves right away, and the Mac holds a user-initiated activity while the outbox has unsent rows.
 3. **Two devices appending to today's note conflicted** (found by the tests). Pure insertions at the same spot now keep both, the older first (M2-12).
 
+### Deployed
+- The Worker `bit-server` is on `bit.ij5.dev` (custom domain; workers.dev is off). Smoke test:
+  - `/api/health` → 200;
+  - `/api/auth/device` → 302 to the Access login at `injoon5.cloudflareaccess.com`;
+  - every other route without a token → 401.
+- The Access application "bit sign-in" covers only `bit.ij5.dev/api/auth`: ij5.dev OIDC only (instant auth), with your "hl owner (no puzzle sign-in)" policy. The Worker checks the Access JWT against team `injoon5` and the app's AUD tag.
+
 ### Not done yet
-- **Deploy** to `bit.ij5.dev` and the real-iPhone run: waiting on your OK and the Access application, because my wrangler login has no Zero Trust permissions.
 - **Mac Keychain on an ad-hoc signed build:** the token lives in the legacy (file) keychain. Each rebuild changes the code signature, so macOS may ask once to allow access. Sign the Mac app with your team to make that stable.
 - **3-Set Korean** is still untested (not enabled).

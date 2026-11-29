@@ -166,6 +166,24 @@ Two scratch stores. Edits on the Mac went through Accessibility (`tools/axedit`,
   - every other route without a token → 401.
 - The Access application "bit sign-in" covers only `bit.ij5.dev/api/auth`: ij5.dev OIDC only (instant auth), with your "hl owner (no puzzle sign-in)" policy. The Worker checks the Access JWT against team `injoon5` and the app's AUD tag.
 
+### Against bit.ij5.dev: Mac (scratch store) + your iPhone 17
+- **Sign-in through Access:** both devices went through ij5.dev (instant auth, your owner policy). The iPhone uploaded its notes: 19 pages, including 4 daily notes. Today's note existed on both and resolved without a conflict.
+- **Round trip to production:** push → ack 77–86 ms (from Korea). A page made on the Mac was on the phone at the next check.
+- **Offline merge on the real phone:**
+  - the iPhone in Airplane Mode changed line Three; the Mac changed line One;
+  - when the phone came back, it received the Mac's edit and merged both, with 0 conflicts and no revision;
+  - its merged version reached the Mac when bit came to the front, and both copies are identical:
+
+  ```
+  One: written on the Mac, while the phone was offline.
+  Two: shared line.
+  Three: written on the phone, offline.
+  ```
+- **Two bugs found on the device (fixed and installed):**
+  1. **Sign-in crashed the Mac.** `ASWebAuthenticationSession` calls back on a background XPC queue, and the closure was inferred main-actor (the app's default isolation), so Swift's isolation check trapped. The Simulator happened to call back on main. The completion is now an explicit `@Sendable` closure.
+  2. **Sync stayed stopped after a quick return.** Going to the background flushes for up to 8 s, then stops the socket. If you came back within those seconds, the stop still ran, so the phone merged but didn't send until the next background/foreground cycle. Now it stops only if the app is still in the background, and coming to the foreground also cuts any reconnect backoff.
+- **Cleanup:** "Sync test" is in the Trash on both devices (30 days, or Delete Now). The scratch Mac device was revoked; only your iPhone stays signed in.
+
 ### Not done yet
 - **Mac Keychain on an ad-hoc signed build:** the token lives in the legacy (file) keychain. Each rebuild changes the code signature, so macOS may ask once to allow access. Sign the Mac app with your team to make that stable.
 - **3-Set Korean** is still untested (not enabled).

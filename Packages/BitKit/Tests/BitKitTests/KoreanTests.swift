@@ -39,4 +39,31 @@ import Testing
         #expect(issue.map { (line as NSString).substring(with: NSRange($0.range)) } == "할수있")
         #expect(KoreanCheck.check(line, accepted: { $0 == "할수있" }).isEmpty)
     }
+
+    /// Korean search: spacing is ignored for Hangul, 초성 matches bodies,
+    /// and the snippet shows the text as written.
+    @Test func searchIgnoresSpacingAndMatchesChoseongInBodies() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-ko-\(UUID().uuidString)")
+        let store = try Store(url: dir.appendingPathComponent("bit.sqlite"))
+        let a = try await store.createPage(body: "# 메모\n이번 주에는 **할 수 있다**고 믿는다.\n")
+        let b = try await store.createPage(body: "# Trip\n도쿄 여행 준비물 챙기기\n")
+        let c = try await store.createPage(body: "# English\nplain words only\n")
+
+        let spaced = store.search("할수있다")
+        #expect(spaced.map(\.id) == [a.id])
+        #expect(spaced.first?.snippet.contains("할 수 있다") == true)
+        #expect(store.search("ㄷㅋ").map(\.id) == [b.id])
+        #expect(store.search("ㅈㅂㅁ").first?.snippet.contains("준비물") == true)
+        #expect(store.search("여행준비").map(\.id) == [b.id])
+        #expect(store.search("plain").map(\.id) == [c.id])
+        #expect(store.search("도쿄").map(\.id) == [b.id])
+
+        // An edit reindexes; a delete for good removes the shadow row.
+        try await store.updateBody(b.id, body: "# Trip\n오사카로 바뀜\n")
+        #expect(store.search("ㄷㅋ").isEmpty)
+        try await store.trash(a.id)
+        try await store.deleteForever(a.id)
+        let rows = try await store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM page_search") }
+        #expect(rows == 2)
+    }
 }

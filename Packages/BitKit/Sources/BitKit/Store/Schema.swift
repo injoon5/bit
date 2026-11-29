@@ -105,6 +105,32 @@ enum Schema {
                 CREATE INDEX outbox_sent ON outbox(sentAt, seq);
                 """)
         }
+        m.registerMigration("v3-search") { db in
+            // Korean search (M3-2): each page's plain text without spaces
+            // (할수있다 finds 할 수 있다) and as 초성 (ㄷㅋ finds 도쿄 in a body).
+            // Rows are written by Store.reindex (the forms need Swift); deletes
+            // follow the page. The page's own trigram index stays as it is.
+            try db.execute(sql: """
+                CREATE TABLE page_search (rowid INTEGER PRIMARY KEY, noSpace TEXT NOT NULL, choseong TEXT NOT NULL);
+                CREATE VIRTUAL TABLE page_search_fts USING fts5(
+                    noSpace, choseong, content='page_search', content_rowid='rowid', tokenize='trigram'
+                );
+                CREATE TRIGGER page_search_ai AFTER INSERT ON page_search BEGIN
+                    INSERT INTO page_search_fts(rowid, noSpace, choseong) VALUES (new.rowid, new.noSpace, new.choseong);
+                END;
+                CREATE TRIGGER page_search_ad AFTER DELETE ON page_search BEGIN
+                    INSERT INTO page_search_fts(page_search_fts, rowid, noSpace, choseong) VALUES ('delete', old.rowid, old.noSpace, old.choseong);
+                END;
+                CREATE TRIGGER page_search_page_ad AFTER DELETE ON page BEGIN
+                    DELETE FROM page_search WHERE rowid = old.rowid;
+                END;
+                """)
+            for row in try Row.fetchAll(db, sql: "SELECT rowid, body FROM page") {
+                let forms = PageText.searchForms(row["body"])
+                try db.execute(sql: "INSERT INTO page_search(rowid, noSpace, choseong) VALUES (?, ?, ?)",
+                               arguments: [row["rowid"] as Int64, forms.noSpace, forms.choseong])
+            }
+        }
         return m
     }
 }

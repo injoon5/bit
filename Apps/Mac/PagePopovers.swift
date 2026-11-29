@@ -86,6 +86,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         let stats = NSTextField(labelWithString: PageText.stats(text).detail)
         stats.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         stats.textColor = .secondaryLabelColor
+        stats.maximumNumberOfLines = 0
 
         let focusLabel = NSTextField(labelWithString: "Focus Mode")
         let focusHint = NSTextField(labelWithString: "Dims everything but the text in this window.")

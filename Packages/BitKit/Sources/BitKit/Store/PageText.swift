@@ -94,6 +94,12 @@ public enum PageText {
         public var charactersWithoutSpaces = 0
         public var hangul = 0
         public var latinWords = 0
+        /// 원고지 rows (20 squares each): every paragraph starts with an
+        /// indented square and starts a new row, like on real manuscript paper.
+        public var manuscriptRows = 0
+
+        /// 원고지 매수: sheets of 200 squares (10 rows of 20).
+        public var manuscriptSheets: Int { max(1, (manuscriptRows + 9) / 10) }
 
         /// More Hangul syllables than Latin words: lead with characters.
         public var isMostlyKorean: Bool { hangul > 0 && hangul >= latinWords }
@@ -108,10 +114,11 @@ public enum PageText {
             isMostlyKorean ? Self.plural(characters, "character") : Self.plural(words, "word")
         }
 
-        /// The Aa sheet's line.
+        /// The Aa sheet's lines (Korean pages add 원고지 매수, in English).
         public var detail: String {
             isMostlyKorean
-                ? "\(Self.plural(characters, "character")) · \(charactersWithoutSpaces.formatted()) without spaces · \(readingMinutes) min read"
+                ? "\(Self.plural(characters, "character")) · \(charactersWithoutSpaces.formatted()) without spaces · \(readingMinutes) min read\n"
+                    + "\(Self.plural(manuscriptSheets, "manuscript sheet")) of 200 characters"
                 : "\(Self.plural(words, "word")) · \(Self.plural(characters, "character")) · \(readingMinutes) min read"
         }
 
@@ -123,6 +130,7 @@ public enum PageText {
         let lines = plainLines(body).filter { if case .codeFence = $0.1 { return false }; return true }
         // Line breaks aren't characters (as in Word and Korean 글자 수 counters).
         for (text, _) in lines {
+            if !text.isEmpty { s.manuscriptRows += (text.count + 1 + 19) / 20 }
             var inWord = false, wordHasLatin = false
             for ch in text {
                 s.characters += 1
@@ -168,17 +176,72 @@ public enum PageText {
         return joined.count > maxLength ? String(joined.prefix(maxLength)) + "…" : joined
     }
 
-    /// Plain text around the first occurrence of `query` in the body (not the title).
+    /// Plain text around the first occurrence of `query` in the body (not the
+    /// title). Hangul terms ignore spacing and 초성 terms match initials, like search.
     public static func snippet(_ body: String, matching query: String, radius: Int = 48) -> String {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return "" }
         for (i, (text, _)) in plainLines(body).enumerated() where i > 0 {
-            guard let r = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
+            guard let r = looseRange(of: needle, in: text) else { continue }
             let start = text.index(r.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
             let end = text.index(r.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex
             return (start > text.startIndex ? "…" : "") + text[start..<end] + (end < text.endIndex ? "…" : "")
         }
         return ""
+    }
+
+    // MARK: - Korean search forms (M3-2)
+
+    /// Whether a term is only 초성 (compatibility consonant jamo: ㄷㅋ).
+    public static func isChoseong(_ term: String) -> Bool {
+        !term.isEmpty && term.unicodeScalars.allSatisfy { (0x3131...0x314E).contains($0.value) }
+    }
+
+    static func hasHangul(_ s: String) -> Bool {
+        s.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x318E).contains($0.value) }
+    }
+
+    private static let choseongTable: [Character] = Array("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
+
+    /// A syllable's initial (도 → ㄷ); any other character as is.
+    static func choseong(_ c: Character) -> Character {
+        guard let v = c.unicodeScalars.first?.value, c.unicodeScalars.count == 1, (0xAC00...0xD7A3).contains(v) else { return c }
+        return choseongTable[Int(v - 0xAC00) / 588]
+    }
+
+    /// What the search shadow index stores for a body: its plain text with
+    /// every space removed (so 할수있다 finds 할 수 있다), and the same with
+    /// each Hangul syllable replaced by its initial (so ㄷㅋ finds 도쿄 in a body).
+    public static func searchForms(_ body: String) -> (noSpace: String, choseong: String) {
+        let plain = plainLines(body).filter { if case .codeFence = $0.block { return false }; return true }.map(\.text).joined(separator: " ")
+        let compact = String(nfc(plain).filter { !$0.isWhitespace }).lowercased()
+        return (compact, String(compact.map(choseong)))
+    }
+
+    /// `needle` in `text`, ignoring spaces in `text` when the needle has Hangul,
+    /// and matching syllables by their initials when the needle is 초성.
+    public static func looseRange(of needle: String, in text: String) -> Range<String.Index>? {
+        if let r = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) { return r }
+        let chos = isChoseong(needle)
+        guard chos || hasHangul(needle) else { return nil }
+        let n = Array(needle.lowercased().filter { !$0.isWhitespace })
+        guard !n.isEmpty else { return nil }
+        var start = text.startIndex
+        while start < text.endIndex {
+            if !text[start].isWhitespace {
+                var i = start, k = 0
+                while i < text.endIndex, k < n.count {
+                    let c = Character(text[i].lowercased())
+                    if c.isWhitespace { i = text.index(after: i); continue }
+                    guard c == n[k] || (chos && choseong(c) == n[k]) else { break }
+                    k += 1
+                    i = text.index(after: i)
+                }
+                if k == n.count { return start..<i }
+            }
+            start = text.index(after: start)
+        }
+        return nil
     }
 
     // MARK: - Index

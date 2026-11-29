@@ -123,6 +123,13 @@ public actor Store {
     }
 
     static func reindex(_ page: Page, db: Database) throws {
+        // Korean search forms (delete + insert, so the FTS triggers see both).
+        if let rowid = try Int64.fetchOne(db, sql: "SELECT rowid FROM page WHERE id = ?", arguments: [page.id]) {
+            let forms = PageText.searchForms(page.body)
+            try db.execute(sql: "DELETE FROM page_search WHERE rowid = ?", arguments: [rowid])
+            try db.execute(sql: "INSERT INTO page_search(rowid, noSpace, choseong) VALUES (?, ?, ?)",
+                           arguments: [rowid, forms.noSpace, forms.choseong])
+        }
         try db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [page.id])
         try db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [page.id])
         let (links, tasks) = PageText.index(page.body)
@@ -465,26 +472,41 @@ public actor Store {
 
     /// Search for quick open (PLAN §16.1): FTS5 trigram for terms of 3+
     /// characters, a plain LIKE for shorter ones (trigram can't index them;
-    /// 2-syllable Korean words are common). Title hits first, then recent.
+    /// 2-syllable Korean words are common). Korean (M3-2): a term with Hangul
+    /// ignores spacing (할수있다 finds 할 수 있다) and a 초성 term (ㄷㅋ) matches
+    /// syllable initials, both through the `page_search` shadow index.
+    /// Title hits first, then recent.
     public nonisolated func search(_ query: String, limit: Int = 50) -> [SearchResult] {
         let terms = PageText.nfc(query).split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
         guard !terms.isEmpty else { return [] }
-        let long = terms.filter { $0.count >= 3 }
-        let short = terms.filter { $0.count < 3 }
-        var sql = "SELECT page.id, page.body, page.title FROM page"
-        var args: [any DatabaseValueConvertible] = []
+        func like(_ t: String) -> String {
+            "%" + t.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_") + "%"
+        }
+        var long: [String] = []
         var conditions = ["page.trashedAt IS NULL", "page.kind != 'template'"]
+        var args: [any DatabaseValueConvertible] = []
+        for t in terms {
+            if PageText.isChoseong(t) {
+                conditions.append("page.rowid IN (SELECT rowid FROM page_search_fts WHERE choseong LIKE ?)")
+                args.append("%" + t + "%")
+            } else if PageText.hasHangul(t) {
+                // (FTS5's LIKE takes no ESCAPE: drop the wildcards instead.)
+                conditions.append("page.rowid IN (SELECT rowid FROM page_search_fts WHERE noSpace LIKE ?)")
+                args.append("%" + t.lowercased().filter { $0 != "%" && $0 != "_" } + "%")
+            } else if t.count >= 3 {
+                long.append(t)
+            } else {
+                conditions.append("(page.title LIKE ? ESCAPE '\\' OR page.body LIKE ? ESCAPE '\\')")
+                args.append(like(t))
+                args.append(like(t))
+            }
+        }
+        var sql = "SELECT page.id, page.body, page.title FROM page"
         if !long.isEmpty {
             sql += " JOIN page_fts ON page_fts.rowid = page.rowid"
-            conditions.append("page_fts MATCH ?")
-            args.append(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "))
-        }
-        for t in short {
-            conditions.append("(page.title LIKE ? ESCAPE '\\' OR page.body LIKE ? ESCAPE '\\')")
-            let pattern = "%" + t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
-                .replacingOccurrences(of: "_", with: "\\_") + "%"
-            args.append(pattern)
-            args.append(pattern)
+            conditions.insert("page_fts MATCH ?", at: 2)
+            args.insert(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "), at: 0)
         }
         sql += " WHERE " + conditions.joined(separator: " AND ") + " ORDER BY page.updatedAt DESC LIMIT 400"
         let rows: [(String, String, String)] = (try? pool.read { db in
@@ -494,7 +516,7 @@ public actor Store {
         var results: [SearchResult] = []
         for (id, body, title) in rows {
             guard let s = summaries[id] else { continue }
-            let titleMatch = terms.allSatisfy { title.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            let titleMatch = terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }
             let snippet = titleMatch ? "" : PageText.snippet(body, matching: terms.max(by: { $0.count < $1.count }) ?? "")
             results.append(SearchResult(summary: s, snippet: snippet, titleMatch: titleMatch))
         }

@@ -147,5 +147,9 @@ import Testing
         #expect(s.characters == 2 + 12)                        // 제목 + 좋은 도구는 조용하다. (line breaks don't count)
         #expect(s.short == "14 characters")
         #expect(!PageText.stats("# Notes\nquiet tools, 한 word").isMostlyKorean)
+        // 원고지: 1 + 39 characters = 2 rows; the title 1 row; 190 rows → 19 sheets.
+        #expect(PageText.stats("# 제목\n" + String(repeating: "가", count: 39)).manuscriptRows == 3)
+        let long = "# 제목\n" + Array(repeating: String(repeating: "가", count: 39), count: 94).joined(separator: "\n")
+        #expect(PageText.stats(long).manuscriptSheets == 19)
     }
 }

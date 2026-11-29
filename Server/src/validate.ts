@@ -34,7 +34,19 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
 };
 
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate"];
+export const FEATURES = ["printTemplate", "blobs", "revisions"];
+
+/**
+ * A conflict's losing version (M3): its own entity, written once, so every
+ * device has it (M2-17 kept it only on the device that merged).
+ */
+const REVISION_FIELDS: Record<string, (v: unknown) => boolean> = {
+  pageId: (v) => typeof v === "string" && ID.test(v),
+  body: (v) => typeof v === "string",
+  at: (v) => typeof v === "number" && Number.isFinite(v),
+  reason: (v) => typeof v === "string" && v.length <= 40,
+  device: (v) => typeof v === "string" && v.length <= 64,
+};
 
 /**
  * Returns an error string, or null if the op is fine. Unknown fields are
@@ -45,19 +57,20 @@ export function invalid(op: unknown): string | null {
   if (typeof op !== "object" || op === null) return "not an object";
   const o = op as Partial<Op>;
   if (typeof o.opId !== "string" || !ID.test(o.opId)) return "bad opId";
-  if (o.entity !== "page") return "unknown entity";
+  if (o.entity !== "page" && o.entity !== "revision") return "unknown entity";
+  const allowed = o.entity === "page" ? PAGE_FIELDS : REVISION_FIELDS;
   if (typeof o.id !== "string" || !ID.test(o.id)) return "bad id";
   if (typeof o.hlc !== "string" || !HLC.test(o.hlc)) return "bad hlc";
   if (typeof o.device !== "string" || o.device.length > 64) return "bad device";
   if (typeof o.fields !== "object" || o.fields === null || Array.isArray(o.fields)) return "bad fields";
   const fields = o.fields as Record<string, unknown>;
   for (const k of Object.keys(fields)) {
-    if (!PAGE_FIELDS[k]) delete fields[k];
+    if (!allowed[k]) delete fields[k];
   }
   const keys = Object.keys(fields);
   if (keys.length === 0) return "no fields";
   for (const k of keys) {
-    if (!PAGE_FIELDS[k](fields[k])) return `bad value for ${k}`;
+    if (!allowed[k](fields[k])) return `bad value for ${k}`;
   }
   // An HLC more than a day ahead of the server clock is a broken device clock.
   if (Number(o.hlc.slice(0, 16)) > Date.now() + 86_400_000) return "hlc from the future";

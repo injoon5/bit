@@ -206,11 +206,25 @@ public actor Store {
     }
 
     /// Keeps a version that lost a merge (PLAN §4) or is about to be replaced.
+    /// A conflict's loser ("conflict", "sync") also goes to the other devices (M3).
     public func addRevision(_ id: String, body: String, reason: String) async throws {
-        try await pool.write { [deviceId] db in
-            var r = RevisionRow(id: nil, pageId: id, body: body, at: Date(), device: deviceId, reason: reason)
-            try r.insert(db)
+        try await write { tx in try Self.keepRevision(pageId: id, body: body, reason: reason, device: tx.device, tx: tx) }
+    }
+
+    /// Revisions whose reason is a conflict sync as their own entity.
+    static let syncedRevisionReasons: Set<String> = ["conflict", "sync"]
+
+    static func keepRevision(pageId: String, body: String, reason: String, device: String, tx: Tx) throws {
+        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason)
+        if syncedRevisionReasons.contains(reason) {
+            let uid = UUID().uuidString.lowercased()
+            r.uid = uid
+            try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,
+                          fields: ["pageId": .string(pageId), "body": .string(body), "at": .number((tx.now.timeIntervalSince1970 * 1000).rounded()),
+                                   "reason": .string(reason), "device": .string(device)],
+                          hlc: tx.hlc.description, device: tx.device, createdAt: tx.now, sentAt: nil).insert(tx.db)
         }
+        try r.insert(tx.db)
     }
 
     /// Restores a revision as the current body (the current body becomes a revision first).

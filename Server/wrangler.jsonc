@@ -17,5 +17,7 @@
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
+  // Attachments (M3): images and PDFs by SHA-256. Create once: `npx wrangler r2 bucket create bit-blobs`.
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "bit-blobs" }],
   "observability": { "enabled": true }
 }

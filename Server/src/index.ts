@@ -19,6 +19,8 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
  *   GET    /api/snapshot             bootstrap: every entity's latest fields + clocks, and the seq it covers
  *   GET    /api/devices              list
  *   DELETE /api/devices/<id>         revoke (closes its sockets)
+ *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked (M3)
+ *   GET    /api/blobs/<sha256>       download it; HEAD: whether it exists
  *
  * WebSocket protocol (JSON):
  *   client → server  {type: "push", ops: Op[]}
@@ -32,6 +34,8 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, type Op } from "./validate";
 
 export interface Env {
   VAULT: DurableObjectNamespace<Vault>;
+  /** Attachments by SHA-256 (M3). Ops carry only `blob:<sha>` references. */
+  BLOBS: R2Bucket;
   /** https://<team>.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience tag. */
@@ -355,6 +359,36 @@ export class Vault extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     this.compact();
+    await this.collectBlobs();
+  }
+
+  /**
+   * Blob GC: an attachment no live page body (or kept revision) references,
+   * uploaded more than a week ago, is deleted. The week covers an upload that
+   * reached R2 before its op reached the log.
+   */
+  async collectBlobs(): Promise<number> {
+    const env = this.env as Env;
+    if (!env.BLOBS) return 0;
+    const referenced = new Set<string>();
+    const re = /blob:([0-9a-f]{64})/g;
+    for (const row of this.sql.exec<{ fields: string }>("SELECT fields FROM entities WHERE deleted = 0")) {
+      const body = (JSON.parse(row.fields) as { body?: unknown }).body;
+      if (typeof body === "string") for (const m of body.matchAll(re)) referenced.add(m[1]);
+    }
+    const cutoff = Date.now() - 7 * 86_400_000;
+    let deleted = 0;
+    let cursor: string | undefined;
+    do {
+      const list = await env.BLOBS.list({ cursor, limit: 1000 });
+      const doomed = list.objects.filter((o) => !referenced.has(o.key) && o.uploaded.getTime() < cutoff).map((o) => o.key);
+      if (doomed.length) {
+        await env.BLOBS.delete(doomed);
+        deleted += doomed.length;
+      }
+      cursor = list.truncated ? list.cursor : undefined;
+    } while (cursor);
+    return deleted;
   }
 
   /**
@@ -413,6 +447,40 @@ async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
   return new Response(null, { status: 302, headers: { Location: redirect.toString(), "Cache-Control": "no-store" } });
 }
 
+const MAX_BLOB_BYTES = 50 * 1024 * 1024;
+
+/** Attachments (M3): content-addressed, so a PUT of an existing hash is a no-op. */
+async function blobs(request: Request, env: Env, sha: string): Promise<Response> {
+  if (!env.BLOBS) return new Response("no blob storage", { status: 501 });
+  switch (request.method) {
+    case "HEAD": {
+      const head = await env.BLOBS.head(sha);
+      return new Response(null, { status: head ? 200 : 404 });
+    }
+    case "GET": {
+      const object = await env.BLOBS.get(sha);
+      if (!object) return new Response("not found", { status: 404 });
+      const headers = new Headers({ "Cache-Control": "private, max-age=31536000, immutable", ETag: `"${sha}"` });
+      object.writeHttpMetadata(headers);
+      return new Response(object.body, { headers });
+    }
+    case "PUT": {
+      if (await env.BLOBS.head(sha)) return new Response(null, { status: 204 });
+      const length = Number(request.headers.get("Content-Length") ?? "0");
+      if (length > MAX_BLOB_BYTES) return new Response("too large", { status: 413 });
+      const data = await request.arrayBuffer();
+      if (data.byteLength > MAX_BLOB_BYTES) return new Response("too large", { status: 413 });
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (digest !== sha) return new Response("hash mismatch", { status: 400 });
+      const type = (request.headers.get("Content-Type") ?? "application/octet-stream").slice(0, 100);
+      await env.BLOBS.put(sha, data, { httpMetadata: { contentType: type } });
+      return new Response(null, { status: 201 });
+    }
+    default:
+      return new Response("method not allowed", { status: 405 });
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -441,6 +509,8 @@ export default {
     if (revoke && request.method === "DELETE") {
       return (await stub.revokeDevice(revoke[1])) ? new Response(null, { status: 204 }) : new Response("not found", { status: 404 });
     }
+    const blob = url.pathname.match(/^\/api\/blobs\/([0-9a-f]{64})$/);
+    if (blob) return blobs(request, env, blob[1]);
     if (url.pathname === "/api/sync" || url.pathname === "/api/ops" || url.pathname === "/api/snapshot") {
       const headers = new Headers(request.headers);
       headers.set("X-Bit-Device", device);

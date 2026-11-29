@@ -40,6 +40,7 @@ public actor SyncEngine {
     private var caughtUp = false
     /// What the server accepts beyond M2 (asked at every connect).
     private var serverFeatures: Set<String> = []
+    private var uploadingBlobs = false
     private var lastAckedToServer = 0
     private var onUnauthorized: (@Sendable () -> Void)?
     public private(set) var stats = Stats()
@@ -258,9 +259,36 @@ public actor SyncEngine {
         }
     }
 
+    /// Uploads attachments the server doesn't have yet (M3), oldest first.
+    private func uploadBlobs() async {
+        guard serverFeatures.contains("blobs"), !uploadingBlobs else { return }
+        uploadingBlobs = true
+        defer { uploadingBlobs = false }
+        for info in store.pendingBlobUploads() {
+            guard let data = try? Data(contentsOf: store.blobFile(info.sha)) else { continue }
+            do {
+                try await transport.putBlob(info.sha, data: data, mime: info.mime)
+                try await store.markBlobUploaded(info.sha)
+                log?("uploaded blob \(info.sha.prefix(8)) (\(data.count) bytes)")
+            } catch {
+                log?("blob upload failed: \(error)")
+                return
+            }
+        }
+    }
+
+    /// Downloads an attachment this device doesn't have (an image another device added).
+    public func fetchBlob(_ sha: String) async -> Bool {
+        if store.localBlob(sha) != nil { return true }
+        guard let (data, mime) = try? await transport.getBlob(sha) else { return false }
+        try? await store.saveDownloadedBlob(sha, data: data, mime: mime)
+        return store.localBlob(sha) != nil
+    }
+
     /// Pushes outbox rows not already waiting for an ack, in chunks that stay
     /// under the WebSocket message limit (1 MiB on Cloudflare).
     private func send() async {
+        defer { Task { await uploadBlobs() } }
         guard let connection, caughtUp else { return }
         while true {
             let rows = store.pendingOps(includeInFlight: resendInFlight, limit: 200).filter { awaiting[$0.opId] == nil }

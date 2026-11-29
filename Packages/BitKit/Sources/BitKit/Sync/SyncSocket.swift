@@ -12,6 +12,9 @@ public protocol SyncTransport: Sendable {
     func checkToken() async throws
     /// What the server accepts beyond the M2 protocol (`GET /api/health`).
     func features() async -> Set<String>
+    /// Attachments (M3): upload once by SHA-256; download on demand.
+    func putBlob(_ sha: String, data: Data, mime: String) async throws
+    func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
 }
 
 /// Fields and entities newer than the M2 server (M3). The engine sends them
@@ -101,6 +104,24 @@ public struct HTTPSyncTransport: SyncTransport {
 
     public func checkToken() async throws {
         _ = try await devices()
+    }
+
+    public func putBlob(_ sha: String, data: Data, mime: String) async throws {
+        var r = request("api/blobs/\(sha)")
+        r.httpMethod = "PUT"
+        r.setValue(mime, forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: r, from: data)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SyncError.unauthorized }
+        guard status == 201 || status == 204 else { throw SyncError.server(status) }
+    }
+
+    public func getBlob(_ sha: String) async throws -> (data: Data, mime: String) {
+        let (data, response) = try await session.data(for: request("api/blobs/\(sha)"))
+        let http = response as? HTTPURLResponse
+        if http?.statusCode == 401 { throw SyncError.unauthorized }
+        guard http?.statusCode == 200 else { throw SyncError.server(http?.statusCode ?? 0) }
+        return (data, http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
     }
 
     public func features() async -> Set<String> {

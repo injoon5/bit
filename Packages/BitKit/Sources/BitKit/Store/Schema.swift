@@ -134,6 +134,18 @@ enum Schema {
         m.registerMigration("v4-print-template") { db in
             try db.execute(sql: "ALTER TABLE page ADD COLUMN printTemplate TEXT")
         }
+        m.registerMigration("v5-blobs-revisions") { db in
+            // Attachments (M3): files named by SHA-256 next to the database;
+            // `uploaded` = the server has it. Bodies only say `blob:<sha>`.
+            // Revisions that sync (conflict losers) carry a uid, so a device
+            // applies each one once.
+            try db.execute(sql: """
+                CREATE TABLE blob (sha TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+                                   name TEXT, uploaded INTEGER NOT NULL DEFAULT 0, createdAt DATETIME NOT NULL);
+                ALTER TABLE revision ADD COLUMN uid TEXT;
+                CREATE UNIQUE INDEX revision_uid ON revision(uid) WHERE uid IS NOT NULL;
+                """)
+        }
         return m
     }
 }
@@ -167,6 +179,8 @@ struct RevisionRow: Codable, Sendable, FetchableRecord, PersistableRecord {
     var at: Date
     var device: String
     var reason: String
+    /// Set for revisions that sync (M3): the entity id of their `revision` op.
+    var uid: String? = nil
 }
 
 /// A saved earlier version of a page (PLAN §2: a safety net).

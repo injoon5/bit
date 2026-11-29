@@ -27,7 +27,13 @@ actor FakeVault: SyncTransport {
 
     nonisolated func snapshot() async throws -> SyncSnapshot { await makeSnapshot() }
     nonisolated func checkToken() async throws {}
-    nonisolated func features() async -> Set<String> { SyncFeatures.all }
+    nonisolated func features() async -> Set<String> { SyncFeatures.all.union(["blobs"]) }
+    private var blobs: [String: (Data, String)] = [:]
+    func putBlob(_ sha: String, data: Data, mime: String) async throws { blobs[sha] = (data, mime) }
+    func getBlob(_ sha: String) async throws -> (data: Data, mime: String) {
+        guard let b = blobs[sha] else { throw SyncError.server(404) }
+        return b
+    }
 
     private func makeSnapshot() -> SyncSnapshot {
         var entities: [String: Store.SnapshotEntity] = [:]
@@ -188,7 +194,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
 
     /// Offline edits to different paragraphs both survive; edits to the same
     /// paragraph: the newer one wins on both devices and the other is kept
-    /// as a revision.
+    /// as a revision on both.
     @Test func concurrentBodyEditsMergeAndKeepTheLoser() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
@@ -211,8 +217,11 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
         #expect(a.store.page(page.id)?.body == final)
         #expect(b.store.page(page.id)?.body == final)
-        let kept = (a.store.revisions(page.id) + b.store.revisions(page.id)).filter { $0.reason == "sync" }
-        #expect(kept.contains { $0.body.contains("two, said the mac") })
+        // The losing version is on both devices (M3: revisions sync as their own entity), once each.
+        for d in [a, b] {
+            let kept = d.store.revisions(page.id).filter { $0.reason == "sync" }
+            #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
+        }
     }
 
     /// A page deleted for good on one device while the other edited it
@@ -299,10 +308,22 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         let a = try device(vault)
         let p = try await a.store.createPage(body: "# Hello\nworld\n")
         try await a.store.setIcon(p.id, symbol: "star", color: "red")
+        // An attachment: uploaded by the engine, downloaded on demand elsewhere (M3).
+        let png = Data((0..<4096).map { UInt8($0 % 251) })
+        let markdown = try await a.store.addBlob(png, mime: "image/png", name: "pic")
+        try await a.store.updateBody(p.id, body: "# Hello\nworld\n\(markdown)\n")
         await settle([a])
+        let sha = Store.sha256(png)
+        #expect(a.store.pendingBlobUploads().isEmpty)
         let c = try device(vault)
         await settle([c])
-        #expect(c.store.page(p.id)?.body == "# Hello\nworld\n")
+        #expect(c.store.page(p.id)?.body.contains("blob:\(sha)") == true)
+        #expect(c.store.localBlob(sha) == nil)
+        #expect(await c.engine.fetchBlob(sha))
+        #expect(c.store.localBlob(sha).flatMap { try? Data(contentsOf: $0) } == png)
+        #expect(c.store.blob(sha)?.mime == "image/png")
+        try await a.store.updateBody(p.id, body: "# Hello\nworld\n")
+        await settle([a, c])
         #expect(c.store.page(p.id)?.icon == "star")
         #expect(c.store.lastSeq == (await vault.log.count))
         #expect(c.store.outboxCount == 0)

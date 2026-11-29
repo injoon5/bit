@@ -109,7 +109,7 @@ extension Store {
         let result = try await pool.write { [self] db -> RemoteResult in
             var result = RemoteResult()
             for op in ops {
-                guard op.entity == "page", let hlc = HLC(op.hlc) else { continue }
+                guard op.entity == "page" || op.entity == "revision", let hlc = HLC(op.hlc) else { continue }
                 self.clock.withLock { $0.receive(hlc) }
                 if op.device == self.deviceId {
                     // Our own op, seen again (we reconnected before its ack): it is on the server.
@@ -121,7 +121,11 @@ extension Store {
                     }
                     continue
                 }
-                try self.applyPageOp(op, hlc: hlc, db: db, result: &result)
+                if op.entity == "revision" {
+                    try Self.applyRevisionOp(op, db: db)
+                } else {
+                    try self.applyPageOp(op, hlc: hlc, db: db, result: &result)
+                }
                 result.applied += 1
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
@@ -167,6 +171,7 @@ extension Store {
             }
         }
         // Creates first (ops carrying `kind`), so a page exists before its later field ops.
+        // (Revision entities sort among them by clock; they don't need their page.)
         ops.sort { $0.hlc < $1.hlc }
         return try await applyRemote(ops, lastSeq: seq)
     }
@@ -219,9 +224,9 @@ extension Store {
                 let localNewer = page.clocks["body"].map { $0 > op.hlc } ?? false
                 let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
                 if merge.conflicts > 0 {
-                    let r = RevisionRow(id: nil, pageId: page.id, body: localNewer ? remoteBody : page.body,
-                                        at: Date(), device: localNewer ? op.device : deviceId, reason: "sync")
-                    try r.insert(db)
+                    let tick = clock.withLock { $0.tick() }
+                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: "sync",
+                                          device: localNewer ? op.device : deviceId, tx: Tx(db: db, hlc: tick, device: deviceId, now: Date()))
                     result.conflicts += merge.conflicts
                 }
                 page.body = merge.text
@@ -274,6 +279,20 @@ extension Store {
             try Self.commit(&page, old: old, tx: tx)
         }
         return orphans.map(\.id)
+    }
+
+    /// A conflict's losing version from another device (M3): kept once, by uid.
+    private static func applyRevisionOp(_ op: SyncOp, db: Database) throws {
+        guard case .string(let pageId)? = op.fields["pageId"], case .string(let body)? = op.fields["body"] else { return }
+        if try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) != nil { return }
+        var at = Date()
+        if case .number(let ms)? = op.fields["at"] { at = Date(timeIntervalSince1970: ms / 1000) }
+        var reason = "sync"
+        if case .string(let r)? = op.fields["reason"] { reason = r }
+        var device = op.device
+        if case .string(let d)? = op.fields["device"] { device = d }
+        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: at, device: device, reason: reason, uid: op.id)
+        try r.insert(db)
     }
 
     /// The common ancestor for a page both devices made on their own: today's

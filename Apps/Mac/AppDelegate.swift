@@ -57,7 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if page == nil { page = try? await App.store.dailyPage(DailyNotes.today()).id }
                 wc = newWindow(pageId: page)
             }
-            NSApp.activate()
+            // `-BitBackground YES`: tests that must not take focus from the person using the Mac.
+            if !UserDefaults.standard.bool(forKey: "BitBackground") { NSApp.activate() }
             if ProcessInfo.processInfo.environment["BIT_DEBUG_LAYOUT"] != nil {
                 try? await Task.sleep(for: .seconds(1))
                 let w = wc.window!

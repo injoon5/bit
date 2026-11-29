@@ -300,6 +300,28 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 try? await Task.sleep(for: .milliseconds(200)); log("after delete")
                 try? await Task.sleep(for: .milliseconds(1500)); log("idle 1.5 s")
             }
+        case "spelling":
+            // M3-1 check: bit's Korean marks next to system spelling, and the right-click menu.
+            editor.focusEnd()
+            let tv = editor.textView
+            tv.insertText("\n몇일 걸려요? 내일 할께요. 이건 할수있다. 선생님들께 드렸다. Teh typo.", replacementRange: tv.selectedRange())
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                benchLog("spelling stats \(KoreanCheckStats.shared.summary)")
+                let text = tv.string as NSString
+                for word in ["몇일", "할께요", "할수있"] {
+                    let r = text.range(of: word)
+                    guard let rect = tv.rect(for: NSRange(location: r.location + 1, length: 0)), let window = tv.window else {
+                        benchLog("spelling: no rect for \(word) at \(r)"); continue
+                    }
+                    let p = tv.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+                    let e = NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    let titles = tv.menu(for: e)?.items.prefix(9).map { $0.isSeparatorItem ? "—" : "\($0.title)[\($0.action.map(NSStringFromSelector) ?? "-")]" } ?? []
+                    benchLog("spelling menu at \(word): \(titles)")
+                }
+            }
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())

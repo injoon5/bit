@@ -462,24 +462,147 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
     // MARK: - Spelling
 
     /// No spelling marks on what markdown hides or never shows as prose: the
-    /// `|p:id` of a link, other hidden markers, code and dates.
+    /// `|p:id` of a link, other hidden markers, code and dates. Plus bit's
+    /// own Korean checks (M3-1): 몇일 → 며칠, 할수있다 → 할 수 있다. They are
+    /// added to the system's results for the same changed range, so they cost
+    /// nothing while typing and look exactly like system spelling.
     public func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types checkingTypes: NSTextCheckingTypes,
                          options: [NSSpellChecker.OptionKey: Any] = [:], results: [NSTextCheckingResult],
                          orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
         let doc = engine.document
         guard !doc.lines.isEmpty else { return results }
-        return results.filter { result in
+        var out = results.filter { result in
             guard result.resultType == .spelling || result.resultType == .grammar else { return true }
-            let r = result.range
-            guard r.location != NSNotFound, NSMaxRange(r) <= doc.utf16Count else { return true }
-            let i = doc.lineIndex(containing: r.location)
-            let line = doc.lines[i]
-            if case .code = line.style.block { return false }
-            let rel = (r.location - line.start)..<(NSMaxRange(r) - line.start)
-            if line.style.markers.contains(where: { $0.range.overlaps(rel) }) { return false }
-            if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date)) && $0.range.overlaps(rel) }) { return false }
-            return true
+            return isProse(result.range)
         }
+        if checkingTypes & NSTextCheckingResult.CheckingType.spelling.rawValue != 0, NSMaxRange(range) <= doc.utf16Count {
+            let t0 = CACurrentMediaTime()
+            let ours = koreanIssues(in: range)
+            KoreanCheckStats.shared.record(ms: (CACurrentMediaTime() - t0) * 1000, lines: doc.lineIndices(touching: range.location..<NSMaxRange(range)).count)
+            if !ours.isEmpty {
+                // Ours replace any system mark on the same text (its guesses don't know 며칠).
+                out.removeAll { r in r.resultType == .spelling && ours.contains { NSIntersectionRange($0.range, r.range).length > 0 } }
+                out += ours.map { NSTextCheckingResult.spellCheckingResult(range: $0.range) }
+                // The view draws marks only where its own checker flagged a word,
+                // so set ours explicitly once it has applied this round.
+                let ranges = ours.map(\.range)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    let length = (self.string as NSString).length
+                    for r in ranges where NSMaxRange(r) <= length {
+                        self.setSpellingState(NSAttributedString.SpellingState.spelling.rawValue, range: r)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Whether a range is prose the user sees: not a hidden marker, code or a date.
+    private func isProse(_ r: NSRange) -> Bool {
+        let doc = engine.document
+        guard r.location != NSNotFound, NSMaxRange(r) <= doc.utf16Count else { return true }
+        let line = doc.lines[doc.lineIndex(containing: r.location)]
+        if case .code = line.style.block { return false }
+        if case .codeFence = line.style.block { return false }
+        let rel = (r.location - line.start)..<(NSMaxRange(r) - line.start)
+        if line.style.markers.contains(where: { $0.range.overlaps(rel) }) { return false }
+        if line.style.runs.contains(where: { ($0.style.contains(.code) || $0.style.contains(.date)) && $0.range.overlaps(rel) }) { return false }
+        return true
+    }
+
+    struct KoreanIssue { var range: NSRange; var text: String; var replacements: [String] }
+
+    /// bit's Korean issues in the lines touching `range`, minus learned and ignored ones.
+    func koreanIssues(in range: NSRange) -> [KoreanIssue] {
+        let doc = engine.document
+        let text = string as NSString
+        let checker = NSSpellChecker.shared
+        let ignored = Set(checker.ignoredWords(inSpellDocumentWithTag: spellCheckerDocumentTag) ?? [])
+        var out: [KoreanIssue] = []
+        for i in doc.lineIndices(touching: range.location..<NSMaxRange(range)) {
+            let line = doc.lines[i]
+            if case .code = line.style.block { continue }
+            if case .codeFence = line.style.block { continue }
+            let lineText = text.substring(with: NSRange(location: line.start, length: line.length))
+            for issue in KoreanCheck.check(lineText, accepted: { ignored.contains($0) || checker.hasLearnedWord($0) }) {
+                let r = NSRange(location: line.start + issue.range.lowerBound, length: issue.range.count)
+                guard isProse(r) else { continue }
+                out.append(KoreanIssue(range: r, text: issue.text, replacements: issue.replacements))
+            }
+        }
+        return out
+    }
+
+    /// Right-click on one of bit's Korean marks: its fixes first, then Ignore
+    /// and Learn (the system's own items act on the system's idea of the word).
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        let point = convert(event.locationInWindow, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        guard let menu, index != NSNotFound, index <= (string as NSString).length,
+              let issue = koreanIssues(in: NSRange(location: index, length: 0))
+                .first(where: { index >= $0.range.location && index < NSMaxRange($0.range) }) else { return menu }
+        // Drop the system's own spelling section for this spot (its guesses,
+        // Ignore/Learn and macOS 27's feedback items, up to the first separator):
+        // it acts on the system's idea of the word, not on bit's mark.
+        func isSystemSpelling(_ item: NSMenuItem) -> Bool {
+            guard let a = item.action.map(NSStringFromSelector) else { return false }
+            return ["_changeSpellingFromMenu:", "_ignoreSpellingFromMenu:", "_learnSpellingFromMenu:", "ignoreSpelling:", "learnSpelling:"].contains(a)
+                || a.hasPrefix("_invokeProofreadingFeedback")
+        }
+        while let sep = menu.items.firstIndex(where: \.isSeparatorItem), sep > 0,
+              menu.items[..<sep].allSatisfy({ isSystemSpelling($0) || ($0.action == nil && !$0.isEnabled) }) {
+            for _ in 0...sep { menu.removeItem(at: 0) }
+        }
+        var items: [NSMenuItem] = issue.replacements.map { fix in
+            let item = NSMenuItem(title: fix, action: #selector(applyKoreanFix(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = KoreanFix(range: issue.range, original: issue.text, replacement: fix)
+            item.attributedTitle = NSAttributedString(string: fix, attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)])
+            return item
+        }
+        items.append(.separator())
+        let ignore = NSMenuItem(title: "Ignore Spelling", action: #selector(ignoreKorean(_:)), keyEquivalent: "")
+        let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnKorean(_:)), keyEquivalent: "")
+        for item in [ignore, learn] {
+            item.target = self
+            item.representedObject = KoreanFix(range: issue.range, original: issue.text, replacement: issue.text)
+        }
+        items += [ignore, learn, .separator()]
+        for (n, item) in items.enumerated() { menu.insertItem(item, at: n) }
+        return menu
+    }
+
+    final class KoreanFix: NSObject {
+        let range: NSRange, original: String, replacement: String
+        init(range: NSRange, original: String, replacement: String) {
+            self.range = range; self.original = original; self.replacement = replacement
+        }
+    }
+
+    @objc private func applyKoreanFix(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? KoreanFix, NSMaxRange(fix.range) <= (string as NSString).length,
+              (string as NSString).substring(with: fix.range) == fix.original else { return }
+        let after = fix.range.location + (fix.replacement as NSString).length
+        apply(TextEdit(range: fix.range.location..<NSMaxRange(fix.range), replacement: fix.replacement, selection: after..<after))
+    }
+
+    @objc private func ignoreKorean(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? KoreanFix else { return }
+        NSSpellChecker.shared.ignoreWord(fix.original, inSpellDocumentWithTag: spellCheckerDocumentTag)
+        recheckKorean(fix.range)
+    }
+
+    @objc private func learnKorean(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? KoreanFix else { return }
+        NSSpellChecker.shared.learnWord(fix.original)
+        recheckKorean(fix.range)
+    }
+
+    /// Rechecks the paragraph now, so the mark goes away at once.
+    private func recheckKorean(_ range: NSRange) {
+        checkText(in: (string as NSString).paragraphRange(for: range), types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: [:])
     }
 
     // MARK: - Marked text (IME)

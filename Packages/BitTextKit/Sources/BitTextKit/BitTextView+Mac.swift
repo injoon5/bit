@@ -23,6 +23,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
     private var completionActive = false
     private var isLoading = false
     private var isSnapping = false
+    private var isApplyingExternal = false
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     public private(set) static var fallbackCount = 0
@@ -173,6 +174,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         else if sel.location > range.lowerBound { sel.location = range.lowerBound + (replacement as NSString).length; sel.length = 0 }
         let ns = NSRange(location: range.lowerBound, length: range.count)
         guard shouldChangeText(in: ns, replacementString: replacement) else { return }
+        isApplyingExternal = true
+        defer { isApplyingExternal = false }
         textStorage?.replaceCharacters(in: ns, with: replacement)
         didChangeText()
         setSelectedRange(NSRange(location: min(sel.location, (string as NSString).length), length: 0))
@@ -183,6 +186,44 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+    }
+
+    // MARK: - Scrolling to a range
+
+    /// The editor sits inside a container document view (text + page footer).
+    /// TextKit 2's own scroll-to-range only scrolls when the text view *is* the
+    /// scroll view's document, so ⌘↓, find and caret moves left the view behind.
+    /// Compute the range's rect from TextKit 2 segments and let the view
+    /// hierarchy scroll it into view (NSView.scrollToVisible walks up to the clip view).
+    override public func scrollRangeToVisible(_ range: NSRange) {
+        if NSMaxRange(range) > fullLayout.laidOutOffset {
+            // Not laid out that far yet (just opened): positions there are only
+            // estimates. Finish the layout so they and the view's height are real.
+            fullLayout.finishNow()
+            if let tlm = textLayoutManager {
+                let height = (tlm.usageBoundsForTextContainer.maxY + 2 * textContainerInset.height).rounded(.up)
+                if height > frame.height { setFrameSize(NSSize(width: frame.width, height: height)) }
+            }
+        }
+        guard let rect = rect(for: range) else { return super.scrollRangeToVisible(range) }
+        // A little room around the caret, like the system does.
+        scrollToVisible(rect.insetBy(dx: 0, dy: -24))
+    }
+
+    /// The bounding rect of `range` in view coordinates (a caret rect for an empty range).
+    public func rect(for range: NSRange) -> CGRect? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: range.location),
+              let end = cm.location(start, offsetBy: range.length),
+              let textRange = NSTextRange(location: start, end: end) else { return nil }
+        tlm.ensureLayout(for: textRange)
+        var result: CGRect?
+        tlm.enumerateTextSegments(in: textRange, type: range.length == 0 ? .selection : .standard, options: []) { _, frame, _, _ in
+            result = result.map { $0.union(frame) } ?? frame
+            return true
+        }
+        let origin = textContainerOrigin
+        return result.map { CGRect(x: $0.minX + origin.x, y: $0.minY + origin.y, width: max($0.width, 1), height: max($0.height, 1)) }
     }
 
     // MARK: - Selection
@@ -196,6 +237,17 @@ public final class BitTextView: NSTextView, NSTextViewDelegate {
         snapCaret(from: old)
         flushStyles()
         updateCompletion(textChanged: false)
+        // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
+        // a merge from elsewhere never moves the view).
+        let isMouse = NSApp.currentEvent.map { e in
+            [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains(e.type)
+                && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5   // not a stale event
+        } ?? false
+        if !isMouse, !isApplyingExternal, !isLoading, selectedRange() != old {
+            let sel = selectedRange()
+            let caret = NSRange(location: sel.location + (sel.location > old.location ? sel.length : 0), length: 0)
+            if let r = rect(for: caret), !visibleRect.contains(r) { scrollRangeToVisible(caret) }
+        }
     }
 
     /// Arrow keys never seem stuck on zero-width characters (`|p:id`, a hanging `## `).

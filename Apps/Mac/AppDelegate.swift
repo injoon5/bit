@@ -68,6 +68,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runLaunchTasks(_ wc: MainWindowController, options: LaunchOptions) {
+        // Real-input tests: this editor's own input source (e.g. 2-Set Korean),
+        // without touching the system's.
+        if let source = UserDefaults.standard.string(forKey: "BitInputSource") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                wc.window?.makeFirstResponder(wc.editor.textView)
+                wc.editor.textView.inputContext?.selectedKeyboardInputSource = source
+                benchLog("input source \(wc.editor.textView.inputContext?.selectedKeyboardInputSource ?? "nil")")
+            }
+        }
         if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
             let caret = UserDefaults.standard.string(forKey: "BitCaretAfter")
             Task { @MainActor in

@@ -1,0 +1,29 @@
+[
+  {
+    "depth" : "50%",
+    "exact" : 9,
+    "misses" : [
+
+    ],
+    "tested" : 9,
+    "worstChars" : 0
+  },
+  {
+    "depth" : "90%",
+    "exact" : 9,
+    "misses" : [
+
+    ],
+    "tested" : 9,
+    "worstChars" : 0
+  },
+  {
+    "depth" : "99%",
+    "exact" : 13,
+    "misses" : [
+
+    ],
+    "tested" : 13,
+    "worstChars" : 0
+  }
+]

@@ -25,6 +25,8 @@ public final class FullLayoutScheduler {
     private weak var layoutManager: NSTextLayoutManager?
     private var generation = 0
     private var laidOut = 0           // UTF-16 offset laid out so far
+    /// Everything before this UTF-16 offset has exact layout.
+    public var laidOutOffset: Int { isComplete ? .max : laidOut }
     private var started: CFTimeInterval = 0
     private var workMs: Double = 0
     private var chunks = 0
@@ -44,7 +46,28 @@ public final class FullLayoutScheduler {
         chunks = 0
         started = CACurrentMediaTime()
         isComplete = false
-        schedule(generation)
+        stride = 2_000
+        // Let the first frame go out before any background layout runs.
+        let gen = generation
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.schedule(gen) }
+        }
+    }
+
+    /// UTF-16 units per `ensureLayout` call; grows gently while calls stay cheap.
+    private var stride = 2_000
+
+    /// Finishes the remaining layout right now (a jump to a place that isn't
+    /// laid out yet, e.g. ⌘↓ right after opening). Costs what is left, once.
+    public func finishNow() {
+        guard !isComplete, let tlm = layoutManager else { return }
+        let t0 = CACurrentMediaTime()
+        tlm.ensureLayout(for: tlm.documentRange)
+        workMs += (CACurrentMediaTime() - t0) * 1000
+        chunks += 1
+        generation += 1
+        isComplete = true
+        onComplete?(Report(totalMs: workMs, chunks: chunks, wallMs: (CACurrentMediaTime() - started) * 1000))
     }
 
     public func cancel() {
@@ -62,7 +85,6 @@ public final class FullLayoutScheduler {
         guard gen == generation, let tlm = layoutManager, let cm = tlm.textContentManager else { return }
         let total = cm.offset(from: cm.documentRange.location, to: cm.documentRange.endLocation)
         let t0 = CACurrentMediaTime()
-        var stride = 4_000
         while laidOut < total {
             let end = min(total, laidOut + stride)
             guard let endLocation = cm.location(cm.documentRange.location, offsetBy: end),
@@ -71,10 +93,10 @@ public final class FullLayoutScheduler {
             // and later fragments need exact positions above them.
             tlm.ensureLayout(for: range)
             laidOut = end
-            let elapsed = (CACurrentMediaTime() - t0) * 1000
-            if elapsed > budgetMs { break }
-            // Adapt the slice to what fits in the budget.
-            if elapsed < budgetMs / 3 { stride *= 2 }
+            let before = (CACurrentMediaTime() - t0) * 1000
+            if before > budgetMs { break }
+            // Adapt the slice to what fits: never more than a budget's worth in one call.
+            if before < budgetMs / 4 { stride = min(stride * 3 / 2, 12_000) }
         }
         workMs += (CACurrentMediaTime() - t0) * 1000
         chunks += 1

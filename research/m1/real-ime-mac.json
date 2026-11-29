@@ -1,0 +1,50 @@
+[
+  {
+    "expected" : "한글",
+    "got" : "한글",
+    "ok" : true,
+    "scenario" : "after closing **"
+  },
+  {
+    "expected" : "한글",
+    "got" : "한글",
+    "ok" : true,
+    "scenario" : "inside bold"
+  },
+  {
+    "expected" : "한글",
+    "got" : "한글",
+    "ok" : true,
+    "scenario" : "before [["
+  },
+  {
+    "expected" : " 한글",
+    "got" : " 한글",
+    "ok" : true,
+    "scenario" : "after ]] (hidden |p:id)"
+  },
+  {
+    "expected" : " 안녕",
+    "got" : " 안녕",
+    "ok" : true,
+    "scenario" : "after @date"
+  },
+  {
+    "expected" : "한글",
+    "got" : "한글",
+    "ok" : true,
+    "scenario" : "task start"
+  },
+  {
+    "expected" : "한글",
+    "got" : "한글",
+    "ok" : true,
+    "scenario" : "heading start (hanging ##)"
+  },
+  {
+    "expected" : "하",
+    "got" : "하",
+    "ok" : true,
+    "scenario" : "inside *italic*"
+  }
+]

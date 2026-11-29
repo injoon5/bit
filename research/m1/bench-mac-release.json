@@ -1,0 +1,336 @@
+{
+  "font" : "sfPro",
+  "fullLayoutIdle" : {
+    "chunks" : 19,
+    "heightAfter" : 42268.5,
+    "wallMs" : 226.19999999999999,
+    "workMs" : 159
+  },
+  "fullLayoutOnOpen" : {
+    "ensureLayoutMs" : 138,
+    "heightAfter" : 42269,
+    "heightBefore" : 729
+  },
+  "imeProtocol" : [
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Regular",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "after closing ** (bold)",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Semibold",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "inside bold",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Regular",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "before [[ link",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Regular",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "after ]] link (|p:id hidden)",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Regular",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "after @date chip",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-Regular",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "task start (hidden - [ ])",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 26,
+      "fontAfterCommit" : ".SFNS-Semibold",
+      "markedSamples" : 7,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "heading start (hanging ##)",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    },
+    {
+      "deferredFlushes" : 22,
+      "fontAfterCommit" : ".SFNS-RegularItalic",
+      "markedSamples" : 6,
+      "markedTextInvisibleSamples" : 0,
+      "restylesWhileComposing" : 0,
+      "scenario" : "inside *italic*",
+      "textCorrect" : true,
+      "visibleAfterCommit" : true
+    }
+  ],
+  "imeReal" : [
+    {
+      "deferredFlushes" : 0,
+      "imeComposed" : false,
+      "restylesWhileComposing" : 0,
+      "scenario" : "after closing ** (bold)",
+      "textCorrect" : false,
+      "typed" : "gks"
+    },
+    {
+      "deferredFlushes" : 0,
+      "imeComposed" : false,
+      "restylesWhileComposing" : 0,
+      "scenario" : "before [[ link",
+      "textCorrect" : false,
+      "typed" : "gks"
+    },
+    {
+      "deferredFlushes" : 0,
+      "imeComposed" : false,
+      "restylesWhileComposing" : 0,
+      "scenario" : "after @date",
+      "textCorrect" : false,
+      "typed" : "gks"
+    },
+    {
+      "deferredFlushes" : 0,
+      "imeComposed" : false,
+      "restylesWhileComposing" : 0,
+      "scenario" : "task start",
+      "textCorrect" : false,
+      "typed" : "gks"
+    }
+  ],
+  "jumps" : {
+    "cmdDownCaretVisible" : true,
+    "cmdUpCaretVisible" : true,
+    "gapBelowLastLinePt" : 36.399999999999999,
+    "scrollToEndAtBottom" : false,
+    "scrollToEndLastLineVisible" : true
+  },
+  "open" : {
+    "estimatedHeightAtOpen" : 38674,
+    "fullParseMs" : 3.8999999999999999,
+    "fullStyleMs" : 36,
+    "lines" : 1052,
+    "loadMs" : 79.599999999999994,
+    "toFirstFrameMs" : 123.90000000000001,
+    "utf16" : 115417,
+    "words" : 20920
+  },
+  "platform" : "macOS Version 27.3 (Build 26C5047e)",
+  "scrollSweep" : {
+    "droppedFrames" : 0,
+    "droppedPct" : 0,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1033,
+    "heightAtEnd" : 42268.5,
+    "heightChanges" : 0,
+    "heightMax" : 42268.5,
+    "heightMin" : 42268.5,
+    "knobMovedBackwardFrames" : 0,
+    "maxHeightJumpPt" : 0,
+    "maxMs" : 1.8999999999999999,
+    "method" : "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
+    "p50Ms" : 0.58999999999999997,
+    "p95Ms" : 0.82999999999999996,
+    "p99Ms" : 0.95999999999999996,
+    "stepPt" : 40
+  },
+  "scrollSweepAfterFullLayout" : {
+    "droppedFrames" : 0,
+    "droppedPct" : 0,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1033,
+    "heightAtEnd" : 42269,
+    "heightChanges" : 0,
+    "heightMax" : 42269,
+    "heightMin" : 42269,
+    "knobMovedBackwardFrames" : 0,
+    "maxHeightJumpPt" : 0,
+    "maxMs" : 1.8999999999999999,
+    "method" : "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
+    "p50Ms" : 0.57999999999999996,
+    "p95Ms" : 0.84999999999999998,
+    "p99Ms" : 0.97999999999999998,
+    "stepPt" : 40
+  },
+  "tapToCaret" : [
+    {
+      "apiExact" : 22,
+      "at" : "50%",
+      "clickExact" : 19,
+      "clickVisuallyCorrect" : 19,
+      "tested" : 22,
+      "worstExample" : "expected 52284 got 52779",
+      "worstMissChars" : 495
+    },
+    {
+      "apiExact" : 17,
+      "at" : "90%",
+      "clickExact" : 17,
+      "clickVisuallyCorrect" : 17,
+      "tested" : 18,
+      "worstExample" : "expected 92748 got 92981",
+      "worstMissChars" : 233
+    },
+    {
+      "apiExact" : 7,
+      "at" : "99%",
+      "clickExact" : 6,
+      "clickVisuallyCorrect" : 6,
+      "tested" : 8,
+      "worstExample" : "expected 100466 got 23",
+      "worstMissChars" : 100443
+    }
+  ],
+  "textKit1Fallbacks" : 0,
+  "textKit2" : true,
+  "typingAt90pct" : {
+    "budgetMs" : 8.3300000000000001,
+    "koreanCompositionStepMs" : {
+      "max" : 4.0999999999999996,
+      "p50" : 3.5,
+      "p95" : 4.0999999999999996
+    },
+    "lastParseMs" : 0.20000000000000001,
+    "latinKeystrokeMs" : {
+      "max" : 5.0999999999999996,
+      "p50" : 3.7999999999999998,
+      "p95" : 4.4000000000000004
+    },
+    "structuralEditMs" : {
+      "max" : 7.5,
+      "p50" : 4.0999999999999996,
+      "p95" : 7.5
+    }
+  },
+  "vsyncScroll" : {
+    "displayHz" : 120,
+    "distinctHeights" : 1,
+    "droppedFrames" : 0,
+    "droppedPct" : 0,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1722,
+    "maxMs" : 8.3300000000000001,
+    "method" : "CADisplayLink-paced scroll, 24 pt per frame, after the idle full layout",
+    "p50Ms" : 8.3300000000000001,
+    "p95Ms" : 8.3300000000000001,
+    "p99Ms" : 8.3300000000000001
+  },
+  "writingToolsMenus" : {
+    "contextMenuHits" : [
+      "Spelling and Grammar",
+      "Show Spelling and Grammar",
+      "Check Grammar with Spelling"
+    ],
+    "contextMenuItems" : [
+      "Look Up “Most”",
+      "Translate “Most”",
+      "Search With Google",
+      "Cut",
+      "Copy",
+      "Paste",
+      "Paste and Match Style",
+      "Share…",
+      "Font",
+      "Show Fonts",
+      "Show Colors",
+      "Layout Orientation",
+      "Horizontal",
+      "Vertical",
+      "Spelling and Grammar",
+      "Show Spelling and Grammar",
+      "Check Document Now",
+      "Check Spelling While Typing",
+      "Check Grammar with Spelling",
+      "Correct Spelling Automatically",
+      "Substitutions",
+      "Replace Quotes",
+      "Replace Dashes",
+      "Replace Text",
+      "Show Substitutions",
+      "Smart Copy\/Paste",
+      "Smart Quotes",
+      "Smart Dashes",
+      "Smart Links",
+      "Data Detectors",
+      "Text Replacement",
+      "Transformations",
+      "Make Upper Case",
+      "Make Lower Case",
+      "Capitalize",
+      "Speech",
+      "Start Speaking",
+      "Stop Speaking"
+    ],
+    "editMenuHits" : [
+      "Writing Tools",
+      "Show Writing Tools",
+      "Proofread",
+      "Rewrite",
+      "Summarize"
+    ],
+    "editMenuItems" : [
+      "Undo",
+      "Redo",
+      "Cut",
+      "Copy",
+      "Paste",
+      "Select All",
+      "Find",
+      "Find…",
+      "Find Next",
+      "Find Previous",
+      "Writing Tools",
+      "Show Writing Tools",
+      "Proofread",
+      "Rewrite",
+      "Make Friendly",
+      "Make Professional",
+      "Make Concise",
+      "Summarize",
+      "Create Key Points",
+      "Make List",
+      "Make Table",
+      "Compose…",
+      "AutoFill",
+      "Contact…",
+      "Passwords…",
+      "Credit Card…",
+      "Start Dictation",
+      "Start Dictation",
+      "Emoji & Symbols",
+      "Emoji & Symbols",
+      "Emoji & Symbols"
+    ],
+    "grammarChecking" : false,
+    "writingToolsBehavior" : "none"
+  }
+}

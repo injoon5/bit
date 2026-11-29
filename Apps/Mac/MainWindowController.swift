@@ -79,7 +79,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: - Navigation
 
     func open(_ id: String, recordHistory: Bool = true) {
-        guard id != pageId else { return }
+        // A link can point at a page that doesn't exist (yet, or any more): stay put.
+        guard id != pageId, App.store.page(id) != nil else { return }
         if recordHistory, let current = pageId {
             back.append(current)
             forward.removeAll()

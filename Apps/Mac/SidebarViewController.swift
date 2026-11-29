@@ -93,7 +93,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
             guard let self else { return }
             todayLeft = tasks.filter { !$0.checked }.count
-            if let today = cache["today"] { outline.reloadItem(today) }
+            if let today = cache["today"] {
+                isReloading = true
+                outline.reloadItem(today)
+                isReloading = false
+            }
         }
     }
 
@@ -286,6 +290,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isReloading, let i = outline.item(atRow: outline.selectedRow) as? Item else { return }
+        // Only a real change of page navigates (reloads and reveals never do).
+        if let id = i.pageId, id == selectedId { return }
+        if i.kind == .today, let s = selectedId, tree.all[s]?.dailyDate == DailyNotes.today() { return }
         switch i.kind {
         case .today:
             Task { @MainActor in

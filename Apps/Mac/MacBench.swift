@@ -22,6 +22,7 @@ final class MacBench {
         if which.contains("ime") { await imeProtocol(); await imeRealKeyboard() }
         if which.contains("open") || which.contains("scroll") || which.contains("caret") { await openLong() }
         if which.contains("scroll") { await scrollSweep(); await jumps() }
+        if which.contains("vsync") { await vsyncScroll() }
         if which.contains("caret") { await caretAccuracy() }
         if which.contains("typing") { await typing() }
         if which.contains("menus") { await writingToolsMenus() }
@@ -136,7 +137,8 @@ final class MacBench {
         tv.scrollToEndOfDocument(nil)
         await frames(3)
         let clip = scrollView.contentView
-        let atBottom = abs(clip.bounds.maxY - tv.frame.height) < 2
+        // The document is the text plus the page footer.
+        let atBottom = abs(clip.bounds.maxY - (scrollView.documentView?.frame.height ?? tv.frame.height)) < 2
         let lastVisible = lastLineVisible()
         report.set("jumps", [
             "cmdDownCaretVisible": endCaret,
@@ -286,6 +288,47 @@ final class MacBench {
         report.set("fullLayoutOnOpen", ["ensureLayoutMs": round1(ms), "heightBefore": round1(before),
                                         "heightAfter": round1(tv.frame.height)])
         await scrollSweep(key: "scrollSweepAfterFullLayout")
+    }
+
+    // MARK: - Real vsync (needs an unlocked, visible screen)
+
+    /// Scrolls the long note one step per display refresh (CADisplayLink) and
+    /// records the intervals between frames: real frame pacing, not main-thread work.
+    private func vsyncScroll() async {
+        benchLog("vsyncScroll")
+        if tv.string != LongText.value { wc.editor.loadDetached(LongText.value) }
+        var done = tv.fullLayout.isComplete
+        tv.fullLayout.onComplete = { [weak tv] _ in done = true; tv?.needsLayout = true }
+        let t0 = CACurrentMediaTime()
+        while !done, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        tv.scrollToBeginningOfDocument(nil)
+        await frames(3)
+        let clip = scrollView.contentView
+        var y: CGFloat = 0
+        var last: CFTimeInterval = 0
+        var stats = FrameStats()
+        var heights = Set<CGFloat>()
+        let step: CGFloat = 24
+        let driver = FrameDriver(view: tv)
+        await driver.run { [weak self] ts in
+            guard let self else { return false }
+            if last > 0 { stats.intervals.append(ts - last) }
+            last = ts
+            heights.insert(tv.frame.height)
+            let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
+            guard y < maxY, stats.intervals.count < 1_800 else { return false }
+            y = min(maxY, y + step)
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scrollView.reflectScrolledClipView(clip)
+            return true
+        }
+        let refresh = NSScreen.main?.maximumFramesPerSecond ?? 60
+        stats.expected = 1.0 / Double(refresh)
+        report.set("vsyncScroll", stats.summary.merging([
+            "method": "CADisplayLink-paced scroll, \(Int(step)) pt per frame, after the idle full layout",
+            "displayHz": refresh,
+            "distinctHeights": heights.count,
+        ]) { a, _ in a })
     }
 
     // MARK: - Typing deep in a long note

@@ -96,6 +96,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if UserDefaults.standard.bool(forKey: "BitQuitAfterSnapshot") { NSApp.terminate(nil) }
             }
         }
+        if let path = UserDefaults.standard.string(forKey: "BitExportMarkdown") {
+            Task { @MainActor in
+                do {
+                    let zip = try await Export.zip(pages: App.store.pagesForExport(), rootId: nil, name: "bit-export")
+                    try? FileManager.default.removeItem(atPath: path)
+                    try FileManager.default.copyItem(at: zip, to: URL(fileURLWithPath: path))
+                    benchLog("markdown export \(path)")
+                } catch { benchLog("markdown export failed: \(error)") }
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if options.exportPDF != nil {
             Task { @MainActor in
                 await PDFRendering.runFromLaunchArgument(font: options.font ?? .newYork)

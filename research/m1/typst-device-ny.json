@@ -1,0 +1,12 @@
+{
+  "bytes" : 53154,
+  "compileMs" : 27.699999999999999,
+  "fonts" : [
+    "NewYork.ttf",
+    "NewYorkItalic.ttf",
+    "NanumMyeongjo-Regular.ttf",
+    "NanumMyeongjo-Bold.ttf",
+    "NanumMyeongjo-ExtraBold.ttf"
+  ],
+  "typst" : "typst 0.15.1"
+}

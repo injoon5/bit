@@ -1,0 +1,13 @@
+{
+  "bytes" : 34981,
+  "compileMs" : 71.5,
+  "fonts" : [
+    "SFUI.ttf",
+    "SFUIItalic.ttf",
+    "AppleSDGothicNeo.ttc",
+    "NanumMyeongjo-Regular.ttf",
+    "NanumMyeongjo-Bold.ttf",
+    "NanumMyeongjo-ExtraBold.ttf"
+  ],
+  "typst" : "typst 0.15.1"
+}

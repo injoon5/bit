@@ -73,6 +73,8 @@ targets:
       properties:
         CFBundleDisplayName: bit
         UILaunchScreen: {}
+        # ProMotion: let our own display links (benchmarks, motion) run at 120 Hz.
+        CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

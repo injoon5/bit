@@ -51,7 +51,9 @@ enum PDFRendering {
         guard let path = LaunchOptions.current.exportPDF else { return }
         do {
             let r = try await render(markdown: SampleDocuments.editorSample, font: font)
-            let url = URL(fileURLWithPath: path)
+            // A relative path goes to the temporary folder (an iOS app can't write elsewhere).
+            let url = path.hasPrefix("/") ? URL(fileURLWithPath: path)
+                : FileManager.default.temporaryDirectory.appendingPathComponent(path)
             try r.pdf.write(to: url)
             try r.typstSource.write(to: url.deletingPathExtension().appendingPathExtension("typ"), atomically: true, encoding: .utf8)
             let info: [String: Any] = ["bytes": r.pdf.count, "compileMs": (r.compileMs * 10).rounded() / 10,

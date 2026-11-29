@@ -8,11 +8,13 @@ import BitTextKit
 /// downloads on demand, files with extensions for Quick Look and print.
 enum AttachmentServices {
 
-    static func install() {
+    /// `delay`: `-BitDelayImages N`, every decode N seconds late (to see the skeletons).
+    static func install(delay: Double) {
         Attachments.info = { @Sendable src in info(src) }
-        Attachments.load = { @Sendable src, maxPixel in load(src, maxPixel: maxPixel) }
-        CollectionSupport.store = App.store
-        CollectionSupport.firstWeekday = { JournalSettings.firstWeekday }
+        Attachments.load = { @Sendable src, maxPixel in
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            return load(src, maxPixel: maxPixel)
+        }
     }
 
     nonisolated static func sha(_ src: String) -> String? {

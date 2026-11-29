@@ -13,8 +13,10 @@ final class MacBench {
 
     init(window: MainWindowController) { wc = window }
 
+    /// What Debug ▸ Run Editor Benchmarks runs.
+    static let menuSet: Set<String> = ["open", "scroll", "caret", "ime", "typing"]
+
     func run(_ which: Set<String>) async {
-        report.set("platform", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         report.set("font", tv.engine.theme.font.rawValue)
         benchLog("start \(which.sorted())")
         await frames(10)
@@ -80,26 +82,19 @@ final class MacBench {
         wc.open(id)
         // Until the pane has laid out its rows.
         // The calendar is six weeks tall whatever the row count; the other views grow with the rows.
-        let calendar = UserDefaults.standard.string(forKey: "BitCollectionKind") == "calendar"
-        while (scrollView.documentView?.frame.height ?? 0) < (calendar ? 900 : 2000), CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        let kind = LaunchOptions.current.collectionKind
+        while (scrollView.documentView?.frame.height ?? 0) < (kind == .calendar ? 900 : 2000), CACurrentMediaTime() - t0 < 5 { await frames(1) }
         await frames(2)
         let openMs = (CACurrentMediaTime() - t0) * 1000
         let clip = scrollView.contentView
         var stats = FrameStats()
         stats.expected = 1.0 / 120
-        var y: CGFloat = 0
         let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
-        var i = 0
-        while y < maxY {
-            y = min(maxY, y + 40)
-            let s0 = CACurrentMediaTime()
+        stats.intervals = await sweepSteps(from: 0, to: { maxY }, by: 40, yieldEvery: 8) { y in
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
             tv.window?.layoutIfNeeded()
             tv.window?.displayIfNeeded()
-            stats.intervals.append(CACurrentMediaTime() - s0)
-            i += 1
-            if i % 8 == 0 { await Task.yield() }
         }
         // Sorting and filtering are a pure pass over the rows (CollectionQuery).
         let snap = CollectionSnapshot(page: App.store.page(id)!, rows: rows)
@@ -113,7 +108,7 @@ final class MacBench {
         for _ in 0..<5 { _ = App.store.collectionRows(id) }
         let fetchMs = (CACurrentMediaTime() - r0) * 1000 / 5
         report.set("collection", [
-            "rows": rows.count, "view": UserDefaults.standard.string(forKey: "BitCollectionKind") ?? "table",
+            "rows": rows.count, "view": kind?.rawValue ?? "table",
             "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
             "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
         ])
@@ -127,34 +122,26 @@ final class MacBench {
         benchLog("journal")
         let journal = wc.content.journal
         let t0 = CACurrentMediaTime()
-        wc.open(ContentController.journalId)
-        while journal.table.numberOfRows < 2, CACurrentMediaTime() - t0 < 5 { await frames(1) }
+        wc.open(.journal)
+        while journal.benchState.rows < 2, CACurrentMediaTime() - t0 < 5 { await frames(1) }
         journal.view.window?.layoutIfNeeded()
         journal.view.window?.displayIfNeeded()
         let openMs = (CACurrentMediaTime() - t0) * 1000
         await frames(3)
-        let sv = journal.scrollView
+        let sv = journal.benchState.scrollView
         let clip = sv.contentView
+        var height: CGFloat { sv.documentView?.frame.height ?? 0 }
         var stats = FrameStats()
         stats.expected = 1.0 / 120
-        var y: CGFloat = 0
-        var i = 0
-        while true {
-            let maxY = max(0, journal.table.frame.height - clip.bounds.height)
-            guard y < maxY else { break }
-            y = min(maxY, y + 40)
-            let s0 = CACurrentMediaTime()
+        stats.intervals = await sweepSteps(from: 0, to: { max(0, height - clip.bounds.height) }, by: 40, yieldEvery: 8) { y in
             clip.scroll(to: NSPoint(x: 0, y: y))
             sv.reflectScrolledClipView(clip)
             sv.window?.layoutIfNeeded()
             sv.window?.displayIfNeeded()
-            stats.intervals.append(CACurrentMediaTime() - s0)
-            i += 1
-            if i % 8 == 0 { await Task.yield() }
         }
         report.set("journal", [
-            "days": journal.rows.filter { if case .day = $0 { true } else { false } }.count,
-            "openToDrawnMs": round1(openMs), "height": round1(journal.table.frame.height), "scroll": stats.summary,
+            "days": journal.benchState.days,
+            "openToDrawnMs": round1(openMs), "height": round1(height), "scroll": stats.summary,
         ])
     }
 
@@ -673,43 +660,11 @@ final class MacBench {
             try? await Task.sleep(for: .milliseconds(12))
         }
     }
-
-    private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
-    private func round1(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
 }
 
-/// Calls a closure on every display refresh until it returns false.
-final class FrameDriver: NSObject {
-    private weak var view: NSView?
-    private var link: CADisplayLink?
-    private var body: ((CFTimeInterval) -> Bool)?
-    private var done: CheckedContinuation<Void, Never>?
-
-    init(view: NSView) { self.view = view }
-
-    func run(_ body: @escaping (CFTimeInterval) -> Bool) async {
-        guard let view else { return }
-        self.body = body
-        await withCheckedContinuation { c in
-            done = c
-            link = view.displayLink(target: self, selector: #selector(tick(_:)))
-            link?.add(to: .main, forMode: .common)
-        }
+extension MainWindowController {
+    /// Debug ▸ Run Editor Benchmarks.
+    @objc func runBenchmarks(_ sender: Any?) {
+        Task { await MacBench(window: self).run(MacBench.menuSet) }
     }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        if body?(link.timestamp) != true {
-            link.invalidate()
-            self.link = nil
-            body = nil
-            done?.resume()
-            done = nil
-        }
-    }
-}
-
-
-/// The 20k-word benchmark document, built once.
-enum LongText {
-    static let value = SampleDocuments.longDocument()
 }

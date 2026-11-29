@@ -24,9 +24,9 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
         }
     }
 
-    let scrollView = NSScrollView()
-    let table = JournalTableView()
-    private(set) var rows: [Row] = []
+    private let scrollView = NSScrollView()
+    private let table = JournalTableView()
+    private var rows: [Row] = []
     private var all: [JournalDay] = []
     private var observation: StoreObservation?
     /// Measured heights by row key; estimates until a day has been on screen.
@@ -79,6 +79,12 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     func saveNow() {
         for row in 0..<table.numberOfRows { (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? JournalDayCell)?.session?.save() }
+    }
+
+    /// The journal benchmark's one look inside: the stream's scroll view, the
+    /// rows in the table and the days among them.
+    var benchState: (scrollView: NSScrollView, rows: Int, days: Int) {
+        (scrollView, table.numberOfRows, rows.filter { if case .day = $0 { true } else { false } }.count)
     }
 
     /// Opens a day in the stream (Go to Date, a gap marker): its note is made,

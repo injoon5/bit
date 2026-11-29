@@ -444,7 +444,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
 
     /// Screenshots (`-BitShow propreorder|addproperty`): a row lifted mid-drag
     /// over the gap it would land in, or the Add Property sheet with `name` typed.
-    public func showForScreenshot(_ what: String, name: String = "Ta") {
+    @_spi(Checks) public func showForScreenshot(_ what: String, name: String = "Ta") {
         layoutSubtreeIfNeeded()
         if what == "addproperty" {
             askNewProperty(type: nil)
@@ -480,7 +480,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSTokenFieldD
     }
 
     /// `-BitShow cursors`.
-    func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
+    @_spi(Checks) public func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
         if let label = labels.first { report("label", label, NSPoint(x: label.bounds.maxX - 6, y: label.bounds.midY)) }
         for (n, cell) in cells.enumerated() { report("value\(n)", cell, NSPoint(x: 20, y: cell.bounds.midY)) }
         report("gap", self, NSPoint(x: Self.labelWidth - 7, y: Self.rowHeight / 2))
@@ -553,15 +553,6 @@ final class InsertionLineView: NSView {
         ring.lineWidth = 1.5
         ring.stroke()
         CGRect(x: 6, y: mid - 1, width: bounds.width - 6, height: 2).fill()
-    }
-}
-#endif
-
-#if os(macOS)
-extension MacPropertiesView {
-    /// The first properties grid in a window (screenshots).
-    public static func first(in window: NSWindow) -> MacPropertiesView? {
-        OverlayChecks.all(MacPropertiesView.self, in: window.contentView ?? NSView()).first
     }
 }
 #endif

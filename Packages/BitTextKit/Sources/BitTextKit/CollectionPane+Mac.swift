@@ -808,7 +808,7 @@ final class BarPopUpButton: NSPopUpButton {
 
 extension MacCollectionPane {
     /// `-BitShow cursors`: probes over this pane's parts (`report(name, view, point in view)`).
-    func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
+    @_spi(Checks) public func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
         func mid(_ v: NSView) -> NSPoint { NSPoint(x: v.bounds.midX, y: v.bounds.midY) }
         report("bar", bar, NSPoint(x: bar.bounds.midX, y: 4))
         for (name, v) in [("title", titleLabel as NSView), ("switcher", switcher), ("sort", sortButton), ("filter", filterButton), ("new", newButton)]
@@ -824,10 +824,15 @@ extension MacCollectionPane {
         if !more.isHidden { report("more", more, mid(more)) }
     }
 
-    struct HitProbe { let name: String; let view: NSView; let point: NSPoint; var clicks = 1 }
+    @_spi(Checks) public struct HitProbe {
+        @_spi(Checks) public let name: String
+        @_spi(Checks) public let view: NSView
+        @_spi(Checks) public let point: NSPoint
+        @_spi(Checks) public var clicks = 1
+    }
 
     /// `-BitShow hits`: the places that should take a click, and where.
-    func hitProbes() -> [HitProbe] {
+    @_spi(Checks) public func hitProbes() -> [HitProbe] {
         var out: [HitProbe] = []
         layoutSubtreeIfNeeded()
         if !titleLabel.isHidden {
@@ -865,7 +870,7 @@ extension MacCollectionPane {
     }
 
     /// Runs `body` with opens and new rows recorded instead of done.
-    func recording(_ body: () async -> Void) async -> [String] {
+    @_spi(Checks) public func recording(_ body: () async -> Void) async -> [String] {
         var log: [String] = []
         let open = onOpen, new = calendarGrid.onNew
         onOpen = { log.append("open \($0 == self.collectionId ? "collection" : "row \($0.prefix(6))")") }

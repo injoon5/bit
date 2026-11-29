@@ -53,7 +53,7 @@ final class CollectionViewController: UICollectionViewController, BitTextViewCom
     private var trigger: CompletionTrigger?
     /// The row count under the switcher.
     private static let countHeight: CGFloat = 26
-    private static let benchmarking = UserDefaults.standard.integer(forKey: "BitSeedCollection") > 0
+    private static let benchmarking = LaunchOptions.current.logsCollectionTimings
     /// Section 0: the text, the switcher's place and the count; the rows follow.
     var headerHeight: CGFloat { textHeight + Self.tabBarHeight + Self.countHeight }
 

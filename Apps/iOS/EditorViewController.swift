@@ -139,24 +139,11 @@ final class EditorViewController: UIViewController, BitTextViewCompletionDelegat
             session.pageChanged = { [weak self] page in self?.pageChanged(page) }
             pageChanged(session.page)
             observeFooter(session.page)
-        } else {
-            textView.load(SampleDocuments.editorSample)
         }
         if let font = LaunchOptions.current.font { setTheme(font: font, width: nil) }
 
         NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.session?.save() }
-        }
-
-        let options = LaunchOptions.current
-        if options.exportPDF != nil {
-            Task { await PDFRendering.runFromLaunchArgument(font: options.font ?? .newYork) }
-        }
-        if !options.bench.isEmpty {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(600))
-                await IOSBench(editor: self).run(options.bench)
-            }
         }
     }
 

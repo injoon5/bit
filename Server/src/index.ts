@@ -442,9 +442,43 @@ export class Vault extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    await this.backup();
     this.compact();
     await this.collectBlobs();
     await this.collectShares();
+  }
+
+  /**
+   * Backups (9-1): once a day (on days with activity: the alarm only runs
+   * then), the whole snapshot — every entity's fields and clocks, and the seq
+   * it covers — gzipped to R2 as `backup/<YYYY-MM-DD>.json.gz`; 30 days kept.
+   * Blobs are content-addressed and outlive their references by a week, so a
+   * restore within that window has its images. Taken before compaction.
+   */
+  async backup(force = false): Promise<string | null> {
+    const env = this.env as Env;
+    if (!env.BLOBS) return null;
+    const day = new Date().toISOString().slice(0, 10);
+    const last = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'lastBackup'").toArray()[0]?.value;
+    if (!force && last === day) return null;
+    const json = JSON.stringify({ version: 1, at: Date.now(), devices: this.listDevices().length, ...this.snapshot() });
+    const gz = new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip")));
+    const key = `backup/${day}.json.gz`;
+    await env.BLOBS.put(key, await gz.arrayBuffer(), { httpMetadata: { contentType: "application/json", contentEncoding: "gzip" } });
+    this.sql.exec("INSERT INTO meta (key, value) VALUES ('lastBackup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", day);
+    const cutoff = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const old = await env.BLOBS.list({ prefix: "backup/", limit: 1000 });
+    const doomed = old.objects.map((o) => o.key).filter((k) => k.slice(7, 17) < cutoff);
+    if (doomed.length) await env.BLOBS.delete(doomed);
+    return key;
+  }
+
+  /** Backups kept in R2, newest first (for /api/stats). */
+  async backups(): Promise<string[]> {
+    const env = this.env as Env;
+    if (!env.BLOBS) return [];
+    const list = await env.BLOBS.list({ prefix: "backup/", limit: 1000 });
+    return list.objects.map((o) => o.key.slice(7, 17)).sort().reverse();
   }
 
   /**
@@ -687,7 +721,9 @@ export default {
     if (blob) return blobs(request, env, blob[1]);
     const shareRoute = url.pathname.match(/^\/api\/share\/([A-Za-z0-9-]{3,64})$/);
     if (shareRoute && SLUG.test(shareRoute[1])) return share(request, env, shareRoute[1]);
-    if (url.pathname === "/api/stats" && request.method === "GET") return Response.json(await stub.stats());
+    if (url.pathname === "/api/stats" && request.method === "GET") return Response.json({ ...(await stub.stats()), backups: await stub.backups() });
+    // A backup now (a device token is enough; it only writes a copy).
+    if (url.pathname === "/api/backup" && request.method === "POST") return Response.json({ key: await stub.backup(true) });
     if (url.pathname === "/api/sync" || url.pathname === "/api/ops" || url.pathname === "/api/snapshot") {
       const headers = new Headers(request.headers);
       headers.set("X-Bit-Device", device);

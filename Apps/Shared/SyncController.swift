@@ -134,15 +134,20 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         }
         Task {
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
+            // Live share pages go up before the app sleeps (10-3), not on the next launch.
+            await ShareService.shared.flushNow()
             if self.inBackground { await engine.stop() }
             UIApplication.shared.endBackgroundTask(task)
         }
     }
 
-    /// Background app refresh: a short catch-up (best effort, no APNs — M2-13).
+    /// Background app refresh: a short catch-up (best effort, no APNs — M2-13),
+    /// then any Live share whose page changed elsewhere is rendered again.
     func backgroundRefresh() async -> Bool {
         guard let engine else { return true }
-        return await engine.syncOnce(timeout: .seconds(20))
+        let ok = await engine.syncOnce(timeout: .seconds(20))
+        await ShareService.shared.flushNow()
+        return ok
     }
     #endif
 

@@ -71,6 +71,13 @@ final class ShareService {
         }
     }
 
+    /// One pass now, without the debounce (the app is going to sleep).
+    func flushNow() async {
+        pass?.cancel()
+        guard let sync else { return }
+        await sync.reconcile()
+    }
+
     /// Update Snapshot.
     func publish(_ id: String) async throws {
         try await sync?.publish(id)

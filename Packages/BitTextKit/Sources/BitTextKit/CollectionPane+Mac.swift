@@ -507,7 +507,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let t = CollectionSupport.text(r.value(def))
             return t.isEmpty ? nil : (def.type == .checkbox ? def.name : t)
         }
-        cell.configure(r, meta: meta.joined(separator: " · "))
+        cell.configure(r, meta: meta.joined(separator: ", "))
         return cell
     }
 
@@ -567,7 +567,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let meta = columns.prefix(2).compactMap { def -> String? in
                 let t = CollectionSupport.text(r.value(def))
                 return t.isEmpty ? nil : t
-            }.joined(separator: " · ")
+            }.joined(separator: ", ")
             card.configure(r, meta: meta)
         }
         return item

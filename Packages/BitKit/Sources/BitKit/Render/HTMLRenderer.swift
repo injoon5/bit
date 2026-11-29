@@ -435,7 +435,7 @@ public enum HTMLRenderer {
         case .list, .gallery:
             out += "<ul class=\"rows\">"
             for r in rows {
-                let meta = columns.prefix(2).compactMap { c in r.value(c).flatMap { $0.isEmpty ? nil : propHTML($0) } }.joined(separator: " · ")
+                let meta = columns.prefix(2).compactMap { c in r.value(c).flatMap { $0.isEmpty ? nil : propHTML($0) } }.joined(separator: ", ")
                 out += "<li>"
                 if view.kind == .gallery {
                     if let src = r.firstImage, let url = image(src) { out += "<img src=\"\(esc(url))\" alt=\"\" loading=\"lazy\">" }

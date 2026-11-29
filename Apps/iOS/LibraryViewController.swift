@@ -243,7 +243,7 @@ final class LibraryViewController: UICollectionViewController {
                 accessories.append(.label(text: "\(count)", options: .init(isHidden: false, reservedLayoutWidth: .actual)))
             }
             // Like folders in Notes (M0-15): a tap opens; only the chevron expands.
-            if case .page = item, count > 0 {
+            if case .page = item, count > 0, s.kind != .collection {
                 accessories.append(.outlineDisclosure(options: .init(style: .cell)))
             } else {
                 accessories.append(.disclosureIndicator())

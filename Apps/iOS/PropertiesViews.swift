@@ -332,7 +332,7 @@ final class EmbeddedCollectionView: UIView, EmbedView {
             let meta = columns.prefix(2).compactMap { d -> String? in
                 let t = CollectionSupport.text(r.value(d))
                 return t.isEmpty ? nil : t
-            }.joined(separator: " · ")
+            }.joined(separator: ", ")
             if kind == .gallery {
                 // The same tiles as the collection's gallery, smaller.
                 let card = CardCell(frame: CGRect(x: 0, y: 0, width: Self.tileWidth, height: CardCell.height(width: Self.tileWidth)))

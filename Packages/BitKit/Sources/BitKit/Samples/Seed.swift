@@ -69,6 +69,7 @@ extension Store {
         try await setProp(tokyo.id, key: "Leaves", .date(DailyNotes.adding(days: 11, to: DailyNotes.today())))
         try await setProp(tokyo.id, key: "Budget", .number(1_800_000))
         try await setProp(tokyo.id, key: "Packed", .checkbox(false))
+        try await setProp(tokyo.id, key: "Aliases", .multi(["Tokyo trip", "도쿄"]))
 
         // A collection (M4) and a page that shows it in a bit-view block.
         let shelf = try await seedCollection(title: "Bookshelf", rows: Self.books)

@@ -351,7 +351,7 @@ final class CollectionViewController: UICollectionViewController {
         columns.prefix(max).compactMap { def -> String? in
             let t = CollectionSupport.text(r.value(def))
             return t.isEmpty ? nil : (def.type == .checkbox ? def.name : t)
-        }.joined(separator: " · ")
+        }.joined(separator: ", ")
     }
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {

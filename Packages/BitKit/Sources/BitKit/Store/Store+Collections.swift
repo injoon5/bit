@@ -127,6 +127,24 @@ extension Store {
         return try await modify(page.id) { p, _ in p.props = props }
     }
 
+    /// Name aliases (4-3): a page's `Aliases` property (multi-select or text;
+    /// also `alias`, `별칭`), for `[[` completion.
+    public nonisolated func aliases() -> [String: [String]] {
+        let names: Set<String> = ["aliases", "alias", "별칭"]
+        let rows = (try? pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, props FROM page WHERE trashedAt IS NULL AND props != '{}'").map { ($0["id"] as String, $0["props"] as String) }
+        }) ?? []
+        var result: [String: [String]] = [:]
+        for (id, json) in rows {
+            guard let props = try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8)) else { continue }
+            let values = props.filter { names.contains($0.key.lowercased()) }.values.flatMap { v in
+                v.type == .multiSelect ? v.strings : v.display.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            }.filter { !$0.isEmpty }
+            if !values.isEmpty { result[id] = values }
+        }
+        return result
+    }
+
     // MARK: - Share links
 
     public func setShare(_ id: String, _ share: ShareSetting?) async throws {

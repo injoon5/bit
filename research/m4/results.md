@@ -115,6 +115,8 @@ The difference is `typst-svg` (math on share pages).
 
 ## Not done yet
 
+- **UX fixes on both apps (your todo, PLAN §20.6):** the I-beam cursor over a collection's title and toolbar (and other overlays on the text), and places that look clickable but don't respond.
+
 - The quiet-machine typing benchmark (your "later").
 - Image paste on the iPhone (shares the picker's path; not driven, to keep your clipboard untouched).
 - Your device checks: collections, share sheet, and table edit in place on the real iPhone.

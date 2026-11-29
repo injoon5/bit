@@ -601,4 +601,8 @@ Goal: scripts and agents read and write your notes through a proper API (§7), n
 3. **Remote:** the same tools over HTTPS on the Worker, with an Access service token. The Worker can't merge bodies, so remote writes are ops an app applies; reads come from the snapshot (bodies as stored).
 4. **Safety:** read-only by default per token; write scopes per tool; every agent write keeps a revision ("agent") so Revert To undoes it.
 5. **M4 follow-ups:** the quiet-machine typing benchmark; the Mac table at 500 rows (p99 ~9 ms: try view recycling for token fields, or a drawn grid for read-only cells); NSCollectionView gallery opening at 500 rows (~540 ms); manual order for loose-page properties; your device checks (collections, share sheet, table edit in place); reinstall on your iPhone (the free profile expires about 2026-12-06).
-6. **Tests:** CLI/MCP round trips against a scratch store; a remote write applied once on two devices.
+6. **UX pass on collections, both apps (your todo):**
+   - The cursor: hovering a collection's title ("Bookshelf"), its toolbar (view switcher, Sort, Filter, New) or anything laid over the text shows the I-beam. Overlays (collection panes, `bit-view` blocks, the properties grid, tables) need their own cursor rects (arrow; pointing hand on clickable titles and links).
+   - Hit targets: obvious places don't respond (e.g. a card's empty area, a row outside its title, the space around toolbar items, a `bit-view` block's title). Every visible control and row should take the click or tap it looks like it takes.
+   - Then the same audit for the rest of the M4 surfaces (properties grid, embeds, share sheet) on Mac and iPhone.
+7. **Tests:** CLI/MCP round trips against a scratch store; a remote write applied once on two devices.

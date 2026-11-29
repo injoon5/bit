@@ -87,8 +87,7 @@ extension Store {
     }
 
     static func afterTitle(_ body: String) -> String {
-        guard let nl = body.firstIndex(of: "\n") else { return "" }
-        return body[body.index(after: nl)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        PageText.splitTitle(body).rest.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The journal stream's days (5-1), kept current (also across midnight).

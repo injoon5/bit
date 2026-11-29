@@ -65,7 +65,7 @@ public enum DateQuery {
         }
 
         if let iso = monthDay(q, today: today, calendar: calendar) { out.append(make(DailyNotes.shortLabel(for: iso, locale: locale), iso)) }
-        if q.count == 10, DailyNotes.date(fromISO: q, calendar: calendar) != nil, q.split(separator: "-").count == 3 {
+        if LineParser.isISODate(q), DailyNotes.date(fromISO: q, calendar: calendar) != nil {
             out.append(make(q, q))
         }
         var seen = Set<String>()

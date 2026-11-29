@@ -31,13 +31,11 @@ public struct MonthGrid: Sendable, Hashable {
         let next = month == 12 ? (year + 1, 1) : (year, month + 1)
         days = (0..<42).map { i in
             let d = i - lead + 1
-            if d < 1 { return Day(iso: Self.iso(previous.0, previous.1, before + d), inMonth: false) }
-            if d > count { return Day(iso: Self.iso(next.0, next.1, d - count), inMonth: false) }
-            return Day(iso: Self.iso(year, month, d), inMonth: true)
+            if d < 1 { return Day(iso: DailyNotes.iso(year: previous.0, month: previous.1, day: before + d), inMonth: false) }
+            if d > count { return Day(iso: DailyNotes.iso(year: next.0, month: next.1, day: d - count), inMonth: false) }
+            return Day(iso: DailyNotes.iso(year: year, month: month, day: d), inMonth: true)
         }
     }
-
-    private static func iso(_ y: Int, _ m: Int, _ d: Int) -> String { String(format: "%04d-%02d-%02d", y, m, d) }
 
     /// The month after (or before, with -1).
     public func adding(months: Int) -> MonthGrid {
@@ -46,11 +44,11 @@ public struct MonthGrid: Sendable, Hashable {
     }
 
     public static func containing(_ iso: String, firstWeekday: Int) -> MonthGrid {
-        let parts = iso.split(separator: "-").compactMap { Int($0) }
-        return MonthGrid(year: parts.first ?? 2026, month: parts.count > 1 ? parts[1] : 1, firstWeekday: firstWeekday)
+        let day = DailyNotes.parts(ofISO: iso) ?? DailyNotes.parts(ofISO: DailyNotes.today())!
+        return MonthGrid(year: day.year, month: day.month, firstWeekday: firstWeekday)
     }
 
-    public var firstDay: String { Self.iso(year, month, 1) }
+    public var firstDay: String { DailyNotes.iso(year: year, month: month, day: 1) }
 
     /// Whether `iso` is a day of this month (not of the weeks around it).
     public func contains(_ iso: String) -> Bool { iso.hasPrefix(firstDay.prefix(8)) }
@@ -88,7 +86,7 @@ extension CollectionQuery {
         guard let def = calendarDate(view, schema: schema) else { return [:] }
         var out: [String: [CollectionRow]] = [:]
         for row in apply(view, schema: schema, rows: rows) {
-            guard let d = row.value(def)?.string, d.count == 10 else { continue }
+            guard let d = row.value(def)?.string, LineParser.isISODate(d) else { continue }
             out[d, default: []].append(row)
         }
         return out

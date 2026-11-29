@@ -160,7 +160,7 @@ extension Store {
             guard !dates.isEmpty else { continue }
             let canBeDone = Self.canMarkDone(schema)
             for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL", arguments: [c.id]) {
-                guard let d = dates.lazy.compactMap({ row.props[$0.key]?.coerced(to: .date).string }).first(where: { $0.count == 10 }) else { continue }
+                guard let d = dates.lazy.compactMap({ row.props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
                 let summary = PageSummary(id: row.id, parentId: row.parentId, sortKey: row.sortKey, kind: row.kind, title: row.title,
                                           icon: row.icon, iconColor: row.iconColor, pinned: row.pinned, dailyDate: row.dailyDate)
                 out.append((TaskItem(page: summary, line: -1, text: row.displayTitle, due: d, checked: isDone(row, schema: schema),

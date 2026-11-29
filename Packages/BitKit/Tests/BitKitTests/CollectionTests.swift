@@ -40,6 +40,15 @@ import Testing
         #expect(CollectionView.resolve("board", in: views) == sorted)
     }
 
+    /// Only an ISO date places a row on a day: a text column retyped to Date
+    /// keeps its text, and ten characters of it are not a date.
+    @Test func onlyISODatesReachTheCalendar() {
+        let rows = [CollectionRow(id: "a", title: "A", props: ["d": .text("next month")]),
+                    CollectionRow(id: "b", title: "B", props: ["d": .date("2026-12-03")])]
+        let byDay = CollectionQuery.byDay(CollectionView(id: "calendar", kind: .calendar), schema: schema, rows: rows)
+        #expect(byDay.mapValues { $0.map(\.id) } == ["2026-12-03": ["b"]])
+    }
+
     /// A value typed into a field, the same on both platforms; clearing keeps
     /// a loose page's property (typed and empty) and drops a row's value.
     @Test func typedValuesAndClearing() {

@@ -9,7 +9,10 @@ public enum Dialect {
     // MARK: - Blocks
 
     private static let calloutHeader = try! NSRegularExpression(pattern: #"^\[!([A-Za-z]+)\][+-]?\s*"#)
-    private static let footnoteDefinition = try! NSRegularExpression(pattern: #"^\[\^([^\]\s]+)\]:\s*"#)
+    /// `[^id]`, the id captured.
+    private static let footnoteRef = #"\[\^([^\]\s]+)\]"#
+    private static let footnoteDefinition = try! NSRegularExpression(pattern: "^" + footnoteRef + #":\s*"#)
+    private static let footnoteRefOrDefinition = try! NSRegularExpression(pattern: footnoteRef + "(:?)")
 
     /// `[!kind] Title` (`[!kind]-` folded, `+` open) at the start of a quote's
     /// first line: the kind, lowercased, and the title after it.
@@ -24,6 +27,14 @@ public enum Dialect {
         let ns = line as NSString
         guard let m = footnoteDefinition.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
         return (ns.substring(with: m.range(at: 1)), ns.substring(from: m.range.upperBound))
+    }
+
+    /// Every `[^id]` in a line (UTF-16 ranges): the whole ref, the id, and
+    /// whether it is the `[^id]:` that starts a definition line.
+    public static func footnoteRanges(in line: String) -> [(whole: NSRange, id: NSRange, isDefinition: Bool)] {
+        footnoteRefOrDefinition.matches(in: line, range: NSRange(location: 0, length: (line as NSString).length)).map { m in
+            (m.range, m.range(at: 1), m.range.location == 0 && m.range(at: 2).length > 0)
+        }
     }
 
     /// Every footnote definition in a document, by id (a later one wins).
@@ -58,7 +69,7 @@ public enum Dialect {
         case footnote(id: String, raw: String)
     }
 
-    private static let spanTail = #"|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|\[\^([^\]\s]+)\]"#
+    private static let spanTail = #"|(https?://[^\s<>()]+[^\s<>().,;:!?'"])|==([^=]+)==|"# + footnoteRef
     private static let webSpans = try! NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^\s)]+)\)"# + spanTail)
     private static let webAndMailSpans = try! NSRegularExpression(pattern: #"\[([^\]]+)\]\(((?:https?://|mailto:)[^\s)]+)\)"# + spanTail)
 

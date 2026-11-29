@@ -410,7 +410,7 @@ public actor Store {
                        arguments: [id, hlc])
     }
 
-    public func purgeTrash(olderThan days: Int = 30) async throws {
+    public func purgeTrash(olderThan days: Int) async throws {
         let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
         let ids = try await pool.read { db in
             try String.fetchAll(db, sql: """

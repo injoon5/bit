@@ -78,15 +78,14 @@ extension Store {
         _ = try await createPage(body: """
             # Winter reading
             What's on the shelf this winter, from the \(PageLink.markdown(id: shelf.id, title: "Bookshelf")):
-            ```bit-view collection=p:\(shelf.id) view=gallery
-            ```
+            \(CollectionEmbed.markdown(collection: shelf.id, view: "gallery"))
             Next: pick two for the trip.
             """)
 
         let spikes = try await createPage(title: "Spikes")
         _ = try await createPage(body: SampleDocuments.longDocument(), parentId: spikes.id)
         let today = try await dailyPage(DailyNotes.today())
-        try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of \(PageLink.markdown(id: slowly.id, title: "On writing slowly"))\n")
+        try await updateBody(today.id, body: today.body + "Finished the sync design. 오후에는 표 편집기 프로토타입을 만들어 보기로.\n- [ ] Send the draft of \(PageLink.markdown(id: slowly.id, title: SampleDocuments.Titles.sample))\n")
     }
 
     /// A collection with the book schema and `rows` rows, then `extra` more

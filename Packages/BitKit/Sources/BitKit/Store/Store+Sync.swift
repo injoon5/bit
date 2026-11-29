@@ -97,10 +97,7 @@ extension Store {
 
     // MARK: - Receiving
 
-    nonisolated var lastSeq: Int {
-        (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.lastSeqKey]) })
-            .flatMap { $0 }.flatMap(Int.init) ?? 0
-    }
+    nonisolated var lastSeq: Int { meta(Self.lastSeqKey).flatMap(Int.init) ?? 0 }
 
     struct RemoteResult: Sendable, Equatable {
         var applied = 0
@@ -145,15 +142,9 @@ extension Store {
     }
 
     /// How far this device has applied the server's log (acks of our own ops
-    /// advance it too).
+    /// advance it too). 0: the next connect bootstraps from the snapshot.
     func setLastSeq(_ seq: Int) async throws {
         try await pool.write { db in try Self.setMeta(Self.lastSeqKey, String(seq), db: db) }
-    }
-
-    /// The server compacted its log past our `lastSeq`: the next connect
-    /// bootstraps from the snapshot again (`lastSeq == 0`).
-    func resetToSnapshot() async throws {
-        try await setLastSeq(0)
     }
 
     /// Bootstraps from the server's snapshot (a new device, or one that fell

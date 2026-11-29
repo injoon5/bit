@@ -128,6 +128,13 @@ public struct PageSummary: Codable, Sendable, Hashable, Identifiable, FetchableR
     static let columns = "id, parentId, sortKey, kind, title, icon, iconColor, pinned, dailyDate"
 }
 
+extension PageSummary {
+    init(_ page: Page) {
+        self.init(id: page.id, parentId: page.parentId, sortKey: page.sortKey, kind: page.kind, title: page.title,
+                  icon: page.icon, iconColor: page.iconColor, pinned: page.pinned, dailyDate: page.dailyDate)
+    }
+}
+
 /// A recently edited page with a short plain-text preview (iPhone Recent cards).
 public struct RecentPage: Sendable, Hashable, Identifiable {
     public var summary: PageSummary

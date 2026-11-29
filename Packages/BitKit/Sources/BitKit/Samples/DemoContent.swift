@@ -36,11 +36,9 @@ extension Store {
         let winter = try await createPage(body: """
             # Winter reading
             A collection can show up inside any page. This one is the \(PageLink.markdown(id: shelf.id, title: "Reading log")) as a gallery:
-            ```bit-view collection=p:\(shelf.id) view=gallery
-            ```
+            \(CollectionEmbed.markdown(collection: shelf.id, view: "gallery"))
             And the same books as a table:
-            ```bit-view collection=p:\(shelf.id) view=table
-            ```
+            \(CollectionEmbed.markdown(collection: shelf.id, view: "table"))
             Use the switcher on the block to change its view, or its menu to remove it. Type /collection to add one.
             """)
 
@@ -128,10 +126,10 @@ extension Store {
 
         // Print: a speech with notecards.
         let speech = try await createPage(body: SampleDocuments.printSpeech)
-        try await setPrintTemplate(speech.id, "speech")
+        try await setPrintTemplate(speech.id, PrintTemplate.speech.rawValue)
         try await setIcon(speech.id, symbol: "mic", color: IconColor.purple.rawValue)
         let report = try await createPage(body: SampleDocuments.printKorean)
-        try await setPrintTemplate(report.id, "report")
+        try await setPrintTemplate(report.id, PrintTemplate.report.rawValue)
         try await setIcon(report.id, symbol: "doc.richtext", color: IconColor.indigo.rawValue)
 
         // Start here: the hub, pinned, first in the tree.

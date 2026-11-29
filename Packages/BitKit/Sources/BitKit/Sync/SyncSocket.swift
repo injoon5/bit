@@ -4,18 +4,18 @@ import Foundation
 /// upgrade request.
 actor SyncSocket: SyncConnection {
 
-    public nonisolated let messages: AsyncStream<ConnectionEvent>
+    nonisolated let messages: AsyncStream<ConnectionEvent>
     private let continuation: AsyncStream<ConnectionEvent>.Continuation
     private let task: URLSessionWebSocketTask
     private var pingTask: Task<Void, Never>?
 
-    public init(request: URLRequest, session: URLSession = .shared) {
+    init(request: URLRequest, session: URLSession = .shared) {
         task = session.webSocketTask(with: request)
         task.maximumMessageSize = 8 * 1024 * 1024
         (messages, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
     }
 
-    public func connect() {
+    func connect() {
         task.resume()
         receive()
         // "ping" is answered by the Durable Object's auto-response, so it never wakes it.
@@ -28,16 +28,16 @@ actor SyncSocket: SyncConnection {
         }
     }
 
-    public func push(_ ops: [SyncOp]) async throws {
+    func push(_ ops: [SyncOp]) async throws {
         struct Push: Encodable { let type = "push"; let ops: [SyncOp] }
         try await send(text: String(decoding: try JSONEncoder().encode(Push(ops: ops)), as: UTF8.self))
     }
 
-    public func ack(seq: Int) async throws {
+    func ack(seq: Int) async throws {
         try await send(text: #"{"type":"ack","seq":\#(seq)}"#)
     }
 
-    public func close() {
+    func close() {
         pingTask?.cancel()
         task.cancel(with: .normalClosure, reason: nil)
         continuation.finish()

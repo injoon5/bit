@@ -93,7 +93,7 @@ public enum MarkdownExporter {
 
     static func frontMatter(_ p: Page, schema: [PropDef]? = nil) -> String {
         let iso = ISO8601DateFormatter()
-        var lines = ["---", "id: \(p.id)", "title: \(yamlString(p.displayTitle))"]
+        var lines = ["---", "id: \(p.id)", "title: \(quotedString(p.displayTitle))"]
         if p.kind != .note { lines.append("kind: \(p.kind.rawValue)") }
         if let d = p.dailyDate { lines.append("date: \(d)") }
         lines.append("created: \(iso.string(from: p.createdAt))")
@@ -115,21 +115,17 @@ public enum MarkdownExporter {
     static func yamlKey(_ s: String) -> String {
         let plain = !s.isEmpty && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" || $0 == " " }
             && !s.hasPrefix(" ") && !s.hasPrefix("-")
-        return plain ? s : yamlString(s)
+        return plain ? s : quotedString(s)
     }
 
     static func yamlValue(_ v: PropValue) -> String {
         switch v.type {
         case .number: return v.number.map(PropValue.format) ?? "null"
         case .checkbox: return v.bool ? "true" : "false"
-        case .date: return v.string.map(LineParser.isISODate) == true ? v.string! : yamlString(v.display)
-        case .multiSelect: return "[" + v.strings.map(yamlString).joined(separator: ", ") + "]"
-        default: return yamlString(v.display)
+        case .date: return v.string.map(LineParser.isISODate) == true ? v.string! : quotedString(v.display)
+        case .multiSelect: return "[" + v.strings.map(quotedString).joined(separator: ", ") + "]"
+        default: return quotedString(v.display)
         }
-    }
-
-    static func yamlString(_ s: String) -> String {
-        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
     /// `[[Title|p:id]]` → `[Title](relative/path.md)`; embeds keep their `!`.
@@ -203,4 +199,10 @@ public enum CollectionCSV {
         }
         return "\u{FEFF}" + lines.joined(separator: "\r\n") + "\r\n"
     }
+}
+
+/// `s` in double quotes with `\` and `"` escaped: a YAML string in front
+/// matter and a Typst string in print alike.
+func quotedString(_ s: String) -> String {
+    "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }

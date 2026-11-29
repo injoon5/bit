@@ -95,7 +95,7 @@ extension Store {
         observeDaily({ db, today in try Store.openTasks(today: today, db: db) }, onChange: onChange)
     }
 
-    public nonisolated func taskGroups(today: String = DailyNotes.today()) -> TaskGroups {
+    nonisolated func taskGroups(today: String = DailyNotes.today()) -> TaskGroups {
         (try? pool.read { db in try Self.openTasks(today: today, db: db) }) ?? TaskGroups()
     }
 
@@ -161,9 +161,7 @@ extension Store {
             let canBeDone = Self.canMarkDone(schema)
             for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL", arguments: [c.id]) {
                 guard let d = dates.lazy.compactMap({ row.props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
-                let summary = PageSummary(id: row.id, parentId: row.parentId, sortKey: row.sortKey, kind: row.kind, title: row.title,
-                                          icon: row.icon, iconColor: row.iconColor, pinned: row.pinned, dailyDate: row.dailyDate)
-                out.append((TaskItem(page: summary, line: -1, text: row.displayTitle, due: d, checked: isDone(row, schema: schema),
+                out.append((TaskItem(page: PageSummary(row), line: -1, text: row.displayTitle, due: d, checked: isDone(row, schema: schema),
                                      collection: c.displayTitle), canBeDone))
             }
         }

@@ -212,7 +212,8 @@ public actor SyncEngine {
             if store.pendingOps(includeInFlight: false, limit: 1).isEmpty == false { await send() }
             await ackToServer()
         case .reset:
-            try await store.resetToSnapshot()
+            // The server compacted its log past our lastSeq: bootstrap from the snapshot.
+            try await store.setLastSeq(0)
             return .reconnect
         case .error:
             break

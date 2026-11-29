@@ -271,7 +271,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             let name = key == "title" ? "Name" : def?.name ?? key
             column.headerCell.attributedStringValue = TableCellText.attributed(name, theme: theme, header: true, align: def?.type == .number ? .right : .left)
             column.headerCell.alignment = def?.type == .number ? .right : .natural
-            column.headerToolTip = def.map { "\($0.name) · \($0.type.title)" } ?? "Name"
+            column.headerToolTip = def.map { "\($0.name) (\($0.type.title))" } ?? "Name"
         }
         table.rowHeight = theme.tableRowHeight
         let sortIndex = current.sort.flatMap { s in table.tableColumns.firstIndex { $0.identifier.rawValue == s.key } }

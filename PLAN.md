@@ -451,6 +451,11 @@ Still open: Q-E (properties line vs grid), Q-F (sidebar selection style), Q-G (b
 | M4-15 | Mac gallery: cards at least 176 pt, filling the row (4 a row on a collection page); thumbnails aspect-fill on a plain layer | Your note |
 | M4-16 | Row previews cached by `updatedAt`; table cells reused per type; pop-up menus rebuilt only when options change | 500-row refresh 53 → 22 ms; fewer dropped frames |
 | M4-17 | Previews (gallery, Recent cards) skip image lines, fences and table rules | Raw `![…](blob:…)` showed in cards |
+| M4-19 | **Dated collection rows join "Due today"** (and today lists overdue rows and unchecked tasks with their date). A row is done when a checkbox of it is checked or a select says Done | Your call on 2-10: both task models stay, and they meet in the agenda |
+| M4-20 | iPhone keeps a collection's text one tap away (the preview under the title opens the editor); the Mac keeps it inline | Your call on 12-2 |
+| M4-21 | Image width and caption will be stored Obsidian style: `![name|320](blob:…)` and a caption line right after the image | Your call on 6-4 (built in a later milestone, §21) |
+| M4-22 | Collection rows stay out of the sidebar and the Library tree; the collection shows its row count | 2-1 / 11-1: a big collection buried the tree |
+| M4-23 | Daily R2 backups of the vault snapshot (`backup/<date>.json.gz`, 30 days) | 9-1: the vault is one Durable Object, and compaction drops old ops |
 | M4-18 | iPhone design audit: stock large title, system margins, plain row titles, Photos-style tiles in collections and in pages, "Add text…" for an empty collection text | Your notes |
 
 
@@ -607,3 +612,40 @@ Goal: scripts and agents read and write your notes through a proper API (§7), n
    - Then the same audit for the rest of the M4 surfaces (properties grid, embeds, share sheet) on Mac and iPhone.
 7. **Polish from best-in-class iOS apps (your todo):** look at what the best iPhone apps do (Things 3, Craft, Bear, Notes, Reminders, Photos, Books, Linear, Flighty…) for the surfaces bit has (library, editor, collections, sheets, menus, empty states, motion) and apply what fits bit's quiet, native style. Your constraints: Apple's standard sizes for most things (HIG point sizes, 44 pt targets, system text styles at their default size), **no** accessibility or Dynamic Type work.
 8. **Tests:** CLI/MCP round trips against a scratch store; a remote write applied once on two devices.
+
+## 21. Backlog from the comparison (your list, 2026-11-29)
+
+Numbers are section-item of the comparison (in this session's conversation). **Done now:** 2-1/11-1 (rows out of the tree), 2-10 (dated rows in Due today), 3-4 (properties in search), 4-3 (aliases in `[[`), 5-2 (overdue), 6-3 (iPhone Find), 9-1 (backups; not deployed yet), 10-1 (links between shares), 10-2 (basic link-preview tags; the image and favicon wait for branding), 10-3 (iPhone uploads Live shares before sleeping), 13-2 (CSV). The rest, grouped into proposed milestones (order to confirm; the agent API moves after these):
+
+**M5 · Daily driver: tasks, journal, properties**
+- **5-1 Journal stream:** every day in one scroll, newest first, each day editable in place (both apps); the day stepping stays for keyboard users.
+- **5-3 Tasks view:** all open tasks and dated rows in one place, grouped Overdue / Today / Upcoming / No date (Mac sidebar item, iPhone Library row).
+- **5-4 Recurrence:** proposed syntax `@2026-12-01 every week` (or `every mon`, `every month`); checking it writes the next date into the same line.
+- **2-3 Calendar view** for collections: rows on a month grid by a date property (the Journal's month grid on iPhone); tap a day to add a row dated that day.
+- **3-1 Property registry:** names and types across the vault (from loose pages and schemas), name autocomplete in Add Property, shared options for a select of the same name.
+- **3-2 Manual order** for a loose page's properties (a synced `propOrder` field); drag in the grid.
+- **4-1 Unlinked mentions** in the footer, each with Link.
+- **12-1 iPhone Library (your call):** a page with children opens a screen listing them (the page itself as the first row), and the chevron still expands in place. These lists use bit's own look: the text's dotted list (bullets, the editor's type), not a UIKit list.
+
+**M6 · Collections 2**
+- **2-4 Group by** a select, multi-select or checkbox (sections in all three views).
+- **2-5 Filters:** text contains / is; dates relative (today, this week, past, next 7 days, overdue); numbers compare; All / Any.
+- **2-6 Named views:** more than one view of a kind, rename, duplicate, delete; tabs scroll when there are more than three.
+- **2-7 Row templates:** one template page per collection; New starts from it.
+- **2-8 Page-link property:** values are `[[Title|p:id]]` links (in backlinks), no rollups.
+- **2-9 Editable embeds on iPhone:** the collection screen's row cells inside a `bit-view` block.
+- **3-3 Tags property:** a `Tags` multi-select merged with inline `#tags` (search and a tags list).
+- **3-5 Front matter import:** YAML front matter becomes properties when markdown comes in (paste a file, import, the agent API).
+- **8-3 Saved searches:** a search kept as a sidebar item (a smart view).
+
+**M7 · Editor and links**
+- **4-2 / 11-4 Heading links and previews:** `[[Page#Heading]]` with completion after `#`; on the Mac a hover popover with the linked page's start.
+- **6-4 Image width and caption** (M4-21): drag a corner to resize; a caption line under the image; print and share pages follow.
+- **6-5 Reorder a gallery** by drag (and drag an image between galleries).
+- **11-2 Split view on the Mac:** two pages side by side in one window.
+- **9-2 Revision diff:** Revert To shows what changed (paragraph diff, the merge already computes it).
+- **4-4 Local graph:** a small panel of the pages around this one.
+- **10-2 Link previews, final:** an Open Graph image and a favicon once bit has its branding.
+- **6-6 UX pass** (§20.6) and **iOS polish** (§20.7) run alongside.
+
+**Then M8 · Agent API** (§20, unchanged).

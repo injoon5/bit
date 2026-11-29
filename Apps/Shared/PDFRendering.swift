@@ -42,8 +42,14 @@ enum PDFRendering {
         return urls.filter { seen.insert($0).inserted }
     }()
 
-    static func choice(for page: Page?) -> PrintChoice {
-        PrintChoice(stored: page?.printTemplate)
+    /// A template as the print sheets offer it: the font only where the template has a choice.
+    static func choice(_ template: PrintTemplate, font: PrintFont) -> PrintChoice {
+        PrintChoice(template: template, font: template.hasFontChoice ? font : nil)
+    }
+
+    /// The exported PDF's file name: the page's title, as Markdown and CSV exports name files.
+    static func fileName(pageId: String?) -> String {
+        MarkdownExporter.fileName(pageId.flatMap { App.store.page($0)?.displayTitle } ?? PageText.untitled) + ".pdf"
     }
 
     /// The print font: the explicit choice, else the page's Aa font (SF Pro → Pretendard).
@@ -75,16 +81,9 @@ enum PDFRendering {
 
     /// Formula images for the editor, from the same Typst and math font as print.
     static func installMathRenderer() {
-        let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
         MathImages.renderer = { @Sendable latex, display, size in
-            let math = MathConvert.typst(latex)
-            let source = """
-            #set page(width: auto, height: auto, margin: (x: 1pt, y: \(display ? 3 : 1)pt), fill: black)
-            #set text(size: \(size)pt, fill: white, font: "New Computer Modern", top-edge: "bounds", bottom-edge: "bounds")
-            #show math.equation: set text(font: "New Computer Modern Math")
-            \(display ? "$ \(math) $" : "$\(math)$")
-            """
-            guard let pdf = try? Typst.compileSync(source, fonts: fonts),
+            let source = MathTypst.source(latex, display: display, size: Double(size), for: .mask)
+            guard let pdf = try? Typst.compileSync(source, fonts: MathTypst.fonts),
                   let provider = CGDataProvider(data: pdf as CFData), let doc = CGPDFDocument(provider), let page = doc.page(at: 1) else { return nil }
             let box = page.getBoxRect(.mediaBox)
             let scale: CGFloat = 3
@@ -117,5 +116,37 @@ enum PDFRendering {
         let bounds = page.bounds(for: .mediaBox)
         let size = CGSize(width: width, height: (width * bounds.height / bounds.width).rounded())
         return page.thumbnail(of: size, for: .mediaBox)
+    }
+}
+
+/// A formula through the embedded Typst, in the print math font: the editor's
+/// formula images and the share page's SVG.
+nonisolated enum MathTypst {
+    static let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
+
+    enum Target {
+        /// White on black with a hairline margin, cut at the ink (the editor draws it as a mask).
+        case mask
+        /// No margin, the line's full height (the share page's inline SVG).
+        case svg
+    }
+
+    static func source(_ latex: String, display: Bool, size: Double, for target: Target) -> String {
+        let page: String, text: String
+        switch target {
+        case .mask:
+            page = "margin: (x: 1pt, y: \(display ? 3 : 1)pt), fill: black"
+            text = #"fill: white, font: "New Computer Modern", top-edge: "bounds", bottom-edge: "bounds""#
+        case .svg:
+            page = "margin: 0pt"
+            text = #"font: "New Computer Modern", top-edge: "ascender", bottom-edge: "descender""#
+        }
+        let math = MathConvert.typst(latex)
+        return """
+        #set page(width: auto, height: auto, \(page))
+        #set text(size: \(size)pt, \(text))
+        #show math.equation: set text(font: "New Computer Modern Math")
+        \(display ? "$ \(math) $" : "$\(math)$")
+        """
     }
 }

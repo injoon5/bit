@@ -159,14 +159,11 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     func controlTextDidEndEditing(_ obj: Notification) {
         guard let def, let field = obj.object as? NSTextField else { return }
         let text = ((field as? NSTokenField)?.objectValue as? [String])?.joined(separator: ",") ?? field.stringValue
-        let new: PropValue?
-        switch PropValue.parse(text, as: def.type) {
-        case .invalid: field.stringValue = value?.display ?? ""; return     // not a number: keep the old value
-        case .empty: new = PropValue.cleared(def.type, onLoosePage: onLoosePage)
-        case .value(let v): new = v
+        switch CollectionSupport.commit(text, def: def, old: value, onLoosePage: onLoosePage, row: rowId) {
+        case .invalid: field.stringValue = value?.display ?? ""
+        case .value(let new):
+            if def.type == .multiSelect, let collection { CollectionSupport.addOptions(new?.strings ?? [], to: def.key, in: collection) }
         }
-        if def.type == .multiSelect, let collection { CollectionSupport.addOptions(new?.strings ?? [], to: def.key, in: collection) }
-        if new != value { CollectionSupport.setValue(new, row: rowId, key: def.key) }
     }
 
     func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String, indexOfToken tokenIndex: Int,

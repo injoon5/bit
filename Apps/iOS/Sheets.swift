@@ -411,7 +411,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         linkLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let copy = UIButton(configuration: .plain(), primaryAction: UIAction { [weak self] _ in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
-            UIPasteboard.general.url = ShareService.shared.url(slug)
+            UIPasteboard.general.url = ShareService.url(slug)
             self.copied()
         })
         copy.configuration?.image = UIImage(systemName: "square.on.square")   // doc.on.doc's folded corner read as a dent
@@ -438,7 +438,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         }
         let send = action("Share", "square.and.arrow.up") { [weak self] in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
-            let vc = UIActivityViewController(activityItems: [ShareService.shared.url(slug)], applicationActivities: nil)
+            let vc = UIActivityViewController(activityItems: [ShareService.url(slug)], applicationActivities: nil)
             vc.popoverPresentationController?.sourceView = self.linkSection
             self.present(vc, animated: true)
         }
@@ -574,7 +574,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
     private func showLink(_ setting: ShareSetting?) {
         linkSection.isHidden = setting == nil
         updateButton?.isHidden = setting?.mode != .snapshot
-        if let setting { linkLabel.text = ShareService.shared.displayLink(setting.slug) }
+        if let setting { linkLabel.text = ShareService.displayLink(setting.slug) }
         let meaning: String = switch setting?.mode {
         case nil: "Only you can see this page."
         case .snapshot: "Anyone with the link sees the page as it was when you shared it. Update publishes your changes."
@@ -733,7 +733,7 @@ enum ShareExport {
                          sourceItem: UIBarButtonItem? = nil) {
         Task { @MainActor in
             do {
-                let zip = try await Export.zip(pages: App.store.pagesForExport(), rootId: rootId, name: MarkdownExporter.fileName(name))
+                let zip = try await Export.zip(rootId: rootId, name: name)
                 let share = UIActivityViewController(activityItems: [zip], applicationActivities: nil)
                 if let sourceItem { share.popoverPresentationController?.sourceItem = sourceItem }
                 else { share.popoverPresentationController?.sourceView = sourceView ?? vc.view }

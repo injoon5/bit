@@ -26,7 +26,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private var selected: PrintTemplate
     private var fonts: [PrintTemplate: PrintFont] = [:]
     private let fontControl = NSSegmentedControl(labels: PrintFont.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    private var cacheKey: String { "\(selected.rawValue):\(currentFont.rawValue)" }
+    private var cacheKey: String { choice.stored }
     private let table = NSTableView()
     private let preview = NSImageView()
     private let paper = NSView()
@@ -53,7 +53,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         self.pageId = pageId
         self.markdown = markdown
         self.font = font
-        let choice = PDFRendering.choice(for: pageId.flatMap { App.store.page($0) })
+        let choice = PrintChoice(stored: pageId.flatMap { App.store.page($0)?.printTemplate })
         selected = choice.template
         super.init(nibName: nil, bundle: nil)
         if let f = choice.font { fonts[choice.template] = f }
@@ -191,7 +191,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: - Preview
 
     private var choice: PrintChoice {
-        PrintChoice(template: selected, font: selected.hasFontChoice ? currentFont : nil)
+        PDFRendering.choice(selected, font: currentFont)
     }
 
     private func options(_ c: PrintChoice) -> TypstRenderer.Options {
@@ -244,7 +244,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private func export(_ pdf: Data, from window: NSWindow?) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "\(window?.title ?? "Untitled").pdf"
+        panel.nameFieldStringValue = PDFRendering.fileName(pageId: pageId)
         let write: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
             try? pdf.write(to: url)

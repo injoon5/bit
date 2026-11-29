@@ -141,9 +141,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        NotificationCenter.default.post(name: .bitSaveNow, object: nil)
-        // After the editors' saves (their writes are awaited there): send them, then let go of the socket.
-        DispatchQueue.main.async { SyncController.shared.didEnterBackground() }
+        PageSession.saveAll()
+        // Waits for those saves, sends them, then lets go of the socket.
+        SyncController.shared.didEnterBackground()
         AppDelegate.scheduleRefresh()
     }
 
@@ -152,13 +152,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        NotificationCenter.default.post(name: .bitSaveNow, object: nil)
+        PageSession.saveAll()
     }
-}
-
-extension Notification.Name {
-    /// Editors save unsaved edits now (backgrounding).
-    static let bitSaveNow = Notification.Name("bit.saveNow")
 }
 
 /// Local settings (per device).

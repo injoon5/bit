@@ -205,8 +205,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         linkRow.isHidden = setting == nil
         update.isHidden = setting?.mode != .snapshot
         if let setting {
-            linkField.stringValue = ShareService.shared.displayLink(setting.slug)
-            linkField.toolTip = ShareService.shared.url(setting.slug).absoluteString
+            linkField.stringValue = ShareService.displayLink(setting.slug)
+            linkField.toolTip = ShareService.url(setting.slug).absoluteString
         }
     }
 
@@ -217,7 +217,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
     @objc private func copyLink() {
         guard let slug = ShareSetting(page?.share)?.slug else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ShareService.shared.url(slug).absoluteString, forType: .string)
+        NSPasteboard.general.setString(ShareService.url(slug).absoluteString, forType: .string)
     }
 
     @objc private func updateSnapshot() {
@@ -234,7 +234,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         guard let current = ShareSetting(page?.share), let host = view.window else { return }
         let alert = NSAlert()
         alert.messageText = "Edit Link"
-        alert.informativeText = "\(ShareService.shared.displayLink("…")) — 3 to 64 letters, digits or hyphens. Anyone with the link can open the page; a short word is easy to guess."
+        alert.informativeText = "\(ShareService.displayLink("…")) — 3 to 64 letters, digits or hyphens. Anyone with the link can open the page; a short word is easy to guess."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: current.slug)

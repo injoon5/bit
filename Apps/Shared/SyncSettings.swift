@@ -29,7 +29,7 @@ final class SyncSettingsModel {
         if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
     }
 
-    var server: String { SyncController.shared.server.host() ?? SyncController.shared.server.absoluteString }
+    var server: String { SyncController.serverURL.host() ?? SyncController.serverURL.absoluteString }
 
     func load() async {
         guard let transport = SyncController.shared.transport() else {

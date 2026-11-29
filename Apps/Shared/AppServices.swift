@@ -113,7 +113,7 @@ struct PageTree {
     private let parents: [String: String]
     private let nodes: [String: Node]
     /// Rows per collection (they aren't nodes).
-    let rowCounts: [String: Int]
+    private let rowCounts: [String: Int]
 
     init(_ summaries: [PageSummary]) {
         let all = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -233,6 +233,15 @@ final class PageSession {
         textView.load(lastSaved)
         if touchRecent { RecentPages.touch(pageId) }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
+        Self.open.add(self)
+    }
+
+    /// Every session not yet closed, in every window.
+    private static let open = NSHashTable<PageSession>.weakObjects()
+
+    /// Saves every open page and journal day (quitting, resigning active, going to the background).
+    static func saveAll() {
+        for session in open.allObjects { session.save() }
     }
 
     deinit {
@@ -312,6 +321,7 @@ final class PageSession {
 
     func close() {
         save()
+        Self.open.remove(self)
         observation?.cancel()
         observation = nil
     }
@@ -349,9 +359,14 @@ final class PageSession {
 // MARK: - Export
 
 enum Export {
-    /// Writes a zip of `.md` files (all pages, or one page and its subtree) into a temp folder.
+    /// Writes a zip of `.md` files (all pages, or one page and its subtree)
+    /// into a temp folder; `name` (a title) names the folder and the zip.
+    static func zip(rootId: String?, name: String) async throws -> URL {
+        try await zip(pages: App.store.pagesForExport(), rootId: rootId, name: MarkdownExporter.fileName(name))
+    }
+
     @concurrent
-    static func zip(pages: [Page], rootId: String?, name: String) async throws -> URL {
+    private static func zip(pages: [Page], rootId: String?, name: String) async throws -> URL {
         let files = MarkdownExporter.files(for: pages, rootId: rootId)
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("bit-export-\(UUID().uuidString)")
         let folder = base.appendingPathComponent(name)

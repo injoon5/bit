@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// flight it quits at once: a quit from inside a main-actor task (bench,
     /// export, snapshot) would otherwise wait for a reply that can't run.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        for wc in windows { wc.content.saveNow() }
+        PageSession.saveAll()
         guard PageSession.isWriting else { return .terminateNow }
         Task { @MainActor in
             await PageSession.writesFinished()
@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        for wc in windows { wc.content.saveNow() }
+        PageSession.saveAll()
     }
 }
 

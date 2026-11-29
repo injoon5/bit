@@ -81,10 +81,6 @@ final class EditorViewController: UIViewController {
         pageChanged(session.page)
         observeFooter(session.page)
         LaunchHooks.configure(self)
-
-        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session?.save() }
-        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

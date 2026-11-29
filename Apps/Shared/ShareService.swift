@@ -21,10 +21,14 @@ final class ShareService {
 
     private var observation: StoreObservation?
 
-    func url(_ slug: String) -> URL { SyncController.shared.server.appendingPathComponent("s/\(slug)") }
+    /// A share's page and its copied images, as the Worker routes them.
+    nonisolated private static func path(_ slug: String) -> String { "s/\(slug)" }
+    nonisolated private static func blobPath(_ slug: String, sha: String) -> String { "s/\(slug)/b/\(sha)" }
+
+    nonisolated static func url(_ slug: String) -> URL { SyncController.serverURL.appendingPathComponent(path(slug)) }
 
     /// A slug's link as the share controls show it: host, port and path, no scheme.
-    func displayLink(_ slug: String) -> String {
+    static func displayLink(_ slug: String) -> String {
         let url = url(slug)
         return (url.host() ?? "") + (url.port.map { ":\($0)" } ?? "") + url.path(percentEncoded: false)
     }
@@ -52,7 +56,7 @@ final class ShareService {
     private var sync: ShareSync? {
         guard let token = SyncController.shared.credentials?.token else { return nil }
         if let cached, cached.token == token { return cached.sync }
-        let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.shared.server, token: token),
+        let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.serverURL, token: token),
                           render: { page, slug in ShareService.render(page, slug: slug) })
         cached = (token, s)
         return s
@@ -101,18 +105,17 @@ final class ShareService {
             serif: page.font == PageFont.newYork.rawValue,
             properties: properties,
             math: { latex, display in mathSVG(latex, display: display) },
-            image: { src in AttachmentServices.sha(src).map { "/s/\(slug)/b/\($0)" } },
+            image: { src in AttachmentServices.sha(src).map { "/" + blobPath(slug, sha: $0) } },
             collection: collection,
             footer: "Shared from bit, \(DailyNotes.isoDate(page.updatedAt))")
-        let server = SyncController.serverURL
         // Links to pages that are shared too go to their share (10-1).
         options.pageURL = { id in
-            App.store.page(id).flatMap { ShareSetting($0.share) }.map { server.appendingPathComponent("s/\($0.slug)").absoluteString }
+            App.store.page(id).flatMap { ShareSetting($0.share) }.map { url($0.slug).absoluteString }
         }
-        options.url = server.appendingPathComponent("s/\(slug)").absoluteString
+        options.url = url(slug).absoluteString
         // Link previews: the page's first image (it is copied into the share).
         options.ogImage = PageText.firstImage(page.body).flatMap(AttachmentServices.sha)
-            .map { server.appendingPathComponent("s/\(slug)/b/\($0)").absoluteString }
+            .map { SyncController.serverURL.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }
         return HTMLRenderer.render(body, options: options)
     }
 
@@ -120,14 +123,8 @@ final class ShareService {
     /// in em so it scales with the text; drawn in `currentColor` by the CSS.
     nonisolated static func mathSVG(_ latex: String, display: Bool) -> String? {
         let size: Double = 11
-        let fonts = BitFonts.printFontURLs.filter { $0.lastPathComponent.hasPrefix("NewCM") }
-        let source = """
-        #set page(width: auto, height: auto, margin: 0pt)
-        #set text(size: \(size)pt, font: "New Computer Modern", top-edge: "ascender", bottom-edge: "descender")
-        #show math.equation: set text(font: "New Computer Modern Math")
-        \(display ? "$ \(MathConvert.typst(latex)) $" : "$\(MathConvert.typst(latex))$")
-        """
-        guard var svg = try? Typst.svgSync(source, fonts: fonts) else { return nil }
+        let source = MathTypst.source(latex, display: display, size: size, for: .svg)
+        guard var svg = try? Typst.svgSync(source, fonts: MathTypst.fonts) else { return nil }
         // Points → em, so the formula follows the page's text size.
         for attr in ["width", "height"] {
             guard let r = svg.range(of: "\(attr)=\"([0-9.]+)pt\"", options: .regularExpression) else { continue }

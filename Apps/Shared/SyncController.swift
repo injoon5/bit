@@ -35,8 +35,6 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     nonisolated static let defaultServer = URL(string: "https://bit.ij5.dev")!
 
     /// `-BitServer http://127.0.0.1:8787` (or the `BitServer` default) for `wrangler dev`.
-    var server: URL { Self.serverURL }
-
     nonisolated static var serverURL: URL { LaunchOptions.current.server ?? defaultServer }
 
     private(set) var credentials: Credentials?
@@ -50,7 +48,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 
     private override init() {
         super.init()
-        credentials = TokenStore.load(server: server)
+        credentials = TokenStore.load(server: Self.serverURL)
     }
 
     // MARK: - Lifecycle
@@ -60,7 +58,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         if credentials == nil, LaunchOptions.current.devSignIn {
             Task {
                 do {
-                    let r = try await HTTPSyncTransport.devSignIn(base: server, name: Self.deviceName)
+                    let r = try await HTTPSyncTransport.devSignIn(base: Self.serverURL, name: Self.deviceName)
                     self.save(Credentials(token: r.token, device: r.device))
                     self.start()
                 } catch {
@@ -75,10 +73,11 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     func start() {
         guard let credentials else { return }
         if engine == nil {
-            let engine = SyncEngine(store: App.store, transport: HTTPSyncTransport(base: server, token: credentials.token))
+            let engine = SyncEngine(store: App.store, transport: HTTPSyncTransport(base: Self.serverURL, token: credentials.token))
             self.engine = engine
             Task {
-                await engine.setOnUnauthorized { Task { @MainActor in SyncController.shared.signedOutElsewhere() } }
+                // Revoked from another device: forget the token. Notes stay; unsent ops stay in the outbox.
+                await engine.setOnUnauthorized { Task { @MainActor in SyncController.shared.clear() } }
                 if LaunchOptions.current.syncLog {
                     // stderr, and a file next to a scratch store (the Simulator's stderr isn't kept).
                     let file = LaunchOptions.current.syncLogURL
@@ -195,7 +194,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 
     /// Opens the server's sign-in (Access → ij5.dev) and keeps the device token it returns.
     func signIn() async throws {
-        var c = URLComponents(url: server.appendingPathComponent("api/auth/device"), resolvingAgainstBaseURL: false)!
+        var c = URLComponents(url: Self.serverURL.appendingPathComponent("api/auth/device"), resolvingAgainstBaseURL: false)!
         c.queryItems = [URLQueryItem(name: "name", value: Self.deviceName), URLQueryItem(name: "redirect", value: "bit://auth")]
         let callback: URL = try await withCheckedThrowingContinuation { cont in
             // The completion runs on a background XPC queue: it must not be
@@ -220,31 +219,26 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     func signOut() async {
         if let engine { await engine.stop() }
         if let credentials {
-            try? await HTTPSyncTransport(base: server, token: credentials.token).revoke(credentials.device)
+            try? await HTTPSyncTransport(base: Self.serverURL, token: credentials.token).revoke(credentials.device)
         }
-        clear()
-    }
-
-    private func signedOutElsewhere() {
-        // Revoked from another device: forget the token. Notes stay; unsent ops stay in the outbox.
         clear()
     }
 
     private func save(_ c: Credentials) {
         credentials = c
-        TokenStore.save(c, server: server)
+        TokenStore.save(c, server: Self.serverURL)
         NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     private func clear() {
         engine = nil
         credentials = nil
-        TokenStore.delete(server: server)
+        TokenStore.delete(server: Self.serverURL)
         NotificationCenter.default.post(name: Self.accountChanged, object: nil)
     }
 
     func transport() -> HTTPSyncTransport? {
-        credentials.map { HTTPSyncTransport(base: server, token: $0.token) }
+        credentials.map { HTTPSyncTransport(base: Self.serverURL, token: $0.token) }
     }
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

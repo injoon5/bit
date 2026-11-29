@@ -26,8 +26,8 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     private var thumbs: [PrintTemplate: UIImage] = [:]
     private let fontControl = UISegmentedControl(items: PrintFont.allCases.map(\.title))
 
-    private func key(_ t: PrintTemplate) -> String { t.hasFontChoice ? "\(t.rawValue):\(printFont.rawValue)" : t.rawValue }
-    private func choice(_ t: PrintTemplate) -> PrintChoice { PrintChoice(template: t, font: t.hasFontChoice ? printFont : nil) }
+    private func key(_ t: PrintTemplate) -> String { choice(t).stored }
+    private func choice(_ t: PrintTemplate) -> PrintChoice { PDFRendering.choice(t, font: printFont) }
     private var collection: UICollectionView!
     private let preview = UIImageView()
     private let detail = UILabel()
@@ -36,7 +36,7 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         self.pageId = pageId
         self.markdown = markdown
         self.font = font
-        let c = PDFRendering.choice(for: pageId.flatMap { App.store.page($0) })
+        let c = PrintChoice(stored: pageId.flatMap { App.store.page($0)?.printTemplate })
         selected = c.template
         printFont = PDFRendering.font(c, pageFont: font)
         super.init(nibName: nil, bundle: nil)
@@ -164,8 +164,7 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         let t = selected
         guard let pdf = pdfs[key(t)] else { return }
         PDFRendering.remember(choice(t), pageId: pageId, pageFont: font)
-        let name = (pageId.flatMap { App.store.page($0)?.displayTitle } ?? "Page").replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).pdf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(PDFRendering.fileName(pageId: pageId))
         try? pdf.write(to: url)
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItem

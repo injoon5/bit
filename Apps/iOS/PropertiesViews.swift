@@ -130,8 +130,6 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         return CollectionSupport.uiMenu(grid.labelMenu(i, reorder: reorder, ask: ask), title: items[i].def.name)
     }
 
-    private func set(_ value: PropValue?, _ def: PropDef) { grid.set(value, def) }
-
     private func valueView(_ def: PropDef, _ value: PropValue?, index i: Int) -> UIView {
         let font = UIFont.preferredFont(forTextStyle: .subheadline)
         func button(_ title: String, empty: Bool) -> UIButton {
@@ -153,7 +151,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             b.configuration = .checkbox(on)
             b.contentHorizontalAlignment = .leading
             b.accessibilityLabel = "\(def.name), \(on ? "checked" : "not checked")"
-            b.addAction(UIAction { [weak self] _ in self?.set(on ? nil : .checkbox(true), def) }, for: .primaryActionTriggered)
+            b.addAction(UIAction { [weak self] _ in self?.grid.set(on ? nil : .checkbox(true), def) }, for: .primaryActionTriggered)
             return b
         case .select, .multiSelect:
             let text = value?.display ?? ""
@@ -163,14 +161,14 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
                 b.configuration?.image = pills          // tags as pills (your note)
             }
             b.showsMenuAsPrimaryAction = true
-            b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.set($0, def) }
+            b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.grid.set($0, def) }
             return b
         case .date:
             let text = value?.string ?? ""
             let b = button(text, empty: text.isEmpty)
             b.addAction(UIAction { [weak self] _ in
                 guard let host = self?.host else { return }
-                host.presentFitting(DateSheet(iso: value?.string) { iso in self?.set(iso.map { .date($0) }, def) })
+                host.presentFitting(DateSheet(iso: value?.string) { iso in self?.grid.set(iso.map { .date($0) }, def) })
             }, for: .primaryActionTriggered)
             return b
         default:
@@ -197,14 +195,10 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     func textFieldDidEndEditing(_ textField: UITextField) {
         guard textField.tag < items.count, let id = grid.page?.id else { return }
         let (def, old) = items[textField.tag]
-        let new: PropValue?
-        switch PropValue.parse(textField.text ?? "", as: def.type) {
-        case .invalid: textField.text = old?.formatted; return
-        case .empty: new = PropValue.cleared(def.type, onLoosePage: grid.onLoosePage)
-        case .value(let v): new = v
+        switch CollectionSupport.commit(textField.text ?? "", def: def, old: old, onLoosePage: grid.onLoosePage, row: id) {
+        case .invalid: textField.text = old?.formatted
+        case .value(let new): textField.text = new?.formatted
         }
-        if new != old { CollectionSupport.setValue(new, row: id, key: def.key) }
-        textField.text = new?.formatted
     }
 }
 

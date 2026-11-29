@@ -89,9 +89,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         navigationItem.rightBarButtonItem?.accessibilityLabel = "Go to Date"
 
         observation = App.store.observeJournal { [weak self] days in self?.apply(days) }
-        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveAll() }
-        }
         NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { [weak self] note in
             let id = (note.object as AnyObject?).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {

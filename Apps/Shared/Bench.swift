@@ -147,7 +147,7 @@ enum SamplePDFs {
         var timings: [String: Double] = [:]
         for t in templates {
             for (name, md) in pages where name != "speech" || t == .speech {
-              for face in (t.hasFontChoice ? [PrintFont.sans, .serif] : [.serif]) where which == "all" || face == (font == .newYork ? .serif : .sans) {
+              for face in (t.hasFontChoice ? [PrintFont.sans, .serif] : [.serif]) where which == "all" || face == PDFRendering.font(PrintChoice(template: t), pageFont: font) {
                 do {
                     let o = TypstRenderer.Options(template: t, bodyFont: face, date: "2026-11-29")
                     let r = try await PDFRendering.render(markdown: md, options: o)
@@ -179,6 +179,6 @@ enum LaunchShare {
         guard let title = parts.first, let page = App.page(matching: title) else { return }
         let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
         let s = ShareService.shared.setMode(mode, for: page.id)
-        print("BITSHARE \(page.title) \(s.map { ShareService.shared.url($0.slug).absoluteString } ?? "off")")
+        print("BITSHARE \(page.title) \(s.map { ShareService.url($0.slug).absoluteString } ?? "off")")
     }
 }

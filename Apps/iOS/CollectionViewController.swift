@@ -148,9 +148,6 @@ final class CollectionViewController: UICollectionViewController {
         session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
         self.session = session
         textPageChanged(session.page)
-        NotificationCenter.default.addObserver(forName: .bitSaveNow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session?.save() }
-        }
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
             MainActor.assumeIsolated { self?.keyboardMoved(end) }
@@ -1094,13 +1091,9 @@ private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
     func textFieldDidEndEditing(_ textField: UITextField) {
         guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
         let def = columns[i - 1], old = r.value(def)
-        let new: PropValue?
-        switch PropValue.parse(textField.text ?? "", as: def.type) {
-        case .invalid: textField.text = old?.formatted; return
-        case .empty: new = PropValue.cleared(def.type, onLoosePage: false)
-        case .value(let v): new = v
+        if case .invalid = CollectionSupport.commit(textField.text ?? "", def: def, old: old, onLoosePage: false, row: r.id) {
+            textField.text = old?.formatted
         }
-        if new != old { CollectionSupport.setValue(new, row: r.id, key: def.key) }
     }
 
     override func draw(_ rect: CGRect) {

@@ -30,10 +30,10 @@ struct RenderGoldenTests {
     // MARK: - Typst
 
     private func typst(_ markdown: String, _ template: PrintTemplate, serif: Bool = true, date: String? = nil) -> String {
-        let options = TypstRenderer.Options(template: template, bodyFont: serif ? .newYork : .sfPro, date: date,
+        let options = TypstRenderer.Options(template: template, bodyFont: serif ? .serif : .sans, date: date,
                                             imagePath: { $0.hasPrefix("blob:") ? "blobs/\($0.dropFirst(5).prefix(8)).png" : nil })
         let out = TypstRenderer.render(markdown, options: options)
-        let face: TypstRenderer.BodyFont = template.hasFontChoice ? (serif ? .newYork : .sfPro) : .newYork
+        let face: PrintFont = template.hasFontChoice ? (serif ? .serif : .sans) : .serif
         let source = TypstRenderer.templateSource(template, font: face)
         #expect(out.components(separatedBy: source).count == 2, "the template source appears once")
         return out.replacingOccurrences(of: source, with: "/* template: \(template.file(face)).typ */")

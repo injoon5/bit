@@ -40,6 +40,31 @@ import Testing
         #expect(KoreanCheck.check(line, accepted: { $0 == "할수있" }).isEmpty)
     }
 
+    /// Decomposed Hangul (NFD) is stored composed (NFC), and Korean pages
+    /// count characters with and without spaces; markup and code don't count.
+    @Test func koreanNormalizationAndCounts() {
+        let nfd = "# \u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}\n"   // "# 한글" decomposed
+        #expect(PageText.normalizedBody(nfd) == "# 한글\n")
+        #expect(PageText.normalizedBody(nfd).utf16.count == 5)
+
+        let s = PageText.stats("# 제목\n**좋은** 도구는 조용하다.\n")
+        #expect(s.isMostlyKorean)
+        #expect(s.charactersWithoutSpaces == 2 + 10)           // 제목 + 좋은도구는조용하다.
+        #expect(s.characters == 2 + 12)                        // 제목 + 좋은 도구는 조용하다. (line breaks don't count)
+        #expect(s.short == "14 characters")
+        #expect(!PageText.stats("# Notes\nquiet tools, 한 word").isMostlyKorean)
+        // 원고지: 1 + 39 characters = 2 rows; the title 1 row; 190 rows → 19 sheets.
+        #expect(PageText.stats("# 제목\n" + String(repeating: "가", count: 39)).manuscriptRows == 3)
+        let long = "# 제목\n" + Array(repeating: String(repeating: "가", count: 39), count: 94).joined(separator: "\n")
+        #expect(PageText.stats(long).manuscriptSheets == 19)
+
+        // The lines inside a code fence are neither counted nor indexed.
+        let code = "# 제목\n본문\n```\nlet total = 42\n```\n"
+        #expect(PageText.wordCount(code) == 2)
+        #expect(PageText.stats(code).characters == 4)
+        #expect(PageText.searchForms(code).noSpace == "제목본문")
+    }
+
     /// Korean search: spacing is ignored for Hangul, 초성 matches bodies,
     /// and the snippet shows the text as written.
     @Test func searchIgnoresSpacingAndMatchesChoseongInBodies() async throws {

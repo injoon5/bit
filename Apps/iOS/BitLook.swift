@@ -12,7 +12,7 @@ enum BitLook {
     /// The bullet's slot: the text after `- ` starts this far in.
     static let bulletSlot: CGFloat = EditorMetrics.bulletSlot(size: bodySize)
     /// The text's side margin in the editor.
-    static let textMargin: CGFloat = 20
+    static let textMargin: CGFloat = EditorMetrics.textMargin
 
     /// The square box the editor draws for `- [ ]` / `- [x]`: rounded,
     /// a hairline in the tertiary color, or filled with the tint and checked.

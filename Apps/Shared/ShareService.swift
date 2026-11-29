@@ -101,7 +101,7 @@ final class ShareService {
             serif: page.font == PageFont.newYork.rawValue,
             properties: properties,
             math: { latex, display in mathSVG(latex, display: display) },
-            image: { src in AttachmentServices.sha(src).map { "/s/\(slug)/b/\($0)" } },
+            image: { src in BlobRef.sha(of: src).map { "/s/\(slug)/b/\($0)" } },
             collection: collection,
             footer: "Shared from bit, \(DailyNotes.isoDate(page.updatedAt))")
         let server = SyncController.serverURL
@@ -111,7 +111,7 @@ final class ShareService {
         }
         options.url = server.appendingPathComponent("s/\(slug)").absoluteString
         // Link previews: the page's first image (it is copied into the share).
-        options.ogImage = PageText.firstImage(page.body).flatMap(AttachmentServices.sha)
+        options.ogImage = PageText.firstImage(page.body).flatMap(BlobRef.sha(of:))
             .map { server.appendingPathComponent("s/\(slug)/b/\($0)").absoluteString }
         return HTMLRenderer.render(body, options: options)
     }

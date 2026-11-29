@@ -66,6 +66,21 @@ extension Page {
     }
 }
 
+/// A synced revision's op fields (entity `revision`, M3): a conflict's losing version.
+enum RevisionFields {
+    static func encode(_ r: RevisionRow) -> [String: JSONValue] {
+        ["pageId": .string(r.pageId), "body": .string(r.body), "at": .time(r.at), "reason": .string(r.reason), "device": .string(r.device)]
+    }
+
+    /// The revision an op carries; nil without its page or body.
+    static func decode(_ op: SyncOp) -> RevisionRow? {
+        guard let pageId = op.fields["pageId"]?.stringValue, let body = op.fields["body"]?.stringValue else { return nil }
+        return RevisionRow(id: nil, pageId: pageId, body: body, at: op.fields["at"]?.dateValue ?? Date(),
+                           device: op.fields["device"]?.stringValue ?? op.device,
+                           reason: op.fields["reason"]?.stringValue ?? Revision.Reason.sync.rawValue, uid: op.id)
+    }
+}
+
 private extension JSONValue {
     static func orNull(_ s: String?) -> JSONValue { s.map(JSONValue.string) ?? .null }
     /// Dates travel as milliseconds since 1970.

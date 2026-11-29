@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreText
+import BitKit
 #if os(macOS)
 import AppKit
 #else
@@ -8,14 +9,19 @@ import UIKit
 #endif
 
 /// Hands out `BitLayoutFragment`s, and holds what they need from their view.
-/// Set as the text layout manager's delegate (one per view).
+/// Set as the text layout manager's delegate (one per view, owned by its engine).
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
     nonisolated(unsafe) var showsSpelling = false
-    /// Where attachment blocks lay out: the engine reserved their height (and
-    /// asked for their decodes) with these same numbers.
-    nonisolated(unsafe) var attachmentWidth: CGFloat = 680
-    nonisolated(unsafe) var attachmentMaxHeight: CGFloat = 416
+    /// Where attachment blocks lay out: the engine's numbers (it reserved their
+    /// height and asked for their decodes with them), copied for drawing.
+    nonisolated(unsafe) var attachmentWidth: CGFloat
+    nonisolated(unsafe) var attachmentMaxHeight: CGFloat
+
+    init(attachmentWidth: CGFloat, attachmentMaxHeight: CGFloat) {
+        self.attachmentWidth = attachmentWidth
+        self.attachmentMaxHeight = attachmentMaxHeight
+    }
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,
@@ -234,7 +240,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                 context.closePath()
                 context.fillPath()
                 let kind = info.kind == .pdf ? "PDF" : info.kind == .missing ? "Downloading…" : "File"
-                drawText(info.name.isEmpty ? "Untitled" : info.name, at: CGPoint(x: icon.maxX + 12, y: r.midY - 2), size: 14,
+                drawText(info.name.isEmpty ? PageText.untitled : info.name, at: CGPoint(x: icon.maxX + 12, y: r.midY - 2), size: 14,
                          color: resolve(.bitText), maxWidth: r.width - 60, context: context)
                 drawText(kind, at: CGPoint(x: icon.maxX + 12, y: r.midY + 15), size: 11.5, color: resolve(.bitSecondary),
                          maxWidth: r.width - 60, context: context)

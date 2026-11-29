@@ -8,10 +8,15 @@ enum AttachmentInsert {
         let block = lines.joined(separator: "\n")
         guard !document.lines.isEmpty else { return TextEdit(range: 0..<0, replacement: block, selection: 0..<0) }
         let line = document.lines[document.lineIndex(containing: caret)]
-        let lineText = text.substring(with: NSRange(location: line.start, length: line.length))
         // An empty line, or one that is only a list, task or quote marker
         // (`/image` on a fresh task line), becomes the attachments.
-        let bare = lineText.range(of: #"^\s*([-*+] (\[[ xX]\] ?)?|\d+[.)] |> ?)?\s*$"#, options: .regularExpression) != nil
+        let bare = switch line.style.block {
+        case .blank: true
+        case .bullet, .task, .ordered, .quote:
+            text.substring(with: NSRange(location: line.start + min(line.style.contentStart, line.length),
+                                         length: max(0, line.length - line.style.contentStart))).trimmingCharacters(in: .whitespaces).isEmpty
+        default: false
+        }
         if bare, !line.style.isTitle {
             let end = line.start + (block as NSString).length
             return TextEdit(range: line.start..<line.end, replacement: block, selection: end..<end)

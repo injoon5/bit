@@ -50,14 +50,10 @@ extension Store {
         let units = Array(body.utf16)
         let doc = MarkdownDocument(text: units)
         var out: [Mention] = []
-        for (n, line) in doc.lines.enumerated() where !line.style.isTitle && n > 0 {
-            switch line.style.block {
-            case .code, .codeFence, .math, .mathFence, .mathLine, .image, .tableDelimiter, .tableAttributes, .blank: continue
-            default: break
-            }
+        for (n, line) in doc.lines.enumerated() where !line.style.isTitle && n > 0 && line.style.block.isProse && line.style.block != .blank {
             let lineUnits = Array(units[line.start..<line.end])
             let ns = String(decoding: lineUnits, as: UTF16.self) as NSString
-            var blocked = line.style.runs.filter { !$0.style.intersection([.link, .code, .math, .embed, .date, .tag]).isEmpty }.map(\.range)
+            var blocked = line.style.runs.filter { !$0.style.intersection(InlineStyle.notProse.union([.embed, .tag])).isEmpty }.map(\.range)
             blocked += line.style.markers.map(\.range)
             var taken: [Range<Int>] = []
             for name in names {

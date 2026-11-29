@@ -22,7 +22,6 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// turn it off, and so do views that lay out their text themselves.
     public var automaticFullLayout = true
 
-    let layoutDelegate = BitTextLayoutDelegate()
     var composing = false
     var completionActive = false
     var isLoading = false
@@ -64,7 +63,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // No fill: the window's background shows, so the toolbar and page match.
         drawsBackground = false
         insertionPointColor = .controlAccentColor
-        textContainerInset = NSSize(width: 24, height: 36)
+        textContainerInset = NSSize(width: EditorMetrics.textMargin, height: 36)
         // Selection paints a background only. The default also recolors the
         // selected text, which made hidden (clear) markers show up as soon as
         // a selection covered them.

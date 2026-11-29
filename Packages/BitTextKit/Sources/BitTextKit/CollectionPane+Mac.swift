@@ -42,19 +42,19 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private var columns: [PropDef] = []
     private var observation: StoreObservation?
 
-    private let bar = NSStackView()
-    private let titleLabel = LinkButton()
+    let bar = NSStackView()
+    let titleLabel = LinkButton()
     private var collectionTitle = ""
-    private let switcher = NSSegmentedControl()
-    private let sortButton = BarPopUpButton(frame: .zero, pullsDown: true)
-    private let filterButton = BarPopUpButton(frame: .zero, pullsDown: true)
-    private let newButton = NSButton()
-    private let more = LinkButton()
+    let switcher = NSSegmentedControl()
+    let sortButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    let filterButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    let newButton = NSButton()
+    let more = LinkButton()
     private let empty = NSTextField(labelWithString: "No pages yet")
     private var cursorTracker: OverlayCursorTracker?
 
     // The calendar (2-3).
-    private let calendarGrid = CalendarGridView()
+    let calendarGrid = CalendarGridView()
     private let monthLabel = NSTextField(labelWithString: "")
     /// Back / Today / forward, Calendar.app's momentary segmented control.
     private let monthNav = NSSegmentedControl()
@@ -64,14 +64,14 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The month shown; nil = this month.
     private var month: MonthGrid?
 
-    private let tableScroll = NSScrollView()
-    private let table = PaneTableView()
+    let tableScroll = NSScrollView()
+    let table = PaneTableView()
     private let rules = RulesView()
     private let addProperty = HoverButton(symbol: "plus", help: "Add Property")
-    private let listScroll = NSScrollView()
-    private let list = PaneTableView()
-    private let galleryScroll = NSScrollView()
-    private let gallery = NSCollectionView()
+    let listScroll = NSScrollView()
+    let list = PaneTableView()
+    let galleryScroll = NSScrollView()
+    let gallery = NSCollectionView()
     private var configuring = false
 
     static let barHeight: CGFloat = 30
@@ -296,7 +296,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
         rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
         columns = current.columns(snap.schema)
-        collectionTitle = snap.page.title.isEmpty ? PageText.untitled : snap.page.title
+        collectionTitle = snap.page.displayTitle
         titleLabel.title = collectionTitle
         titleLabel.toolTip = "Open \(collectionTitle)"
         titleLabel.isHidden = fixedViewId == nil
@@ -691,84 +691,8 @@ final class BarPopUpButton: NSPopUpButton {
     }
 }
 
-extension MacCollectionPane {
-    /// `-BitShow cursors`: probes over this pane's parts (`report(name, view, point in view)`).
-    @_spi(Checks) public func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
-        func mid(_ v: NSView) -> NSPoint { NSPoint(x: v.bounds.midX, y: v.bounds.midY) }
-        report("bar", bar, NSPoint(x: bar.bounds.midX, y: 4))
-        for (name, v) in [("title", titleLabel as NSView), ("switcher", switcher), ("sort", sortButton), ("filter", filterButton), ("new", newButton)]
-            where !v.isHidden && v.window != nil { report(name, v, mid(v)) }
-        if !tableScroll.isHidden, table.numberOfRows > 0 {
-            let r0 = table.rect(ofRow: 0)
-            report("table.rowTitle", table, NSPoint(x: 16, y: r0.midY))
-            if table.numberOfColumns > 2 { report("table.value", table, NSPoint(x: table.rect(ofColumn: 2).minX + 12, y: r0.midY)) }
-        }
-        if !listScroll.isHidden, list.numberOfRows > 0 { let r = list.rect(ofRow: 0); report("list.row", list, NSPoint(x: r.maxX - 40, y: r.midY)) }
-        if !galleryScroll.isHidden, let item = gallery.item(at: IndexPath(item: 0, section: 0)) { report("gallery.card", item.view, NSPoint(x: 8, y: 8)) }
-        if !calendarGrid.isHidden { report("calendar", calendarGrid, NSPoint(x: calendarGrid.bounds.midX, y: calendarGrid.bounds.midY)) }
-        if !more.isHidden { report("more", more, mid(more)) }
-    }
-
-    @_spi(Checks) public struct HitProbe {
-        @_spi(Checks) public let name: String
-        @_spi(Checks) public let view: NSView
-        @_spi(Checks) public let point: NSPoint
-        @_spi(Checks) public var clicks = 1
-    }
-
-    /// `-BitShow hits`: the places that should take a click, and where.
-    @_spi(Checks) public func hitProbes() -> [HitProbe] {
-        var out: [HitProbe] = []
-        layoutSubtreeIfNeeded()
-        if !titleLabel.isHidden {
-            out.append(HitProbe(name: "title", view: titleLabel, point: NSPoint(x: titleLabel.bounds.maxX - 2, y: titleLabel.bounds.midY)))
-        }
-        if !tableScroll.isHidden, table.numberOfRows > 0 {
-            let r = table.rect(ofRow: 0), c = table.rect(ofColumn: 0)
-            out.append(HitProbe(name: "table.title(text)", view: table, point: NSPoint(x: c.minX + 30, y: r.midY)))
-            out.append(HitProbe(name: "table.title(after text)", view: table, point: NSPoint(x: c.maxX - 6, y: r.midY)))
-        }
-        if !listScroll.isHidden, list.numberOfRows > 0 {
-            let r = list.rect(ofRow: 0)
-            out.append(HitProbe(name: "list.row(title)", view: list, point: NSPoint(x: r.minX + 60, y: r.midY - 6)))
-            out.append(HitProbe(name: "list.row(right edge)", view: list, point: NSPoint(x: r.maxX - 4, y: r.midY)))
-        }
-        if !galleryScroll.isHidden, let item = gallery.item(at: IndexPath(item: 0, section: 0)) {
-            let b = item.view.bounds
-            out.append(HitProbe(name: "gallery.card(image)", view: item.view, point: NSPoint(x: b.midX, y: b.maxY - 30)))
-            out.append(HitProbe(name: "gallery.card(empty corner)", view: item.view, point: NSPoint(x: b.maxX - 4, y: 4)))
-        }
-        if !calendarGrid.isHidden {
-            let grid = calendarGrid
-            if let day = grid.byDay.keys.sorted().first(where: { grid.grid.contains($0) }), let i = grid.index(of: day) {
-                let chip = grid.chipRect(grid.cellRect(i), 0)
-                out.append(HitProbe(name: "calendar.chip(\(day))", view: grid, point: NSPoint(x: chip.midX, y: chip.midY)))
-            }
-            if let empty = grid.days.firstIndex(where: { $0.inMonth && grid.byDay[$0.iso] == nil }) {
-                let r = grid.cellRect(empty)
-                out.append(HitProbe(name: "calendar.day(double-click \(grid.days[empty].iso))", view: grid,
-                                    point: NSPoint(x: r.midX, y: r.maxY - 6), clicks: 2))
-            }
-        }
-        if !more.isHidden { out.append(HitProbe(name: "more", view: more, point: NSPoint(x: more.bounds.maxX - 3, y: more.bounds.midY))) }
-        return out
-    }
-
-    /// Runs `body` with opens and new rows recorded instead of done.
-    @_spi(Checks) public func recording(_ body: () async -> Void) async -> [String] {
-        var log: [String] = []
-        let open = onOpen, new = calendarGrid.onNew
-        onOpen = { log.append("open \($0 == self.collectionId ? "collection" : "row \($0.prefix(6))")") }
-        calendarGrid.onNew = { log.append("new row dated \($0)") }
-        await body()
-        onOpen = open
-        calendarGrid.onNew = new
-        return log
-    }
-}
-
 /// Value cells take the first click (like the M3 table).
-private final class PaneTableView: NSTableView {
+final class PaneTableView: NSTableView {
     weak var owner: MacCollectionPane?
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         if responder is NSTextField || responder is NSControl { return true }
@@ -806,7 +730,7 @@ private final class TitleCell: NSTableCellView {
             .font: font, .foregroundColor: r.title.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.quaternaryLabelColor,
         ])
-        button.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)?
+        button.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 2, weight: .regular))
         button.contentTintColor = IconColor.platformColor(r.iconColor) ?? .tertiaryLabelColor
         button.setAccessibilityLabel("Open \(r.displayTitle)")
@@ -846,7 +770,7 @@ private final class ListCell: NSTableCellView {
     override var isFlipped: Bool { true }
 
     func configure(_ r: CollectionRow, meta text: String) {
-        icon.image = NSImage(systemSymbolName: r.icon ?? "doc.text", accessibilityDescription: nil)
+        icon.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)
         icon.contentTintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabelColor
         title.stringValue = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor

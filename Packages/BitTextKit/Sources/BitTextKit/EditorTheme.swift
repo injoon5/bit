@@ -119,6 +119,13 @@ nonisolated public enum EditorMetrics {
     static let embedMinHeight: CGFloat = 40
     static let embedDefaultHeight: CGFloat = 120
 
+    /// The text's inset from the editor's sides (left and right alike).
+    #if os(macOS)
+    public static let textMargin: CGFloat = 24
+    #else
+    public static let textMargin: CGFloat = 20
+    #endif
+
     static func attachmentMaxHeight(bodySize: CGFloat) -> CGFloat { (bodySize * 26).rounded() }
 
     /// The least width of a block marker's slot at a font size: the text after

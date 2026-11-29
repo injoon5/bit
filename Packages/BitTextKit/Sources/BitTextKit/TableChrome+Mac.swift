@@ -32,11 +32,9 @@ final class QuietHeaderCell: NSTableHeaderCell {
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: TableLook.chevronPointSize, weight: .semibold)
                 .applying(.init(paletteColors: [.secondaryLabelColor]))) {
             let size = image.size
-            let gap = TableLook.chevronGap
-            let x = alignment == .right ? textRect.minX : textRect.maxX - size.width
-            image.draw(in: CGRect(x: x, y: (cellFrame.midY - size.height / 2).rounded(), width: size.width, height: size.height))
-            if alignment == .right { textRect.origin.x += size.width + gap }
-            textRect.size.width -= size.width + gap
+            let place = TableLook.chevronLayout(text: textRect, chevron: size, rightAligned: alignment == .right)
+            image.draw(in: CGRect(x: place.chevronX, y: (cellFrame.midY - size.height / 2).rounded(), width: size.width, height: size.height))
+            textRect = place.text
         }
         let text = attributedStringValue
         let h = text.size().height
@@ -53,18 +51,13 @@ final class RulesView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
-        let w = contentWidth
-        let scale = window?.backingScaleFactor ?? 2
-        let hair = 1 / scale
+        let rules = TableLook.rules(rows: rows, rowHeight: rowHeight, width: contentWidth, hair: 1 / (window?.backingScaleFactor ?? 2))
         TableLook.firmRule.setFill()
-        CGRect(x: 0, y: 0, width: w, height: TableLook.firmRuleWidth).fill()
-        CGRect(x: 0, y: rowHeight * CGFloat(rows + 1), width: w, height: TableLook.firmRuleWidth).fill()
+        rules.firm.forEach { $0.fill() }
         TableLook.headerRule.setFill()
-        CGRect(x: 0, y: rowHeight - hair, width: w, height: max(hair, TableLook.headerRuleWidth)).fill()
+        rules.header.fill()
         NSColor.separatorColor.setFill()
-        for r in 1..<max(1, rows) {
-            CGRect(x: 0, y: rowHeight * CGFloat(r + 1) - hair, width: w, height: hair).fill()
-        }
+        rules.between.forEach { $0.fill() }
     }
 }
 

@@ -26,7 +26,8 @@ public actor ShareSync {
         self.render = render
     }
 
-    static func metaKey(_ id: String) -> String { "share.uploaded." + id }
+    static let metaPrefix = "share.uploaded."
+    static func metaKey(_ id: String) -> String { metaPrefix + id }
 
     public struct Pass: Sendable, Equatable {
         public var uploaded: [String] = []
@@ -54,8 +55,8 @@ public actor ShareSync {
             }
         }
         let live = Set(shared.map(\.id))
-        for key in store.metaKeys(prefix: "share.uploaded.") {
-            let id = String(key.dropFirst("share.uploaded.".count))
+        for key in store.metaKeys(prefix: Self.metaPrefix) {
+            let id = String(key.dropFirst(Self.metaPrefix.count))
             guard !live.contains(id), let slug = store.meta(key)?.split(separator: "|").first.map(String.init) else { continue }
             do {
                 try await transport.deleteShare(slug)

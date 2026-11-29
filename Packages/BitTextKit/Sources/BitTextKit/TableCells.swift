@@ -30,6 +30,25 @@ public enum TableLook {
     public static func chevron(descending: Bool) -> String { descending ? "chevron.down" : "chevron.up" }
     public static let chevronPointSize: CGFloat = 9
     public static let chevronGap: CGFloat = 4
+
+    /// A header's sort chevron in its text rect: trailing, or leading when the
+    /// column is right-aligned; the text keeps the rest.
+    static func chevronLayout(text: CGRect, chevron: CGSize, rightAligned: Bool) -> (chevronX: CGFloat, text: CGRect) {
+        var rest = text
+        rest.size.width -= chevron.width + chevronGap
+        if rightAligned { rest.origin.x += chevron.width + chevronGap }
+        return (rightAligned ? text.minX : text.maxX - chevron.width, rest)
+    }
+
+    /// The booktabs rules of a header row and `rows` rows, `width` wide: firm
+    /// rules above and below, the header's rule, hairlines between rows.
+    static func rules(rows: Int, rowHeight: CGFloat, width: CGFloat, hair: CGFloat) -> (firm: [CGRect], header: CGRect, between: [CGRect]) {
+        let firm = [CGRect(x: 0, y: 0, width: width, height: firmRuleWidth),
+                    CGRect(x: 0, y: rowHeight * CGFloat(rows + 1), width: width, height: firmRuleWidth)]
+        let header = CGRect(x: 0, y: rowHeight - hair, width: width, height: max(hair, headerRuleWidth))
+        let between = (1..<max(1, rows)).map { CGRect(x: 0, y: rowHeight * CGFloat($0 + 1) - hair, width: width, height: hair) }
+        return (firm, header, between)
+    }
 }
 
 /// How a table cell's markdown looks inside the table views (D8): inline
@@ -48,14 +67,11 @@ enum TableCellText {
         p.alignment = align == .center ? .center : align == .right ? .right : .natural
         p.lineBreakMode = .byTruncatingTail
         let out = NSMutableAttributedString()
-        var hidden = [Bool](repeating: false, count: units.count)
-        for m in style.markers { for i in m.range where i < hidden.count { hidden[i] = true } }
-        var i = 0
-        while i < units.count {
-            if hidden[i] { i += 1; continue }
-            let run = style.runs.first { $0.range.contains(i) }
-            var j = i
-            while j < units.count, !hidden[j], style.runs.first(where: { $0.range.contains(j) }) == run { j += 1 }
+        for piece in style.visiblePieces(units) {
+            let (text, run): (String, StyleRun?) = switch piece {
+            case .text(let s): (s, nil)
+            case .run(let s, let r): (s, r)
+            }
             var attrs: [NSAttributedString.Key: Any] = [.font: base, .paragraphStyle: p,
                                                         .foregroundColor: header ? PlatformColor.bitSecondary : PlatformColor.bitText]
             if let r = run?.style {
@@ -70,8 +86,7 @@ enum TableCellText {
                 }
                 if r.contains(.date) || r.contains(.tag) { attrs[.foregroundColor] = PlatformColor.bitAccent }
             }
-            out.append(NSAttributedString(string: String(decoding: units[i..<j], as: UTF16.self), attributes: attrs))
-            i = j
+            out.append(NSAttributedString(string: text, attributes: attrs))
         }
         if out.length == 0 { out.append(NSAttributedString(string: "", attributes: [.font: base, .paragraphStyle: p])) }
         return out

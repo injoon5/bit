@@ -20,14 +20,22 @@ public enum DailyNotes {
     /// `2026-11-29`: the day `date` falls on.
     public static func isoDate(_ date: Date, calendar: Calendar = DailyNotes.calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        return iso(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0)
+    }
+
+    public static func iso(year: Int, month: Int, day: Int) -> String { String(format: "%04d-%02d-%02d", year, month, day) }
+
+    /// The numbers of an ISO day (not checked against the calendar).
+    public static func parts(ofISO iso: String) -> (year: Int, month: Int, day: Int)? {
+        let parts = iso.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return (parts[0], parts[1], parts[2])
     }
 
     /// Noon of an ISO day.
     public static func date(fromISO iso: String, calendar: Calendar = DailyNotes.calendar) -> Date? {
-        let parts = iso.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        guard let p = parts(ofISO: iso) else { return nil }
+        return calendar.date(from: DateComponents(year: p.year, month: p.month, day: p.day, hour: 12))
     }
 
     public static func today(calendar: Calendar = DailyNotes.calendar) -> String { isoDate(Date(), calendar: calendar) }
@@ -89,7 +97,7 @@ public enum DailyNotes {
     public static let defaultTemplate = "# Daily template\n\n"
 
     public static func body(for iso: String, template: String?, locale: Locale = .current) -> String {
-        let rest = template.flatMap { t in t.firstIndex(of: "\n").map { String(t[t.index(after: $0)...]) } } ?? "\n"
-        return "# \(title(for: iso, locale: locale))\n" + rest
+        let rest = template.map { PageText.splitTitle($0).rest } ?? ""
+        return "# \(title(for: iso, locale: locale))\n" + (rest.isEmpty ? "\n" : rest.dropFirst())
     }
 }

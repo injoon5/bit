@@ -15,7 +15,28 @@ public struct BlobInfo: Codable, Sendable, Hashable, FetchableRecord, Persistabl
     public var uploaded: Bool
     public var createdAt: Date
 
-    public var isImage: Bool { mime.hasPrefix("image/") }
+    public var isImage: Bool { BlobRef.isImage(mime: mime) }
+}
+
+/// How a page names an attachment: `blob:<sha>`, the file's SHA-256 as 64
+/// lowercase hex digits (in markdown, `![name](blob:<sha>)`).
+public enum BlobRef {
+    public static func source(_ sha: String) -> String { "blob:" + sha }
+
+    /// The sha a `blob:` source names; nil for any other source.
+    public static func sha(of source: String) -> String? {
+        guard source.hasPrefix("blob:") else { return nil }
+        let sha = source.utf8.dropFirst(5)
+        guard sha.count == 64, sha.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return String(source.dropFirst(5))
+    }
+
+    /// Every sha a markdown text refers to.
+    public static func shas(in markdown: String) -> Set<String> {
+        Set(markdown.matches(of: /blob:([0-9a-f]{64})/).map { String($0.1) })
+    }
+
+    public static func isImage(mime: String) -> Bool { mime.hasPrefix("image/") }
 }
 
 extension Store {
@@ -55,7 +76,7 @@ extension Store {
         }
         localChangesContinuation.yield()   // the engine uploads it
         let label = (name ?? "").replacingOccurrences(of: "]", with: ")").replacingOccurrences(of: "\n", with: " ")
-        return "![\(label)](blob:\(sha))"
+        return "![\(label)](\(BlobRef.source(sha)))"
     }
 
     nonisolated func pendingBlobUploads(limit: Int = 20) -> [BlobInfo] {

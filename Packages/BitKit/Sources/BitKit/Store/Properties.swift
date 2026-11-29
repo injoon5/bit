@@ -29,6 +29,9 @@ public enum PropType: String, Codable, Sendable, CaseIterable {
         case .url: "link"
         }
     }
+
+    /// Select and multi-select: a value is picked from options.
+    public var hasOptions: Bool { self == .select || self == .multiSelect }
 }
 
 /// One property value. It carries its type, so a page outside a collection
@@ -339,6 +342,8 @@ public struct CollectionRow: Sendable, Hashable, Identifiable {
     public var sortKey: String
 
     public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
+    /// Rows show the note symbol by default, collections among them too.
+    public var symbol: String { icon ?? PageKind.note.defaultSymbol }
 
     public init(id: String, title: String, icon: String? = nil, iconColor: String? = nil, props: [String: PropValue] = [:], preview: String = "",
                 firstImage: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date(), sortKey: String = "") {

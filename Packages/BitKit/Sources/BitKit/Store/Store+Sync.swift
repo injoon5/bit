@@ -97,10 +97,7 @@ extension Store {
 
     // MARK: - Receiving
 
-    nonisolated var lastSeq: Int {
-        (try? pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.lastSeqKey]) })
-            .flatMap { $0 }.flatMap(Int.init) ?? 0
-    }
+    nonisolated var lastSeq: Int { meta(Self.lastSeqKey).flatMap(Int.init) ?? 0 }
 
     struct RemoteResult: Sendable, Equatable {
         var applied = 0
@@ -145,15 +142,9 @@ extension Store {
     }
 
     /// How far this device has applied the server's log (acks of our own ops
-    /// advance it too).
+    /// advance it too). 0: the next connect bootstraps from the snapshot.
     func setLastSeq(_ seq: Int) async throws {
         try await pool.write { db in try Self.setMeta(Self.lastSeqKey, String(seq), db: db) }
-    }
-
-    /// The server compacted its log past our `lastSeq`: the next connect
-    /// bootstraps from the snapshot again (`lastSeq == 0`).
-    func resetToSnapshot() async throws {
-        try await setLastSeq(0)
     }
 
     /// Bootstraps from the server's snapshot (a new device, or one that fell
@@ -226,7 +217,7 @@ extension Store {
                 let localNewer = page.clocks["body"].map { $0 > op.hlc } ?? false
                 let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
                 if merge.conflicts > 0 {
-                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: "sync",
+                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: .sync,
                                           device: localNewer ? op.device : deviceId, tx: tx(db))
                     result.conflicts += merge.conflicts
                 }
@@ -282,15 +273,8 @@ extension Store {
 
     /// A conflict's losing version from another device (M3): kept once, by uid.
     private static func applyRevisionOp(_ op: SyncOp, db: Database) throws {
-        guard case .string(let pageId)? = op.fields["pageId"], case .string(let body)? = op.fields["body"] else { return }
-        if try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) != nil { return }
-        var at = Date()
-        if case .number(let ms)? = op.fields["at"] { at = Date(timeIntervalSince1970: ms / 1000) }
-        var reason = "sync"
-        if case .string(let r)? = op.fields["reason"] { reason = r }
-        var device = op.device
-        if case .string(let d)? = op.fields["device"] { device = d }
-        var r = RevisionRow(id: nil, pageId: pageId, body: body, at: at, device: device, reason: reason, uid: op.id)
+        guard var r = RevisionFields.decode(op),
+              try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) == nil else { return }
         try r.insert(db)
     }
 

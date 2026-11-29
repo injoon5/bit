@@ -78,6 +78,10 @@ import Testing
         let daily = try await nextOp { _ = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US")) }
         #expect(daily["dailyDate"] == .string("2026-11-29") && daily["kind"] == .string("daily") && daily["sortKey"] == .string("2026-11-29"))
         #expect(Set(daily.keys) == Set(create.fields.keys))
+
+        let lost = try await nextOp { try await store.addRevision(page.id, body: "# Lost\n", reason: .conflict) }
+        #expect(lost["pageId"] == .string(page.id) && lost["body"] == .string("# Lost\n") && lost["reason"] == .string("conflict"))
+        guard case .number? = lost["at"], case .string? = lost["device"], lost.count == 5 else { Issue.record("revision op: \(lost)"); return }
     }
 
     /// Links, dates and tasks are indexed from the body; trash hides a subtree.
@@ -206,24 +210,5 @@ import Testing
             == .init(text: "a\ny\nx\nb", conflicts: 0))
         #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .remote)
             == .init(text: "a\nx\ny\nb", conflicts: 0))
-    }
-
-    /// Decomposed Hangul (NFD) is stored composed (NFC), and Korean pages
-    /// count characters with and without spaces; markup doesn't count.
-    @Test func koreanNormalizationAndCounts() {
-        let nfd = "# \u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}\n"   // "# 한글" decomposed
-        #expect(PageText.normalizedBody(nfd) == "# 한글\n")
-        #expect(PageText.normalizedBody(nfd).utf16.count == 5)
-
-        let s = PageText.stats("# 제목\n**좋은** 도구는 조용하다.\n")
-        #expect(s.isMostlyKorean)
-        #expect(s.charactersWithoutSpaces == 2 + 10)           // 제목 + 좋은도구는조용하다.
-        #expect(s.characters == 2 + 12)                        // 제목 + 좋은 도구는 조용하다. (line breaks don't count)
-        #expect(s.short == "14 characters")
-        #expect(!PageText.stats("# Notes\nquiet tools, 한 word").isMostlyKorean)
-        // 원고지: 1 + 39 characters = 2 rows; the title 1 row; 190 rows → 19 sheets.
-        #expect(PageText.stats("# 제목\n" + String(repeating: "가", count: 39)).manuscriptRows == 3)
-        let long = "# 제목\n" + Array(repeating: String(repeating: "가", count: 39), count: 94).joined(separator: "\n")
-        #expect(PageText.stats(long).manuscriptSheets == 19)
     }
 }

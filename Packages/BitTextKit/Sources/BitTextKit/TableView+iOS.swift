@@ -366,25 +366,22 @@ private final class GridContent: UIView {
                 if r == 0, let sort = table.sort, sort.column == c, let arrow = UIImage(systemName: TableLook.chevron(descending: sort.descending),
                     withConfiguration: UIImage.SymbolConfiguration(pointSize: TableLook.chevronPointSize, weight: .semibold))?
                     .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal) {
-                    let a = arrow.size, gap = TableLook.chevronGap
-                    let ax = table.align[c] == .right ? cellRect.minX : cellRect.maxX - a.width
-                    arrow.draw(in: CGRect(x: ax, y: y + (rowHeight - a.height) / 2, width: a.width, height: a.height))
-                    cellRect.size.width -= a.width + gap
-                    if table.align[c] == .right { cellRect.origin.x += a.width + gap }
+                    let a = arrow.size
+                    let place = TableLook.chevronLayout(text: cellRect, chevron: a, rightAligned: table.align[c] == .right)
+                    arrow.draw(in: CGRect(x: place.chevronX, y: y + (rowHeight - a.height) / 2, width: a.width, height: a.height))
+                    cellRect = place.text
                 }
                 cell.draw(with: cellRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 x += widths[c]
             }
         }
+        let rules = TableLook.rules(rows: cache.count - 1, rowHeight: rowHeight, width: w, hair: hair)
         TableLook.firmRule.setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: TableLook.firmRuleWidth))
-        ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(cache.count), width: w, height: TableLook.firmRuleWidth))
+        rules.firm.forEach { ctx.fill($0) }
         TableLook.headerRule.setFill()
-        ctx.fill(CGRect(x: 0, y: rowHeight - hair, width: w, height: max(hair, TableLook.headerRuleWidth)))
+        ctx.fill(rules.header)
         UIColor.separator.setFill()
-        for r in 1..<max(1, cache.count - 1) {
-            ctx.fill(CGRect(x: 0, y: rowHeight * CGFloat(r + 1) - hair, width: w, height: hair))
-        }
+        rules.between.forEach { ctx.fill($0) }
     }
 }
 #endif

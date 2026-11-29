@@ -235,8 +235,6 @@ final class MarkdownStyler {
 
     // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
 
-    private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](:?)"#)
-
     /// `---` on its own line is drawn as a hairline (the text shows at the
     /// caret, like other markers). `[^1]` is a small raised number in the
     /// accent color; a `[^1]: …` definition line is set smaller and quieter.
@@ -262,10 +260,7 @@ final class MarkdownStyler {
         }
         guard text.contains("[^") else { return }
         let small = BitFonts.font(theme.font, size: (ctx.size * 0.72).rounded(), weight: .semibold)
-        for m in Self.footnoteRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let whole = m.range
-            let isDefinition = whole.location == 0 && m.range(at: 2).length > 0
-            let id = m.range(at: 1)
+        for (whole, id, isDefinition) in Dialect.footnoteRanges(in: text) {
             if isDefinition {
                 let rest = NSRange(location: line.start + NSMaxRange(whole), length: ns.length - NSMaxRange(whole))
                 if rest.length > 0 {

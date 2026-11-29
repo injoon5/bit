@@ -17,17 +17,11 @@ enum AttachmentServices {
         }
     }
 
-    nonisolated static func sha(_ src: String) -> String? {
-        guard src.hasPrefix("blob:") else { return nil }
-        let s = String(src.dropFirst(5))
-        return s.count == 64 ? s : nil
-    }
-
     nonisolated(unsafe) private static var downloading = Set<String>()
     nonisolated private static let lock = NSLock()
 
     nonisolated static func info(_ src: String) -> Attachments.Info {
-        guard let sha = sha(src) else { return Attachments.Info(kind: .file, pixels: nil, name: src) }
+        guard let sha = BlobRef.sha(of: src) else { return Attachments.Info(kind: .file, pixels: nil, name: src) }
         let blob = App.store.blob(sha)
         guard let url = App.store.localBlob(sha) else {
             startDownload(sha)
@@ -36,7 +30,7 @@ enum AttachmentServices {
         let mime = blob?.mime ?? "application/octet-stream"
         let name = blob?.name ?? (mime == "application/pdf" ? "Document.pdf" : "Image")
         if mime == "application/pdf" { return Attachments.Info(kind: .pdf, pixels: nil, name: name) }
-        guard mime.hasPrefix("image/") else { return Attachments.Info(kind: .file, pixels: nil, name: name) }
+        guard BlobRef.isImage(mime: mime) else { return Attachments.Info(kind: .file, pixels: nil, name: name) }
         var pixels: CGSize?
         if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -54,12 +48,12 @@ enum AttachmentServices {
         Task { @MainActor in
             let ok = await SyncController.shared.engine?.fetchBlob(sha) ?? false
             lock.withLock { _ = downloading.remove(sha) }
-            if ok { NotificationCenter.default.post(name: Attachments.didLoad, object: nil, userInfo: ["src": "blob:\(sha)"]) }
+            if ok { NotificationCenter.default.post(name: Attachments.didLoad, object: nil, userInfo: ["src": BlobRef.source(sha)]) }
         }
     }
 
     nonisolated static func load(_ src: String, maxPixel: CGFloat) -> CGImage? {
-        guard let sha = sha(src), let url = App.store.localBlob(sha), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let sha = BlobRef.sha(of: src), let url = App.store.localBlob(sha), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -78,7 +72,7 @@ enum AttachmentServices {
 
     /// A copy of the file with a real name and extension (Quick Look, sharing).
     nonisolated static func namedFile(_ src: String) -> URL? {
-        guard let sha = sha(src), let url = App.store.localBlob(sha) else { return nil }
+        guard let sha = BlobRef.sha(of: src), let url = App.store.localBlob(sha) else { return nil }
         let blob = App.store.blob(sha)
         let ext = blob.flatMap { UTType(mimeType: $0.mime)?.preferredFilenameExtension } ?? "bin"
         var name = blob?.name ?? "Attachment"
@@ -93,7 +87,7 @@ enum AttachmentServices {
     /// Print: a folder with the page's local blobs named `<sha>.<ext>` (Typst
     /// reads images by extension), and the paths the renderer should use.
     nonisolated static func printRoot(for markdown: String) -> (root: URL?, path: @Sendable (String) -> String?) {
-        let shas = Set(markdown.matches(of: /blob:([0-9a-f]{64})/).map { String($0.1) })
+        let shas = BlobRef.shas(in: markdown)
         guard !shas.isEmpty else { return (nil, { _ in nil }) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-print-blobs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -104,7 +98,7 @@ enum AttachmentServices {
             let name = "\(sha).\(ext)"
             let link = dir.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: link.path) { try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: url) }
-            names["blob:\(sha)"] = name
+            names[BlobRef.source(sha)] = name
         }
         let map = names
         return (dir, { src in map[src] })

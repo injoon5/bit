@@ -245,14 +245,7 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let textView else { return }
         Task { @MainActor in
-            var lines: [String] = []
-            for url in urls {
-                guard let data = try? Data(contentsOf: url) else { continue }
-                if let md = await AttachmentServices.store(data, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) {
-                    lines.append(md)
-                }
-            }
-            textView.insertAttachmentLines(lines)
+            textView.insertAttachmentLines(await AttachmentServices.lines(forFiles: urls))
         }
     }
 }

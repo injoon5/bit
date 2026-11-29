@@ -59,7 +59,7 @@ final class PageFooterView: UIView {
     /// collection row shows its page icon and opens on a tap.
     private func agendaRow(_ task: TaskItem) -> UIView {
         var config = UIButton.Configuration.plain()
-        config.image = task.isRow ? UIImage(systemName: task.page.icon ?? "doc.text") : BitLook.taskBox(checked: task.checked)
+        config.image = task.isRow ? UIImage(systemName: task.page.symbol) : BitLook.taskBox(checked: task.checked)
         config.imagePadding = 10
         config.title = task.text
         let source = task.isRow ? task.collection ?? "" : task.page.displayTitle

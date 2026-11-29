@@ -211,12 +211,8 @@ enum LaunchHooks {
                 guard let dir = options.images,
                       let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
                         .filter({ ["png", "jpg", "pdf"].contains($0.pathExtension) }).sorted(by: { $0.path < $1.path }) else { return }
-                var lines: [String] = []
-                for f in Array(files.filter { $0.pathExtension != "pdf" }.prefix(4)) + files.filter({ $0.pathExtension == "pdf" }).prefix(1) {
-                    if let md = await AttachmentServices.store(try! Data(contentsOf: f), mime: AttachmentServices.mime(for: f), name: f.lastPathComponent) {
-                        lines.append(md)
-                    }
-                }
+                let lines = await AttachmentServices.lines(forFiles: Array(files.filter { $0.pathExtension != "pdf" }.prefix(4))
+                                                                + files.filter { $0.pathExtension == "pdf" }.prefix(1))
                 let tv = editor.textView
                 tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n").location, length: 0))
                 tv.insertAttachmentLines(Array(lines.prefix(1)))

@@ -344,7 +344,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
                     c.imagePadding = 8
                 } else if let src = r.firstImage { Attachments.request(src, maxPixel: 400) }
             } else {
-                c.image = UIImage(systemName: r.icon ?? "doc.text")
+                c.image = UIImage(systemName: r.symbol)
                 c.imagePadding = 10
                 c.imageColorTransformer = .init { _ in .secondaryLabel }
                 c.contentInsets = .init(top: 8, leading: 0, bottom: 8, trailing: 0)

@@ -70,6 +70,17 @@ enum AttachmentServices {
         try? await App.store.addBlob(data, mime: mime, name: name)
     }
 
+    /// Picked files → blobs → their markdown lines, in order (unreadable files skipped).
+    static func lines(forFiles urls: [URL]) async -> [String] {
+        var lines: [String] = []
+        for url in urls {
+            guard let data = try? Data(contentsOf: url),
+                  let md = await store(data, mime: mime(for: url), name: url.lastPathComponent) else { continue }
+            lines.append(md)
+        }
+        return lines
+    }
+
     /// A copy of the file with a real name and extension (Quick Look, sharing).
     nonisolated static func namedFile(_ src: String) -> URL? {
         guard let sha = BlobRef.sha(of: src), let url = App.store.localBlob(sha) else { return nil }

@@ -109,14 +109,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             guard response == .OK else { return }
             let urls = panel.urls
             Task { @MainActor in
-                var lines: [String] = []
-                for url in urls {
-                    guard let data = try? Data(contentsOf: url) else { continue }
-                    if let md = await AttachmentServices.store(data, mime: AttachmentServices.mime(for: url), name: url.lastPathComponent) {
-                        lines.append(md)
-                    }
-                }
-                textView.insertAttachmentLines(lines)
+                textView.insertAttachmentLines(await AttachmentServices.lines(forFiles: urls))
             }
         }
     }

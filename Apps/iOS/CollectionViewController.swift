@@ -495,7 +495,7 @@ final class CollectionViewController: UICollectionViewController {
             c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
             c.secondaryText = CollectionSupport.metaLine(r, columns: columns, max: 3)
             c.secondaryTextProperties.color = .secondaryLabel
-            c.image = UIImage(systemName: r.icon ?? "doc.text")
+            c.image = UIImage(systemName: r.symbol)
             c.imageProperties.tintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabel
             cell.contentConfiguration = c
             cell.accessories = [.disclosureIndicator()]
@@ -665,7 +665,7 @@ final class CollectionViewController: UICollectionViewController {
             c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
             c.secondaryText = CollectionSupport.metaLine(r, columns: columns, max: 2)
             c.secondaryTextProperties.color = .secondaryLabel
-            c.image = UIImage(systemName: r.icon ?? "doc.text")
+            c.image = UIImage(systemName: r.symbol)
             c.imageProperties.tintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabel
             cell.accessories = [.disclosureIndicator()]
         } else {
@@ -1158,7 +1158,7 @@ final class CardCell: UICollectionViewCell {
         title.textColor = r.title.isEmpty ? .tertiaryLabel : .label
         meta.text = text
         preview.text = r.preview
-        icon.image = UIImage(systemName: r.icon ?? "doc.text")
+        icon.image = UIImage(systemName: r.symbol)
         image.image = nil
         image.alpha = 1
         skeleton.isHidden = true

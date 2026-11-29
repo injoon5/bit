@@ -129,11 +129,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         for (i, kind) in CollectionView.Kind.allCases.enumerated() {
             switcher.setImage(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: kind.title), forSegment: i)
             switcher.setToolTip(kind.title, forSegment: i)
-            switcher.setWidth(30, forSegment: i)
         }
+        // A stock view switcher (Finder's): regular size, the system's widths and selection animation (your note).
         switcher.trackingMode = .selectOne
         switcher.segmentStyle = .automatic
-        switcher.controlSize = .small
         switcher.target = self
         switcher.action = #selector(switchView(_:))
         switcher.setAccessibilityLabel("View")
@@ -312,7 +311,9 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         titleLabel.toolTip = "Open \(collectionTitle)"
         titleLabel.isHidden = fixedViewId == nil
         configureCalendar(snap)
-        switcher.selectedSegment = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
+        // Only when it differs (a change from elsewhere): setting it again under its own click cut its animation short.
+        let segment = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
+        if switcher.selectedSegment != segment { switcher.selectedSegment = segment }
         filterButton.item(at: 0)?.title = CollectionSupport.filterTitle(current)
         filterButton.contentTintColor = current.filters.isEmpty ? .secondaryLabelColor : .controlAccentColor
         sortButton.contentTintColor = current.sort == nil ? .secondaryLabelColor : .controlAccentColor

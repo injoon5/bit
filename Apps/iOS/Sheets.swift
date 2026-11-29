@@ -275,7 +275,8 @@ final class JournalSheet: UIViewController, FittingSheet {
 /// stock calendar with shorter rows: `UICalendarView`'s ~67 pt rows can't be
 /// squeezed, and the inline date picker can't mark days. This copies
 /// `UICalendarView`'s look (month title with chevrons, weekday symbols, today
-/// in the accent color, a dot under days that have a note) with 40 pt rows.
+/// in the accent color, a dot under days that have a note) with 44 pt rows:
+/// a 34 pt day circle and the dot in its own space below it.
 /// Swipe left or right for the next or previous month.
 final class MonthGridView: UIView {
     var onPick: ((String) -> Void)?
@@ -285,7 +286,7 @@ final class MonthGridView: UIView {
     private var shown: Date
     private let title = UILabel()
     private let grid = UIStackView()
-    private static let row: CGFloat = 40
+    private static let row: CGFloat = 44
 
     init(days: Set<String>) {
         self.days = days
@@ -390,7 +391,7 @@ final class MonthGridView: UIView {
         config.contentInsets = .zero
         if isToday {
             config.background.backgroundColor = .tintColor.withAlphaComponent(0.15)
-            config.background.cornerRadius = 18
+            config.background.cornerRadius = 17
         }
         let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(iso) })
         b.translatesAutoresizingMaskIntoConstraints = false
@@ -398,9 +399,9 @@ final class MonthGridView: UIView {
         cell.addSubview(b)
         NSLayoutConstraint.activate([
             b.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
-            b.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: -2),
-            b.widthAnchor.constraint(equalToConstant: 36),
-            b.heightAnchor.constraint(equalToConstant: 36),
+            b.topAnchor.constraint(equalTo: cell.topAnchor, constant: 1),
+            b.widthAnchor.constraint(equalToConstant: 34),
+            b.heightAnchor.constraint(equalToConstant: 34),
         ])
         if hasNote {
             let dot = UIView()
@@ -411,7 +412,7 @@ final class MonthGridView: UIView {
             cell.addSubview(dot)
             NSLayoutConstraint.activate([
                 dot.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
-                dot.topAnchor.constraint(equalTo: b.bottomAnchor, constant: -3),
+                dot.topAnchor.constraint(equalTo: b.bottomAnchor, constant: 3),
                 dot.widthAnchor.constraint(equalToConstant: 4),
                 dot.heightAnchor.constraint(equalToConstant: 4),
             ])

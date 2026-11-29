@@ -141,11 +141,14 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
     // MARK: - Data
 
     private func configureDataSource() {
-        let dayCell = UICollectionView.CellRegistration<JournalDayCell, Item> { [weak self] cell, _, item in
+        let dayCell = UICollectionView.CellRegistration<JournalDayCell, Item> { [weak self] cell, ip, item in
             guard let self, case .day(let iso) = item else { return }
             cells.add(cell)
             cell.owner = self
             cell.configure(byIso[iso] ?? JournalDay(iso: iso, pageId: nil, isBlank: true))
+            // A gap marker draws its own hairlines: no rule above it.
+            let items = dataSource.snapshot().itemIdentifiers
+            if ip.item + 1 < items.count, case .gap = items[ip.item + 1] { cell.showsRule = false } else { cell.showsRule = true }
         }
         let gapCell = UICollectionView.CellRegistration<JournalGapCell, Item> { [weak self] cell, _, item in
             guard let self, case .gap(let newer, let older) = item else { return }
@@ -210,7 +213,18 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate, B
             guard case .day(let iso) = item, let o = old[iso], let n = byIso[iso] else { return false }
             return o.pageId != n.pageId
         }
-        snap.reconfigureItems(changed)
+        // ...and a day whose next item changed (a gap came or went) gets its rule right.
+        let items = snap.itemIdentifiers
+        func beforeGaps(_ all: [Item]) -> Set<Item> {
+            Set(all.indices.compactMap { i -> Item? in
+                if case .gap = all[i], i > 0 { return all[i - 1] }
+                return nil
+            })
+        }
+        let before = beforeGaps(dataSource.snapshot().itemIdentifiers)
+        let now = beforeGaps(items)
+        let rules = before.symmetricDifference(now).filter { items.contains($0) && !changed.contains($0) }
+        snap.reconfigureItems(changed + rules)
         dataSource.apply(snap, animatingDifferences: false)
     }
 
@@ -435,6 +449,7 @@ final class JournalDayCell: UICollectionViewCell {
                                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)))
     private let rule = UIView()
     private var fontKey: String?
+    var showsRule = true { didSet { rule.isHidden = !showsRule } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

@@ -738,7 +738,9 @@ final class PageFooterView: UIView {
         let sub = NSMutableAttributedString(string: source, attributes: [.foregroundColor: UIColor.secondaryLabel])
         if overdue, let due = task.due {
             sub.append(NSAttributedString(string: source.isEmpty ? "" : ", ", attributes: [.foregroundColor: UIColor.secondaryLabel]))
-            sub.append(NSAttributedString(string: "due \(BitLook.dueWords(due))", attributes: [.foregroundColor: UIColor.systemRed]))
+            let words = BitLook.dueWords(due)
+            let inline = ["Today", "Tomorrow", "Yesterday"].contains(words) ? words.lowercased() : words
+            sub.append(NSAttributedString(string: "due \(inline)", attributes: [.foregroundColor: UIColor.systemRed]))
         }
         sub.addAttribute(.font, value: UIFont.preferredFont(forTextStyle: .footnote), range: NSRange(location: 0, length: sub.length))
         config.attributedSubtitle = sub.length > 0 ? AttributedString(sub) : nil

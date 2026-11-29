@@ -38,6 +38,15 @@ final class ShareService {
             try? await Task.sleep(for: .seconds(4))
             guard let self else { return }
             self.reconcile(self.latest)
+            // Tests on a scratch store: `-BitSharePage "<title>[:snapshot|live|off]"`.
+            if let arg = UserDefaults.standard.string(forKey: "BitSharePage") {
+                let parts = arg.split(separator: ":").map(String.init)
+                if let page = App.store.summaries().first(where: { $0.title.localizedCaseInsensitiveContains(parts[0]) }) {
+                    let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
+                    let s = self.setMode(mode, for: page.id)
+                    print("BITSHARE \(page.title) \(s.map { self.url($0.slug).absoluteString } ?? "off")")
+                }
+            }
         }
     }
 
@@ -187,10 +196,12 @@ final class ShareService {
     // MARK: - Changing the setting (Aa ▸ Share)
 
     /// Off / Snapshot / Live; a new link gets a random 22-character slug.
-    func setMode(_ mode: ShareSetting.Mode?, for id: String) {
+    @discardableResult
+    func setMode(_ mode: ShareSetting.Mode?, for id: String) -> ShareSetting? {
         let current = App.store.page(id).flatMap { ShareSetting($0.share) }
         let setting = mode.map { ShareSetting(mode: $0, slug: current?.slug ?? ShareSetting.randomSlug()) }
         Task { try? await App.store.setShare(id, setting) }
+        return setting
     }
 
     /// A link you choose (`bit.ij5.dev/s/<slug>`): checked on the server first.

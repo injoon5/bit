@@ -430,7 +430,7 @@ public enum HTMLRenderer {
             if s.hasPrefix("https://") || s.hasPrefix("http://") { return "<a href=\"\(esc(s))\" rel=\"noopener noreferrer nofollow\">\(esc(s))</a>" }
             return esc(s)
         case .date: return "<time>\(esc(v.display))</time>"
-        default: return esc(v.display)
+        default: return esc(v.formatted)
         }
     }
 

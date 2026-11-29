@@ -99,9 +99,38 @@ final class PageSettingsViewController: FittingPopoverViewController {
         let focusRow = NSStackView(views: [focusText, NSView(), focus])
         focusRow.alignment = .centerY
 
+        // Share (D12, M4): Off / Snapshot / Live, the link, Copy, Edit Link…
+        let share = NSSegmentedControl(labels: ["Off", "Snapshot", "Live"], trackingMode: .selectOne,
+                                       target: self, action: #selector(shareChanged(_:)))
+        share.segmentDistribution = .fillEqually
+        let setting = ShareSetting(page?.share)
+        share.selectedSegment = setting == nil ? 0 : setting!.mode == .snapshot ? 1 : 2
+        share.isEnabled = SyncController.shared.isSignedIn
+        share.toolTip = SyncController.shared.isSignedIn ? nil : "Sign in to sync (Settings) to share pages"
+        linkField.isSelectable = true
+        linkField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        linkField.textColor = .secondaryLabelColor
+        linkField.lineBreakMode = .byTruncatingMiddle
+        linkField.maximumNumberOfLines = 1
+        let copy = NSButton(title: "Copy", target: self, action: #selector(copyLink))
+        copy.controlSize = .small
+        let edit = NSButton(title: "Edit…", target: self, action: #selector(editLink))
+        edit.controlSize = .small
+        update.title = "Update"
+        update.target = self
+        update.action = #selector(updateSnapshot)
+        update.controlSize = .small
+        update.toolTip = "Upload the page as it is now"
+        linkRow.setViews([linkField, copy, edit, update], in: .leading)
+        linkRow.spacing = 6
+        linkField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        showLink(setting)
+
         let grid = NSGridView(views: [
             [formLabel("Font:"), font],
             [formLabel("Width:"), width],
+            [formLabel("Share:"), share],
+            [NSGridCell.emptyContentView, linkRow],
         ])
         grid.rowSpacing = 12
         grid.columnSpacing = 8
@@ -109,6 +138,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         grid.rowAlignment = .firstBaseline
         width.widthAnchor.constraint(equalToConstant: 236).isActive = true
         font.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
+        share.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
+        linkRow.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
 
         let stack = NSStackView(views: [grid, separator, focusRow, separator2(), stats])
         stack.orientation = .vertical
@@ -154,6 +185,73 @@ final class PageSettingsViewController: FittingPopoverViewController {
 
     @objc private func focusChanged(_ sender: NSSwitch) {
         window?.toggleFocusMode(sender)
+    }
+
+    // MARK: - Share
+
+    private let linkField = NSTextField(labelWithString: "")
+    private let linkRow = NSStackView()
+    private let update = NSButton()
+
+    private func showLink(_ setting: ShareSetting?) {
+        linkRow.isHidden = setting == nil
+        update.isHidden = setting?.mode != .snapshot
+        if let setting {
+            let url = ShareService.shared.url(setting.slug).absoluteString
+            linkField.stringValue = url.replacingOccurrences(of: "https://", with: "")
+            linkField.toolTip = url
+        }
+    }
+
+    @objc private func shareChanged(_ sender: NSSegmentedControl) {
+        let mode: ShareSetting.Mode? = sender.selectedSegment == 0 ? nil : sender.selectedSegment == 1 ? .snapshot : .live
+        showLink(ShareService.shared.setMode(mode, for: pageId))
+    }
+
+    @objc private func copyLink() {
+        guard let slug = ShareSetting(page?.share)?.slug else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ShareService.shared.url(slug).absoluteString, forType: .string)
+    }
+
+    @objc private func updateSnapshot() {
+        let id = pageId
+        update.isEnabled = false
+        Task { @MainActor in
+            try? await ShareService.shared.publish(id)
+            update.isEnabled = true
+        }
+    }
+
+    /// A link you choose instead of the random one (letters, digits, `-`).
+    @objc private func editLink() {
+        guard let current = ShareSetting(page?.share), let host = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Edit Link"
+        alert.informativeText = "bit.ij5.dev/s/… — 3 to 64 letters, digits or hyphens. Anyone with the link can open the page; a short word is easy to guess."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: current.slug)
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        let id = pageId
+        alert.beginSheetModal(for: host) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let slug = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard ShareSetting.isValid(slug) else { NSSound.beep(); return }
+            Task { @MainActor in
+                do {
+                    try await ShareService.shared.setSlug(slug, for: id)
+                    self?.showLink(ShareSetting(mode: current.mode, slug: slug))
+                } catch {
+                    let a = NSAlert(error: error)
+                    a.messageText = "Couldn’t use that link"
+                    a.informativeText = error.localizedDescription
+                    a.beginSheetModal(for: host, completionHandler: nil)
+                }
+            }
+        }
     }
 }
 

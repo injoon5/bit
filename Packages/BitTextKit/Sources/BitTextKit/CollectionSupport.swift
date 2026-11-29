@@ -282,7 +282,7 @@ public enum CollectionSupport {
         guard let v else { return "" }
         switch v.type {
         case .checkbox: return v.bool ? "✓" : ""
-        default: return v.display
+        default: return v.formatted
         }
     }
 }

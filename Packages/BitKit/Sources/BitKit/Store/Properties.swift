@@ -113,6 +113,12 @@ public struct PropValue: Codable, Sendable, Hashable {
         }
     }
 
+    /// For reading (share pages, lists, cards): numbers grouped (1,800,000).
+    public var formatted: String {
+        guard type == .number, let n = number else { return display }
+        return n.formatted(.number.grouping(.automatic).locale(Locale(identifier: "en_US")))
+    }
+
     public static func format(_ n: Double) -> String {
         if n == n.rounded(), abs(n) < 1e15 { return String(Int64(n)) }
         return String(n)

@@ -1,48 +1,85 @@
 import Foundation
 
 /// Daily notes (PLAN §2, D17): one page per day, titled in the system
-/// language, created from the editable template.
+/// language, created from the editable template. Also the app's words for
+/// days (titles, labels, due dates, journal gaps).
 public enum DailyNotes {
 
-    /// `2026-11-29` in the user's current calendar day.
-    public static func isoDate(_ date: Date, calendar: Calendar = .current) -> String {
+    /// The calendar of ISO dates (`2026-11-29`): Gregorian by definition,
+    /// whatever calendar the system uses (a Buddhist or Japanese system
+    /// calendar would otherwise write another year), with days that begin and
+    /// end in the user's time zone. Names of days are shown in the user's
+    /// own calendar and language.
+    public static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.locale = .current
+        c.timeZone = .current
+        return c
+    }
+
+    /// `2026-11-29`: the day `date` falls on.
+    public static func isoDate(_ date: Date, calendar: Calendar = DailyNotes.calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    public static func date(fromISO iso: String, calendar: Calendar = .current) -> Date? {
+    /// Noon of an ISO day.
+    public static func date(fromISO iso: String, calendar: Calendar = DailyNotes.calendar) -> Date? {
         let parts = iso.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
-    public static func today(calendar: Calendar = .current) -> String { isoDate(Date(), calendar: calendar) }
+    public static func today(calendar: Calendar = DailyNotes.calendar) -> String { isoDate(Date(), calendar: calendar) }
 
-    public static func adding(days: Int, to iso: String, calendar: Calendar = .current) -> String {
+    public static func adding(days: Int, to iso: String, calendar: Calendar = DailyNotes.calendar) -> String {
         guard let d = date(fromISO: iso, calendar: calendar),
               let n = calendar.date(byAdding: .day, value: days, to: d) else { return iso }
         return isoDate(n, calendar: calendar)
     }
 
+    // MARK: - Words
+
     /// "Saturday, November 29" / "11월 29일 토요일" (Q-H: system language).
     public static func title(for iso: String, locale: Locale = .current, calendar: Calendar = .current) -> String {
-        guard let d = date(fromISO: iso, calendar: calendar) else { return iso }
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
-        return f.string(from: d)
+        format(iso, locale, calendar) { $0.weekday(.wide).month(.wide).day() }
     }
 
     /// "Sat, Nov 29" for chips' secondary labels.
     public static func shortLabel(for iso: String, locale: Locale = .current, calendar: Calendar = .current) -> String {
-        guard let d = date(fromISO: iso, calendar: calendar) else { return iso }
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.setLocalizedDateFormatFromTemplate("EEEMMMd")
-        return f.string(from: d)
+        format(iso, locale, calendar) { $0.weekday(.abbreviated).month(.abbreviated).day() }
     }
+
+    /// "Sat, Nov 29", with the year when it isn't `today`'s ("Wed, Dec 24, 2025").
+    public static func dayLabel(for iso: String, today: String = DailyNotes.today(), locale: Locale = .current) -> String {
+        guard iso.prefix(4) != today.prefix(4) else { return shortLabel(for: iso, locale: locale) }
+        return format(iso, locale, .current) { $0.weekday(.abbreviated).month(.abbreviated).day().year() }
+    }
+
+    /// A task's date in words: Today, Tomorrow, Yesterday, else a short date
+    /// (the weekday within the coming week, the year when it isn't this one).
+    public static func dueWords(_ iso: String, today: String = DailyNotes.today(), locale: Locale = .current) -> String {
+        if iso == today { return "Today" }
+        if iso == adding(days: 1, to: today) { return "Tomorrow" }
+        if iso == adding(days: -1, to: today) { return "Yesterday" }
+        if iso > today, iso <= adding(days: 6, to: today) { return format(iso, locale, .current) { $0.weekday(.wide) } }
+        if iso.prefix(4) == today.prefix(4) { return format(iso, locale, .current) { $0.month(.abbreviated).day() } }
+        return format(iso, locale, .current) { $0.month(.abbreviated).day().year() }
+    }
+
+    /// The journal's marker for days skipped between two shown days (M5-8):
+    /// "3 days", or the one day's label.
+    public static func gapLabel(_ skipped: [String], today: String = DailyNotes.today(), locale: Locale = .current) -> String {
+        skipped.count == 1 ? dayLabel(for: skipped[0], today: today, locale: locale) : "\(skipped.count) days"
+    }
+
+    private static func format(_ iso: String, _ locale: Locale, _ calendar: Calendar,
+                               _ fields: (Date.FormatStyle) -> Date.FormatStyle) -> String {
+        guard let d = date(fromISO: iso) else { return iso }
+        return d.formatted(fields(Date.FormatStyle(locale: locale, calendar: calendar)))
+    }
+
+    // MARK: - Notes
 
     /// The template a new vault starts with. The first line is the template's
     /// own title; a daily note takes everything after it.

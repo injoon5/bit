@@ -115,6 +115,23 @@ import Testing
         #expect(JournalStream(days: [day("2026-11-30", blank: true)], today: "2026-12-01", opened: []).items.isEmpty)
     }
 
+    /// Days in words, as Tasks, the footers and the journal's gaps show them.
+    @Test func daysInWords() {
+        let en = Locale(identifier: "en_US"), today = "2026-11-30"
+        func due(_ iso: String) -> String { DailyNotes.dueWords(iso, today: today, locale: en) }
+        #expect([due("2026-11-30"), due("2026-12-01"), due("2026-11-29")] == ["Today", "Tomorrow", "Yesterday"])
+        #expect(due("2026-12-06") == "Sunday")                 // within the coming week: the weekday
+        #expect(due("2026-12-07") == "Dec 7")
+        #expect(due("2026-11-27") == "Nov 27")
+        #expect(due("2027-01-02") == "Jan 2, 2027")
+        #expect(DailyNotes.gapLabel(["2026-11-28"], today: today, locale: en) == "Sat, Nov 28")
+        #expect(DailyNotes.gapLabel(["2025-12-24"], today: today, locale: en) == "Wed, Dec 24, 2025")
+        #expect(DailyNotes.gapLabel(["2026-11-28", "2026-11-27", "2026-11-26"], today: today, locale: en) == "3 days")
+        #expect(DailyNotes.title(for: "2026-11-29", locale: en) == "Sunday, November 29")
+        #expect(DailyNotes.title(for: "2026-11-29", locale: Locale(identifier: "ko_KR")) == "11월 29일 일요일")
+        #expect(DailyNotes.shortLabel(for: "2026-11-29", locale: en) == "Sun, Nov 29")
+    }
+
     /// 3-1 and 3-2: names across the vault (any case, the most used type, the
     /// options in use); a loose page's own order.
     @Test func registryAndPropertyOrder() async throws {

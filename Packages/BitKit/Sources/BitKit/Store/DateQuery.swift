@@ -10,7 +10,7 @@ public enum DateQuery {
         public var detail: String
     }
 
-    public static func suggestions(for raw: String, today: Date = Date(), calendar: Calendar = .current,
+    public static func suggestions(for raw: String, today: Date = Date(), calendar: Calendar = DailyNotes.calendar,
                                    locale: Locale = .current) -> [Suggestion] {
         let q = raw.lowercased().trimmingCharacters(in: .whitespaces)
         let todayISO = DailyNotes.isoDate(today, calendar: calendar)

@@ -112,7 +112,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         case .page(let p):
             let cell = outlineView.makeView(withIdentifier: .init("page"), owner: self) as? NSTableCellView ?? makeCell("page", image: true)
             cell.textField?.stringValue = p.title
-            cell.imageView?.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: nil)
+            cell.imageView?.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(Self.iconConfiguration(outlineView.effectiveRowSizeStyle))
             return cell
         }
     }
@@ -120,6 +121,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard let box = outline.item(atRow: outline.selectedRow) as? Box, case .page(let p) = box.node else { return }
         onSelect?(p)
+    }
+
+    /// One icon size for every row. Left alone, AppKit draws top-level sidebar
+    /// symbols larger than nested ones. The size still follows the system's
+    /// sidebar icon size (13 pt is what AppKit uses for Medium).
+    private static func iconConfiguration(_ size: NSTableView.RowSizeStyle) -> NSImage.SymbolConfiguration {
+        let points: CGFloat = switch size {
+        case .small: 11
+        case .large: 15
+        default: 13
+        }
+        return NSImage.SymbolConfiguration(pointSize: points, weight: .regular, scale: .medium)
     }
 
     private func makeCell(_ id: String, image: Bool) -> NSTableCellView {
@@ -138,7 +151,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             NSLayoutConstraint.activate([
                 iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
                 iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 18),
+                iv.widthAnchor.constraint(equalToConstant: 20),
                 text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
             ])
         } else {

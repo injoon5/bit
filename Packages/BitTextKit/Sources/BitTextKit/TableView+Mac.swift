@@ -491,7 +491,6 @@ private final class CellTableView: NSTableView {
         if let v = responder as? NSView, owner?.shouldEditOnClick(v) == true { return true }
         return super.validateProposedFirstResponder(responder, for: event)
     }
-    // No focus ring around the whole table.
     override var focusRingType: NSFocusRingType { get { .none } set {} }
 }
 
@@ -537,7 +536,6 @@ private final class CellView: NSTableCellView {
 /// What the app's table self-test (`-BitShow tabletest`) and cursor check look at.
 @_spi(Checks) public protocol CheckableTable: NSView {
     var tableView: NSTableView { get }
-    /// The cell being edited.
     var editingPosition: (row: Int, column: Int)? { get }
 }
 

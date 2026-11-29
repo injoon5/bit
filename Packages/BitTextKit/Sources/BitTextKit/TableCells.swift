@@ -15,7 +15,6 @@ public enum TableLook {
     public static let firmRuleWidth: CGFloat = 1
     public static let headerRuleAlpha: CGFloat = 0.3
     #if os(macOS)
-    /// The header rule's width (at least a hairline).
     public static let headerRuleWidth: CGFloat = 0.75
     static let paddingFactor: CGFloat = 0.45
     #else
@@ -28,7 +27,6 @@ public enum TableLook {
     /// A cell's text inset from its column's edges.
     public static func padding(_ theme: EditorTheme) -> CGFloat { (theme.bodySize * paddingFactor).rounded() }
 
-    /// The sorted column's chevron: 9 pt semibold, 4 pt from the name, before it in a right-aligned column.
     public static func chevron(descending: Bool) -> String { descending ? "chevron.down" : "chevron.up" }
     public static let chevronPointSize: CGFloat = 9
     public static let chevronGap: CGFloat = 4
@@ -79,7 +77,6 @@ enum TableCellText {
         return out
     }
 
-    /// Plain-text width of a cell, for automatic column widths.
     static func naturalWidth(_ raw: String, theme: EditorTheme, header: Bool) -> CGFloat {
         attributed(raw, theme: theme, header: header, align: .none).size().width
     }

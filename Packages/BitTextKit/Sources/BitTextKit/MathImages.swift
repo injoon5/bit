@@ -68,7 +68,6 @@ public enum MathImages {
         return max(size, CGFloat(latex.count) * size * 0.42)
     }
 
-    /// Height a display block reserves in the text.
     static func blockHeight(_ latex: String, size: CGFloat) -> CGFloat {
         let h = image(latex, display: true, size: size)?.size.height ?? size * 2
         return (h + size * 1.2).rounded(.up)

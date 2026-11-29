@@ -389,7 +389,6 @@ public final class BitTextView: UITextView {
         if spelling.dirty != nil { scheduleSpelling(after: 0.05) }   // a long page: the rest in small passes
     }
 
-    /// The issue under a caret placed by a tap, if any.
     private func showSpellingMenuIfTapped() {
         let sel = selectedRange
         guard sel.length == 0, !isLoading, !isApplying, markedTextRange == nil, tapHandler.lastTouchWasTap(),
@@ -622,7 +621,6 @@ public final class BitTextView: UITextView {
         if engine.storage.length == 0, let font = attributes[.font] as? UIFont, self.font != font { self.font = font }
     }
 
-    /// Internal delegate so the view styles itself.
     private final class DelegateProxy: NSObject, UITextViewDelegate {
         weak var owner: BitTextView?
         func textViewDidChange(_ textView: UITextView) {

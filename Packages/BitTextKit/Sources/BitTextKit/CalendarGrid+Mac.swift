@@ -27,7 +27,6 @@ final class CalendarGridView: NSView, CursorProviding {
     var onOpen: ((String) -> Void)?
     var onNew: ((String) -> Void)?
 
-    /// The 42 days shown (six weeks).
     var days: [MonthGrid.Day] { grid.days }
     private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
 
@@ -85,7 +84,6 @@ final class CalendarGridView: NSView, CursorProviding {
 
     func index(of iso: String) -> Int? { days.firstIndex { $0.iso == iso } }
 
-    /// What a day shows: the chips (rows) and how many more there are.
     private func layoutDay(_ rows: [CollectionRow]) -> (chips: ArraySlice<CollectionRow>, more: Int) {
         if rows.count <= chipsPerDay { return (rows[...], 0) }
         return (rows.prefix(chipsPerDay), rows.count - chipsPerDay)
@@ -137,13 +135,11 @@ final class CalendarGridView: NSView, CursorProviding {
             s.draw(at: CGPoint(x: columnX(col + 1) - Self.trailing - size.width, y: (Self.headerHeight - size.height) / 2 - 1))
         }
 
-        // Hovered day: a quiet fill under everything.
         if let h = hovered {
             NSColor.quaternarySystemFill.setFill()
             cellRect(h).insetBy(dx: 0, dy: 0).fill()
         }
 
-        // Hairlines: under the weekday names, between weeks, between columns.
         NSColor.separatorColor.setFill()
         CGRect(x: 0, y: Self.headerHeight - hair, width: w, height: hair).fill()
         for r in 1..<Self.weeks {
@@ -232,7 +228,6 @@ final class CalendarGridView: NSView, CursorProviding {
         }
     }
 
-    /// Every row of a day, in a stock menu under "+N more".
     private func showMore(_ iso: String) {
         guard let i = index(of: iso) else { return }
         let menu = NSMenu()

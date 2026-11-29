@@ -51,7 +51,6 @@ public struct EditorTheme: Sendable, Equatable {
     /// One table row (header included). Fixed, so the text can reserve the
     /// table's height before any view exists.
     public var tableRowHeight: CGFloat { (bodySize * 1.9).rounded() }
-    /// Space above and below a table.
     public var tableMargin: CGFloat { (bodySize * 0.6).rounded() }
     public var tableFontSize: CGFloat { (bodySize * 0.94).rounded() }
 
@@ -120,7 +119,6 @@ nonisolated public enum EditorMetrics {
     static let embedMinHeight: CGFloat = 40
     static let embedDefaultHeight: CGFloat = 120
 
-    /// The tallest a single image may be.
     static func attachmentMaxHeight(bodySize: CGFloat) -> CGFloat { (bodySize * 26).rounded() }
 
     /// The least width of a block marker's slot at a font size: the text after

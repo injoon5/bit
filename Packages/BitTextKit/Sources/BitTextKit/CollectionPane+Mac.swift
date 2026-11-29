@@ -10,7 +10,7 @@ import BitKit
 ///   page; a click on its title opens it; every other cell edits its value in
 ///   place with the stock control for its type. The header's menu renames,
 ///   retypes, edits options, hides or deletes a property; a hover + adds one.
-/// - **List:** a stock source-style list (icon, title, two properties).
+/// - **List:** a stock source-style list (icon, title, up to three properties, the edit date).
 /// - **Gallery:** an `NSCollectionView` of cards: the page's first image
 ///   (the M3 blob thumbnails) or its first lines.
 /// - **Calendar:** a drawn month grid (`CalendarGridView`) by a date property,
@@ -397,7 +397,6 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     // MARK: - Layout
 
-    /// The height this pane wants at `width`.
     public func fittingHeight(width: CGFloat) -> CGFloat {
         var h = Self.barHeight + 6
         let n = shownRows

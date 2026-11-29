@@ -101,7 +101,6 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         EdgeFade.update(scroll)
     }
 
-    /// The clipped edge fades while columns are hidden past it.
     func scrollViewDidScroll(_ scrollView: UIScrollView) { EdgeFade.update(scrollView) }
 
     // MARK: - Editing in place (M4-1)

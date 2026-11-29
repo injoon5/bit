@@ -68,8 +68,7 @@ final class RulesView: NSView {
     }
 }
 
-/// A small borderless "+" (or "+ New Row") that appears on hover; `help`
-/// is its tooltip and what VoiceOver reads.
+/// A small borderless "+" (or "+ New Row") that appears on hover.
 final class HoverButton: NSButton {
     convenience init(symbol: String, title: String? = nil, help: String) {
         self.init(frame: .zero)

@@ -73,7 +73,6 @@ public final class EditorEngine: NSObject {
         }
     }
 
-    /// Replaces the whole text and styles it.
     func load(_ text: String) {
         fade?.cancel()
         revealed = [:]
@@ -354,7 +353,6 @@ public final class EditorEngine: NSObject {
     }
 
     enum TableSnap: Equatable {
-        /// Put the caret here instead.
         case move(Int)
         /// The table ends the page: add a line after it for the caret.
         case appendLine
@@ -401,7 +399,6 @@ public final class EditorEngine: NSObject {
         return blocks.math.firstIndex { $0.range.lowerBound <= sel.lowerBound && sel.lowerBound <= $0.range.upperBound }.map { .math($0) }
     }
 
-    /// A display formula's size: a little larger than the body text.
     private var displayMathSize: CGFloat { (theme.bodySize * 1.1).rounded() }
 
     // MARK: - Attachments (M3)

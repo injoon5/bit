@@ -97,7 +97,6 @@ public enum Attachments {
         lock.withLock { images[Key(src: src, maxPixel: maxPixel)] }
     }
 
-    /// Starts decoding a thumbnail if it isn't cached.
     public static func request(_ src: String, maxPixel: CGFloat) {
         let key = Key(src: src, maxPixel: maxPixel)
         guard cachedImage(src, maxPixel: maxPixel) == nil, !pending.contains(key), let load else { return }
@@ -175,7 +174,6 @@ nonisolated public enum Skeleton {
     nonisolated(unsafe) private static var cache: [Key: CGImage] = [:]
     private static let lock = NSLock()
 
-    /// `photo`, tinted, rendered once per size, color and scale.
     static func symbol(points: CGFloat, color: CGColor, scale: CGFloat) -> CGImage? {
         let key = Key(points: points, color: color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components ?? [], scale: scale)
         if let hit = lock.withLock({ cache[key] }) { return hit }

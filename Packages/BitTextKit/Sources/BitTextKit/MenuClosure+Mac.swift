@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 
-/// Menu items that run a closure (kept in `representedObject`).
 public final class MenuClosure: NSObject {
     static let shared = MenuClosure()
     final class Box: NSObject { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }

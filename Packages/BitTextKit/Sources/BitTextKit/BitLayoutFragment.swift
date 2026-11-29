@@ -26,7 +26,8 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
 
 /// Draws what attributes alone can't: rounded chips behind dates and inline
 /// code, the code block background, the quote bar, bullets and checkboxes in
-/// place of hidden list markers. Text itself is drawn by `super`.
+/// place of hidden list markers, hanging heading markers, spelling marks,
+/// formulas and attachments. Text itself is drawn by `super`.
 nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
     static let overdraw: CGFloat = 14
@@ -206,11 +207,9 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                     Attachments.noteSkeleton(src)
                 }
             default:
-                // A file chip: a soft card with a page glyph, the name and the kind.
                 context.addPath(path)
                 context.setFillColor(resolve(.bitFill))
                 context.fillPath()
-                // A page with a folded corner.
                 let icon = CGRect(x: r.minX + 12, y: r.midY - 15, width: 24, height: 30)
                 let fold: CGFloat = 8
                 let page = CGMutablePath()
@@ -244,7 +243,6 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         }
     }
 
-    /// One line of text at a baseline (file chips).
     private func drawText(_ s: String, at baseline: CGPoint, size: CGFloat, color: CGColor, maxWidth: CGFloat, context: CGContext) {
         let font = CTFontCreateUIFontForLanguage(.system, size, nil)!
         let attr = NSAttributedString(string: s, attributes: [
@@ -377,7 +375,6 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 /// The list marks the fragment draws in place of hidden markers, for drawing
 /// them outside the text too (the iPhone's task and page lists, `BitLook`).
 nonisolated public enum ListMarks {
-    /// A bullet's dot (`EditorMetrics.bulletRadius`) around `center`.
     public static func drawBullet(center: CGPoint, size: CGFloat, color: CGColor, in context: CGContext) {
         let r = EditorMetrics.bulletRadius(size: size)
         context.setFillColor(color)

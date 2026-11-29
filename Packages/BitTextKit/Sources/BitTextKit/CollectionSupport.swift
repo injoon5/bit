@@ -58,12 +58,10 @@ public enum CollectionSupport {
         }
     }
 
-    /// A collection write that failed: logged, in one place.
     public static func failed(_ error: any Error) {
         print("bit: collection write failed: \(error)")
     }
 
-    /// Saves one view (replacing it by id, or adding it).
     public static func save(_ view: CollectionView, in ctx: CollectionContext) {
         var views = ctx.views
         if let i = views.firstIndex(where: { $0.id == view.id }) { views[i] = view } else { views.append(view) }
@@ -119,7 +117,6 @@ public enum CollectionSupport {
     public typealias Ask = (_ prompt: Prompt, _ done: @escaping (String) -> Void) -> Void
 
     #if os(macOS)
-    /// A stock sheet with one text field (several lines for `.lines`).
     public static func ask(_ prompt: Prompt, in window: NSWindow?, done: @escaping (String) -> Void) {
         guard let window else { return }
         let alert = NSAlert()
@@ -137,7 +134,6 @@ public enum CollectionSupport {
         }
     }
     #else
-    /// A stock alert with one text field.
     public static func ask(_ prompt: Prompt, from host: UIViewController?, done: @escaping (String) -> Void) {
         let alert = UIAlertController(title: prompt.title, message: nil, preferredStyle: .alert)
         alert.addTextField { $0.text = prompt.value; $0.clearButtonMode = .whileEditing }
@@ -165,7 +161,6 @@ public enum CollectionSupport {
             self.children = children; self.inline = inline; self.action = action
         }
 
-        /// A separator.
         public static var separator: MenuItem { MenuItem("", inline: true) }
     }
 
@@ -321,13 +316,12 @@ public enum CollectionSupport {
         }
     }
 
-    /// The columns a view shows, in order.
     public static func columns(_ schema: [PropDef], view: CollectionView) -> [PropDef] {
         guard let visible = view.visible else { return schema }
         return schema.filter { visible.contains($0.key) }
     }
 
-    /// "2 filters", for the filter button's title.
+    /// "2 Filters", for the filter button's title.
     public static func filterTitle(_ view: CollectionView) -> String {
         view.filters.isEmpty ? "Filter" : view.filters.count == 1 ? "1 Filter" : "\(view.filters.count) Filters"
     }

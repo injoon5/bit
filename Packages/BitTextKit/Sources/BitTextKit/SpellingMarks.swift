@@ -19,7 +19,6 @@ final class SpellingMarks {
     /// Cached issues for a line, or nil if it hasn't been checked yet.
     func issues(forLine text: String) -> [KoreanCheck.Issue]? { cache[text] }
 
-    /// All of the text is new (a page was loaded).
     func markAllDirty(length: Int) { dirty = 0..<length }
 
     /// An edit replaced `old` with `new` (`delta` longer); `lines` is the

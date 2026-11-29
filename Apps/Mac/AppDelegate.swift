@@ -14,9 +14,12 @@ enum Main {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var windowController: MainWindowController?
+    static var shared: AppDelegate { NSApp.delegate as! AppDelegate }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    private(set) var windows: [MainWindowController] = []
+    private var trashWindow: TrashWindowController?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
         let options = LaunchOptions.current
         switch options.appearance {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -24,13 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: break
         }
         NSApp.mainMenu = MainMenu.build()
-        let wc = MainWindowController()
-        windowController = wc
-        wc.showWindow(nil)
-        NSApp.activate()
+        _ = App.store
+    }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let options = LaunchOptions.current
         if UserDefaults.standard.bool(forKey: "BitTripTextKit1") {
             // Guard self-test: touching layoutManager must be caught (asserts in Debug).
+            let wc = newWindow(pageId: nil)
             let tv = wc.editor.textView
             benchLog("before: textKit2=\(tv.textLayoutManager != nil) fallbacks=\(BitTextView.fallbackCount)")
             _ = tv.layoutManager
@@ -38,14 +42,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        Task { @MainActor in
+            await App.prepare()
+            let launchPage = await App.launchPage()
+            // Restored windows (state restoration) come back by themselves.
+            let wc: MainWindowController
+            if let first = windows.first {
+                wc = first
+                if let launchPage { wc.open(launchPage) }
+            } else {
+                var page = launchPage
+                if page == nil { page = try? await App.store.dailyPage(DailyNotes.today()).id }
+                wc = newWindow(pageId: page)
+            }
+            NSApp.activate()
+            runLaunchTasks(wc, options: options)
+        }
+    }
+
+    private func runLaunchTasks(_ wc: MainWindowController, options: LaunchOptions) {
         if let path = UserDefaults.standard.string(forKey: "BitSnapshot") {
             let caret = UserDefaults.standard.string(forKey: "BitCaretAfter")
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(800))
+                try? await Task.sleep(for: .milliseconds(900))
                 if let caret { wc.editor.placeCaret(after: caret, selectingThrough: UserDefaults.standard.string(forKey: "BitSelectThrough")) }
-                try? await Task.sleep(for: .milliseconds(700))
+                if let popover = UserDefaults.standard.string(forKey: "BitShow") { wc.showForScreenshot(popover) }
+                try? await Task.sleep(for: .milliseconds(900))
                 if let window = wc.window { Snapshot.write(window: window, to: path) }
-                NSApp.terminate(nil)
+                if UserDefaults.standard.bool(forKey: "BitQuitAfterSnapshot") { NSApp.terminate(nil) }
             }
         }
         if options.exportPDF != nil {
@@ -63,8 +87,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // MARK: - Windows
+
+    @discardableResult
+    func newWindow(pageId: String?, show: Bool = true) -> MainWindowController {
+        let wc = MainWindowController(pageId: pageId)
+        windows.append(wc)
+        if show { wc.showWindow(nil) }
+        return wc
+    }
+
+    func windowClosed(_ wc: MainWindowController) {
+        windows.removeAll { $0 === wc }
+    }
+
+    /// The frontmost bit window (or a new one).
+    var current: MainWindowController {
+        if let wc = NSApp.mainWindow?.windowController as? MainWindowController { return wc }
+        if let wc = windows.first { return wc }
+        return newWindow(pageId: nil)
+    }
+
+    @objc func newWindowAction(_ sender: Any?) {
+        let page = (NSApp.mainWindow?.windowController as? MainWindowController)?.pageId
+        newWindow(pageId: page)
+    }
+
+    @objc func openQuickly(_ sender: Any?) {
+        QuickOpenController.shared.show(for: current)
+    }
+
+    @objc func showTrash(_ sender: Any?) {
+        if trashWindow == nil { trashWindow = TrashWindowController() }
+        trashWindow?.showWindow(nil)
+    }
+
+    @objc func editDailyTemplate(_ sender: Any?) {
+        Task { @MainActor in
+            guard let template = try? await App.store.dailyTemplate() else { return }
+            current.open(template.id)
+        }
+    }
+
+    @objc func exportAllMarkdown(_ sender: Any?) {
+        MarkdownExportFlow.run(rootId: nil, name: Export.allName, window: NSApp.mainWindow)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { _ = current.window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        for wc in windows { wc.editor.saveNow() }
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        for wc in windows { wc.editor.saveNow() }
+    }
+}
+
+/// Window restoration (WWDC26 289): each window comes back with its page.
+final class WindowRestorer: NSObject, NSWindowRestoration {
+    static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
+                              completionHandler: @escaping (NSWindow?, (any Error)?) -> Void) {
+        let page = state.decodeObject(of: NSString.self, forKey: MainWindowController.pageKey) as String?
+        let wc = AppDelegate.shared.newWindow(pageId: page.flatMap { App.store.page($0) != nil ? $0 : nil }, show: false)
+        completionHandler(wc.window, nil)
+    }
 }
 
 /// The menu bar. Standard items use standard selectors so AppKit validates them.
@@ -89,10 +182,23 @@ enum MainMenu {
         add(app, to: main)
 
         let file = NSMenu(title: "File")
+        file.addItem(withTitle: "New Page", action: #selector(MainWindowController.newPage(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "n")
+            .keyEquivalentModifierMask = [.command, .option]
+        file.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindowAction(_:)), keyEquivalent: "N")
+        file.addItem(.separator())
+        // ⌘K is Insert Link (the macOS text convention); quick open is ⌘O (M1-3).
+        file.addItem(withTitle: "Open Quickly…", action: #selector(AppDelegate.openQuickly(_:)), keyEquivalent: "o")
+        file.addItem(withTitle: "Open in New Window", action: #selector(MainWindowController.openInNewWindow(_:)), keyEquivalent: "")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as PDF…", action: #selector(EditorViewController.exportPDF(_:)), keyEquivalent: "p")
             .keyEquivalentModifierMask = [.command, .shift]
         file.addItem(.separator())
-        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
         add(file, to: main)
 
         let edit = NSMenu(title: "Edit")
@@ -111,19 +217,47 @@ enum MainMenu {
         f.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
         let n = findMenu.addItem(withTitle: "Find Next", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "g")
         n.tag = Int(NSFindPanelAction.next.rawValue)
+        let p = findMenu.addItem(withTitle: "Find Previous", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "G")
+        p.tag = Int(NSFindPanelAction.previous.rawValue)
         find.submenu = findMenu
         edit.addItem(find)
         add(edit, to: main)
 
         let format = NSMenu(title: "Format")
+        format.addItem(withTitle: "Bold", action: #selector(BitTextView.formatBold(_:)), keyEquivalent: "b")
+        format.addItem(withTitle: "Italic", action: #selector(BitTextView.formatItalic(_:)), keyEquivalent: "i")
+        format.addItem(withTitle: "Link to Page…", action: #selector(BitTextView.insertPageLink(_:)), keyEquivalent: "k")
+        format.addItem(withTitle: "Task", action: #selector(BitTextView.formatTask(_:)), keyEquivalent: "L")
+        format.addItem(.separator())
         format.addItem(withTitle: "SF Pro", action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
         format.addItem(withTitle: "New York", action: #selector(EditorViewController.useNewYork(_:)), keyEquivalent: "")
+        format.addItem(.separator())
+        for width in PageWidth.allCases {
+            let mi = format.addItem(withTitle: width.rawValue.capitalized, action: #selector(EditorViewController.setPageWidth(_:)), keyEquivalent: "")
+            mi.representedObject = width.rawValue
+        }
         add(format, to: main)
 
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Toggle Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
             .keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Focus Mode", action: #selector(MainWindowController.toggleFocusMode(_:)), keyEquivalent: "")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Trash", action: #selector(AppDelegate.showTrash(_:)), keyEquivalent: "")
         add(view, to: main)
+
+        let go = NSMenu(title: "Go")
+        go.addItem(withTitle: "Back", action: #selector(MainWindowController.goBack(_:)), keyEquivalent: "[")
+        go.addItem(withTitle: "Forward", action: #selector(MainWindowController.goForward(_:)), keyEquivalent: "]")
+        go.addItem(.separator())
+        go.addItem(withTitle: "Today", action: #selector(MainWindowController.goToday(_:)), keyEquivalent: "t")
+        let prev = go.addItem(withTitle: "Previous Day", action: #selector(MainWindowController.previousDay(_:)), keyEquivalent: "[")
+        prev.keyEquivalentModifierMask = [.command, .option]
+        let next = go.addItem(withTitle: "Next Day", action: #selector(MainWindowController.nextDay(_:)), keyEquivalent: "]")
+        next.keyEquivalentModifierMask = [.command, .option]
+        go.addItem(.separator())
+        go.addItem(withTitle: "Edit Daily Template", action: #selector(AppDelegate.editDailyTemplate(_:)), keyEquivalent: "")
+        add(go, to: main)
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

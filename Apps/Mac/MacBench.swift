@@ -35,9 +35,9 @@ final class MacBench {
 
     private func openLong() async {
         benchLog("openLong")
-        let text = SidebarPage.longText()
+        let text = LongText.value
         let t0 = CACurrentMediaTime()
-        wc.open(.long)
+        wc.editor.loadDetached(LongText.value)
         let loadMs = (CACurrentMediaTime() - t0) * 1000
         await frames(2)
         let firstFrameMs = (CACurrentMediaTime() - t0) * 1000
@@ -51,6 +51,18 @@ final class MacBench {
             "toFirstFrameMs": round1(firstFrameMs),
             "estimatedHeightAtOpen": round1(tv.frame.height),
         ])
+        // M1: the whole document is laid out after open in idle chunks (M0-4).
+        var report: FullLayoutScheduler.Report?
+        tv.fullLayout.onComplete = { [weak tv] r in report = r; tv?.needsLayout = true }
+        let waitStart = CACurrentMediaTime()
+        while report == nil, CACurrentMediaTime() - waitStart < 5 { await frames(1) }
+        await frames(2)
+        if let report {
+            self.report.set("fullLayoutIdle", [
+                "workMs": round1(report.totalMs), "chunks": report.chunks, "wallMs": round1(report.wallMs),
+                "heightAfter": round1(tv.frame.height),
+            ])
+        }
     }
 
     // MARK: - Scrolling
@@ -111,7 +123,7 @@ final class MacBench {
     private func jumps() async {
         benchLog("jumps")
         // Fresh layout state: reload, then ⌘↓ (moveToEndOfDocument) and check the caret is on screen.
-        wc.open(.long)
+        wc.editor.loadDetached(LongText.value)
         await frames(3)
         tv.moveToEndOfDocument(nil)
         await frames(3)
@@ -172,7 +184,7 @@ final class MacBench {
         benchLog("caretAccuracy")
         var results: [[String: Any]] = []
         for fraction in [0.5, 0.9, 0.99] {
-            wc.open(.long)           // fresh, mostly estimated layout
+            wc.editor.loadDetached(LongText.value)           // fresh, mostly estimated layout
             await frames(3)
             let clip = scrollView.contentView
             let target = (tv.frame.height - clip.bounds.height) * fraction
@@ -265,7 +277,7 @@ final class MacBench {
     /// so the height is exact. Measures its cost and re-runs the sweep.
     private func fullLayoutVariant() async {
         benchLog("fullLayoutVariant")
-        wc.open(.long)
+        wc.editor.loadDetached(LongText.value)
         let before = tv.frame.height
         let t0 = CACurrentMediaTime()
         if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
@@ -282,7 +294,7 @@ final class MacBench {
     /// restyle + layout + display, measured synchronously.
     private func typing() async {
         benchLog("typing")
-        wc.open(.long)
+        wc.editor.loadDetached(LongText.value)
         await frames(2)
         let ns = tv.string as NSString
         // A plain paragraph line about 90% in.
@@ -337,7 +349,7 @@ final class MacBench {
     /// Writing Tools from the Edit menu and the context menu.
     private func writingToolsMenus() async {
         benchLog("menus")
-        wc.open(.sample)
+        wc.editor.loadDetached(SampleDocuments.editorSample)
         tv.window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: 40, length: 10))
         await frames(2)
@@ -373,7 +385,7 @@ final class MacBench {
     /// 3-Set Korean input methods make, next to hidden markers.
     private func imeProtocol() async {
         benchLog("imeProtocol")
-        wc.open(.sample)
+        wc.editor.loadDetached(SampleDocuments.editorSample)
         await frames(2)
         // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
@@ -398,7 +410,7 @@ final class MacBench {
         var results: [[String: Any]] = []
         for (name, location, steps, expected) in scenarios {
             results.append(await runIME(name: name, at: location, steps: steps, expected: expected))
-            wc.open(.sample)
+            wc.editor.loadDetached(SampleDocuments.editorSample)
             await frames(1)
         }
         report.set("imeProtocol", results)
@@ -454,7 +466,7 @@ final class MacBench {
     /// and send key events through the window, so the actual IME composes.
     private func imeRealKeyboard() async {
         benchLog("imeRealKeyboard")
-        wc.open(.sample)
+        wc.editor.loadDetached(SampleDocuments.editorSample)
         await frames(2)
         guard let ctx = tv.inputContext else { return }
         let id = "com.apple.inputmethod.Korean.2SetKorean"
@@ -476,7 +488,7 @@ final class MacBench {
         // g k s r m f → ㅎ ㅏ ㄴ ㄱ ㅡ ㄹ = 한글, then space commits.
         let keys: [(UInt16, String)] = [(5, "g"), (40, "k"), (1, "s"), (15, "r"), (46, "m"), (3, "f"), (49, " ")]
         for (name, location) in spots {
-            wc.open(.sample)
+            wc.editor.loadDetached(SampleDocuments.editorSample)
             await frames(2)
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(NSRange(location: location, length: 0))
@@ -559,4 +571,10 @@ final class FrameDriver: NSObject {
             done = nil
         }
     }
+}
+
+
+/// The 20k-word benchmark document, built once.
+enum LongText {
+    static let value = SampleDocuments.longDocument()
 }

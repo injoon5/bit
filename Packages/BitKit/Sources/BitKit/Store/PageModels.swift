@@ -128,6 +128,12 @@ public struct SearchResult: Sendable, Hashable, Identifiable {
     public var snippet: String
     public var titleMatch: Bool
     public var id: String { summary.id }
+
+    public init(summary: PageSummary, snippet: String, titleMatch: Bool) {
+        self.summary = summary
+        self.snippet = snippet
+        self.titleMatch = titleMatch
+    }
 }
 
 /// A trashed page (top of a trashed subtree).

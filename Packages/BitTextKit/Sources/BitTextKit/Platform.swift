@@ -54,6 +54,31 @@ nonisolated extension NSAttributedString.Key {
     /// marker to draw there, as an `NSAttributedString` (font and color set).
     /// The marker's characters themselves are collapsed to zero width.
     public static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
+    /// On a date chip's text: the ISO date it links to (the day's note).
+    public static let bitDate = NSAttributedString.Key("bit.date")
+}
+
+nonisolated extension PlatformColor {
+    /// The revealed-marker color at `fraction` of its normal opacity (the
+    /// 120 ms marker fade). Stays dynamic, so light/dark keep working.
+    static func bitTertiary(fraction: CGFloat) -> PlatformColor {
+        #if os(macOS)
+        return NSColor(name: nil) { appearance in
+            var c = NSColor.tertiaryLabelColor
+            appearance.performAsCurrentDrawingAppearance {
+                c = NSColor.tertiaryLabelColor.usingColorSpace(.deviceRGB) ?? .tertiaryLabelColor
+            }
+            return c.withAlphaComponent(c.alphaComponent * fraction)
+        }
+        #else
+        return UIColor { traits in
+            let c = UIColor.tertiaryLabel.resolvedColor(with: traits)
+            var a: CGFloat = 1
+            c.getRed(nil, green: nil, blue: nil, alpha: &a)
+            return c.withAlphaComponent(a * fraction)
+        }
+        #endif
+    }
 }
 
 nonisolated public enum DecorationKind: String { case bullet, task, taskDone }

@@ -1,0 +1,44 @@
+import Foundation
+import BitKit
+
+/// Keys the completion UI takes while it is open (the text view keeps focus,
+/// so IME keeps working; PLAN §8).
+public enum CompletionCommand: Sendable {
+    case up, down, accept, cancel
+}
+
+/// The app's side of `[[` / `@` completion.
+@MainActor
+public protocol BitTextViewCompletionDelegate: AnyObject {
+    /// The trigger before the caret changed (`nil`: close the UI).
+    func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?)
+    /// A completion key. Return `true` when handled (the text view does nothing else).
+    func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool
+}
+
+/// Callbacks a `BitTextView` makes to its owner.
+public struct BitTextViewCallbacks {
+    /// The text changed (typing, paste, commands, undo). Not called for `load`.
+    public var textChanged: (() -> Void)?
+    /// A page link was clicked or tapped (the page id, without `p:`).
+    public var openPage: ((String) -> Void)?
+    /// A date chip was clicked or tapped (ISO date).
+    public var openDate: ((String) -> Void)?
+    public init() {}
+}
+
+extension String {
+    /// Common UTF-16 prefix/suffix diff: the one replacement that turns `self` into `other`.
+    func minimalEdit(to other: String) -> (range: Range<Int>, replacement: String)? {
+        let a = Array(utf16), b = Array(other.utf16)
+        if a == b { return nil }
+        var p = 0
+        while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+        var s = 0
+        while s < a.count - p, s < b.count - p, a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+        // Don't split a surrogate pair.
+        while p > 0, (p < a.count && UTF16.isTrailSurrogate(a[p])) || (p < b.count && UTF16.isTrailSurrogate(b[p])) { p -= 1 }
+        while s > 0, a.count - s < a.count, UTF16.isTrailSurrogate(a[a.count - s]) { s -= 1 }
+        return (p..<(a.count - s), String(decoding: b[p..<(b.count - s)], as: UTF16.self))
+    }
+}

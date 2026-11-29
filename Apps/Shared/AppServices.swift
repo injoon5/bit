@@ -1,0 +1,329 @@
+import Foundation
+import BitKit
+import BitTextKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// The one store per process.
+enum App {
+    static let store: Store = {
+        let options = LaunchOptions.current
+        let url = options.database.map { URL(fileURLWithPath: $0) } ?? Store.defaultURL
+        do {
+            return try Store(url: url)
+        } catch {
+            fatalError("bit: can't open the database at \(url.path): \(error)")
+        }
+    }()
+
+    /// Seeds (if asked), purges old trash. Call once at launch.
+    static func prepare() async {
+        let store = App.store
+        if LaunchOptions.current.seed { try? await store.seedSamples() }
+        try? await store.purgeTrash()
+    }
+
+    /// The page a `-BitPage` argument names (a title prefix, `sample`, `long`, or `today`).
+    static func launchPage() async -> String? {
+        guard let name = LaunchOptions.current.page else { return nil }
+        let aliases = ["sample": "On writing slowly", "long": "A very long note"]
+        if name == "today" { return try? await store.dailyPage(DailyNotes.today()).id }
+        let title = aliases[name] ?? name
+        return store.summaries().first { $0.title.localizedCaseInsensitiveContains(title) }?.id
+    }
+}
+
+/// Recently opened pages on this device (local only, like a browser history).
+enum RecentPages {
+    private static let key = "BitRecentPages"
+
+    static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+
+    static func touch(_ id: String) {
+        var list = ids.filter { $0 != id }
+        list.insert(id, at: 0)
+        UserDefaults.standard.set(Array(list.prefix(40)), forKey: key)
+    }
+}
+
+// MARK: - The page tree
+
+/// The tree as both apps show it: pages nest by `parentId` (Q-Q, no folders).
+struct PageTree {
+    struct Node: Hashable {
+        var summary: PageSummary
+        var children: [Node]
+        var id: String { summary.id }
+    }
+
+    let all: [String: PageSummary]
+    let roots: [Node]
+    let pinned: [PageSummary]
+    /// Daily notes, newest first.
+    let journal: [PageSummary]
+    private let parents: [String: String]
+
+    init(_ summaries: [PageSummary]) {
+        let all = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        self.all = all
+        var kids: [String?: [PageSummary]] = [:]
+        var parents: [String: String] = [:]
+        for s in summaries where s.kind == .note || s.kind == .collection {
+            // A child of a missing or non-page parent shows at the top level.
+            let parent = s.parentId.flatMap { all[$0] != nil ? $0 : nil }
+            kids[parent, default: []].append(s)
+            if let parent { parents[s.id] = parent }
+        }
+        func build(_ parent: String?, depth: Int) -> [Node] {
+            guard depth < 64 else { return [] }
+            return (kids[parent] ?? []).map { Node(summary: $0, children: build($0.id, depth: depth + 1)) }
+        }
+        roots = build(nil, depth: 0)
+        pinned = summaries.filter(\.pinned)
+        journal = summaries.filter { $0.kind == .daily }.sorted { ($0.dailyDate ?? "") > ($1.dailyDate ?? "") }
+        self.parents = parents
+    }
+
+    func ancestors(of id: String) -> [PageSummary] {
+        var result: [PageSummary] = []
+        var current = parents[id]
+        while let p = current, let s = all[p], result.count < 64 {
+            result.insert(s, at: 0)
+            current = parents[p]
+        }
+        return result
+    }
+
+    func path(of id: String) -> String {
+        ancestors(of: id).map(\.displayTitle).joined(separator: " › ")
+    }
+
+    func childCount(of id: String) -> Int {
+        func find(_ nodes: [Node]) -> Node? {
+            for n in nodes { if n.id == id { return n }; if let f = find(n.children) { return f } }
+            return nil
+        }
+        return find(roots)?.children.count ?? 0
+    }
+}
+
+// MARK: - Icon colors (Q-P)
+
+extension PageSummary {
+    nonisolated var tint: PlatformColor? { iconColor.flatMap(IconColor.init(rawValue:))?.platformColor }
+}
+
+extension Page {
+    nonisolated var tint: PlatformColor? { iconColor.flatMap(IconColor.init(rawValue:))?.platformColor }
+}
+
+extension IconColor {
+    nonisolated var platformColor: PlatformColor {
+        switch self {
+        case .red: .systemRed
+        case .orange: .systemOrange
+        case .yellow: .systemYellow
+        case .green: .systemGreen
+        case .mint: .systemMint
+        case .teal: .systemTeal
+        case .cyan: .systemCyan
+        case .blue: .systemBlue
+        case .indigo: .systemIndigo
+        case .purple: .systemPurple
+        case .pink: .systemPink
+        case .brown: .systemBrown
+        case .gray: .systemGray
+        }
+    }
+
+    var name: String { rawValue.capitalized }
+}
+
+// MARK: - Editor ↔ store
+
+/// Binds one open page to a `BitTextView`.
+///
+/// - Edits are saved 0.5 s after typing stops (and on close), through the
+///   store, so every save is also an outbox op.
+/// - The page is observed. A change made elsewhere (another window, a rename,
+///   a task ticked in the agenda) is merged into the open text per paragraph
+///   (`ParagraphMerge`, base = the last saved body), so neither side loses a
+///   keystroke. Nothing is applied while Korean IME is composing.
+final class PageSession {
+
+    let pageId: String
+    private(set) var page: Page?
+    private weak var textView: BitTextView?
+    private var observation: StoreObservation?
+    /// The body as of the last save or load, in stored (normalized) form.
+    private var lastSaved: String = ""
+    private var saveTimer: Timer?
+    private var pendingRemote: Page?
+    private var retryTimer: Timer?
+    /// Called when the page row changes (title, icon, settings…).
+    var pageChanged: ((Page?) -> Void)?
+
+    init(pageId: String, textView: BitTextView) {
+        self.pageId = pageId
+        self.textView = textView
+        page = App.store.page(pageId)
+        lastSaved = page?.body ?? ""
+        textView.load(lastSaved)
+        RecentPages.touch(pageId)
+        observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            saveTimer?.invalidate()
+            retryTimer?.invalidate()
+        }
+    }
+
+    /// The editor's text changed.
+    func textChanged() {
+        saveTimer?.invalidate()
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.save() }
+        }
+    }
+
+    /// Saves now if there are unsaved edits (closing, switching pages, backgrounding).
+    func save() {
+        saveTimer?.invalidate()
+        saveTimer = nil
+        guard let text = textView?.engine.storage.string, PageText.normalizedBody(text) != lastSaved else { return }
+        lastSaved = PageText.normalizedBody(text)
+        let id = pageId
+        Task { try? await App.store.updateBody(id, body: text) }
+    }
+
+    func close() {
+        save()
+        observation?.cancel()
+        observation = nil
+    }
+
+    private func observed(_ page: Page?) {
+        self.page = page
+        pageChanged?(page)
+        guard let page, let textView else { return }
+        let current = textView.engine.storage.string
+        if page.body == lastSaved || page.body == PageText.normalizedBody(current) { return }
+        // Changed elsewhere.
+        if textView.engine.isComposing() {
+            pendingRemote = page
+            retryTimer?.invalidate()
+            retryTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let p = self.pendingRemote else { return }
+                    self.pendingRemote = nil
+                    self.observed(p)
+                }
+            }
+            return
+        }
+        let merged = ParagraphMerge.merge(base: lastSaved, local: current, remote: page.body, winner: .local)
+        if merged.conflicts > 0 {
+            let id = pageId, loser = page.body
+            Task { try? await App.store.addRevision(id, body: loser, reason: "conflict") }
+        }
+        lastSaved = page.body
+        textView.applyExternalText(merged.text)
+        if PageText.normalizedBody(merged.text) != page.body { textChanged() }
+    }
+}
+
+// MARK: - Completion items
+
+/// One row of `[[` / `@` completion.
+struct CompletionItem: Hashable {
+    enum Action: Hashable {
+        case page(id: String, title: String)
+        case create(title: String)
+        case date(iso: String)
+    }
+    var title: String
+    var subtitle: String
+    var symbol: String
+    var tint: PlatformColor?
+    var action: Action
+}
+
+enum Completion {
+
+    /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
+    static func items(for trigger: CompletionTrigger, excluding currentId: String?) -> [CompletionItem] {
+        switch trigger {
+        case .date(_, let query):
+            return DateQuery.suggestions(for: query).prefix(8).map {
+                CompletionItem(title: $0.label, subtitle: $0.iso == $0.label ? "" : $0.detail, symbol: "calendar",
+                               action: .date(iso: $0.iso))
+            }
+        case .link(_, let query):
+            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template }
+            let tree = PageTree(summaries)
+            let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            let q = query.trimmingCharacters(in: .whitespaces)
+            var scored: [(PageSummary, Int)] = []
+            for s in summaries {
+                let recency = recentRank[s.id].map { 30 - min(30, $0) } ?? 0
+                if q.isEmpty {
+                    if recentRank[s.id] != nil { scored.append((s, recency)) }
+                } else if let score = FuzzyMatch.score(q, s.displayTitle) {
+                    scored.append((s, score * 2 + recency))
+                }
+            }
+            scored.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.displayTitle < $1.0.displayTitle }
+            var rows = scored.prefix(q.isEmpty ? 8 : 12).map { s, _ in
+                CompletionItem(title: s.displayTitle, subtitle: s.kind == .daily ? "Journal" : tree.path(of: s.id),
+                               symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
+            }
+            if !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
+                rows.append(CompletionItem(title: "Create page “\(q)”", subtitle: "New page", symbol: "plus",
+                                           action: .create(title: q)))
+            }
+            return Array(rows)
+        }
+    }
+
+    /// The text that replaces the trigger when `item` is picked. Creating a page writes it first.
+    static func insertion(for item: CompletionItem, trigger: CompletionTrigger, parentId: String?) async -> String? {
+        switch item.action {
+        case .date(let iso):
+            return "@\(iso)"
+        case .page(let id, let title):
+            return link(id: id, title: title)
+        case .create(let title):
+            guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
+            return link(id: page.id, title: title)
+        }
+    }
+
+    static func link(id: String, title: String) -> String {
+        let clean = title.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
+            .replacingOccurrences(of: "[[", with: "[ [")
+        return "[[\(clean)|p:\(id)]]"
+    }
+}
+
+// MARK: - Export
+
+enum Export {
+    /// Writes a zip of `.md` files (all pages, or one page and its subtree) into a temp folder.
+    @concurrent
+    static func zip(pages: [Page], rootId: String?, name: String) async throws -> URL {
+        let files = MarkdownExporter.files(for: pages, rootId: rootId)
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("bit-export-\(UUID().uuidString)")
+        let folder = base.appendingPathComponent(name)
+        try MarkdownExporter.write(files, to: folder)
+        return try MarkdownExporter.zip(folder, to: base.appendingPathComponent("\(name).zip"))
+    }
+
+    static var allName: String {
+        "bit \(DailyNotes.today())"
+    }
+}

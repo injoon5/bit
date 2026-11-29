@@ -82,7 +82,7 @@ public enum MarkdownExporter {
 
     // MARK: - Pieces
 
-    static func fileName(_ title: String) -> String {
+    public static func fileName(_ title: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.newlines).union(.controlCharacters)
         var s = title.unicodeScalars.map { bad.contains($0) ? "-" : String($0) }.joined()
         s = s.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))

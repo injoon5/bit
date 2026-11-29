@@ -10,9 +10,21 @@ import BitKit
 public final class BitTextView: UITextView {
 
     public let engine: EditorEngine
+    public let fullLayout = FullLayoutScheduler()
+    public var callbacks = BitTextViewCallbacks()
+    public weak var completionDelegate: BitTextViewCompletionDelegate?
+    /// Lay out the whole document after load in idle chunks (M0-4). Benchmarks turn it off.
+    public var automaticFullLayout = true
+
     private let layoutDelegate = BitTextLayoutDelegate()
     private let proxy = DelegateProxy()
+    private let tapHandler = TapHandler()
     private var composing = false
+    private var completionActive = false
+    private var isLoading = false
+    private var isApplying = false
+    private var isSnapping = false
+    private var lastCaret = 0
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     public private(set) static var fallbackCount = 0
@@ -29,8 +41,13 @@ public final class BitTextView: UITextView {
         super.init(frame: .zero, textContainer: container)
         layoutManager.delegate = layoutDelegate
         engine.isComposing = { [unowned self] in composing || markedTextRange != nil }
+        engine.onFullRestyle = { [unowned self] in
+            if automaticFullLayout { fullLayout.start(textLayoutManager) }
+        }
+        fullLayout.onComplete = { [weak self] _ in self?.setNeedsLayout() }
         proxy.owner = self
         delegate = proxy
+        tapHandler.install(on: self)
         configure()
     }
 
@@ -75,12 +92,79 @@ public final class BitTextView: UITextView {
         #endif
     }
 
-    // MARK: - Text and selection
+    override public var bounds: CGRect {
+        didSet {
+            // A new width rewraps everything: lay it all out again.
+            if oldValue.width != bounds.width, automaticFullLayout, !text.isEmpty, fullLayout.isComplete {
+                fullLayout.start(textLayoutManager)
+            }
+        }
+    }
 
+    // MARK: - Text
+
+    /// Replaces the whole text (opening a page) and goes to the top. Clears undo.
     public func load(_ text: String) {
+        isLoading = true
+        closeCompletion()
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
+        lastCaret = 0
         undoManager?.removeAllActions()
+        scrollToTop()
+        isLoading = false
+    }
+
+    /// "Go to top" (M0-14): `scrollRangeToVisible(0,0)` doesn't scroll back to
+    /// the start on a TextKit 2 `UITextView` (27.3), so set the offset.
+    public func scrollToTop(animated: Bool = false) {
+        setContentOffset(CGPoint(x: 0, y: -adjustedContentInset.top), animated: animated)
+    }
+
+    private func textRange(_ r: Range<Int>) -> UITextRange? {
+        guard let start = position(from: beginningOfDocument, offset: r.lowerBound),
+              let end = position(from: start, offset: r.count) else { return nil }
+        return textRange(from: start, to: end)
+    }
+
+    /// Applies a command's edit through the undo-aware path.
+    public func apply(_ edit: TextEdit) {
+        guard !edit.isNoOp, let range = textRange(edit.range) else { return }
+        isApplying = true
+        replace(range, withText: edit.replacement)
+        isApplying = false
+        selectedRange = NSRange(location: edit.selection.lowerBound, length: edit.selection.count)
+        textDidChange()
+        scrollRangeToVisible(selectedRange)
+    }
+
+    /// Brings the text to `newText` (a change made elsewhere) with one minimal
+    /// replacement, so the caret and scroll position stay put.
+    public func applyExternalText(_ newText: String) {
+        guard let (range, replacement) = text.minimalEdit(to: newText), let r = textRange(range) else { return }
+        var sel = selectedRange
+        let delta = (replacement as NSString).length - range.count
+        if sel.location >= range.upperBound { sel.location += delta }
+        else if sel.location > range.lowerBound { sel.location = range.lowerBound + (replacement as NSString).length; sel.length = 0 }
+        let offset = contentOffset
+        isApplying = true
+        replace(r, withText: replacement)
+        isApplying = false
+        selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
+        setContentOffset(offset, animated: false)
+        textDidChange()
+    }
+
+    fileprivate func textDidChange() {
+        flushStyles()
+        if !isLoading { callbacks.textChanged?() }
+        updateCompletion(textChanged: true)
+    }
+
+    fileprivate func selectionDidChange() {
+        snapCaret()
+        flushStyles()
+        updateCompletion(textChanged: false)
     }
 
     fileprivate func flushStyles() {
@@ -93,6 +177,191 @@ public final class BitTextView: UITextView {
         }
     }
 
+    /// The caret never seems stuck on the hidden `|p:id` of a link.
+    private func snapCaret() {
+        let sel = selectedRange
+        defer { lastCaret = selectedRange.location }
+        guard !isSnapping, !isLoading, sel.length == 0, markedTextRange == nil,
+              let to = EditCommands.snapCaret(from: lastCaret, to: sel.location, document: engine.document,
+                                              length: (text as NSString).length,
+                                              hangingHeadings: engine.theme.hangsHeadingMarkers),
+              to != sel.location else { return }
+        isSnapping = true
+        selectedRange = NSRange(location: to, length: 0)
+        isSnapping = false
+    }
+
+    // MARK: - Completion
+
+    private func updateCompletion(textChanged: Bool) {
+        guard let delegate = completionDelegate, !isLoading else { return }
+        let sel = selectedRange
+        let trigger = sel.length == 0 && isFirstResponder ? engine.completionTrigger(caret: sel.location) : nil
+        guard completionActive || (textChanged && trigger != nil) else { return }
+        completionActive = trigger != nil
+        delegate.textView(self, completionChanged: trigger)
+    }
+
+    public func closeCompletion() {
+        guard completionActive else { return }
+        completionActive = false
+        completionDelegate?.textView(self, completionChanged: nil)
+    }
+
+    public var isCompleting: Bool { completionActive }
+
+    // MARK: - Commands (PLAN §16.2)
+
+    private var selection: Range<Int> { selectedRange.location..<(selectedRange.location + selectedRange.length) }
+
+    /// Return: accept a completion, or continue a list.
+    fileprivate func shouldChange(in range: NSRange, replacement: String) -> Bool {
+        guard !isApplying, markedTextRange == nil, replacement == "\n" else { return true }
+        if completionActive, let delegate = completionDelegate, delegate.textView(self, completionCommand: .accept) {
+            return false
+        }
+        let sel = range.location..<(range.location + range.length)
+        if let edit = EditCommands.newline(text: text as NSString, document: engine.document, selection: sel) {
+            apply(edit)
+            return false
+        }
+        return true
+    }
+
+    override public func deleteBackward() {
+        if markedTextRange == nil,
+           let edit = EditCommands.deleteBackward(text: text as NSString, document: engine.document, selection: selection) {
+            if !edit.isNoOp { apply(edit) }
+            return
+        }
+        super.deleteBackward()
+    }
+
+    public func indent(outdent: Bool) {
+        if let edit = EditCommands.indent(text: text as NSString, document: engine.document, selection: selection, outdent: outdent) {
+            apply(edit)
+        } else if !outdent {
+            insertText("\t")
+        }
+    }
+
+    /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.
+    override public func toggleBoldface(_ sender: Any?) {
+        apply(EditCommands.wrap(text: text as NSString, selection: selection, marker: "**"))
+    }
+
+    override public func toggleItalics(_ sender: Any?) {
+        apply(EditCommands.wrap(text: text as NSString, selection: selection, marker: "*"))
+    }
+
+    override public func toggleUnderline(_ sender: Any?) {}
+
+    /// ⌘K and the bar's `[[` button.
+    @objc public func insertPageLink() {
+        apply(EditCommands.link(text: text as NSString, selection: selection))
+    }
+
+    /// The bar's `@` button.
+    @objc public func insertDateMarker() {
+        let sel = selection
+        let ns = text as NSString
+        // `@` must start a word to trigger completion.
+        let needsSpace = sel.lowerBound > 0 && LineParserAccess.isAlnum(ns.character(at: sel.lowerBound - 1))
+        let insert = needsSpace ? " @" : "@"
+        let caret = sel.lowerBound + (insert as NSString).length
+        apply(TextEdit(range: sel, replacement: insert, selection: caret..<caret))
+    }
+
+    /// The bar's task button and ⇧⌘L.
+    @objc public func formatTask() {
+        if let edit = EditCommands.makeTask(text: text as NSString, document: engine.document, selection: selection) {
+            apply(edit)
+        }
+    }
+
+    override public var keyCommands: [UIKeyCommand]? {
+        var commands = [
+            UIKeyCommand(title: "Link", action: #selector(insertPageLink), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "Task", action: #selector(formatTask), input: "l", modifierFlags: [.command, .shift]),
+        ]
+        let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(keyTab))
+        tab.wantsPriorityOverSystemBehavior = true
+        let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(keyBacktab))
+        backtab.wantsPriorityOverSystemBehavior = true
+        commands += [tab, backtab]
+        if completionActive {
+            for (input, action) in [(UIKeyCommand.inputUpArrow, #selector(keyUp)), (UIKeyCommand.inputDownArrow, #selector(keyDown)),
+                                    (UIKeyCommand.inputEscape, #selector(keyEscape))] {
+                let c = UIKeyCommand(input: input, modifierFlags: [], action: action)
+                c.wantsPriorityOverSystemBehavior = true
+                commands.append(c)
+            }
+        }
+        return commands
+    }
+
+    @objc private func keyTab() {
+        if completionActive, completionDelegate?.textView(self, completionCommand: .accept) == true { return }
+        indent(outdent: false)
+    }
+    @objc private func keyBacktab() { indent(outdent: true) }
+    @objc private func keyUp() { _ = completionDelegate?.textView(self, completionCommand: .up) }
+    @objc private func keyDown() { _ = completionDelegate?.textView(self, completionCommand: .down) }
+    @objc private func keyEscape() { _ = completionDelegate?.textView(self, completionCommand: .cancel) }
+
+    /// Plain text only, with Windows line endings normalized (§16.2).
+    override public func paste(_ sender: Any?) {
+        guard let s = UIPasteboard.general.string else { return super.paste(sender) }
+        let clean = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        insertText(clean)
+    }
+
+    // MARK: - Taps on links, dates and checkboxes
+
+    fileprivate enum TapTarget { case page(String), date(String), task(line: Int) }
+
+    fileprivate func tapTarget(at point: CGPoint) -> TapTarget? {
+        guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }
+        let offset = self.offset(from: beginningOfDocument, to: pos)
+        let doc = engine.document
+        let line = doc.lines[doc.lineIndex(containing: offset)]
+        // Checkbox: the drawn box sits over the hidden `- [ ] ` slot.
+        if case .task = line.style.block,
+           let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
+           let r = textRange((line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)) {
+            let rect = firstRect(for: r).insetBy(dx: -8, dy: -6)
+            if rect.contains(point), engine.storage.length > line.start + marker.range.lowerBound,
+               engine.storage.attribute(.bitDecoration, at: line.start + marker.range.lowerBound, effectiveRange: nil) != nil {
+                return .task(line: doc.lineIndex(containing: offset))
+            }
+        }
+        guard let charRange = characterRange(at: point) else { return nil }
+        let index = self.offset(from: beginningOfDocument, to: charRange.start)
+        guard index < engine.storage.length else { return nil }
+        if let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: nil) as? String, link.hasPrefix("p:") {
+            return .page(String(link.dropFirst(2)))
+        }
+        if let date = engine.storage.attribute(.bitDate, at: index, effectiveRange: nil) as? String {
+            return .date(date)
+        }
+        return nil
+    }
+
+    fileprivate func handleTap(_ target: TapTarget) {
+        switch target {
+        case .page(let id): callbacks.openPage?(id)
+        case .date(let iso): callbacks.openDate?(iso)
+        case .task(let line):
+            guard let edit = EditCommands.toggleTask(text: text as NSString, document: engine.document, line: line) else { return }
+            let keep = selectedRange
+            let wasEditing = isFirstResponder
+            apply(edit)
+            selectedRange = keep
+            if !wasEditing { flushStyles() }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
     // MARK: - Marked text (IME)
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
@@ -102,6 +371,7 @@ public final class BitTextView: UITextView {
             composing = false
             flushStyles()
         }
+        updateCompletion(textChanged: true)
     }
 
     override public func unmarkText() {
@@ -118,13 +388,65 @@ public final class BitTextView: UITextView {
         }
     }
 
-    /// Internal delegate so the view styles itself; M1 adds a forwarding delegate for the app.
+    /// Internal delegate so the view styles itself.
     private final class DelegateProxy: NSObject, UITextViewDelegate {
         weak var owner: BitTextView?
-        func textViewDidChange(_ textView: UITextView) { owner?.flushStyles() }
-        func textViewDidChangeSelection(_ textView: UITextView) { owner?.flushStyles() }
+        func textViewDidChange(_ textView: UITextView) {
+            guard let owner, !owner.isApplying else { return }
+            owner.textDidChange()
+        }
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard let owner, !owner.isApplying else { return }
+            owner.selectionDidChange()
+        }
         func textViewDidBeginEditing(_ textView: UITextView) { owner?.flushStyles() }
-        func textViewDidEndEditing(_ textView: UITextView) { owner?.flushStyles() }
+        func textViewDidEndEditing(_ textView: UITextView) {
+            owner?.closeCompletion()
+            owner?.flushStyles()
+        }
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            owner?.shouldChange(in: range, replacement: text) ?? true
+        }
+    }
+
+    /// A tap recognizer that only begins on a link, date chip or checkbox. The
+    /// text view's own taps wait for it to fail, so those taps don't move the
+    /// caret or bring up the keyboard.
+    private final class TapHandler: NSObject, UIGestureRecognizerDelegate {
+        weak var view: BitTextView?
+        let recognizer = UITapGestureRecognizer()
+        private var pending: TapTarget?
+
+        func install(on view: BitTextView) {
+            self.view = view
+            recognizer.addTarget(self, action: #selector(tapped))
+            recognizer.delegate = self
+            view.addGestureRecognizer(recognizer)
+        }
+
+        @objc private func tapped() {
+            guard let target = pending else { return }
+            pending = nil
+            view?.handleTap(target)
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let view else { return false }
+            pending = view.tapTarget(at: g.location(in: view))
+            return pending != nil
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view === view && other is UITapGestureRecognizer && other !== recognizer
+        }
+    }
+}
+
+/// Character classes the editor needs from the parser.
+enum LineParserAccess {
+    static func isAlnum(_ c: UInt16) -> Bool {
+        guard let s = Unicode.Scalar(c) else { return false }
+        return s.properties.isAlphabetic || s.properties.numericType != nil
     }
 }
 #endif

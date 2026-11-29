@@ -122,6 +122,10 @@ public final class MarkdownStyler {
         if let (location, kern) = slotKern {
             storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
         }
+        // Widen leading spaces of nested list items to one slot per level.
+        if let (range, kern) = indentKern(for: style, ctx: ctx, line: line, storage: storage) {
+            storage.addAttribute(.kern, value: kern, range: range)
+        }
     }
 
     func attributes(for style: InlineStyle, payload: String?, ctx: LineContext,
@@ -139,6 +143,12 @@ public final class MarkdownStyler {
             a[.bitChip] = ChipKind.code.rawValue
         }
         if style.contains(.date) {
+            if let payload {
+                a[.bitDate] = payload
+                #if os(macOS)
+                a[.link] = URL(string: "bit-date:" + payload)
+                #endif
+            }
             family = .sfPro
             size = (ctx.size * 0.84).rounded()
             weight = .semibold
@@ -149,7 +159,12 @@ public final class MarkdownStyler {
         if style.contains(.link) {
             a[.underlineStyle] = NSUnderlineStyle.single.rawValue
             a[.underlineColor] = PlatformColor.bitTertiary
-            if let payload { a[.bitLink] = payload }
+            if let payload {
+                a[.bitLink] = payload
+                #if os(macOS)
+                if payload.hasPrefix("p:") { a[.link] = URL(string: "bit-page:" + payload.dropFirst(2)) }
+                #endif
+            }
         }
         a[.font] = BitFonts.font(family, size: size, weight: weight, italic: style.contains(.emphasis), mono: mono)
         return a
@@ -174,6 +189,9 @@ public final class MarkdownStyler {
             a[.foregroundColor] = PlatformColor.bitTertiary
             a[.underlineStyle] = nil
             a[.bitChip] = nil
+            a[.link] = nil
+            a[.bitLink] = nil
+            a[.bitDate] = nil
             return a
 
         case .heading:
@@ -209,6 +227,9 @@ public final class MarkdownStyler {
                 default: break
                 }
             }
+            #if os(macOS)
+            if case .task = marker.kind { a[.link] = URL(string: "bit-task:") }
+            #endif
             return a   // the slot kern is added at the end of apply(line:)
         }
     }
@@ -244,7 +265,7 @@ public final class MarkdownStyler {
         case .bullet, .task, .quote:
             guard let marker = style.markers.first(where: { [.bullet, .quote].contains($0.kind) || isTask($0.kind) }) else { break }
             let indentText = substring(storage, line, 0..<marker.range.lowerBound)
-            let indentWidth = indentText.isEmpty ? 0 : width(indentText, font: ctx.font)
+            let indentWidth = visualIndent(indentText, ctx: ctx)
             let markerText = substring(storage, line, marker.range)
             let natural = width(markerText, font: ctx.font)
             // The slot is sized from the widest spelling of the marker, so
@@ -266,7 +287,7 @@ public final class MarkdownStyler {
         case .ordered:
             let prefix = substring(storage, line, 0..<style.contentStart)
             let natural = width(prefix.trimmingCharacters(in: .whitespaces) + " ", font: ctx.font)
-            let lead = width(String(prefix.prefix(while: { $0 == " " || $0 == "\t" })), font: ctx.font)
+            let lead = visualIndent(String(prefix.prefix(while: { $0 == " " || $0 == "\t" })), ctx: ctx)
             let slot = max(natural, (ctx.size * 1.6).rounded())
             p.headIndent = m + lead + slot
             slotKern = (line.start + style.contentStart - 1, slot - natural)
@@ -284,6 +305,34 @@ public final class MarkdownStyler {
             break
         }
         return (p, slotKern)
+    }
+
+    /// Width of one nesting level: a bullet slot. Two leading spaces are one level
+    /// in bit's markdown (three under an ordered item), so a space is half a slot.
+    private func levelWidth(_ ctx: LineContext) -> CGFloat {
+        max(width("- ", font: ctx.font), (ctx.size * 1.25).rounded())
+    }
+
+    private func visualIndent(_ leading: String, ctx: LineContext) -> CGFloat {
+        guard !leading.isEmpty else { return 0 }
+        guard leading.allSatisfy({ $0 == " " }) else { return width(leading, font: ctx.font) }
+        return (CGFloat(leading.count) * levelWidth(ctx) / 2).rounded()
+    }
+
+    /// The kern that makes each leading space of a nested list item half a slot wide.
+    private func indentKern(for style: LineStyle, ctx: LineContext, line: MarkdownDocument.Line,
+                            storage: NSTextStorage) -> (NSRange, CGFloat)? {
+        switch style.block {
+        case .bullet(let indent), .task(let indent, _), .ordered(let indent, _):
+            guard indent > 0 else { return nil }
+        default:
+            return nil
+        }
+        let text = substring(storage, line, 0..<min(line.length, 64))
+        let spaces = text.prefix { $0 == " " }.count
+        guard spaces > 0, text.dropFirst(spaces).first != "\t" else { return nil }
+        let kern = levelWidth(ctx) / 2 - width(" ", font: ctx.font)
+        return (NSRange(location: line.start, length: spaces), kern)
     }
 
     private func isTask(_ kind: MarkerKind) -> Bool { if case .task = kind { return true }; return false }
@@ -328,6 +377,9 @@ public final class MarkdownStyler {
         guard let chosen else { return base }
         var a = attributes(for: chosen.style, payload: chosen.payload, ctx: ctx, base: base)
         a[.bitChip] = nil
+        a[.link] = nil
+        a[.bitLink] = nil
+        a[.bitDate] = nil
         return a
     }
 }

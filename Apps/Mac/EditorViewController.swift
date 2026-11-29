@@ -2,60 +2,223 @@ import AppKit
 import BitKit
 import BitTextKit
 
+/// The editor pane: the text column, then the page footer (the "Due today"
+/// agenda on daily notes, backlinks), and the word count in the corner.
 final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     let textView = BitTextView(theme: .mac)
     let scrollView = NSScrollView()
+    private let document = EditorDocumentView()
+    private let footer = PageFooterView()
+    private let wordCount = NSTextField(labelWithString: "")
+    private lazy var completion = CompletionController(textView: textView)
+    private(set) var session: PageSession?
+    private var footerObservations: [StoreObservation] = []
+    private var wordCountTimer: Timer?
+    private var defaultTheme = EditorTheme.mac
+
+    var onOpenPage: ((String) -> Void)?
+    var onOpenDate: ((String) -> Void)?
+    var onPageChanged: ((Page?) -> Void)?
 
     override func loadView() {
+        let root = NSView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
-        scrollView.documentView = textView
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        document.textView = textView
+        document.footer = footer
+        document.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        document.wantsLayer = true
+        document.autoresizingMask = [.width]
         textView.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        view = scrollView
+        textView.minSize = NSSize(width: 0, height: 0)
+        document.addSubview(textView)
+        document.addSubview(footer)
+        scrollView.documentView = document
+        root.addSubview(scrollView)
+
+        // Word count (Q12): quiet, bottom right corner.
+        wordCount.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        wordCount.textColor = .tertiaryLabelColor
+        wordCount.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(wordCount)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            wordCount.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
+            wordCount.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+        ])
+        view = root
+
+        textView.completionDelegate = completion
+        textView.callbacks.textChanged = { [weak self] in
+            self?.session?.textChanged()
+            self?.scheduleWordCount()
+        }
+        textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
+        textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
+        footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
+        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.document.layoutContents() }
+        }
+        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.document.layoutContents() }
+        }
+        scrollView.contentView.postsFrameChangedNotifications = true
     }
 
-    func load(_ text: String) {
+    // MARK: - Pages
+
+    func show(pageId: String) {
         _ = view
+        session?.close()
+        completion.close()
+        let session = PageSession(pageId: pageId, textView: textView)
+        self.session = session
+        session.pageChanged = { [weak self] page in self?.pageChanged(page) }
+        textView.scrollToBeginningOfDocument(nil)
+        applySettings(session.page)
+        pageChanged(session.page)
+        observeFooter(session.page)
+        updateWordCount()
+        view.window?.makeFirstResponder(textView)
+        // Daily notes open with the caret at the end, ready to write.
+        if session.page?.kind == .daily { focusEnd() }
+    }
+
+    /// Loads text with no page behind it (benchmarks).
+    func loadDetached(_ text: String) {
+        _ = view
+        session?.close()
+        session = nil
+        footerObservations = []
+        footer.update(backlinks: [], agenda: nil, isDaily: false)
         textView.load(text)
         textView.scrollToBeginningOfDocument(nil)
         view.window?.makeFirstResponder(textView)
     }
 
-    /// Puts the caret right after the first occurrence of `needle` (for screenshots).
-    /// Debug/snapshot helper: caret after `needle`, or a selection from there
-    /// through the end of `through`.
-    func placeCaret(after needle: String, selectingThrough through: String? = nil) {
-        let text = textView.string as NSString
-        let r = text.range(of: needle)
-        guard r.location != NSNotFound else { return }
+    func saveNow() { session?.save() }
+
+    func close() {
+        session?.close()
+        completion.close()
+    }
+
+    func focusTitle() {
         view.window?.makeFirstResponder(textView)
-        var end = NSMaxRange(r)
-        if let through {
-            let t = text.range(of: through, range: NSRange(location: end, length: text.length - end))
-            if t.location != NSNotFound { end = NSMaxRange(t) }
+        let firstLineEnd = (textView.string as NSString).range(of: "\n").location
+        textView.setSelectedRange(NSRange(location: firstLineEnd == NSNotFound ? (textView.string as NSString).length : firstLineEnd, length: 0))
+    }
+
+    func focusEnd() {
+        view.window?.makeFirstResponder(textView)
+        let end = (textView.string as NSString).length
+        textView.setSelectedRange(NSRange(location: end, length: 0))
+        textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+    }
+
+    private var lastSettings: (String?, String?) = (nil, nil)
+
+    private func pageChanged(_ page: Page?) {
+        onPageChanged?(page)
+        if let page, (page.font, page.width) != lastSettings { applySettings(page) }
+    }
+
+    private func applySettings(_ page: Page?) {
+        lastSettings = (page?.font, page?.width)
+        var theme = textView.engine.theme
+        theme.font = page?.font.flatMap(PageFont.init(rawValue:)) ?? defaultTheme.font
+        theme.width = page?.width.flatMap(PageWidth.init(rawValue:)) ?? defaultTheme.width
+        guard theme != textView.engine.theme else { return }
+        textView.engine.theme = theme
+        textView.updateColumnInsets()
+        textView.typingAttributes = textView.engine.typingAttributes(at: textView.selectedRange().location)
+        document.layoutContents()
+    }
+
+    private func observeFooter(_ page: Page?) {
+        footerObservations = []
+        guard let page else { return }
+        var backlinks: [Backlink] = []
+        var agenda: [TaskItem]? = page.kind == .daily ? [] : nil
+        let refresh = { [weak self] in
+            self?.footer.update(backlinks: backlinks, agenda: agenda, isDaily: page.kind == .daily)
+            self?.document.layoutContents()
         }
-        textView.setSelectedRange(NSRange(location: NSMaxRange(r), length: end - NSMaxRange(r)))
+        footerObservations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { links in
+            backlinks = links
+            refresh()
+        })
+        if let date = page.dailyDate {
+            footerObservations.append(App.store.observeAgenda(date) { tasks in
+                // Tasks written in this note are already on the page; mirror the rest.
+                agenda = tasks.filter { $0.page.id != page.id }
+                refresh()
+            })
+        }
+    }
+
+    // MARK: - Word count
+
+    private func scheduleWordCount() {
+        wordCountTimer?.invalidate()
+        wordCountTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateWordCount() }
+        }
+    }
+
+    private func updateWordCount() {
+        let n = PageText.wordCount(textView.string)
+        wordCount.stringValue = n == 1 ? "1 word" : "\(n.formatted()) words"
+    }
+
+    // MARK: - Settings ("Aa")
+
+    func showSettings(pageId: String, from item: NSToolbarItem?, window: MainWindowController) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = PageSettingsViewController(pageId: pageId, text: textView.string, window: window)
+        if let item { popover.show(relativeTo: item) }
+        else { popover.show(relativeTo: NSRect(x: view.bounds.maxX - 60, y: view.bounds.maxY - 10, width: 1, height: 1), of: view, preferredEdge: .minY) }
+    }
+
+    func setFocusMode(_ on: Bool) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            wordCount.animator().alphaValue = on ? 0 : 1
+        }
     }
 
     func setFont(_ font: PageFont) {
+        defaultTheme.font = font
         var theme = textView.engine.theme
         theme.font = font
         textView.engine.theme = theme
-        textView.typingAttributes = textView.engine.typingAttributes(at: textView.selectedRange().location)
     }
 
-    @objc func useSFPro(_ sender: Any?) { setFont(.sfPro) }
-    @objc func useNewYork(_ sender: Any?) { setFont(.newYork) }
+    private func saveSettings(font: PageFont? = nil, width: PageWidth? = nil) {
+        guard let id = session?.pageId else {
+            if let font { setFont(font) }
+            return
+        }
+        let page = session?.page
+        let f = font?.rawValue ?? page?.font
+        let w = width?.rawValue ?? page?.width
+        Task { try? await App.store.setSettings(id, font: f, width: w) }
+    }
+
+    @objc func useSFPro(_ sender: Any?) { saveSettings(font: .sfPro) }
+    @objc func useNewYork(_ sender: Any?) { saveSettings(font: .newYork) }
 
     @objc func setPageWidth(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let width = PageWidth(rawValue: raw) else { return }
-        var theme = textView.engine.theme
-        theme.width = width
-        textView.engine.theme = theme
-        textView.updateColumnInsets()
+        saveSettings(width: width)
     }
 
     @objc func exportPDF(_ sender: Any?) {
@@ -71,5 +234,179 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         default: break
         }
         return true
+    }
+
+    // MARK: - Screenshots
+
+    /// Caret after `needle`, or a selection from there through the end of `through`.
+    func placeCaret(after needle: String, selectingThrough through: String? = nil) {
+        let text = textView.string as NSString
+        let r = text.range(of: needle)
+        guard r.location != NSNotFound else { return }
+        view.window?.makeFirstResponder(textView)
+        var end = NSMaxRange(r)
+        if let through {
+            let t = text.range(of: through, range: NSRange(location: end, length: text.length - end))
+            if t.location != NSNotFound { end = NSMaxRange(t) }
+        }
+        textView.setSelectedRange(NSRange(location: NSMaxRange(r), length: end - NSMaxRange(r)))
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+}
+
+/// The scroll view's document: the text view on top, the footer under the
+/// text column. Clicking the empty space below puts the caret at the end.
+final class EditorDocumentView: NSView {
+    weak var textView: BitTextView?
+    weak var footer: PageFooterView?
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+    override var isOpaque: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+    }
+
+    func layoutContents() {
+        guard let textView, let footer, let clip = enclosingScrollView?.contentView else { return }
+        let width = clip.bounds.width
+        if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
+        let column = textView.engine.theme.width.columnWidth
+        let x = textView.textContainerInset.width
+        let footerHeight = footer.isEmpty ? 0 : footer.fittingHeight(width: min(column, width - 2 * x))
+        footer.frame = NSRect(x: x, y: textView.frame.maxY, width: min(column, width - 2 * x), height: footerHeight)
+        footer.isHidden = footer.isEmpty
+        let height = max(clip.bounds.height, textView.frame.maxY + footerHeight + (footer.isEmpty ? 0 : 48))
+        if frame.size != NSSize(width: width, height: height) { setFrameSize(NSSize(width: width, height: height)) }
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        layoutContents()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let textView else { return }
+        window?.makeFirstResponder(textView)
+        let end = (textView.string as NSString).length
+        textView.setSelectedRange(NSRange(location: end, length: 0))
+    }
+}
+
+/// Under the text: "Due today" (daily notes) and "Linked from N pages" (Q-G:
+/// always open). Stock controls only: checkbox buttons and link-style buttons.
+final class PageFooterView: NSView {
+    var onOpenPage: ((String) -> Void)?
+    private let stack = NSStackView()
+    private(set) var isEmpty = true
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 28, left: 0, bottom: 0, right: 0)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        frame.size.width = width
+        layoutSubtreeIfNeeded()
+        return stack.fittingSize.height + 8
+    }
+
+    func update(backlinks: [Backlink], agenda: [TaskItem]?, isDaily: Bool) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        isEmpty = backlinks.isEmpty && (agenda?.isEmpty ?? true)
+        guard !isEmpty else { return }
+        stack.addArrangedSubview(separator())
+        if let agenda, !agenda.isEmpty {
+            let done = agenda.filter(\.checked).count
+            stack.addArrangedSubview(header("Due today", detail: "\(done) of \(agenda.count)"))
+            for task in agenda {
+                let box = NSButton(checkboxWithTitle: task.text, target: self, action: #selector(toggle(_:)))
+                box.state = task.checked ? .on : .off
+                box.identifier = NSUserInterfaceItemIdentifier("\(task.page.id)\n\(task.line)")
+                box.lineBreakMode = .byTruncatingTail
+                let source = linkButton(task.page.displayTitle, id: task.page.id, small: true)
+                let row = NSStackView(views: [box, source])
+                row.spacing = 8
+                stack.addArrangedSubview(row)
+            }
+            stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
+        }
+        if !backlinks.isEmpty {
+            let pages = Set(backlinks.map(\.source.id)).count
+            stack.addArrangedSubview(header(pages == 1 ? "Linked from 1 page" : "Linked from \(pages) pages", detail: nil))
+            for link in backlinks.prefix(30) {
+                let title = linkButton(link.source.displayTitle, id: link.source.id, small: false)
+                title.image = NSImage(systemSymbolName: link.source.symbol, accessibilityDescription: nil)
+                title.imagePosition = .imageLeading
+                title.contentTintColor = link.source.tint ?? .secondaryLabelColor
+                let context = NSTextField(wrappingLabelWithString: link.context)
+                context.textColor = .secondaryLabelColor
+                context.font = .systemFont(ofSize: NSFont.systemFontSize)
+                context.maximumNumberOfLines = 2
+                context.lineBreakMode = .byTruncatingTail
+                let col = NSStackView(views: [title, context])
+                col.orientation = .vertical
+                col.alignment = .leading
+                col.spacing = 2
+                stack.addArrangedSubview(col)
+                context.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+                stack.setCustomSpacing(10, after: col)
+            }
+        }
+    }
+
+    private func separator() -> NSView {
+        let box = NSBox()
+        box.boxType = .separator
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.widthAnchor.constraint(equalToConstant: 2000).priority = .defaultLow
+        return box
+    }
+
+    private func header(_ text: String, detail: String?) -> NSView {
+        let label = NSTextField(labelWithString: text.uppercased())
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        guard let detail else { return label }
+        let d = NSTextField(labelWithString: detail)
+        d.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        d.textColor = .tertiaryLabelColor
+        return NSStackView(views: [label, d])
+    }
+
+    private func linkButton(_ title: String, id: String, small: Bool) -> NSButton {
+        let b = NSButton(title: title, target: self, action: #selector(openPage(_:)))
+        b.isBordered = false
+        b.identifier = NSUserInterfaceItemIdentifier(id)
+        b.font = small ? .systemFont(ofSize: NSFont.smallSystemFontSize) : .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        b.contentTintColor = small ? .tertiaryLabelColor : .labelColor
+        if small { b.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: b.font!]) }
+        return b
+    }
+
+    @objc private func openPage(_ sender: NSButton) {
+        if let id = sender.identifier?.rawValue { onOpenPage?(id) }
+    }
+
+    @objc private func toggle(_ sender: NSButton) {
+        guard let parts = sender.identifier?.rawValue.split(separator: "\n"), parts.count == 2, let line = Int(parts[1]) else { return }
+        let id = String(parts[0])
+        Task { try? await App.store.toggleTask(id, line: line) }
     }
 }

@@ -192,6 +192,26 @@ public actor Store {
         }
     }
 
+    /// Keeps a version that lost a merge (PLAN §4) or is about to be replaced.
+    public func addRevision(_ id: String, body: String, reason: String) async throws {
+        try await pool.write { [deviceId] db in
+            var r = RevisionRow(id: nil, pageId: id, body: body, at: Date(), device: deviceId, reason: reason)
+            try r.insert(db)
+        }
+    }
+
+    /// Restores a revision as the current body (the current body becomes a revision first).
+    public func restoreRevision(_ pageId: String, revision: Int64) async throws {
+        try await modify(pageId) { page, tx in
+            guard let rev = try RevisionRow.fetchOne(tx.db, key: revision) else { return }
+            var keep = RevisionRow(id: nil, pageId: page.id, body: page.body, at: tx.now, device: tx.device, reason: "restore")
+            try keep.insert(tx.db)
+            page.body = rev.body
+            page.title = PageText.title(fromBody: rev.body)
+            page.updatedAt = tx.now
+        }
+    }
+
     /// Renames a page by rewriting its first line (the title *is* the first line).
     public func rename(_ id: String, to title: String) async throws {
         try await modify(id) { page, tx in

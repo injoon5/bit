@@ -1,10 +1,15 @@
 import Foundation
 import BitTextKit
 
-/// Launch arguments used to drive the M0 spike from the command line
-/// (`-BitPage long -BitFont ny -BitAppearance dark -BitBench scroll,caret,ime`).
+/// Launch arguments for benchmarks, screenshots and tests
+/// (`-BitPage "On writing" -BitFont ny -BitAppearance dark -BitBench scroll,caret,ime`).
+/// `-BitDatabase /tmp/x.sqlite -BitSeed YES` runs on a separate, seeded store,
+/// so none of this touches your real notes.
 struct LaunchOptions {
+    /// A page title (prefix) to open at launch; `today` opens today's note.
     var page: String?
+    var database: String?
+    var seed: Bool
     var font: PageFont?
     var appearance: String?
     var bench: Set<String>
@@ -15,6 +20,8 @@ struct LaunchOptions {
         let d = UserDefaults.standard
         return LaunchOptions(
             page: d.string(forKey: "BitPage"),
+            database: d.string(forKey: "BitDatabase"),
+            seed: d.bool(forKey: "BitSeed"),
             font: d.string(forKey: "BitFont").map { $0 == "ny" ? .newYork : .sfPro },
             appearance: d.string(forKey: "BitAppearance"),
             bench: Set((d.string(forKey: "BitBench") ?? "").split(separator: ",").map(String.init)),

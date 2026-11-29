@@ -11,9 +11,18 @@ import BitKit
 public final class BitTextView: NSTextView {
 
     public let engine: EditorEngine
+    public let fullLayout = FullLayoutScheduler()
+    public var callbacks = BitTextViewCallbacks()
+    public weak var completionDelegate: BitTextViewCompletionDelegate?
+    /// Lay out the whole document after load in idle chunks (M0-4). Benchmarks turn it off.
+    public var automaticFullLayout = true
+
     private let layoutDelegate = BitTextLayoutDelegate()
     private var composing = false
     private var fallbackObserver: NSObjectProtocol?
+    private var completionActive = false
+    private var isLoading = false
+    private var isSnapping = false
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     public private(set) static var fallbackCount = 0
@@ -30,6 +39,10 @@ public final class BitTextView: NSTextView {
         super.init(frame: .zero, textContainer: container)
         layoutManager.delegate = layoutDelegate
         engine.isComposing = { [unowned self] in composing || hasMarkedText() }
+        engine.onFullRestyle = { [unowned self] in
+            if automaticFullLayout { fullLayout.start(textLayoutManager) }
+        }
+        fullLayout.onComplete = { [weak self] _ in self?.needsLayout = true }
         configure()
         installFallbackGuard()
     }
@@ -56,6 +69,8 @@ public final class BitTextView: NSTextView {
         // selected text, which made hidden (clear) markers show up as soon as
         // a selection covered them.
         selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
+        // Links keep the editor's own styling; only the cursor changes.
+        linkTextAttributes = [.cursor: NSCursor.pointingHand]
     }
 
     /// PLAN §0.6: no AI in the editor. There is no global switch, so every view does this.
@@ -103,8 +118,13 @@ public final class BitTextView: NSTextView {
     // MARK: - Layout: a centered text column
 
     override public func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         updateColumnInsets()
+        // A new width rewraps everything: lay it all out again.
+        if widthChanged, automaticFullLayout, !isLoading, !string.isEmpty, fullLayout.isComplete {
+            fullLayout.start(textLayoutManager)
+        }
     }
 
     public func updateColumnInsets() {
@@ -118,25 +138,75 @@ public final class BitTextView: NSTextView {
         }
     }
 
-    // MARK: - Text and selection
+    // MARK: - Text
 
+    /// Replaces the whole text (opening a page). Clears undo.
     public func load(_ text: String) {
+        isLoading = true
+        closeCompletion()
         engine.load(text)
         setSelectedRange(NSRange(location: 0, length: 0))
         undoManager?.removeAllActions()
+        isLoading = false
+    }
+
+    /// Applies a command's edit through the undo-aware path.
+    public func apply(_ edit: TextEdit) {
+        guard !edit.isNoOp else { return }
+        let range = NSRange(location: edit.range.lowerBound, length: edit.range.count)
+        guard shouldChangeText(in: range, replacementString: edit.replacement) else { return }
+        textStorage?.replaceCharacters(in: range, with: edit.replacement)
+        didChangeText()
+        setSelectedRange(NSRange(location: edit.selection.lowerBound, length: edit.selection.count))
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// Brings the text to `newText` (a change made elsewhere: another window,
+    /// a rename, a task ticked in the agenda) with one minimal replacement, so
+    /// the caret and scroll position stay put. Undoable like any edit.
+    public func applyExternalText(_ newText: String) {
+        guard let (range, replacement) = string.minimalEdit(to: newText) else { return }
+        var sel = selectedRange()
+        let delta = (replacement as NSString).length - range.count
+        if sel.location >= range.upperBound { sel.location += delta }
+        else if sel.location > range.lowerBound { sel.location = range.lowerBound + (replacement as NSString).length; sel.length = 0 }
+        let ns = NSRange(location: range.lowerBound, length: range.count)
+        guard shouldChangeText(in: ns, replacementString: replacement) else { return }
+        textStorage?.replaceCharacters(in: ns, with: replacement)
+        didChangeText()
+        setSelectedRange(NSRange(location: min(sel.location, (string as NSString).length), length: 0))
     }
 
     override public func didChangeText() {
         super.didChangeText()
         flushStyles()
+        if !isLoading { callbacks.textChanged?() }
+        updateCompletion(textChanged: true)
     }
 
+    // MARK: - Selection
+
     override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        let old = selectedRange()
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // Don't reveal markers while dragging a selection: revealing reflows
         // the line under the mouse.
         guard !stillSelecting else { return }
+        snapCaret(from: old)
         flushStyles()
+        updateCompletion(textChanged: false)
+    }
+
+    /// Arrow keys never seem stuck on zero-width characters (`|p:id`, a hanging `## `).
+    private func snapCaret(from old: NSRange) {
+        let sel = selectedRange()
+        guard !isSnapping, !isLoading, sel.length == 0, old.length == 0, !hasMarkedText() else { return }
+        guard let to = EditCommands.snapCaret(from: old.location, to: sel.location, document: engine.document,
+                                              length: (string as NSString).length,
+                                              hangingHeadings: engine.theme.hangsHeadingMarkers), to != sel.location else { return }
+        isSnapping = true
+        setSelectedRange(NSRange(location: to, length: 0))
+        isSnapping = false
     }
 
     private var isEditing: Bool { window?.firstResponder === self }
@@ -149,7 +219,10 @@ public final class BitTextView: NSTextView {
 
     override public func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { DispatchQueue.main.async { [weak self] in self?.flushStyles() } }
+        if ok {
+            closeCompletion()
+            DispatchQueue.main.async { [weak self] in self?.flushStyles() }
+        }
         return ok
     }
 
@@ -164,6 +237,130 @@ public final class BitTextView: NSTextView {
         }
     }
 
+    // MARK: - Completion
+
+    private func updateCompletion(textChanged: Bool) {
+        guard let delegate = completionDelegate, !isLoading else { return }
+        let sel = selectedRange()
+        let trigger = sel.length == 0 && isEditing ? engine.completionTrigger(caret: sel.location) : nil
+        // Open only while typing; caret moves can only keep it open or close it.
+        guard completionActive || (textChanged && trigger != nil) else { return }
+        completionActive = trigger != nil
+        delegate.textView(self, completionChanged: trigger)
+    }
+
+    public func closeCompletion() {
+        guard completionActive else { return }
+        completionActive = false
+        completionDelegate?.textView(self, completionChanged: nil)
+    }
+
+    public var isCompleting: Bool { completionActive }
+
+    override public func doCommand(by selector: Selector) {
+        if completionActive, !hasMarkedText(), let delegate = completionDelegate {
+            let command: CompletionCommand? = switch selector {
+            case #selector(moveUp(_:)): .up
+            case #selector(moveDown(_:)): .down
+            case #selector(insertNewline(_:)), #selector(insertTab(_:)): .accept
+            case #selector(cancelOperation(_:)): .cancel
+            default: nil
+            }
+            if let command, delegate.textView(self, completionCommand: command) { return }
+        }
+        super.doCommand(by: selector)
+    }
+
+    // MARK: - Commands (PLAN §16.2)
+
+    private var selection: Range<Int> {
+        let r = selectedRange()
+        return r.location..<(r.location + r.length)
+    }
+
+    override public func insertNewline(_ sender: Any?) {
+        if let edit = EditCommands.newline(text: string as NSString, document: engine.document, selection: selection) {
+            apply(edit)
+        } else {
+            super.insertNewline(sender)
+        }
+    }
+
+    override public func insertTab(_ sender: Any?) {
+        if let edit = EditCommands.indent(text: string as NSString, document: engine.document, selection: selection, outdent: false) {
+            apply(edit)
+        } else {
+            super.insertTab(sender)
+        }
+    }
+
+    override public func insertBacktab(_ sender: Any?) {
+        if let edit = EditCommands.indent(text: string as NSString, document: engine.document, selection: selection, outdent: true) {
+            apply(edit)
+        } else {
+            super.insertBacktab(sender)
+        }
+    }
+
+    override public func deleteBackward(_ sender: Any?) {
+        if !hasMarkedText(),
+           let edit = EditCommands.deleteBackward(text: string as NSString, document: engine.document, selection: selection) {
+            if !edit.isNoOp { apply(edit) }
+        } else {
+            super.deleteBackward(sender)
+        }
+    }
+
+    /// ⌘B
+    @objc public func formatBold(_ sender: Any?) {
+        apply(EditCommands.wrap(text: string as NSString, selection: selection, marker: "**"))
+    }
+
+    /// ⌘I
+    @objc public func formatItalic(_ sender: Any?) {
+        apply(EditCommands.wrap(text: string as NSString, selection: selection, marker: "*"))
+    }
+
+    /// ⌘K: start a page link (`[[`), which opens link completion.
+    @objc public func insertPageLink(_ sender: Any?) {
+        apply(EditCommands.link(text: string as NSString, selection: selection))
+    }
+
+    /// ⇧⌘L: turn the line into a task (or back).
+    @objc public func formatTask(_ sender: Any?) {
+        if let edit = EditCommands.makeTask(text: string as NSString, document: engine.document, selection: selection) {
+            apply(edit)
+        }
+    }
+
+    /// Plain text only, with Windows line endings normalized (§16.2).
+    override public func paste(_ sender: Any?) {
+        guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        let clean = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        insertText(clean, replacementRange: selectedRange())
+    }
+
+    // MARK: - Links, dates, checkboxes
+
+    override public func clicked(onLink link: Any, at charIndex: Int) {
+        guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
+        let value = String(url.absoluteString.drop { $0 != ":" }.dropFirst())
+        switch url.scheme {
+        case "bit-page": callbacks.openPage?(value)
+        case "bit-date": callbacks.openDate?(value)
+        case "bit-task":
+            let doc = engine.document
+            guard !doc.lines.isEmpty,
+                  let edit = EditCommands.toggleTask(text: string as NSString, document: doc,
+                                                      line: doc.lineIndex(containing: charIndex)) else { return }
+            let keep = selectedRange()
+            apply(edit)
+            setSelectedRange(keep)
+        default:
+            super.clicked(onLink: link, at: charIndex)
+        }
+    }
+
     // MARK: - Marked text (IME)
 
     override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -173,6 +370,8 @@ public final class BitTextView: NSTextView {
             composing = false
             flushStyles()
         }
+        // Completion follows the composing syllable (`[[도` while typing 도쿄).
+        updateCompletion(textChanged: true)
     }
 
     override public func unmarkText() {

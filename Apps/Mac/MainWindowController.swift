@@ -3,25 +3,43 @@ import BitKit
 import BitTextKit
 
 /// One main window: stock split view with a `.sidebar` item and the editor.
-final class MainWindowController: NSWindowController, NSToolbarDelegate {
+/// Each window has its own page, history and focus mode; windows restore with
+/// their page (M1, WWDC26 289).
+final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation {
+
+    static let pageKey = "page"
 
     let splitViewController = NSSplitViewController()
     let sidebar = SidebarViewController()
     let editor = EditorViewController()
+    private var sidebarItem: NSSplitViewItem!
+    private(set) var pageId: String?
+    private var back: [String] = []
+    private var forward: [String] = []
+    private var focusMode = false
+    private weak var dayItem: NSToolbarItem?
+    private weak var historyItem: NSToolbarItemGroup?
+    private weak var settingsItem: NSToolbarItem?
 
-    init() {
+    init(pageId: String?) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = false
         window.toolbarStyle = .unified
-        window.setFrameAutosaveName("BitMainWindow")
+        window.tabbingMode = .preferred
+        window.tabbingIdentifier = "bit-main"
+        window.isRestorable = true
+        window.restorationClass = WindowRestorer.self
+        window.identifier = NSUserInterfaceItemIdentifier("bit-main-\(UUID().uuidString)")
         super.init(window: window)
+        window.delegate = self
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 210
         sidebarItem.maximumThickness = 340
         sidebarItem.allowsFullHeightLayout = true
+        sidebarItem.addBottomAlignedAccessoryViewController(SidebarFooterController(target: self))
         let editorItem = NSSplitViewItem(viewController: editor)
         editorItem.minimumThickness = 420
         // The editor never slides under the sidebar (research §2, option A).
@@ -31,40 +49,226 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         splitViewController.splitView.autosaveName = "BitSplit"
         window.contentViewController = splitViewController
         window.setContentSize(NSSize(width: 1180, height: 820))
-        window.center()
+        if !window.setFrameUsingName("BitMainWindow") { window.center() }
+        window.setFrameAutosaveName(AppDelegate.shared.windows.isEmpty ? "BitMainWindow" : "")
 
         let toolbar = NSToolbar(identifier: "BitMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
 
-        sidebar.onSelect = { [weak self] page in self?.open(page) }
-        let options = LaunchOptions.current
-        if let font = options.font { editor.setFont(font) }
-        let initial = SidebarPage.all.first { $0.id == (options.page ?? "sample") } ?? SidebarPage.sample
-        sidebar.select(initial)
-        open(initial)
+        sidebar.onOpen = { [weak self] id in self?.open(id) }
+        sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(pageId: id) }
+        editor.onOpenPage = { [weak self] id in self?.open(id) }
+        editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        editor.onPageChanged = { [weak self] page in self?.pageChanged(page) }
+        if let font = LaunchOptions.current.font { editor.setFont(font) }
+        if let pageId { open(pageId, recordHistory: false) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func open(_ page: SidebarPage) {
-        editor.load(page.body)
-        window?.title = page.title
-        window?.subtitle = page.ancestors.map(\.title).joined(separator: " › ")
+    // MARK: - Navigation
+
+    func open(_ id: String, recordHistory: Bool = true) {
+        guard id != pageId else { return }
+        if recordHistory, let current = pageId {
+            back.append(current)
+            forward.removeAll()
+        }
+        pageId = id
+        editor.show(pageId: id)
+        sidebar.reveal(id)
+        window?.invalidateRestorableState()
+        updateToolbar()
+    }
+
+    func openDay(_ iso: String) {
+        Task { @MainActor in
+            guard let page = try? await App.store.dailyPage(iso) else { return }
+            open(page.id)
+        }
+    }
+
+    private func pageChanged(_ page: Page?) {
+        guard let window else { return }
+        guard let page else {
+            window.title = "bit"
+            window.subtitle = ""
+            return
+        }
+        window.title = page.kind == .template ? "Daily Template" : page.displayTitle
+        let path = App.store.ancestors(of: page.id).map(\.displayTitle).joined(separator: " › ")
+        window.subtitle = page.kind == .daily ? "Journal" : path
+        if page.trashedAt != nil { window.subtitle = "In the Trash" }
+        updateToolbar()
+    }
+
+    private func updateToolbar() {
+        let page = pageId.flatMap { App.store.summary($0) }
+        dayItem?.isHidden = page?.kind != .daily
+        historyItem?.subitems.first?.isEnabled = !back.isEmpty
+        historyItem?.subitems.last?.isEnabled = !forward.isEmpty
+    }
+
+    @objc func goBack(_ sender: Any?) {
+        guard let previous = back.popLast() else { return }
+        if let pageId { forward.append(pageId) }
+        pageId = nil
+        open(previous, recordHistory: false)
+    }
+
+    @objc func goForward(_ sender: Any?) {
+        guard let next = forward.popLast() else { return }
+        if let pageId { back.append(pageId) }
+        pageId = nil
+        open(next, recordHistory: false)
+    }
+
+    @objc func history(_ sender: NSToolbarItemGroup) {
+        sender.selectedIndex == 0 ? goBack(sender) : goForward(sender)
+    }
+
+    @objc func goToday(_ sender: Any?) { openDay(DailyNotes.today()) }
+
+    private var currentDay: String? { pageId.flatMap { App.store.summary($0)?.dailyDate } }
+
+    @objc func previousDay(_ sender: Any?) { openDay(DailyNotes.adding(days: -1, to: currentDay ?? DailyNotes.today())) }
+    @objc func nextDay(_ sender: Any?) { openDay(DailyNotes.adding(days: 1, to: currentDay ?? DailyNotes.today())) }
+
+    @objc func dayNavigation(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: previousDay(sender)
+        case 1: goToday(sender)
+        default: nextDay(sender)
+        }
+    }
+
+    // MARK: - Page actions
+
+    @objc func newPage(_ sender: Any?) {
+        Task { @MainActor in
+            guard let page = try? await App.store.createPage() else { return }
+            open(page.id)
+            editor.focusTitle()
+        }
+    }
+
+    @objc func newSubpage(_ sender: Any?) {
+        let parent = sidebar.clickedPageId ?? pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
+        Task { @MainActor in
+            guard let page = try? await App.store.createPage(parentId: parent) else { return }
+            open(page.id)
+            editor.focusTitle()
+        }
+    }
+
+    @objc func openInNewWindow(_ sender: Any?) {
+        AppDelegate.shared.newWindow(pageId: sidebar.clickedPageId ?? pageId)
+    }
+
+    override func newWindowForTab(_ sender: Any?) {
+        let wc = AppDelegate.shared.newWindow(pageId: pageId, show: false)
+        if let w = wc.window { window?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil) }
+    }
+
+    @objc func trashPage(_ sender: Any?) {
+        guard let id = sidebar.clickedPageId ?? pageId else { return }
+        trash(id)
+    }
+
+    func trash(_ id: String) {
+        guard let summary = App.store.summary(id), summary.kind != .template else { return }
+        let wasOpen = id == pageId || App.store.ancestors(of: pageId ?? "").contains { $0.id == id }
+        Task { @MainActor in
+            try? await App.store.trash(id)
+            if wasOpen {
+                // Leave the trashed page: back in history, else today.
+                if let previous = back.last(where: { App.store.page($0)?.trashedAt == nil }) {
+                    pageId = nil
+                    open(previous, recordHistory: false)
+                } else {
+                    goToday(nil)
+                }
+            }
+        }
+    }
+
+    @objc func exportMarkdown(_ sender: Any?) {
+        guard let id = sidebar.clickedPageId ?? pageId, let s = App.store.summary(id) else { return }
+        MarkdownExportFlow.run(rootId: id, name: s.displayTitle, window: window)
+    }
+
+    @objc func toggleFocusMode(_ sender: Any?) {
+        focusMode.toggle()
+        // Focus mode is per window (PLAN §1): the sidebar and toolbar step back.
+        if focusMode != sidebarItem.isCollapsed { splitViewController.toggleSidebar(nil) }
+        window?.toolbar?.isVisible = !focusMode
+        editor.setFocusMode(focusMode)
+    }
+
+    var isFocusMode: Bool { focusMode }
+
+    @objc func showPageSettings(_ sender: Any?) {
+        guard let pageId else { return }
+        editor.showSettings(pageId: pageId, from: window?.toolbar?.isVisible == true ? settingsItem : nil, window: self)
     }
 
     @objc func runBenchmarks(_ sender: Any?) {
-        Task { await MacBench(window: self).run(["open", "scroll", "caret", "ime"]) }
+        Task { await MacBench(window: self).run(["open", "scroll", "caret", "ime", "typing"]) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(goBack(_:)): return !back.isEmpty
+        case #selector(goForward(_:)): return !forward.isEmpty
+        case #selector(toggleFocusMode(_:)): item.state = focusMode ? .on : .off; return true
+        case #selector(previousDay(_:)), #selector(nextDay(_:)): return true
+        case #selector(trashPage(_:)), #selector(exportMarkdown(_:)):
+            return (sidebar.clickedPageId ?? pageId).flatMap { App.store.summary($0) }.map { $0.kind != .template } ?? false
+        default: return true
+        }
+    }
+
+    /// `-BitShow settings|icon|quickopen|completion` for screenshots.
+    func showForScreenshot(_ what: String) {
+        switch what {
+        case "settings": showPageSettings(nil)
+        case "quickopen": QuickOpenController.shared.show(for: self, query: UserDefaults.standard.string(forKey: "BitQuery") ?? "")
+        case "icon": if let pageId { sidebar.showIconPicker(for: pageId) }
+        case "completion":
+            editor.focusEnd()
+            editor.textView.insertText(UserDefaults.standard.string(forKey: "BitQuery") ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
+        default: break
+        }
+    }
+
+    // MARK: - Window delegate
+
+    func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
+        if let pageId { state.encode(pageId as NSString, forKey: Self.pageKey) }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        editor.close()
+        AppDelegate.shared.windowClosed(self)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        editor.saveNow()
     }
 
     // MARK: - Toolbar
 
-    private static let fontItem = NSToolbarItem.Identifier("bit.font")
+    private static let settingsItemID = NSToolbarItem.Identifier("bit.settings")
+    private static let historyItemID = NSToolbarItem.Identifier("bit.history")
+    private static let dayItemID = NSToolbarItem.Identifier("bit.day")
+    private static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.fontItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
+         Self.settingsItemID, Self.searchItemID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -73,22 +277,73 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard id == Self.fontItem else { return nil }
-        // M0: a stock menu toolbar item. M1 replaces it with the "Aa" NSPopover (PLAN §1).
-        let item = NSMenuToolbarItem(itemIdentifier: id)
-        item.label = "Page"
-        item.toolTip = "Page font and width"
-        item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page")
-        item.showsIndicator = false
-        let menu = NSMenu()
-        menu.addItem(withTitle: "SF Pro", action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "New York", action: #selector(EditorViewController.useNewYork(_:)), keyEquivalent: "")
-        menu.addItem(.separator())
-        for width in PageWidth.allCases {
-            let mi = menu.addItem(withTitle: width.rawValue.capitalized, action: #selector(EditorViewController.setPageWidth(_:)), keyEquivalent: "")
-            mi.representedObject = width.rawValue
+        switch id {
+        case Self.historyItemID:
+            let group = NSToolbarItemGroup(itemIdentifier: id, images: [
+                NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!,
+                NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!,
+            ], selectionMode: .momentary, labels: ["Back", "Forward"], target: self, action: #selector(history(_:)))
+            group.label = "Back/Forward"
+            group.controlRepresentation = .expanded
+            historyItem = group
+            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
+            return group
+        case Self.dayItemID:
+            let control = NSSegmentedControl(labels: ["", "Today", ""], trackingMode: .momentary,
+                                             target: self, action: #selector(dayNavigation(_:)))
+            control.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Day"), forSegment: 0)
+            control.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Day"), forSegment: 2)
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = control
+            item.label = "Day"
+            item.toolTip = "Previous day, today, next day"
+            dayItem = item
+            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
+            return item
+        case Self.settingsItemID:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Page"
+            item.toolTip = "Font, width and focus for this page"
+            item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page settings")
+            item.target = self
+            item.action = #selector(showPageSettings(_:))
+            settingsItem = item
+            return item
+        case Self.searchItemID:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Open Quickly"
+            item.toolTip = "Open Quickly (⌘O)"
+            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
+            item.target = AppDelegate.shared
+            item.action = #selector(AppDelegate.openQuickly(_:))
+            return item
+        default:
+            return nil
         }
-        item.menu = menu
-        return item
     }
+}
+
+/// The sidebar's bottom bar: "New Page", like the design (a stock split item accessory).
+final class SidebarFooterController: NSSplitViewItemAccessoryViewController {
+    init(target: MainWindowController) {
+        super.init(nibName: nil, bundle: nil)
+        let button = NSButton(title: "New Page", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!,
+                              target: target, action: #selector(MainWindowController.newPage(_:)))
+        button.bezelStyle = .accessoryBarAction
+        button.isBordered = false
+        button.imagePosition = .imageLeading
+        button.contentTintColor = .secondaryLabelColor
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            button.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            button.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+        ])
+        view = root
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }

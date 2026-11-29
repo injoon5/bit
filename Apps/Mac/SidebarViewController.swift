@@ -1,39 +1,56 @@
 import AppKit
+import BitKit
 
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
-/// system glass, like Finder (PLAN §15 M0-9).
-final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+/// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
+///
+/// Today · Journal (recent daily notes) · Pinned · Pages (the tree: drag to
+/// reorder or nest, rename inline, context menu).
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate,
+                                   NSMenuDelegate, NSTextFieldDelegate {
 
-    var onSelect: ((SidebarPage) -> Void)?
+    var onOpen: ((String) -> Void)?
+    var onOpenInNewWindow: ((String) -> Void)?
+
     private let outline = NSOutlineView()
+    private var tree = PageTree([])
+    private var observations: [StoreObservation] = []
+    private var todayLeft = 0
+    private var renamingId: String?
+    private var selectedId: String?
+    private var isReloading = false
+    private var pendingReload = false
 
-    private enum Node {
-        case section(SidebarPage.Section)
-        case page(SidebarPage)
+    /// Rows. Instances are reused across reloads (by key) so NSOutlineView
+    /// keeps expansion state.
+    final class Item: NSObject {
+        enum Kind: Equatable { case today, journal, daily, section, page }
+        let key: String
+        var kind: Kind
+        var title = ""
+        var summary: PageSummary?
+        var children: [Item] = []
+        init(key: String, kind: Kind) { self.key = key; self.kind = kind }
+        var pageId: String? { kind == .page || kind == .daily ? summary?.id : nil }
     }
-    private final class Box: NSObject {
-        let node: Node
-        let children: [Box]
-        init(_ node: Node, _ children: [Box]) { self.node = node; self.children = children }
-    }
-    private var roots: [Box] = []
+    private var cache: [String: Item] = [:]
+    private var roots: [Item] = []
+    private static let pasteType = NSPasteboard.PasteboardType("dev.ij5.bit.page")
+    private static let expandedKey = "BitSidebarExpanded"
+    private var expanded = Set(UserDefaults.standard.stringArray(forKey: SidebarViewController.expandedKey) ?? [])
 
-    private static func makeRoots() -> [Box] {
-        func box(_ p: SidebarPage) -> Box { Box(.page(p), p.children.map(box)) }
-        // An untitled section's pages are top-level rows, not children of an
-        // invisible parent (which would indent them one level).
-        return SidebarPage.sections.flatMap { section -> [Box] in
-            section.title == nil ? section.pages.map(box) : [Box(.section(section), section.pages.map(box))]
-        }
+    private func item(_ key: String, _ kind: Item.Kind) -> Item {
+        if let i = cache[key] { i.kind = kind; return i }
+        let i = Item(key: key, kind: kind)
+        cache[key] = i
+        return i
     }
 
     override func loadView() {
-        let root = NSView()
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.translatesAutoresizingMaskIntoConstraints = false
 
         let column = NSTableColumn(identifier: .init("main"))
         outline.addTableColumn(column)
@@ -46,80 +63,212 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.dataSource = self
         outline.delegate = self
         outline.autosaveExpandedItems = false
+        outline.registerForDraggedTypes([Self.pasteType])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        outline.draggingDestinationFeedbackStyle = .sourceList
+        outline.target = self
+        outline.action = #selector(clicked(_:))
+        outline.doubleAction = #selector(doubleClicked(_:))
+        let menu = NSMenu()
+        menu.delegate = self
+        outline.menu = menu
         scroll.documentView = outline
+        view = scroll
 
-        root.addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: root.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        ])
-        view = root
-        roots = Self.makeRoots()
-        outline.reloadData()
-        for r in roots { outline.expandItem(r, expandChildren: true) }
+        observations.append(App.store.observeSummaries { [weak self] summaries in
+            self?.tree = PageTree(summaries)
+            self?.reload()
+        })
+        startAgendaObservation()
+        // A new day: the Today count follows.
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.startAgendaObservation() }
+        }
     }
 
-    func select(_ page: SidebarPage) {
+    private var agendaObservation: StoreObservation?
+    private func startAgendaObservation() {
+        agendaObservation = App.store.observeAgenda(DailyNotes.today()) { [weak self] tasks in
+            guard let self else { return }
+            todayLeft = tasks.filter { !$0.checked }.count
+            if let today = cache["today"] { outline.reloadItem(today) }
+        }
+    }
+
+    // MARK: - Model → rows
+
+    private func reload() {
+        // Never pull the row out from under an inline rename; catch up after.
+        if renamingId != nil { pendingReload = true; return }
+        let today = item("today", .today)
+        today.title = "Today"
+        let journal = item("journal", .journal)
+        journal.title = "Journal"
+        journal.children = tree.journal.prefix(30).map { s in
+            let i = item("d:" + s.id, .daily)
+            i.summary = s
+            i.title = s.displayTitle
+            return i
+        }
+        var rows: [Item] = [today, journal]
+        if !tree.pinned.isEmpty {
+            let pinned = item("pinned", .section)
+            pinned.title = "Pinned"
+            pinned.children = tree.pinned.map { s in
+                let i = item("pin:" + s.id, .page)
+                i.summary = s
+                i.title = s.displayTitle
+                i.children = []
+                return i
+            }
+            rows.append(pinned)
+        }
+        let pages = item("pages", .section)
+        pages.title = "Pages"
+        func build(_ nodes: [PageTree.Node]) -> [Item] {
+            nodes.map { n in
+                let i = item(n.id, .page)
+                i.summary = n.summary
+                i.title = n.summary.displayTitle
+                i.children = build(n.children)
+                return i
+            }
+        }
+        pages.children = build(tree.roots)
+        rows.append(pages)
+        roots = rows
+
+        isReloading = true
+        outline.reloadData()
+        for r in roots where r.kind == .section { outline.expandItem(r) }
+        restoreExpansion(roots)
+        if let selectedId { selectRow(for: selectedId) }
+        isReloading = false
+    }
+
+    private func restoreExpansion(_ items: [Item]) {
+        for i in items where !i.children.isEmpty {
+            if expanded.contains(i.key) { outline.expandItem(i) }
+            restoreExpansion(i.children)
+        }
+    }
+
+    /// Selects the row for `id`, expanding its ancestors.
+    func reveal(_ id: String) {
         _ = view
+        selectedId = id
+        let summary = tree.all[id]
+        if summary?.kind == .daily, let journal = cache["journal"] { outline.expandItem(journal) }
+        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
+        isReloading = true
+        selectRow(for: id)
+        isReloading = false
+    }
+
+    private func selectRow(for id: String) {
+        let isToday = tree.all[id]?.dailyDate == DailyNotes.today()
         for row in 0..<outline.numberOfRows {
-            if let box = outline.item(atRow: row) as? Box, case .page(let p) = box.node, p == page {
+            guard let i = outline.item(atRow: row) as? Item else { continue }
+            if (isToday && i.kind == .today) || (!isToday && i.pageId == id && !i.key.hasPrefix("pin:")) {
                 outline.selectRowIndexes([row], byExtendingSelection: false)
+                outline.scrollRowToVisible(row)
                 return
             }
         }
+        outline.deselectAll(nil)
     }
 
-    // MARK: Data source
+    // MARK: - Data source
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        (item as? Box)?.children.count ?? roots.count
+        (item as? Item)?.children.count ?? roots.count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        (item as? Box)?.children[index] ?? roots[index]
+        (item as? Item)?.children[index] ?? roots[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        !((item as? Box)?.children.isEmpty ?? true)
+        !((item as? Item)?.children.isEmpty ?? true)
     }
 
-    // MARK: Delegate
+    // MARK: - Delegate
 
     func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
-        if case .section(let s) = (item as? Box)?.node { return s.title != nil }
-        return false
+        (item as? Item)?.kind == .section
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-        if case .page = (item as? Box)?.node { return true }
-        return false
+        guard let i = item as? Item else { return false }
+        return i.kind == .today || i.kind == .page || i.kind == .daily
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
-        if case .section = (item as? Box)?.node { return false }
-        return true
+        (item as? Item)?.kind != .section
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
+        expanded.insert(i.key)
+        UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey)
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
+        expanded.remove(i.key)
+        UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let box = item as? Box else { return nil }
-        switch box.node {
-        case .section(let s):
+        guard let i = item as? Item else { return nil }
+        if i.kind == .section {
             let cell = outlineView.makeView(withIdentifier: .init("header"), owner: self) as? NSTableCellView ?? makeCell("header", image: false)
-            cell.textField?.stringValue = s.title ?? ""
-            return cell
-        case .page(let p):
-            let cell = outlineView.makeView(withIdentifier: .init("page"), owner: self) as? NSTableCellView ?? makeCell("page", image: true)
-            cell.textField?.stringValue = p.title
-            cell.imageView?.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: nil)
+            cell.textField?.stringValue = i.title
             return cell
         }
+        let cell = outlineView.makeView(withIdentifier: .init("page"), owner: self) as? SidebarCell ?? SidebarCell()
+        cell.identifier = .init("page")
+        cell.textField?.stringValue = i.title
+        cell.textField?.delegate = self
+        let symbol: String
+        var tint: NSColor? = nil
+        switch i.kind {
+        case .today: symbol = "sun.max"
+        case .journal: symbol = "calendar"
+        default:
+            symbol = i.summary?.symbol ?? "doc.text"
+            tint = i.summary?.tint
+        }
+        cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        cell.imageView?.contentTintColor = tint
+        cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : ""
+        cell.setAccessibilityValue(i.kind == .today && todayLeft > 0 ? "\(todayLeft) tasks left" : nil)
+        return cell
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard let box = outline.item(atRow: outline.selectedRow) as? Box, case .page(let p) = box.node else { return }
-        onSelect?(p)
+        guard !isReloading, let i = outline.item(atRow: outline.selectedRow) as? Item else { return }
+        switch i.kind {
+        case .today:
+            Task { @MainActor in
+                if let page = try? await App.store.dailyPage(DailyNotes.today()) { selectedId = page.id; onOpen?(page.id) }
+            }
+        case .page, .daily:
+            if let id = i.pageId { selectedId = id; onOpen?(id) }
+        default:
+            break
+        }
+    }
+
+    @objc private func clicked(_ sender: Any?) {
+        // Journal is a disclosure-only row: a click expands it.
+        guard let i = outline.item(atRow: outline.clickedRow) as? Item, i.kind == .journal else { return }
+        outline.isItemExpanded(i) ? outline.collapseItem(i) : outline.expandItem(i)
+    }
+
+    @objc private func doubleClicked(_ sender: Any?) {
+        guard let i = outline.item(atRow: outline.clickedRow) as? Item, let id = i.pageId else { return }
+        onOpenInNewWindow?(id)
     }
 
     private func makeCell(_ id: String, image: Bool) -> NSTableCellView {
@@ -130,29 +279,176 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         text.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(text)
         cell.textField = text
-        if image {
-            let iv = NSImageView()
-            // A fixed slot keeps titles aligned. Never scale the symbol to fit
-            // it: AppKit already sizes sidebar symbols (larger at the top level,
-            // smaller when nested), and shrinking wide ones (books, hammer) made
-            // them look smaller than narrow ones (page).
-            iv.imageScaling = .scaleNone
-            iv.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(iv)
-            cell.imageView = iv
-            NSLayoutConstraint.activate([
-                iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 22),
-                text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
-            ])
-        } else {
-            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2).isActive = true
-        }
         NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
             text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -2),
             text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
     }
+
+    // MARK: - Drag and drop (reorder, nest)
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        guard let i = item as? Item, i.kind == .page, !i.key.hasPrefix("pin:"), let id = i.pageId else { return nil }
+        let p = NSPasteboardItem()
+        p.setString(id, forType: Self.pasteType)
+        return p
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
+                     proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard let id = info.draggingPasteboard.string(forType: Self.pasteType),
+              let target = item as? Item else { return [] }
+        // Into the Pages section (top level) or onto/into a page of the tree.
+        if target.kind == .section && target.key != "pages" { return [] }
+        if target.kind == .page {
+            guard !target.key.hasPrefix("pin:"), let tid = target.pageId else { return [] }
+            if tid == id || tree.ancestors(of: tid).contains(where: { $0.id == id }) { return [] }
+        } else if target.kind != .section {
+            return []
+        }
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let id = info.draggingPasteboard.string(forType: Self.pasteType), let target = item as? Item else { return false }
+        let parent: String? = target.kind == .section ? nil : target.pageId
+        var siblings = target.children.compactMap(\.pageId)
+        var at = index < 0 ? siblings.count : index
+        // The store indexes siblings without the moved page.
+        if let old = siblings.firstIndex(of: id) {
+            if old < at { at -= 1 }
+            siblings.remove(at: old)
+        }
+        if parent != nil { expanded.insert(target.key); UserDefaults.standard.set(Array(expanded), forKey: Self.expandedKey) }
+        Task { try? await App.store.move(id, toParent: parent, index: at) }
+        return true
+    }
+
+    // MARK: - Context menu
+
+    /// The page under a right-click, if the menu is open; otherwise nil.
+    private(set) var clickedPageId: String?
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let i = outline.item(atRow: outline.clickedRow) as? Item, let id = i.pageId,
+              let summary = tree.all[id] else { clickedPageId = nil; return }
+        clickedPageId = id
+        menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
+        if summary.kind != .daily {
+            menu.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "")
+        }
+        menu.addItem(.separator())
+        if summary.kind != .daily {
+            menu.addItem(withTitle: "Rename", action: #selector(rename(_:)), keyEquivalent: "").target = self
+        }
+        menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        // Actions run after the menu closes; clear the clicked page on the next turn.
+        DispatchQueue.main.async { [weak self] in self?.clickedPageId = nil }
+    }
+
+    @objc private func openInNewWindowMenu(_ sender: Any?) {
+        if let id = clickedPageId { onOpenInNewWindow?(id) }
+    }
+
+    @objc private func togglePin(_ sender: Any?) {
+        guard let id = clickedPageId, let s = tree.all[id] else { return }
+        Task { try? await App.store.setPinned(id, !s.pinned) }
+    }
+
+    @objc private func iconMenu(_ sender: Any?) {
+        if let id = clickedPageId { showIconPicker(for: id) }
+    }
+
+    func showIconPicker(for id: String) {
+        guard let row = rowFor(id), let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = IconPickerViewController(pageId: id)
+        popover.show(relativeTo: cell.bounds, of: cell, preferredEdge: .maxX)
+    }
+
+    private func rowFor(_ id: String) -> Int? {
+        (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? Item)?.pageId == id && !((outline.item(atRow: $0) as? Item)?.key.hasPrefix("pin:") ?? true) }
+            ?? (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? Item)?.pageId == id }
+    }
+
+    // MARK: - Rename (inline, stock text field editing)
+
+    @objc private func rename(_ sender: Any?) {
+        guard let id = clickedPageId, let row = rowFor(id),
+              let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+              let field = cell.textField else { return }
+        renamingId = id
+        field.isEditable = true
+        field.stringValue = tree.all[id]?.title ?? ""
+        view.window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let id = renamingId else { return }
+        field.isEditable = false
+        renamingId = nil
+        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let movement = (obj.userInfo?["NSTextMovement"] as? Int) ?? 0
+        if movement != NSTextMovement.cancel.rawValue, title != tree.all[id]?.title {
+            Task { try? await App.store.rename(id, to: title) }
+        } else {
+            field.stringValue = tree.all[id]?.displayTitle ?? ""
+        }
+        if pendingReload { pendingReload = false; reload() }
+    }
+}
+
+/// A sidebar row: symbol, title and an optional trailing count (Today's tasks left).
+final class SidebarCell: NSTableCellView {
+    let count = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        let text = NSTextField(labelWithString: "")
+        text.lineBreakMode = .byTruncatingTail
+        text.translatesAutoresizingMaskIntoConstraints = false
+        text.isEditable = false
+        text.focusRingType = .none
+        let iv = NSImageView()
+        // A fixed slot keeps titles aligned. Never scale the symbol to fit it:
+        // AppKit already sizes sidebar symbols (larger at the top level, smaller
+        // when nested), and shrinking wide ones made them look smaller (M0).
+        iv.imageScaling = .scaleNone
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        count.textColor = .secondaryLabelColor
+        count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        count.translatesAutoresizingMaskIntoConstraints = false
+        count.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(iv)
+        addSubview(text)
+        addSubview(count)
+        imageView = iv
+        textField = text
+        NSLayoutConstraint.activate([
+            iv.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            iv.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iv.widthAnchor.constraint(equalToConstant: 22),
+            text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            count.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 6),
+            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            count.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }

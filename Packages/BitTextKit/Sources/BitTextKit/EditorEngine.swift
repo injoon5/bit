@@ -14,6 +14,8 @@ import UIKit
 /// - Styling is applied in `flush()`, which the view calls after an edit or a
 ///   selection change. `flush()` does nothing while the view has marked text
 ///   (Korean composition); the dirty range is kept and styled after commit.
+/// - Markers that a caret move reveals fade in over 120 ms (§16.2). Typing
+///   never fades (it would flicker), and nothing fades with Reduce Motion.
 public final class EditorEngine: NSObject {
 
     public let storage: NSTextStorage
@@ -22,8 +24,11 @@ public final class EditorEngine: NSObject {
 
     /// Asked before every restyle. The view answers whether IME composition is active.
     public var isComposing: () -> Bool = { false }
+    /// Called after the whole text was restyled (load, theme change): layout
+    /// must start over, so the view restarts its full layout.
+    public var onFullRestyle: (() -> Void)?
 
-    /// Counters for the M0 measurements.
+    /// Counters for the M0/M1 measurements.
     public struct Stats: Sendable {
         public var restyles = 0
         public var restyledLines = 0
@@ -31,12 +36,15 @@ public final class EditorEngine: NSObject {
         public var deferredWhileComposing = 0
         public var lastFullStyleMs: Double = 0
         public var lastParseMs: Double = 0
+        public var fades = 0
     }
     public private(set) var stats = Stats()
 
     private var dirty: Range<Int>? = nil
     private var styledSelection: Range<Int>? = nil
-    private var isApplyingStyle = false
+    /// Markers revealed by the last flush (absolute ranges), to fade in only new ones.
+    private var revealed: [Range<Int>: MarkerKind] = [:]
+    private var fade: MarkerFade?
 
     public init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
@@ -48,11 +56,17 @@ public final class EditorEngine: NSObject {
 
     public var theme: EditorTheme {
         get { styler.theme }
-        set { styler.theme = newValue; restyleAll(selection: styledSelection) }
+        set {
+            guard newValue != styler.theme else { return }
+            styler.theme = newValue
+            restyleAll(selection: styledSelection)
+        }
     }
 
     /// Replaces the whole text and styles it.
     public func load(_ text: String) {
+        fade?.cancel()
+        revealed = [:]
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
@@ -61,10 +75,12 @@ public final class EditorEngine: NSObject {
 
     public func restyleAll(selection: Range<Int>?) {
         let t0 = CACurrentMediaTime()
+        fade?.cancel()
         dirty = nil
         styledSelection = selection
         restyle(lines: 0..<document.lines.count, selection: selection)
         stats.lastFullStyleMs = (CACurrentMediaTime() - t0) * 1000
+        onFullRestyle?()
     }
 
     // MARK: - Called by the text view
@@ -79,6 +95,7 @@ public final class EditorEngine: NSObject {
         // Markers reveal around a caret only. A range selection keeps the page
         // rendered; revealing every marker in it turned the page into raw markdown.
         let sel = selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
+        let textChanged = dirty != nil
         var lines = IndexSet()
         if let dirty {
             let r = document.lineIndices(touching: clamp(dirty))
@@ -94,14 +111,26 @@ public final class EditorEngine: NSObject {
         dirty = nil
         styledSelection = sel
         guard !lines.isEmpty else { return }
+        fade?.cancel()
         for range in lines.rangeView {
             restyle(lines: range, selection: sel)
         }
+        let now = revealedMarkers(for: sel)
+        if !textChanged && !MarkerFade.reduceMotion {
+            let fresh = now.filter { revealed[$0.key] == nil }
+            if !fresh.isEmpty { startFade(fresh) }
+        }
+        revealed = now
     }
 
     /// Attributes for text typed at `caret` (also used for marked text).
     public func typingAttributes(at caret: Int) -> [NSAttributedString.Key: Any] {
         styler.typingAttributes(in: document, caret: min(caret, storage.length), storage: storage)
+    }
+
+    /// `[[query` or `@query` right before `caret`, for completion.
+    public func completionTrigger(caret: Int) -> CompletionTrigger? {
+        EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
     }
 
     // MARK: - Internals
@@ -111,22 +140,62 @@ public final class EditorEngine: NSObject {
         return min(r.lowerBound, n)..<min(r.upperBound, n)
     }
 
+    private func revealedMarkers(for sel: Range<Int>?) -> [Range<Int>: MarkerKind] {
+        guard let sel, !document.lines.isEmpty else { return [:] }
+        var result: [Range<Int>: MarkerKind] = [:]
+        for i in document.lineIndices(touching: clamp(sel)) {
+            for m in document.absoluteMarkers(ofLine: i) where m.kind != .linkTarget && m.isRevealed(by: sel) {
+                result[m.range] = m.kind
+            }
+        }
+        return result
+    }
+
     private func restyle(lines: Range<Int>, selection: Range<Int>?) {
         guard !lines.isEmpty else { return }
         if isComposing() { stats.restylesWhileComposing += 1 }   // must stay 0
-        isApplyingStyle = true
         storage.beginEditing()
         for i in lines where i < document.lines.count {
             styler.apply(line: document.lines[i], to: storage, selection: selection)
         }
         storage.endEditing()
-        isApplyingStyle = false
         stats.restyles += 1
         stats.restyledLines += lines.count
     }
 
+    // MARK: - Marker fade
+
+    private func startFade(_ markers: [Range<Int>: MarkerKind]) {
+        stats.fades += 1
+        let fade = MarkerFade(duration: 0.12) { [weak self] fraction in
+            guard let self else { return false }
+            if self.isComposing() { return false }   // never touch attributes while composing
+            self.applyFade(markers, fraction: fraction)
+            return true
+        }
+        self.fade = fade
+        fade.start()
+    }
+
+    private func applyFade(_ markers: [Range<Int>: MarkerKind], fraction: CGFloat) {
+        let color = fraction >= 1 ? PlatformColor.bitTertiary : PlatformColor.bitTertiary(fraction: fraction)
+        storage.beginEditing()
+        for (range, _) in markers where range.upperBound <= storage.length && !range.isEmpty {
+            let ns = NSRange(location: range.lowerBound, length: range.count)
+            if let hanging = storage.attribute(.bitHangingMarker, at: ns.location, effectiveRange: nil) as? NSAttributedString {
+                let m = NSMutableAttributedString(attributedString: hanging)
+                m.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: m.length))
+                storage.addAttribute(.bitHangingMarker, value: m, range: ns)
+            } else {
+                storage.addAttribute(.foregroundColor, value: color, range: ns)
+            }
+        }
+        storage.endEditing()
+    }
+
     fileprivate func storageDidEdit(editedRange: NSRange, delta: Int) {
         let t0 = CACurrentMediaTime()
+        fade?.cancel()
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)
         let oldRange = newRange.lowerBound..<(newRange.upperBound - delta)
         let changed = document.applyEdit(replacing: oldRange, newLength: editedRange.length,
@@ -149,6 +218,7 @@ public final class EditorEngine: NSObject {
             let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.lowerBound) }
             styledSelection = shift(s.lowerBound)..<max(shift(s.lowerBound), shift(s.upperBound))
         }
+        revealed = [:]
     }
 }
 
@@ -160,5 +230,47 @@ extension EditorEngine: NSTextStorageDelegate {
         MainActor.assumeIsolated {
             storageDidEdit(editedRange: editedRange, delta: delta)
         }
+    }
+}
+
+/// A tiny frame-paced animation driver for the marker fade (ease-out).
+final class MarkerFade {
+    private let duration: CFTimeInterval
+    private let step: (CGFloat) -> Bool
+    private var timer: Timer?
+    private var startTime: CFTimeInterval = 0
+
+    static var reduceMotion: Bool {
+        #if os(macOS)
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+        UIAccessibility.isReduceMotionEnabled
+        #endif
+    }
+
+    init(duration: CFTimeInterval, step: @escaping (CGFloat) -> Bool) {
+        self.duration = duration
+        self.step = step
+    }
+
+    func start() {
+        startTime = CACurrentMediaTime()
+        guard step(0) else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tick() {
+        let t = min(1, (CACurrentMediaTime() - startTime) / duration)
+        let eased = CGFloat(1 - (1 - t) * (1 - t))
+        if !step(t >= 1 ? 1 : eased) || t >= 1 { cancel() }
     }
 }

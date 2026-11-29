@@ -23,7 +23,6 @@ public enum MarkdownExporter {
         }
         for k in children.keys { children[k]?.sort { ($0.sortKey, $0.id) < ($1.sortKey, $1.id) } }
 
-        // Assign paths.
         var paths: [String: String] = [:]
         func assign(_ list: [Page], dir: String) {
             var used = Set<String>()

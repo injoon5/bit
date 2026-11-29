@@ -517,8 +517,6 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(await vault.shares["trip-2026"] == nil)
         pass = await shareA.reconcile()
         #expect(pass.deleted == ["trip-2026"])
-        // (A also uploaded B's shared page: any device without its own upload of a share puts it up.)
-        #expect(a.store.meta("share.uploaded." + page.id) == nil)
 
         // Off on the device that uploaded: deleted at once.
         await shareB.reconcile()

@@ -86,7 +86,6 @@ extension Store {
         return days
     }
 
-    /// The text after the first line, trimmed.
     static func afterTitle(_ body: String) -> String {
         guard let nl = body.firstIndex(of: "\n") else { return "" }
         return body[body.index(after: nl)...].trimmingCharacters(in: .whitespacesAndNewlines)

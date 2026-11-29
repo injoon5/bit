@@ -153,7 +153,6 @@ public actor Store {
         return p
     }
 
-    /// Changes a page with `change` and commits whatever changed.
     @discardableResult
     func modify(_ id: String, _ change: @escaping @Sendable (inout Page, Tx) throws -> Void) async throws -> Page {
         try await write { tx in
@@ -415,7 +414,6 @@ public actor Store {
                        arguments: [id, hlc])
     }
 
-    /// Deletes pages that have been in the Trash longer than `days`.
     public func purgeTrash(olderThan days: Int = 30) async throws {
         let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
         let ids = try await pool.read { db in

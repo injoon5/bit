@@ -88,7 +88,6 @@ public enum DailyNotes {
     /// own title; a daily note takes everything after it.
     public static let defaultTemplate = "# Daily template\n\n"
 
-    /// The body of a new daily note.
     public static func body(for iso: String, template: String?, locale: Locale = .current) -> String {
         let rest = template.flatMap { t in t.firstIndex(of: "\n").map { String(t[t.index(after: $0)...]) } } ?? "\n"
         return "# \(title(for: iso, locale: locale))\n" + rest

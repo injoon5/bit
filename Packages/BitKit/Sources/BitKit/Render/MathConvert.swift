@@ -198,7 +198,6 @@ public enum MathConvert {
             case "begin":
                 let env = rawGroup()
                 var body = ""
-                // Read until \end{env}, converting the inside.
                 var inner = ""
                 let endMarker = "\\end{\(env)}"
                 while !atEnd {

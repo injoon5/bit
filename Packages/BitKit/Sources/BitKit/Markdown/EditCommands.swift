@@ -78,7 +78,6 @@ public enum EditCommands {
             if let info = listInfo(style, s), info.indent > 0 {
                 return indent(text: text, document: doc, selection: selection, outdent: true)
             }
-            // End the list: the line becomes empty.
             return TextEdit(range: line.start..<line.end, replacement: "", selection: line.start..<line.start)
         }
         let leadingWS = String(s.prefix { $0 == " " || $0 == "\t" })

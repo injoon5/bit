@@ -232,10 +232,8 @@ public struct PipeTable: Sendable, Equatable {
         sort = .init(column: c, descending: sort.map { $0.column == c && !$0.descending } ?? false)
     }
 
-    /// A column's name, or "Column 2" for one without.
     public func columnTitle(_ c: Int) -> String { header[c].isEmpty ? Self.placeholder(column: c) : header[c] }
 
-    /// "Column 2": what an unnamed column is called.
     public static func placeholder(column c: Int) -> String { "Column \(c + 1)" }
 
     /// Tab (`step` 1), ⇧Tab (-1) or Return from a cell, by display row: the

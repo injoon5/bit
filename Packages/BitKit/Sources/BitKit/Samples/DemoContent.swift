@@ -44,7 +44,6 @@ extension Store {
             Use the switcher on the block to change its view, or its menu to remove it. Type /collection to add one.
             """)
 
-        // Writing: the everyday syntax.
         let writing = try await createPage(body: """
             # Writing in bit
             Every line is its own paragraph. Markdown shows as you type and hides when you move on: **bold**, *italic*, `code`, ==highlights==, and links to other pages like \(PageLink.markdown(id: winter.id, title: "Winter reading")). Dates like @\(today) link to that day's note. Tags like #demo are searchable.
@@ -75,7 +74,6 @@ extension Store {
             """)
         try await setIcon(writing.id, symbol: "pencil.and.ruler", color: IconColor.blue.rawValue)
 
-        // Tables and math.
         let tables = try await createPage(body: """
             # Tables and math
             Tables are plain pipe text underneath. Click a cell to edit it (on iPhone, tap it; tap the header row for columns). Tab moves on, and Tab past the last cell adds a row. Click a header to sort.
@@ -93,7 +91,6 @@ extension Store {
             """)
         try await setIcon(tables.id, symbol: "tablecells", color: IconColor.green.rawValue)
 
-        // Photos and files.
         if !images.isEmpty {
             var body = "# Photos and files\nPaste or drop images (on iPhone: the photo button above the keyboard). One image shows at its own shape:\n\(img(0))\nImages on consecutive lines make a gallery:\n"
             body += (1..<min(4, images.count + 1)).map { img($0) }.joined(separator: "\n") + "\n"
@@ -118,7 +115,6 @@ extension Store {
         try await setProp(trip.id, key: "Aliases", .multi(["Spring trip", "교토"]))
         try await setIcon(trip.id, symbol: "airplane", color: IconColor.teal.rawValue)
 
-        // Korean writing.
         let korean = try await createPage(body: """
             # 한국어로 쓰기
             bit은 한글 입력을 그대로 받아들입니다. 맞춤법 검사기가 자주 틀리는 표현을 알려 줍니다. 예를 들어 몇일 뒤에 만나자고 했는데 금새 잊어버렸다. 밑줄이 그어진 말을 눌러 고칠 수 있습니다.
@@ -158,7 +154,6 @@ extension Store {
         try await setPinned(start.id, true)
         try await move(start.id, toParent: nil, index: 0)
 
-        // Today's note says hello.
         let todayNote = try await dailyPage(today)
         try await updateBody(todayNote.id, body: todayNote.body + "Started with bit today. Begin at \(PageLink.markdown(id: start.id, title: SampleDocuments.Titles.demoStart)).\n")
         return true

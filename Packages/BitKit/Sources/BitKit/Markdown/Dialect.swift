@@ -43,7 +43,6 @@ public enum Dialect {
         return t.count >= 3
     }
 
-    /// A list item's nesting level: two columns of indent per level.
     static func listDepth(_ indent: Int) -> Int { indent / 2 }
 
     // MARK: - Plain text

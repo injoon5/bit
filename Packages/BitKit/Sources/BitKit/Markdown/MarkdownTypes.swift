@@ -20,7 +20,7 @@ public enum BlockKind: Sendable, Hashable {
     case codeFence
     /// A line inside a fenced block. Never parsed for inline syntax.
     case code
-    /// A GFM pipe-table line starting with `|` (D8). `TableBlocks` decides
+    /// A GFM pipe-table line starting with `|` (D8). `tableBlocks(in:)` decides
     /// whether consecutive rows form a real table (a delimiter row second).
     case tableRow
     /// `| --- | :-: |`

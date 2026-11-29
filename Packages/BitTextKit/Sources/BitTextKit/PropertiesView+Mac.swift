@@ -20,9 +20,9 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
     public var theme: EditorTheme = .mac { didSet { if theme != oldValue { rebuild() } } }
 
     private var grid = PropertyGrid()
-    private var items: [PropertyGrid.Item] { grid.items }
-    private var labels: [PropertyLabel] = []
-    private var cells: [ValueCell] = []
+    var items: [PropertyGrid.Item] { grid.items }
+    var labels: [PropertyLabel] = []
+    var cells: [ValueCell] = []
     private let add = HoverButton(symbol: "plus", title: "Add Property", help: "Add Property")
     private var cursorTracker: OverlayCursorTracker?
 
@@ -124,9 +124,11 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
 
     // MARK: - Reordering (3-2)
 
-    private var dragGhost: NSView?
-
-    private func makeGhost(_ rowRect: CGRect) -> NSView {
+    /// Row `index` lifted for a drag: its image as a ghost card over the grid,
+    /// the row dimmed under it, and the insertion line ready.
+    func liftRow(_ index: Int) -> NSView {
+        let h = Self.rowHeight
+        let rowRect = CGRect(x: 0, y: CGFloat(index) * h, width: bounds.width, height: h)
         let card = GhostCard(frame: rowRect.insetBy(dx: -6, dy: 0))
         let image = NSImageView(frame: CGRect(x: 6, y: 0, width: rowRect.width, height: rowRect.height))
         if let rep = bitmapImageRepForCachingDisplay(in: rowRect) {
@@ -136,39 +138,44 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
             image.image = i
         }
         card.addSubview(image)
+        addSubview(card)
+        labels[index].alphaValue = 0.3
+        cells[index].alphaValue = 0.3
+        addSubview(insertionLine)
         return card
     }
+
+    /// Moves the lifted row's ghost to `y` (its top) and shows where it would
+    /// land; returns that place (an index between rows, 0…count).
+    @discardableResult
+    func placeGhost(_ ghost: NSView, at y: CGFloat, from index: Int) -> Int {
+        let h = Self.rowHeight
+        ghost.frame.origin.y = min(max(-h / 2, y), CGFloat(items.count) * h - h / 2)
+        let target = min(items.count, max(0, Int(((ghost.frame.midY) / h).rounded())))
+        insertionLine.frame = CGRect(x: -4, y: CGFloat(target) * h - 3, width: bounds.width + 4, height: 6)
+        insertionLine.isHidden = target == index || target == index + 1
+        return target
+    }
+
     private let insertionLine = InsertionLineView()
 
     /// A label was dragged: follow the mouse with the row's image, show where
     /// it would land, and write the new order on release (Esc cancels).
     fileprivate func reorder(from index: Int, startingWith event: NSEvent) {
         guard grid.canReorder, index < items.count, let window else { return }
-        let h = Self.rowHeight
-        let rowRect = CGRect(x: 0, y: CGFloat(index) * h, width: bounds.width, height: h)
-        let ghost = makeGhost(rowRect)
-        addSubview(ghost)
-        dragGhost = ghost
-        labels[index].alphaValue = 0.3
-        cells[index].alphaValue = 0.3
-        addSubview(insertionLine)
+        let ghost = liftRow(index)
         NSCursor.closedHand.push()
         defer {
             NSCursor.pop()
             ghost.removeFromSuperview()
-            dragGhost = nil
             insertionLine.removeFromSuperview()
             labels.forEach { $0.alphaValue = 1 }
             cells.forEach { $0.alphaValue = 1 }
         }
-        let grabOffset = convert(event.locationInWindow, from: nil).y - rowRect.minY
+        let grabOffset = convert(event.locationInWindow, from: nil).y - CGFloat(index) * Self.rowHeight
         var target = index
         func track(_ e: NSEvent) {
-            let y = convert(e.locationInWindow, from: nil).y
-            ghost.frame.origin.y = min(max(-h / 2, y - grabOffset), CGFloat(items.count) * h - h / 2)
-            target = min(items.count, max(0, Int(((ghost.frame.midY) / h).rounded())))
-            insertionLine.frame = CGRect(x: -4, y: CGFloat(target) * h - 3, width: bounds.width + 4, height: 6)
-            insertionLine.isHidden = target == index || target == index + 1
+            target = placeGhost(ghost, at: convert(e.locationInWindow, from: nil).y - grabOffset, from: index)
         }
         track(event)
         while let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) {
@@ -233,11 +240,11 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
     }
 
     private var newPropertyType: NSPopUpButton?
-    private var registryForAsk: [PropertyInfo] = []
+    var registryForAsk: [PropertyInfo] = []
 
     /// A stock sheet: the name (a combo box that completes from the vault's
     /// properties; choosing a known one sets its type) and the type.
-    private func askNewProperty(type: PropType?) {
+    func askNewProperty(type: PropType?) {
         guard let window else { return }
         registryForAsk = grid.suggestions()
         let alert = NSAlert()
@@ -281,7 +288,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
     }
 
     /// A known name typed or picked: its type (the one the vault uses most).
-    private func presetType(for name: String) {
+    func presetType(for name: String) {
         guard let menu = newPropertyType,
               let info = registryForAsk.first(where: { $0.id == name.trimmingCharacters(in: .whitespaces).lowercased() }),
               let i = PropType.allCases.firstIndex(of: info.type) else { return }
@@ -297,50 +304,6 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
     public func controlTextDidChange(_ obj: Notification) {
         guard let box = obj.object as? NSComboBox else { return }
         presetType(for: box.stringValue)
-    }
-
-    /// Screenshots (`-BitShow propreorder|addproperty`): a row lifted mid-drag
-    /// over the gap it would land in, or the Add Property sheet with `name` typed.
-    @_spi(Checks) public func showForScreenshot(_ what: String, name: String = "Ta") {
-        layoutSubtreeIfNeeded()
-        if what == "addproperty" {
-            askNewProperty(type: nil)
-            guard let alert = window?.attachedSheet, let box = Self.find(NSComboBox.self, in: alert.contentView) else { return }
-            box.stringValue = name
-            // What typing does: the completion, then the type of the name it completes to.
-            if let match = registryForAsk.first(where: { $0.name.lowercased().hasPrefix(name.lowercased()) }) {
-                box.stringValue = match.name
-                presetType(for: match.name)
-                if let editor = alert.fieldEditor(false, for: box) as? NSTextView {
-                    editor.setSelectedRange(NSRange(location: (name as NSString).length, length: (match.name as NSString).length - (name as NSString).length))
-                }
-            }
-            return
-        }
-        guard what == "propreorder", items.count > 2 else { return }
-        let h = Self.rowHeight
-        let rowRect = CGRect(x: 0, y: 0, width: bounds.width, height: h)
-        let ghost = makeGhost(rowRect)
-        ghost.frame.origin.y = h * 1.55
-        addSubview(ghost)
-        labels[0].alphaValue = 0.3
-        cells[0].alphaValue = 0.3
-        insertionLine.frame = CGRect(x: -4, y: 2 * h - 3, width: bounds.width + 4, height: 6)
-        addSubview(insertionLine)
-    }
-
-    static func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
-        guard let view else { return nil }
-        if let v = view as? T { return v }
-        for s in view.subviews { if let f = find(type, in: s) { return f } }
-        return nil
-    }
-
-    /// `-BitShow cursors`.
-    @_spi(Checks) public func probeCursors(_ report: (String, NSView, NSPoint) -> Void) {
-        if let label = labels.first { report("label", label, NSPoint(x: label.bounds.maxX - 6, y: label.bounds.midY)) }
-        for (n, cell) in cells.enumerated() { report("value\(n)", cell, NSPoint(x: 20, y: cell.bounds.midY)) }
-        report("gap", self, NSPoint(x: Self.labelWidth - 7, y: Self.rowHeight / 2))
     }
 }
 

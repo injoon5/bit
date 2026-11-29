@@ -532,19 +532,4 @@ private final class CellView: NSTableCellView {
         field.frame = CGRect(x: padding, y: ((bounds.height - h) / 2).rounded(), width: bounds.width - 2 * padding, height: h)
     }
 }
-
-/// What the app's table self-test (`-BitShow tabletest`) and cursor check look at.
-@_spi(Checks) public protocol CheckableTable: NSView {
-    var tableView: NSTableView { get }
-    var editingPosition: (row: Int, column: Int)? { get }
-}
-
-extension BitTableView: CheckableTable {
-    var editingPosition: (row: Int, column: Int)? { editingCell.map { ($0.row, $0.column) } }
-}
-
-extension BitTextView {
-    /// The table views laid over this text, in document order.
-    @_spi(Checks) public var checkableTables: [any CheckableTable] { tableViews }
-}
 #endif

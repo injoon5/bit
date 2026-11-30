@@ -790,7 +790,12 @@ public actor Store {
                         .joined(separator: " AND "))
                 ORDER BY updatedAt DESC LIMIT 100
                 """, arguments: StatementArguments(terms.map(like) + tagArgs)).map { ($0["id"], $0["body"], $0["title"], $0["props"]) }
-        let summaries = Dictionary(try fetchSummaries(db).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Only the matches' summaries (perf audit): every page's took half a 5,000-page search.
+        let ids = Array(Set(rows.map(\.0) + propRows.map(\.0)))
+        let summaries = ids.isEmpty ? [:] : Dictionary(try PageSummary.fetchAll(db, sql: """
+            SELECT \(PageSummary.columns) FROM page WHERE trashedAt IS NULL AND kind != 'template'
+              AND id IN (\(ids.map { _ in "?" }.joined(separator: ",")))
+            """, arguments: StatementArguments(ids)).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var results: [SearchResult] = []
         var seen = Set(rows.map(\.0))
         for (id, _, title, json) in propRows where !seen.contains(id) {
@@ -804,15 +809,19 @@ public actor Store {
             let snippet = hit.map { "\(name!): \($0.value.display)" } ?? ""
             results.append(SearchResult(summary: s, snippet: snippet, titleMatch: !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))
         }
+        // A body hit's snippet is made only if it's among the results kept (perf audit: up to 400 were made).
+        var bodies: [String: String] = [:]
         for (id, body, title) in rows {
             guard let s = summaries[id] else { continue }
             let titleMatch = !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }
-            let snippet = titleMatch ? "" : PageText.snippet(body, matching: terms.max(by: { $0.count < $1.count }) ?? tags.first.map { "#" + $0 } ?? "")
-            results.append(SearchResult(summary: s, snippet: snippet, titleMatch: titleMatch))
+            if !titleMatch { bodies[id] = body }
+            results.append(SearchResult(summary: s, snippet: "", titleMatch: titleMatch))
         }
         // Stable: title matches first, otherwise keep recency.
-        let ordered = results.filter(\.titleMatch) + results.filter { !$0.titleMatch }
-        return Array(ordered.prefix(limit))
+        var kept = Array((results.filter(\.titleMatch) + results.filter { !$0.titleMatch }).prefix(limit))
+        let needle = terms.max(by: { $0.count < $1.count }) ?? tags.first.map { "#" + $0 } ?? ""
+        for i in kept.indices { if let body = bodies[kept[i].id] { kept[i].snippet = PageText.snippet(body, matching: needle) } }
+        return kept
     }
 }
 

@@ -6,10 +6,10 @@ import BitKit
 /// M0 measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
 /// or Debug ▸ Run Editor Benchmarks. Prints one JSON report (`BITBENCH-BEGIN`).
 final class MacBench {
-    private let wc: MainWindowController
-    private let report = BenchReport()
-    private var tv: BitTextView { wc.editor.textView }
-    private var scrollView: NSScrollView { wc.editor.scrollView }
+    let wc: MainWindowController
+    let report = BenchReport()
+    var tv: BitTextView { wc.editor.textView }
+    var scrollView: NSScrollView { wc.editor.scrollView }
 
     init(window: MainWindowController) { wc = window }
 
@@ -18,6 +18,7 @@ final class MacBench {
 
     func run(_ which: Set<String>) async {
         report.set("font", tv.theme.font.rawValue)
+        if which.contains("launch") { launchMark() }
         benchLog("start \(which.sorted())")
         await frames(10)
         benchLog("frames ok")
@@ -32,6 +33,7 @@ final class MacBench {
         if which.contains("collection") { await collection() }
         if which.contains("journal") { await journal() }
         if which.contains("imagescroll") { await imageScroll() }
+        await runAudit(which)
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
         report.emit()
@@ -167,7 +169,7 @@ final class MacBench {
 
     // MARK: - Scrolling
 
-    private func scrollSweep(key: String = "scrollSweep") async {
+    func scrollSweep(key: String = "scrollSweep") async {
         benchLog(key)
         tv.scrollToBeginningOfDocument(nil)
         await frames(3)
@@ -665,7 +667,7 @@ final class MacBench {
     // MARK: - Helpers
 
     /// Lets n "frames" pass: forced layout + display, then a short sleep for the run loop.
-    private func frames(_ n: Int) async {
+    func frames(_ n: Int) async {
         for _ in 0..<n {
             tv.window?.layoutIfNeeded()
             tv.window?.displayIfNeeded()

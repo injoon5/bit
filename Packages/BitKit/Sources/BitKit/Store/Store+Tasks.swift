@@ -159,10 +159,15 @@ extension Store {
             let dates = schema.filter { $0.type == .date }
             guard !dates.isEmpty else { continue }
             let canBeDone = Self.canMarkDone(schema)
-            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')",
-                                         arguments: [c.id]) {
-                guard let d = dates.lazy.compactMap({ row.props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
-                out.append((TaskItem(page: PageSummary(row), line: -1, text: row.displayTitle, due: d, checked: isDone(row, schema: schema),
+            // A row's summary and properties only (perf audit): decoding whole pages (body, lineage,
+            // clocks) cost ~50 µs a row, and the Tasks and agenda observations run this on every write.
+            for row in try Row.fetchAll(db, sql: """
+                SELECT \(PageSummary.columns), props FROM page WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')
+                """, arguments: [c.id]) {
+                let props = try JSONDecoder().decode([String: PropValue].self, from: Data((row["props"] as String).utf8))
+                guard let d = dates.lazy.compactMap({ props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
+                let summary = try PageSummary(row: row)
+                out.append((TaskItem(page: summary, line: -1, text: summary.displayTitle, due: d, checked: isDone(props, schema: schema),
                                      collection: c.displayTitle), canBeDone))
             }
         }

@@ -32,13 +32,21 @@ final class PageFooterView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The height for a width, solved once per content and width: the
+    /// document lays out on every text-height change while a page opens,
+    /// and each Auto Layout solve of a long footer cost tens of ms (perf audit).
     func fittingHeight(width: CGFloat) -> CGFloat {
+        if let cached = fitted, abs(cached.width - width) < 0.5 { return cached.height }
         frame.size.width = width
         layoutSubtreeIfNeeded()
-        return stack.fittingSize.height + 8
+        let height = stack.fittingSize.height + 8
+        fitted = (width, height)
+        return height
     }
+    private var fitted: (width: CGFloat, height: CGFloat)?
 
     func show(_ content: PageFooterModel.Content) {
+        fitted = nil
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         agenda = content.agenda ?? []
         mentions = content.mentions

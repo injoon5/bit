@@ -59,6 +59,8 @@ enum App {
         if journal > 0, store.journalDays().count < journal {
             try? await store.seedJournal(days: journal)
         }
+        // The perf audit's big vault (`-BitSeedPages 5000`).
+        if options.seedPages > 0 { try? await store.seedVault(pages: options.seedPages) }
         try? await store.purgeTrash(olderThan: Trash.retentionDays)
     }
 

@@ -161,6 +161,10 @@ public final class BitTextView: UITextView {
     /// only estimates, so finish it first. Location 0 is "go to top" (M0-14:
     /// the stock call doesn't scroll back to the start on TextKit 2).
     override public func scrollRangeToVisible(_ range: NSRange) {
+        if !isScrollEnabled {
+            revealInEnclosingScroller(range)
+            return
+        }
         if range.location == 0 && range.length == 0 {
             scrollToTop()
             return
@@ -179,6 +183,18 @@ public final class BitTextView: UITextView {
             }
         }
         super.scrollRangeToVisible(range)
+    }
+
+    /// A text that doesn't scroll itself (a collection page's text, a journal
+    /// day) lives in a list: Find's match, or a command's caret, is brought into
+    /// view by that list.
+    private func revealInEnclosingScroller(_ range: NSRange) {
+        var view = superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let scroller = view as? UIScrollView, let r = textRange(range.location..<NSMaxRange(range)) else { return }
+        let rect = range.length == 0 ? caretRect(for: r.start) : firstRect(for: r)
+        guard !rect.isNull, !rect.isInfinite else { return }
+        scroller.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -24), to: scroller), animated: false)
     }
 
     private func textRange(_ r: Range<Int>) -> UITextRange? {

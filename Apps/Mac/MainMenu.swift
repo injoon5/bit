@@ -60,6 +60,8 @@ enum MainMenu {
 
     private static func fileMenu() -> NSMenu {
         let file = NSMenu(title: "File")
+        // Open on <Device> appears after Open in Split View while a device is near (M9-4).
+        file.delegate = Nearby.FileMenuDelegate.shared
         file.addItem(withTitle: "New Page", action: #selector(MainWindowController.newPage(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "n")
             .keyEquivalentModifierMask = [.command, .option]

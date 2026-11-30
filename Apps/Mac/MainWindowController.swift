@@ -355,6 +355,43 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
         // Only there when there's somewhere to go.
         historyItem?.isHidden = back.isEmpty && forward.isEmpty
+        updateHandoff()
+    }
+
+    // MARK: - Handoff (M9-5)
+
+    /// The window's place as a Handoff activity (current while the window is key,
+    /// as AppKit does for a responder's activity); a template or a saved search isn't offered.
+    private func updateHandoff() {
+        let kind = pageId.flatMap { App.store.summary($0)?.kind }
+        guard let place = location, kind != .template, kind != .search else {
+            userActivity?.invalidate()
+            userActivity = nil
+            return
+        }
+        if let a = userActivity, Nearby.place(of: a)?.0 == place {
+            a.title = place.title ?? kind.flatMap { _ in pageId.flatMap { App.store.summary($0)?.displayTitle } }
+            a.needsSave = true
+            return
+        }
+        userActivity?.invalidate()
+        let a = Nearby.activity(for: place)
+        a.needsSave = true
+        userActivity = a
+        if window?.isKeyWindow == true { a.becomeCurrent() }
+    }
+
+    /// What Handoff sends, asked for when it saves: the place and the caret's line.
+    override func updateUserActivityState(_ activity: NSUserActivity) {
+        guard let place = location else { return }
+        let line = place.pageId != nil && editor.session?.pageId == place.pageId ? Nearby.caretLine(editor.textView) : nil
+        activity.addUserInfoEntries(from: Nearby.userInfo(place, line: line))
+        super.updateUserActivityState(activity)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        userActivity?.needsSave = true
+        userActivity?.becomeCurrent()
     }
 
     @objc func goBack(_ sender: Any?) {

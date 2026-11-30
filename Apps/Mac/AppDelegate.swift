@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.mainMenu = MainMenu.build()
         AppSetup.install()
+        Nearby.install()
         MacCollectionPane.openInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         // A page link's token (M6-5) opens its page in the key window.
         CollectionSupport.openPage = { id in
@@ -167,6 +168,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func exportAllMarkdown(_ sender: Any?) {
         MarkdownExportFlow.run(rootId: nil, name: Export.allName, window: NSApp.mainWindow)
+    }
+
+    // MARK: - Handoff (M9-5)
+
+    func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
+        userActivityType == Nearby.activityType
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard let (place, line) = Nearby.place(of: userActivity) else { return false }
+        Nearby.open(place, line: line, activate: true)
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

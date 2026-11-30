@@ -273,7 +273,11 @@ final class CollectionViewController: UICollectionViewController {
         tableLayout.invalidateLayout()
         collectionView.reloadData()
         setNeedsUpdateContentUnavailableConfiguration()
+        onApply?()
     }
+
+    /// Each refresh from the store, applied (the `collection` bench's edit round trip).
+    var onApply: (() -> Void)?
 
     /// Stock empty states: no pages yet, or none that pass the filters.
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {

@@ -86,11 +86,6 @@ extension Store {
         try await pool.write { db in
             for id in opIds {
                 try db.execute(sql: "UPDATE outbox SET sentAt = ? WHERE opId = ?", arguments: [Date(), id])
-                // Other devices may have this body soon: a merge base candidate (M9-c).
-                if let row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [id]),
-                   row.entity == "page", case .string(let body)? = row.fields["body"] {
-                    try Self.rememberBody(row.entityId, hlc: row.hlc, body: body, vv: BodyLineage.decode(row.fields[BodyLineage.field]), db: db)
-                }
             }
         }
     }
@@ -197,8 +192,8 @@ extension Store {
                    let after = try Self.changeNumber(entity, op.id, db: db), after != before {
                     let origin: String
                     switch source { case .server: origin = op.device; case .peer(let p): origin = p }
-                    try db.execute(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?",
-                                   arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
+                    try db.cachedStatement(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?")
+                        .execute(arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
                 }
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
@@ -212,7 +207,7 @@ extension Store {
     }
 
     static func changeNumber(_ entity: String, _ id: String, db: Database) throws -> Int64? {
-        try Int64.fetchOne(db, sql: "SELECT seq FROM peer_change WHERE entity = ? AND id = ?", arguments: [entity, id])
+        try Int64.fetchOne(db.cachedStatement(sql: "SELECT seq FROM peer_change WHERE entity = ? AND id = ?"), arguments: [entity, id])
     }
 
     /// How far this device has applied the server's log (acks of our own ops
@@ -517,8 +512,9 @@ extension Store {
     static func rememberBody(_ id: String, hlc: String, body: String, vv: BodyLineage.VV?, db: Database) throws {
         let lineage = try vv.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         try db.execute(sql: "INSERT OR IGNORE INTO body_history(pageId, hlc, body, vv) VALUES (?, ?, ?, ?)", arguments: [id, hlc, body, lineage])
+        // (A range on the primary key: the 65th newest and older.)
         try db.execute(sql: """
-            DELETE FROM body_history WHERE pageId = ? AND hlc NOT IN (SELECT hlc FROM body_history WHERE pageId = ? ORDER BY hlc DESC LIMIT 64)
+            DELETE FROM body_history WHERE pageId = ? AND hlc <= (SELECT hlc FROM body_history WHERE pageId = ? ORDER BY hlc DESC LIMIT 1 OFFSET 64)
             """, arguments: [id, id])
     }
 

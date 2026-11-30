@@ -23,6 +23,8 @@ public actor PeerSession {
     private var started = false
     private var closed = false
     private var known: Store.PeerKnown = [:]
+    /// How far the device has applied the server's log (it says so in its hello and acks).
+    private var peerLastSeq: Int
     private var blobWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     private var onOpen: (@Sendable (String, Int?) -> Void)?
     private var log: (@Sendable (String) -> Void)?
@@ -31,6 +33,7 @@ public actor PeerSession {
         self.store = store
         self.peer = peer
         self.send = send
+        peerLastSeq = peer.lastSeq ?? 0
     }
 
     /// An `open` signal from the device (M9-4): the page id and the caret's line.
@@ -48,7 +51,7 @@ public actor PeerSession {
     /// Sends changes not sent yet, if no batch is waiting for its ack.
     public func push() async {
         while started, !closed, !inFlight {
-            let batch = store.peerChanges(after: sentUpTo, known: known)
+            let batch = store.peerChanges(after: sentUpTo, for: peer.device, known: known, serverSeq: peerLastSeq)
             guard batch.upTo > sentUpTo else { return }
             if batch.ops.isEmpty {
                 // All of it came from this device: it has it.
@@ -80,13 +83,23 @@ public actor PeerSession {
                     for key in op.fields.keys { known[op.id, default: [:]][key] = op.hlc }
                 }
             }
+            // A page whose last state the device was sent already has everything here now but
+            // what a merge here made: nothing of it goes back (M9-c; before, every field the
+            // device hadn't sent on this connection echoed back after each edit).
+            let pages = Set(ops.filter { $0.entity == "page" }.map(\.id))
+            let before = store.peerSeqs(pages)
             let r = try await store.applyPeer(ops, from: peer.device)
+            let madeHere = Set(r.merged + r.rehomed)
+            for id in pages where (before[id].map { $0 <= sentUpTo } ?? true) && !madeHere.contains(id) {
+                for (key, clock) in store.peerClocks(id) { known[id, default: [:]][key] = clock }
+            }
             log?("peer \(peer.device): applied \(ops.count) ops up to \(upTo) merged=\(r.merged.count) conflicts=\(r.conflicts)")
-            guard await send(.ack(upTo: upTo)) else { close(); return }
+            guard await send(.ack(upTo: upTo, seq: store.lastSeq)) else { close(); return }
             // A merge made something new for the device.
             if !r.merged.isEmpty || !r.recovered.isEmpty || !r.rehomed.isEmpty { await push() }
-        case .ack(let upTo):
+        case .ack(let upTo, let seq):
             inFlight = false
+            if let seq { peerLastSeq = max(peerLastSeq, seq) }
             if upTo > store.peerWatermark(peer.device) { try await store.setPeerWatermark(peer.device, upTo) }
             await push()
         case .blobGet(let sha):

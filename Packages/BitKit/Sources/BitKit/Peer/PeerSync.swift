@@ -331,7 +331,9 @@ public actor PeerSync {
             return
         }
         // Hello first, both ways.
-        guard await Self.write(c, .hello(config.hello)), let first = try? await Self.read(c), case .hello(let hello) = first,
+        var hello = config.hello
+        hello.lastSeq = store.lastSeq
+        guard await Self.write(c, .hello(hello)), let first = try? await Self.read(c), case .hello(let hello) = first,
               hello.v == 1, hello.device != config.hello.device, expected == nil || hello.device == expected else {
             log?("peers: no hello from \(expected ?? "a connection")")
             c.cancel()

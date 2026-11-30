@@ -182,12 +182,21 @@ extension Store {
                     try Self.removeFromOutbox(op.opId, onServer: true, db: db)
                     continue
                 }
+                let entity = op.entity == "revision" ? "revision" : "page"
+                let before = source == .server ? try Self.changeNumber(entity, op.id, db: db) : nil
+                let merges = result.merged.count + result.recovered.count
                 if op.entity == "revision" {
                     try Self.applyRevisionOp(op, db: db)
                 } else {
                     try self.applyPageOp(op, hlc: hlc, source: source, db: db, result: &result)
                 }
                 result.applied += 1
+                // The server's op made this change (nothing of ours in it): a peer that has applied
+                // this seq has it (M9-c).
+                if source == .server, let seq = op.seq, result.merged.count + result.recovered.count == merges,
+                   let after = try Self.changeNumber(entity, op.id, db: db), after != before {
+                    try db.execute(sql: "UPDATE peer_change SET serverSeq = ? WHERE entity = ? AND id = ?", arguments: [seq, entity, op.id])
+                }
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
             try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
@@ -197,6 +206,10 @@ extension Store {
         // A merge result is a new local op: let the engine send it.
         if !result.merged.isEmpty || !result.recovered.isEmpty || !result.rehomed.isEmpty { localChangesContinuation.yield() }
         return result
+    }
+
+    static func changeNumber(_ entity: String, _ id: String, db: Database) throws -> Int64? {
+        try Int64.fetchOne(db, sql: "SELECT seq FROM peer_change WHERE entity = ? AND id = ?", arguments: [entity, id])
     }
 
     /// How far this device has applied the server's log (acks of our own ops

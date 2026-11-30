@@ -232,7 +232,11 @@ final class SimPeerLink {
         self.b = b
     }
 
-    private static func hello(_ s: Store) -> PeerHello { PeerHello(device: s.deviceId, serverDevice: nil, name: s.deviceId) }
+    private static func hello(_ s: Store) -> PeerHello {
+        var h = PeerHello(device: s.deviceId, serverDevice: nil, name: s.deviceId)
+        h.lastSeq = s.lastSeq
+        return h
+    }
 
     func connect() async {
         guard !up else { return }

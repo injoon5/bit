@@ -1000,6 +1000,20 @@ public final class BitTextView: UITextView {
         return t.indicator
     }
 
+    /// The drop bar as a drag of the image at `from` over `to` shows it, for a screenshot (`-BitShow gallerydrop`).
+    @_spi(Checks) public func showImageDrop(from: CGPoint, to: CGPoint) {
+        guard let hit = imageHit(at: from), let t = imageDropTarget(at: to, moving: hit.line) else { return }
+        imageDrag.showIndicator(t.indicator, in: self)
+        selectImageForCheck(hit)
+    }
+
+    private func selectImageForCheck(_ hit: ImageHit) {
+        if imageOutline.superview == nil { setUpImageSelection() }
+        addSubview(imageOutline)
+        imageOutline.frame = hit.rect.insetBy(dx: -3, dy: -3)
+        imageOutline.alpha = 0.6
+    }
+
     @_spi(Checks) public func drawnGalleries() -> [Int] {
         engine.attachmentRuns.map { run in
             (engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? [String])?.count ?? -1
@@ -1017,6 +1031,11 @@ public final class BitTextView: UITextView {
             let line: Int
             weak var view: BitTextView?
             init(line: Int, view: BitTextView) { self.line = line; self.view = view }
+        }
+
+        func showIndicator(_ rect: CGRect, in view: BitTextView) {
+            view.addSubview(indicator)
+            indicator.frame = rect
         }
 
         func install(on view: BitTextView) {

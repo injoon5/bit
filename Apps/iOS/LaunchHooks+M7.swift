@@ -8,11 +8,12 @@ import BitKit
 ///   second section's single image into the first gallery, then undoes both (logs `BITCHECK gallerymove:`)
 /// - `headings`: makes "Trip plan" (headings, a link to its own heading) and "Heading links" (links to
 ///   Trip plan's headings) once, and opens "Heading links"; `headingcomplete` also types `[[Trip plan#d` there
+/// - `gallerydrop`: on "Photos", the drop bar a drag of the first gallery's first image shows past its third
 /// - `photos`: makes "Photos" once (single images with captions, galleries, set widths) and opens it;
 ///   later launches on the same store reach it with `-BitPage Photos` (the `pagescroll` bench)
 @MainActor
 enum M7Show {
-    static let shows: Set<String> = ["revert", "photos", "gallerymove", "headings", "headingcomplete"]
+    static let shows: Set<String> = ["revert", "photos", "gallerymove", "gallerydrop", "headings", "headingcomplete"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         if what == "headings" || what == "headingcomplete" {
@@ -28,11 +29,19 @@ enum M7Show {
             }
             return
         }
-        if what == "photos" || what == "gallerymove" {
+        if what == "photos" || what == "gallerymove" || what == "gallerydrop" {
             let id = await photosPage()
             let editor = EditorViewController(pageId: id)
             library.navigationController?.pushViewController(editor, animated: false)
             if what == "gallerymove" { await checkGalleryMove(editor) }
+            if what == "gallerydrop" {
+                try? await Task.sleep(for: .milliseconds(800))
+                let tv = editor.textView
+                let src = tv.attachmentSources()
+                if src.count > 3, let a = tv.attachmentRect(src[1]), let c = tv.attachmentRect(src[3]) {
+                    tv.showImageDrop(from: CGPoint(x: a.midX, y: a.midY), to: CGPoint(x: c.maxX - 4, y: c.midY))
+                }
+            }
             return
         }
         guard let sample = App.page(matching: SampleDocuments.Titles.sample) else { return }

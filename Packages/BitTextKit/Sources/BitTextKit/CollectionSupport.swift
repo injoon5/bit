@@ -528,10 +528,15 @@ public enum CollectionSupport {
                                    set: @escaping (PropValue?) -> Void) -> UIMenu {
         let chosen = Set(value?.strings ?? [])
         let multi = def.type == .multiSelect
-        let options = choices(def, value: value).map { o in
-            UIAction(title: o, attributes: multi ? .keepsMenuPresented : [], state: chosen.contains(o) ? .on : .off) { _ in
-                set(def.choosing(o, in: value))
-            }
+        // Made when the menu opens, not with the cell: a Tags column's choices
+        // read every tag in the store, which made each row of a big table
+        // query the database while scrolling (audit: 67 % of a 5,000-row sweep).
+        let options = UIDeferredMenuElement.uncached { done in
+            done(choices(def, value: value).map { o in
+                UIAction(title: o, attributes: multi ? .keepsMenuPresented : [], state: chosen.contains(o) ? .on : .off) { _ in
+                    set(def.choosing(o, in: value))
+                }
+            })
         }
         let new = UIAction(title: "New Option…", image: UIImage(systemName: "plus")) { _ in
             ask(Prompt("New Option")) { name in
@@ -541,7 +546,7 @@ public enum CollectionSupport {
                 set(def.adding(n, to: value))
             }
         }
-        return UIMenu(title: def.name, children: [UIMenu(options: .displayInline, children: options), new])
+        return UIMenu(title: def.name, children: [UIMenu(options: .displayInline, children: [options]), new])
     }
     #endif
 

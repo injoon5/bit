@@ -12,6 +12,15 @@ public protocol EmbedView: AnyObject {
     var sideMargins: (left: CGFloat, right: CGFloat) { get set }
     var onHeightChange: (() -> Void)? { get set }
     func fittingHeight(width: CGFloat) -> CGFloat
+    /// Around a value field's resign in the view: the text view refuses the
+    /// focus UIKit hands it then (as for tables, M4-1).
+    var onFieldResigning: ((Bool) -> Void)? { get set }
+    /// Asks the text view to scroll a rect (in the view's coordinates) into view.
+    var onReveal: ((CGRect) -> Void)? { get set }
+    /// Show another view: the block's `view=` is rewritten (one undo step, as on the Mac).
+    var onChangeView: ((String) -> Void)? { get set }
+    /// Remove the block from the page.
+    var onRemove: (() -> Void)? { get set }
 }
 
 /// The iPhone editor: a stock `UITextView` on TextKit 2 with live preview.
@@ -41,6 +50,10 @@ public final class BitTextView: UITextView {
     var embedHeights: [String: CGFloat] = [:]
     private let proxy = DelegateProxy()
     private let tapHandler = TapHandler()
+    private let pasteHandler = PasteHandler()
+    /// A markdown file pasted or dropped (M6-7): the app makes it a page and
+    /// returns the text to put in its place (the page's link); nil inserts it as usual.
+    public var importMarkdownFile: (@MainActor (NSItemProvider) async -> String?)?
     private var isApplying = false
     private var lastCaret = 0
 
@@ -55,6 +68,8 @@ public final class BitTextView: UITextView {
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
+        pasteHandler.owner = self
+        pasteDelegate = pasteHandler
         configure()
         installSpelling()
     }
@@ -290,7 +305,8 @@ public final class BitTextView: UITextView {
     /// Taps and presses on a table belong to the table; scrolling still passes through.
     override public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g.view === self, !(g is UIPanGestureRecognizer),
-           tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) }) {
+           tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) })
+            || embedViews.contains(where: { $0.frame.contains(g.location(in: self)) }) {
             return false
         }
         return super.gestureRecognizerShouldBegin(g)
@@ -320,12 +336,34 @@ public final class BitTextView: UITextView {
                 guard let self, let v else { return }
                 self.embedMeasured(key, height: v.fittingHeight(width: width))
             }
+            v.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
+            v.onChangeView = { [weak self] view in self?.rewriteEmbed(at: n, view: view) }
+            v.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            v.onReveal = { [weak self, weak v] rect in
+                guard let self, let v else { return }
+                self.scrollRectToVisible(v.convert(rect, to: self), animated: true)
+            }
             if embedHeights[key] == nil { v.onHeightChange?() }
             // Edge to edge; the view lines its content up with the text itself.
             guard let frame = embedFrame(block, x: 0, width: bounds.width) else { continue }
             if v.frame != frame { v.frame = frame }
             v.sideMargins = (textContainerInset.left, textContainerInset.right)
         }
+    }
+
+    private func rewriteEmbed(at n: Int, view: String) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        let r = blocks[n].range
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count),
+                     with: CollectionEmbed.markdown(collection: blocks[n].collectionId, view: view), actionName: "Change View")
+    }
+
+    private func removeEmbed(at n: Int) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        let r = deletionRange(of: blocks[n].range)
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Remove Collection View")
     }
 
     /// Edits the storage directly, with our own undo (M3-10). UIKit's
@@ -579,6 +617,8 @@ public final class BitTextView: UITextView {
     @objc private func keyForwardDeleteAtTable() {}
 
     override public func paste(_ sender: Any?) {
+        // `.md` files: through the paste delegate, which makes them pages (M6-7).
+        if importMarkdownFile != nil, UIPasteboard.general.itemProviders.contains(where: PasteHandler.isMarkdownFile) { return super.paste(sender) }
         if insertPastedAttachments() { return }
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         insertText(Self.cleanPastedText(s))
@@ -625,6 +665,7 @@ public final class BitTextView: UITextView {
         switch engine.target(at: index) {
         case .page(let id)?: return .page(id)
         case .date(let iso)?: return .date(iso)
+        case .tag(let tag)? where callbacks.openTag != nil: return .tag(tag)
         default: return nil   // a checkbox counts where it's drawn (above), not by its characters
         }
     }
@@ -721,6 +762,29 @@ public final class BitTextView: UITextView {
     /// A tap recognizer that only begins on a link, date chip, checkbox or
     /// attachment. The text view's own taps wait for it to fail, so those taps
     /// don't move the caret or bring up the keyboard.
+    /// Pastes and drops of `.md` files (M6-7); everything else as UIKit does it.
+    private final class PasteHandler: NSObject, UITextPasteDelegate {
+        weak var owner: BitTextView?
+
+        static func isMarkdownFile(_ p: NSItemProvider) -> Bool {
+            let name = (p.suggestedName ?? "").lowercased()
+            return name.hasSuffix(".md") || name.hasSuffix(".markdown")
+                || p.registeredContentTypes.contains { $0.preferredFilenameExtension == "md" || $0.identifier == "net.daringfireball.markdown" }
+        }
+
+        func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+                                              transform item: any UITextPasteItem) {
+            guard let owner, let importer = owner.importMarkdownFile, Self.isMarkdownFile(item.itemProvider) else { return item.setDefaultResult() }
+            let provider = item.itemProvider
+            // The link goes on a line of its own.
+            let at = owner.selectedRange.location
+            let midLine = at > 0 && (owner.text as NSString).character(at: at - 1) != 0x0A
+            Task { @MainActor in
+                if let text = await importer(provider) { item.setResult(string: (midLine ? "\n" : "") + text) } else { item.setDefaultResult() }
+            }
+        }
+    }
+
     private final class TapHandler: NSObject, UIGestureRecognizerDelegate {
         weak var view: BitTextView?
         let recognizer = UITapGestureRecognizer()

@@ -3,10 +3,18 @@ import BitKit
 import BitTextKit
 
 /// Results for the toolbar search field (design 07): recents when empty, then
-/// fuzzy title matches (with 초성) and full-text hits with a snippet.
+/// fuzzy title matches (with 초성) and full-text hits with a snippet. `#`
+/// alone lists every tag with its page count (M6-6; `#ta` the tags starting
+/// so, above the pages); a tag row searches it. Save Search keeps the query
+/// as a saved search (M6-8).
 final class SearchResultsViewController: UICollectionViewController, UISearchResultsUpdating, UISearchControllerDelegate {
     private let onOpen: (String) -> Void
     private var results: [SearchResult] = []
+    private var tags: [TagCount] = []
+    private var canSave = false
+    private weak var searchController: UISearchController?
+    private static let saveItem = "save:"
+    private static let tagPrefix = "tag:"
     private var tree = PageTree([])
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
 
@@ -34,8 +42,26 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
             content.secondaryTextProperties.numberOfLines = 2
             cell.contentConfiguration = content
         }
+        let tagCell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+            guard let self, let t = tags.first(where: { Self.tagPrefix + $0.id == id }) else { return }
+            var content = UIListContentConfiguration.valueCell()
+            content.text = "#" + t.tag
+            content.secondaryText = t.count == 1 ? "1 page" : "\(t.count) pages"
+            cell.contentConfiguration = content
+        }
+        let saveCell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, _ in
+            var content = UIListContentConfiguration.cell()
+            content.text = "Save Search"
+            content.textProperties.color = .tintColor
+            content.image = UIImage(systemName: "plus.magnifyingglass")
+            content.imageProperties.tintColor = .tintColor
+            cell.contentConfiguration = content
+            cell.accessibilityHint = "Keeps this search in the Library"
+        }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, id in
-            cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: id)
+            if id == Self.saveItem { return cv.dequeueConfiguredReusableCell(using: saveCell, for: ip, item: id) }
+            if id.hasPrefix(Self.tagPrefix) { return cv.dequeueConfiguredReusableCell(using: tagCell, for: ip, item: id) }
+            return cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: id)
         }
     }
 
@@ -63,6 +89,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     }
 
     func updateSearchResults(for searchController: UISearchController) {
+        self.searchController = searchController
         guard !dismissing, searchController.isActive else { return }
         let q = searchController.searchBar.text?.trimmingCharacters(in: .whitespaces) ?? ""
         guard q != lastQuery else { return }
@@ -80,11 +107,17 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     }
 
     private func run(_ q: String) {
-        results = PageSearch.results(query: q, tree: tree) { [tree] in Array(RecentPages.ids.compactMap { tree.all[$0] }.prefix(15)) }
+        // Tags (M6-6): `#` alone lists them all; `#ta` the ones starting so, above the pages.
+        let tagQuery = q.hasPrefix("#") && !q.contains(" ") ? String(q.dropFirst()).lowercased() : nil
+        tags = tagQuery.map { prefix in App.store.allTags().filter { prefix.isEmpty || $0.tag.lowercased().hasPrefix(prefix) && $0.tag.lowercased() != prefix } } ?? []
+        results = q == "#" ? [] : PageSearch.results(query: q, tree: tree) { [tree] in Array(RecentPages.ids.compactMap { tree.all[$0] }.prefix(15)) }
+        canSave = !q.isEmpty && q != "#"
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
-        snap.appendSections([0])
-        snap.appendItems(results.map(\.id))
-        snap.reconfigureItems(results.map(\.id))
+        snap.appendSections([0, 1])
+        let tagItems = tags.map { Self.tagPrefix + $0.id }
+        snap.appendItems((canSave ? [Self.saveItem] : []) + tagItems, toSection: 0)
+        snap.appendItems(results.map(\.id), toSection: 1)
+        snap.reconfigureItems(results.map(\.id) + tagItems)
         dataSource.apply(snap, animatingDifferences: false)
         shownQuery = q
         setNeedsUpdateContentUnavailableConfiguration()
@@ -95,23 +128,30 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
 
     /// Nothing found: the stock search empty state, naming the query.
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
-        guard results.isEmpty, !shownQuery.isEmpty else { contentUnavailableConfiguration = nil; return }
+        guard results.isEmpty, tags.isEmpty, !shownQuery.isEmpty else { contentUnavailableConfiguration = nil; return }
         var c = UIContentUnavailableConfiguration.search()
-        c.text = "No Results for “\(shownQuery)”"
-        c.secondaryText = "Check the spelling or try a new search."
+        c.text = shownQuery == "#" ? "No Tags" : "No Results for “\(shownQuery)”"
+        c.secondaryText = shownQuery == "#" ? "Tags you write with # in your pages show here." : "Check the spelling or try a new search."
         contentUnavailableConfiguration = c
     }
 
     /// A tap, Return or a trackpad click opens the page.
     override func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        if id == Self.saveItem { return SavedSearches.save(shownQuery, from: self) }
+        if id.hasPrefix(Self.tagPrefix), let t = tags.first(where: { Self.tagPrefix + $0.id == id }) {
+            // A tag searches it.
+            searchController?.searchBar.text = "#" + t.tag
+            return
+        }
         onOpen(id)
     }
 
     /// Touch and hold a result: the page's preview and the shared page menu.
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let ip = indexPaths.first, let id = dataSource.itemIdentifier(for: ip), let s = tree.all[id] ?? App.store.summary(id) else { return nil }
+        guard let ip = indexPaths.first, let id = dataSource.itemIdentifier(for: ip), ip.section == 1,
+              let s = tree.all[id] ?? App.store.summary(id) else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { [weak self] _ in
             guard let self else { return nil }
             return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip),

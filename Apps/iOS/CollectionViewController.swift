@@ -18,6 +18,16 @@ final class CollectionViewController: UICollectionViewController {
     let collectionId: String
     private var snap: CollectionSnapshot?
     private var rows: [CollectionRow] = []
+    /// The rows in sections (M6-2): one per group of a grouped view, else one
+    /// without a header. Collection view section `n + 1` is `sections[n]`.
+    private var sections: [Section] = []
+    private struct Section {
+        var group: CollectionGroup?
+        var rows: [CollectionRow]
+        var folded: Bool
+        var shown: [CollectionRow] { folded ? [] : rows }
+    }
+    var isGrouped: Bool { sections.first?.group != nil }
     private var current = CollectionView(kind: .table)
     private var columns: [PropDef] = []
     private var observation: StoreObservation?
@@ -28,6 +38,10 @@ final class CollectionViewController: UICollectionViewController {
     /// owned here and pinned under the navigation bar, outside the reloaded
     /// content, so nothing reconfigures it while it animates.
     private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
+    /// The views' ids, in the tabs' order (M6-1: named views, several of a kind).
+    private var tabIds: [String] = []
+    /// More than three views: the tabs size to their titles and scroll sideways.
+    private let tabScroll = UIScrollView()
     private let tabBar = UIView()
     /// The soft scroll edge reaches under the switcher only while it sticks.
     private let tabEdge = UIScrollEdgeElementContainerInteraction()
@@ -77,21 +91,18 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "list")
         collectionView.register(CardCell.self, forCellWithReuseIdentifier: CardCell.id)
         collectionView.register(CalendarMonthCell.self, forCellWithReuseIdentifier: CalendarMonthCell.id)
+        collectionView.register(GroupHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: GroupHeaderView.id)
         tableLayout.owner = self
         tabs.addAction(UIAction { [weak self] _ in
-            guard let self, self.tabs.selectedSegmentIndex >= 0 else { return }
-            let kind = CollectionView.Kind.allCases[self.tabs.selectedSegmentIndex]
+            guard let self, self.tabs.selectedSegmentIndex >= 0, self.tabs.selectedSegmentIndex < self.tabIds.count else { return }
+            let id = self.tabIds[self.tabs.selectedSegmentIndex]
             // After the control's own turn: its slide starts first.
-            DispatchQueue.main.async { self.switchTo(kind) }
+            DispatchQueue.main.async { self.switchTo(id) }
         }, for: .valueChanged)
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.addSubview(tabs)
-        NSLayoutConstraint.activate([
-            tabs.leadingAnchor.constraint(equalTo: tabBar.layoutMarginsGuide.leadingAnchor),
-            tabs.trailingAnchor.constraint(equalTo: tabBar.layoutMarginsGuide.trailingAnchor),
-            tabs.centerYAnchor.constraint(equalTo: tabBar.centerYAnchor),
-            tabs.heightAnchor.constraint(equalToConstant: 32),
-        ])
+        tabScroll.showsHorizontalScrollIndicator = false
+        tabScroll.alwaysBounceVertical = false
+        tabScroll.addSubview(tabs)
+        tabBar.addSubview(tabScroll)
         tabBar.preservesSuperviewLayoutMargins = true
         tabBar.layer.zPosition = 20
         tabEdge.scrollView = collectionView
@@ -103,7 +114,7 @@ final class CollectionViewController: UICollectionViewController {
             let src = note.userInfo?["src"] as? String
             MainActor.assumeIsolated {
                 guard let self, self.current.kind == .gallery, let src else { return }
-                let paths = self.rows.enumerated().filter { $0.element.firstImage == src }.map { IndexPath(item: $0.offset, section: 1) }
+                let paths = self.indexPaths { $0.firstImage == src }
                 if !paths.isEmpty { self.collectionView.reloadItems(at: paths) }
             }
         }
@@ -140,7 +151,7 @@ final class CollectionViewController: UICollectionViewController {
             self?.session?.textChanged()
             self?.textHeightMayHaveChanged()
         }
-        PageHost.wire(textView, in: self, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
+        PageHost.wire(textView, in: self, pageId: { [collectionId] in collectionId }, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
             Task { @MainActor in
                 guard let page = try? await App.store.dailyPage(iso) else { return }
                 self?.open(page.id)
@@ -239,10 +250,12 @@ final class CollectionViewController: UICollectionViewController {
         }
         snap = new
         current = CollectionSupport.currentView(new.context)
-        let index = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
-        if tabs.selectedSegmentIndex != index { tabs.selectedSegmentIndex = index }
-        rows = CollectionQuery.apply(current, schema: new.schema, rows: new.rows)
+        updateTabs(new.views)
+        rows = CollectionSupport.rows(new, view: current)
         columns = current.columns(new.schema)
+        let groups = current.kind == .calendar ? nil : CollectionQuery.groups(current, schema: new.schema, rows: rows)
+        let folded = CollectionSupport.foldedGroups(current, in: collectionId)
+        sections = groups.map { $0.map { Section(group: $0, rows: $0.rows, folded: folded.contains($0.id)) } } ?? [Section(group: nil, rows: rows, folded: false)]
         dateDef = current.kind == .calendar ? CollectionQuery.calendarDate(current, schema: new.schema) : nil
         byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
         navigationItem.backButtonTitle = new.page.displayTitle
@@ -342,8 +355,10 @@ final class CollectionViewController: UICollectionViewController {
                 config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeActions(ip) }
                 return NSCollectionLayoutSection.list(using: config, layoutEnvironment: env)
             }
+            let grouped = self?.isGrouped ?? false
             if kind == .list {
                 var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+                config.headerMode = grouped ? .supplementary : .none
                 config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeActions(ip) }
                 return NSCollectionLayoutSection.list(using: config, layoutEnvironment: env)
             }
@@ -359,7 +374,12 @@ final class CollectionViewController: UICollectionViewController {
             group.interItemSpacing = .fixed(14)
             let s = NSCollectionLayoutSection(group: group)
             s.interGroupSpacing = 18
-            s.contentInsets = .init(top: 4, leading: edge, bottom: 24, trailing: edge)
+            s.contentInsets = .init(top: 4, leading: edge, bottom: grouped ? 12 : 24, trailing: edge)
+            if grouped {
+                let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(44)),
+                                                                         elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
+                s.boundarySupplementaryItems = [header]
+            }
             return s
         }
     }
@@ -372,13 +392,20 @@ final class CollectionViewController: UICollectionViewController {
         let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: CollectionSupport.uiMenu(CollectionSupport.sortMenu(ctx, view: view), title: "Sort By"))
         sort.accessibilityLabel = "Sort"
         sort.style = view.sort == nil ? .plain : .prominent
+        // Filters (M6-3): the sheet; the button is filled while any are on.
         let filter = UIBarButtonItem(image: UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"),
-                                     menu: CollectionSupport.uiMenu(CollectionSupport.filterMenu(ctx, view: view), title: "Filter"))
+                                     primaryAction: UIAction { [weak self] _ in self?.showFilters() })
         filter.accessibilityLabel = CollectionSupport.filterTitle(view)
+        filter.style = view.filters.isEmpty ? .plain : .prominent
+        // Group By (M6-2), next to Sort and Filter; a calendar doesn't group.
+        let group = UIBarButtonItem(image: UIImage(systemName: "rectangle.3.group"),
+                                    menu: CollectionSupport.uiMenu(CollectionSupport.groupMenu(ctx, view: view), title: "Group By"))
+        group.accessibilityLabel = "Group By"
+        group.style = CollectionQuery.groupDef(view, schema: snap.schema) == nil ? .plain : .prominent
         let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
         add.accessibilityLabel = "New Page"
-        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters and adds.
-        toolbarItems = [sort, filter, .flexibleSpace(), add]
+        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters, groups and adds.
+        toolbarItems = view.kind == .calendar ? [sort, filter, .flexibleSpace(), add] : [sort, filter, group, .flexibleSpace(), add]
         // Calendar: which date property places the rows (when there's a choice).
         let dates = snap.schema.filter { $0.type == .date }
         if view.kind == .calendar, dates.count > 1 {
@@ -396,13 +423,28 @@ final class CollectionViewController: UICollectionViewController {
             toolbarItems = [sort, filter, item, .flexibleSpace(), add]
         }
 
+        // Views (M6-1): New View, then this view's Rename, Duplicate, Reorder, Delete.
+        let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
+        var views: [UIMenuElement] = [
+            UIMenu(title: "New View", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                   children: CollectionSupport.uiMenu(CollectionSupport.newViewMenu(ctx)).children),
+        ]
+        views += CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
+        if snap.views.count > 1 {
+            views.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
+        }
+        views += CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIMenu(title: view.title, options: .displayInline, children: views),
             CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker), title: "Add Property"),
             UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
                 CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
             } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
                 UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
             }),
+            // Row template (M6-4): New starts a row from it.
+            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(
+                CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.showSettings() },
                 UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
@@ -419,11 +461,66 @@ final class CollectionViewController: UICollectionViewController {
         navigationItem.rightBarButtonItems = [more, aa]
     }
 
-    /// A view tab: that kind's view becomes the one this device shows.
-    private func switchTo(_ kind: CollectionView.Kind) {
+    /// A view tab: that view becomes the one this device shows.
+    private func switchTo(_ id: String) {
         guard let snap else { return }
-        CollectionSupport.switchView(to: kind, in: snap.context)
+        CollectionSupport.switchView(toId: id, in: snap.context)
         apply(snap)
+    }
+
+    /// The tabs follow the views (named, in their order); the current one selected.
+    private func updateTabs(_ views: [CollectionView]) {
+        let ids = views.map(\.id)
+        let titles = views.map(\.title)
+        let shown = (0..<tabs.numberOfSegments).map { tabs.titleForSegment(at: $0) ?? "" }
+        if ids != tabIds || titles != shown {
+            tabIds = ids
+            tabs.removeAllSegments()
+            for (i, t) in titles.enumerated() { tabs.insertSegment(withTitle: t, at: i, animated: false) }
+            // Past three, each tab is as wide as its name and the row scrolls (M6-1).
+            tabs.apportionsSegmentWidthsByContent = views.count > 3
+            layoutTabs()
+        }
+        let index = ids.firstIndex(of: current.id) ?? 0
+        if tabs.selectedSegmentIndex != index { tabs.selectedSegmentIndex = index }
+    }
+
+    private func layoutTabs() {
+        // The system margin, as the text and the rows use.
+        let m = max(16, collectionView?.layoutMargins.left ?? 16)
+        let available = tabBar.bounds.width - 2 * m
+        guard available > 0 else { return }
+        tabScroll.frame = CGRect(x: 0, y: (tabBar.bounds.height - 32) / 2, width: tabBar.bounds.width, height: 32)
+        tabScroll.contentInset = UIEdgeInsets(top: 0, left: m, bottom: 0, right: m)
+        let width = tabIds.count > 3 ? max(available, ceil(tabs.sizeThatFits(CGSize(width: 0, height: 32)).width)) : available
+        let frame = CGRect(x: 0, y: 0, width: width, height: 32)
+        if tabs.frame != frame {
+            tabs.frame = frame
+            tabScroll.contentSize = frame.size
+            tabScroll.contentOffset.x = -m
+        }
+        tabScroll.isScrollEnabled = width > available
+    }
+
+    func showFilters() {
+        FilterSheet.present(from: self, view: current, collectionId: collectionId, context: { [weak self] in self?.snap?.context },
+                            today: { [weak self] in self?.snap?.today ?? DailyNotes.today() })
+    }
+
+    /// Reorder Views… (M6-1): a stock list in edit mode, as for properties (M5-16).
+    private func showReorderViews() {
+        guard let snap else { return }
+        let items = snap.views.map { (key: $0.id, name: $0.title, symbol: $0.kind.symbol) }
+        let sheet = ReorderSheet(title: "Reorder Views", items: items) { [weak self] ids in
+            guard let ctx = self?.snap?.context else { return }
+            // The whole order at once (the snapshot may not have caught up with the last move).
+            let byId = Dictionary(ctx.views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            CollectionSupport.saveViews(CollectionViews.named(ids.compactMap { byId[$0] }), in: ctx)
+        }
+        let nav = UINavigationController(rootViewController: sheet)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        present(nav, animated: true)
     }
 
     private func showSettings() {
@@ -441,9 +538,19 @@ final class CollectionViewController: UICollectionViewController {
         present(vc, animated: true)
     }
 
-    private func newRow(dated day: String? = nil) {
+    /// A group's header: folded or open (per device, per view).
+    private func toggleFold(_ group: String) {
+        guard let snap, let i = sections.firstIndex(where: { $0.group?.id == group }) else { return }
+        CollectionSupport.setFolded(!sections[i].folded, group: group, view: current, in: collectionId)
+        apply(snap)
+    }
+
+    /// New in a group's header: the row starts with the group's value.
+    private func newRow(in group: CollectionGroup) { newRow(dated: nil, group: group) }
+
+    private func newRow(dated day: String? = nil, group: CollectionGroup? = nil) {
         let id = collectionId
-        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: day) } ?? [:]
+        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: day, group: group, day: CollectionSupport.day($0)) } ?? [:]
         Task { @MainActor in
             do {
                 let page = try await App.store.addRow(to: id, props: starting)
@@ -465,12 +572,14 @@ final class CollectionViewController: UICollectionViewController {
 
     /// The row at an index path (calendar: the chosen day's rows follow the month).
     private func row(at ip: IndexPath) -> CollectionRow? {
-        guard ip.section == 1 else { return nil }
         if current.kind == .calendar {
+            guard ip.section == 1 else { return nil }
             let i = ip.item - 1
             return i >= 0 && i < dayRows.count ? dayRows[i] : nil
         }
-        return ip.item < rows.count ? rows[ip.item] : nil
+        guard ip.section >= 1, ip.section - 1 < sections.count else { return nil }
+        let shown = sections[ip.section - 1].shown
+        return ip.item < shown.count ? shown[ip.item] : nil
     }
 
     private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
@@ -487,12 +596,21 @@ final class CollectionViewController: UICollectionViewController {
 
     // MARK: - Data source
 
-    override func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
+    override func numberOfSections(in collectionView: UICollectionView) -> Int {
+        current.kind == .calendar ? 2 : 1 + max(1, sections.count)
+    }
 
     override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         if section == 0 { return 1 }
         if current.kind == .calendar { return dateDef == nil ? 0 : 1 + dayRows.count + 1 }
-        return rows.count
+        return section - 1 < sections.count ? sections[section - 1].shown.count : 0
+    }
+
+    /// Index paths of the rows shown, by id (a thumbnail arrived, a card to zoom from).
+    private func indexPaths(where match: (CollectionRow) -> Bool) -> [IndexPath] {
+        sections.enumerated().flatMap { s, section in
+            section.shown.enumerated().filter { match($0.element) }.map { IndexPath(item: $0.offset, section: s + 1) }
+        }
     }
 
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
@@ -502,22 +620,16 @@ final class CollectionViewController: UICollectionViewController {
             return cell
         }
         if current.kind == .calendar { return calendarCell(at: ip) }
-        let r = rows[ip.item]
+        let r = row(at: ip)!
         switch current.kind {
         case .table:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TableRowCell.id, for: ip) as! TableRowCell
-            cell.configure(r, columns: columns, widths: tableLayout.widths, owner: self, last: ip.item == rows.count - 1)
+            let last = ip.section == sections.count && ip.item == sections[ip.section - 1].shown.count - 1
+            cell.configure(r, columns: columns, widths: tableLayout.widths, owner: self, last: last)
             return cell
         case .list, .calendar:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "list", for: ip) as! UICollectionViewListCell
-            var c = UIListContentConfiguration.subtitleCell()
-            c.text = r.displayTitle
-            c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
-            c.secondaryText = CollectionSupport.metaLine(r, columns: columns, max: 3)
-            c.secondaryTextProperties.color = .secondaryLabel
-            c.image = UIImage(systemName: r.symbol)
-            c.imageProperties.tintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabel
-            cell.contentConfiguration = c
+            cell.contentConfiguration = CollectionCells.listContent(r, columns: columns, max: 3)
             cell.accessories = [.disclosureIndicator()]
             return cell
         case .gallery:
@@ -563,7 +675,8 @@ final class CollectionViewController: UICollectionViewController {
         textView.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: textHeight)
         let top = cv.contentOffset.y + cv.safeAreaInsets.top
         let pinned = top > textHeight
-        tabBar.frame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
+        let barFrame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
+        if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
         if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
         if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
         // Past the text, the bar shows the title the text scrolled away with.
@@ -622,21 +735,20 @@ final class CollectionViewController: UICollectionViewController {
             if let r = row(at: ip) { open(r.id) } else if ip.item == 1 + dayRows.count { newRow(dated: selectedDay) }
             return
         }
-        guard current.kind != .table, ip.item < rows.count else { return }
-        let id = rows[ip.item].id
+        guard current.kind != .table, let id = row(at: ip)?.id else { return }
         guard current.kind == .gallery else { return open(id) }
         // A card opens into its page and the back swipe shrinks it into the
         // card again, with the finger's speed (stock zoom, wave.md candidate 7).
         let vc = PageRouter.controller(for: id)
         vc.preferredTransition = .zoom { [weak self] _ in
-            guard let self, self.current.kind == .gallery, let i = self.rows.firstIndex(where: { $0.id == id }) else { return nil }
-            return self.collectionView.cellForItem(at: IndexPath(item: i, section: 1))
+            guard let self, self.current.kind == .gallery, let ip = self.indexPaths(where: { $0.id == id }).first else { return nil }
+            return self.collectionView.cellForItem(at: ip)
         }
         navigationController?.pushViewController(vc, animated: true)
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {
-        current.kind != .table && ip.section == 1 && !(current.kind == .calendar && ip.item == 0)
+        current.kind != .table && ip.section >= 1 && !(current.kind == .calendar && ip.item == 0)
     }
 
     // MARK: - Calendar (2-3)
@@ -690,12 +802,7 @@ final class CollectionViewController: UICollectionViewController {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "list", for: ip) as! UICollectionViewListCell
         var c = UIListContentConfiguration.subtitleCell()
         if let r = row(at: ip) {
-            c.text = r.displayTitle
-            c.textProperties.color = r.title.isEmpty ? .tertiaryLabel : .label
-            c.secondaryText = CollectionSupport.metaLine(r, columns: columns, max: 2)
-            c.secondaryTextProperties.color = .secondaryLabel
-            c.image = UIImage(systemName: r.symbol)
-            c.imageProperties.tintColor = IconColor.platformColor(r.iconColor) ?? .secondaryLabel
+            c = CollectionCells.listContent(r, columns: columns, max: 2)
             cell.accessories = [.disclosureIndicator()]
         } else {
             // New: a row dated the chosen day.
@@ -712,6 +819,17 @@ final class CollectionViewController: UICollectionViewController {
     }
 
     override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at ip: IndexPath) -> UICollectionReusableView {
+        if kind == TableGridLayout.groupHeader || kind == UICollectionView.elementKindSectionHeader {
+            let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: GroupHeaderView.id, for: ip) as! GroupHeaderView
+            let s = ip.section - 1
+            guard s >= 0, s < sections.count, let group = sections[s].group else { return v }
+            // The list's headers line up with its inset rows' text; the others with the margin.
+            // (A gallery's section is already inset to the tiles' edge.)
+            v.inset = current.kind == .list ? collectionView.layoutMargins.left + 20 : current.kind == .gallery ? 0 : collectionView.layoutMargins.left
+            v.configure(group, folded: sections[s].folded, onToggle: { [weak self] in self?.toggleFold(group.id) },
+                        onAdd: { [weak self] in self?.newRow(in: group) })
+            return v
+        }
         let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: TableHeaderRow.id, for: ip) as! TableHeaderRow
         v.configure(columns: columns, widths: tableLayout.widths, sort: current.sort,
                     onTap: { [weak self] key in self?.headerTapped(key) }, menu: { [weak self] key in self?.headerMenu(key) })
@@ -734,7 +852,7 @@ final class CollectionViewController: UICollectionViewController {
 
 extension CollectionViewController: CollectionTableOwner {
     var tableColumns: [PropDef] { columns }
-    var rowCount: Int { rows.count }
+    var sectionRowCounts: [Int] { sections.map(\.shown.count) }
     var collectionContext: CollectionContext? { snap?.context }
 
     func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void) { CollectionSupport.ask(prompt, from: self, done: done) }
@@ -742,19 +860,21 @@ extension CollectionViewController: CollectionTableOwner {
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void) {
         presentFitting(DateSheet(iso: iso, done: done))
     }
+
+    func pickPages(_ title: String, chosen: [PageRef], done: @escaping ([PageRef]) -> Void) {
+        PageLinkSheet.present(from: self, title: title, chosen: chosen, multiple: true, done: done)
+    }
 }
 
-/// What the table's layout and rows ask of the collection screen.
-@MainActor protocol CollectionTableOwner: AnyObject {
+/// What the table's layout asks of the collection screen (the rows ask `CollectionCellOwner`).
+@MainActor protocol CollectionTableOwner: CollectionCellOwner {
     /// Section 0's height: the text, the view tabs and the count.
     var headerHeight: CGFloat { get }
     var tableColumns: [PropDef] { get }
-    var rowCount: Int { get }
-    /// The collection new options join.
-    var collectionContext: CollectionContext? { get }
-    func open(_ id: String)
-    func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void)
-    func pickDate(_ iso: String?, done: @escaping (String?) -> Void)
+    /// Rows shown in each section after section 0 (a folded group: 0).
+    var sectionRowCounts: [Int] { get }
+    /// Whether each section has a group header row.
+    var isGrouped: Bool { get }
 }
 
 // MARK: - Table layout
@@ -766,26 +886,21 @@ extension CollectionViewController: CollectionTableOwner {
 final class TableGridLayout: UICollectionViewLayout {
     weak var owner: (any CollectionTableOwner)?
     static let header = "columns"
+    /// A group's header row (M6-2), pinned to the screen's left edge like the text.
+    static let groupHeader = "group"
     let rowHeight: CGFloat = 44
     /// The system's side margin, so the table lines up with the large title.
     var margin: CGFloat { collectionView?.layoutMargins.left ?? 16 }
     private(set) var widths: [CGFloat] = []
     private var headerHeight: CGFloat = 120
-    private var cache: [UICollectionViewLayoutAttributes] = []
+    private var top: UICollectionViewLayoutAttributes?
     private var columnHeader: UICollectionViewLayoutAttributes?
-
-    static func width(_ def: PropDef?) -> CGFloat {
-        switch def?.type {
-        case nil: 176
-        case .checkbox: 76
-        case .number: 76
-        case .date: 116
-        case .select: 112
-        case .multiSelect: 140
-        case .url: 160
-        default: 140
-        }
-    }
+    /// Rows and group headers, top to bottom (uniform height, so a visible
+    /// range is a slice).
+    private var items: [UICollectionViewLayoutAttributes] = []
+    private var cells: [IndexPath: UICollectionViewLayoutAttributes] = [:]
+    private var groupHeaders: [Int: UICollectionViewLayoutAttributes] = [:]
+    private var bottom: CGFloat = 0
 
     var tableWidth: CGFloat { widths.reduce(0, +) }
     /// Where the column header starts (the fades cover from here down).
@@ -795,49 +910,73 @@ final class TableGridLayout: UICollectionViewLayout {
         super.prepare()
         guard let cv = collectionView, let owner else { return }
         collectionView?.register(TableHeaderRow.self, forSupplementaryViewOfKind: Self.header, withReuseIdentifier: TableHeaderRow.id)
-        widths = [Self.width(nil)] + owner.tableColumns.map { Self.width($0) }
+        collectionView?.register(GroupHeaderView.self, forSupplementaryViewOfKind: Self.groupHeader, withReuseIdentifier: GroupHeaderView.id)
         // Fill the screen when the columns are narrower than it.
-        let available = cv.bounds.width - 2 * margin
-        if tableWidth < available, tableWidth > 0 { widths = widths.map { $0 * available / tableWidth } }
+        widths = CollectionCells.tableWidths(owner.tableColumns, available: cv.bounds.width - 2 * margin)
         let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
         headerHeight = owner.headerHeight
         header.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: headerHeight)
         header.zIndex = 2
-        cache = [header]
+        top = header
         let columns = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.header, with: IndexPath(item: 0, section: 1))
         columns.frame = CGRect(x: margin, y: headerHeight, width: tableWidth, height: rowHeight)
         columnHeader = columns
-        for i in 0..<owner.rowCount {
-            let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 1))
-            a.frame = CGRect(x: margin, y: headerHeight + rowHeight * CGFloat(i + 1), width: tableWidth, height: rowHeight)
-            cache.append(a)
+        items = []
+        cells = [:]
+        groupHeaders = [:]
+        var y = headerHeight + rowHeight
+        for (s, count) in owner.sectionRowCounts.enumerated() {
+            if owner.isGrouped {
+                let h = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.groupHeader, with: IndexPath(item: 0, section: s + 1))
+                h.frame = CGRect(x: cv.contentOffset.x, y: y, width: cv.bounds.width, height: rowHeight)
+                h.zIndex = 1
+                items.append(h)
+                groupHeaders[s + 1] = h
+                y += rowHeight
+            }
+            for i in 0..<count {
+                let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: s + 1))
+                a.frame = CGRect(x: margin, y: y, width: tableWidth, height: rowHeight)
+                items.append(a)
+                cells[a.indexPath] = a
+                y += rowHeight
+            }
         }
+        bottom = y
     }
 
     override var collectionViewContentSize: CGSize {
-        CGSize(width: tableWidth + 2 * margin, height: headerHeight + rowHeight * CGFloat((owner?.rowCount ?? 0) + 1) + 40)
+        CGSize(width: tableWidth + 2 * margin, height: bottom + 40)
     }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         guard let cv = collectionView else { return nil }
         var result: [UICollectionViewLayoutAttributes] = []
-        if let h = cache.first {
+        if let h = top {
             h.frame.origin.x = cv.contentOffset.x + cv.adjustedContentInset.left
             if h.frame.intersects(rect) { result.append(h) }
         }
         if let columnHeader, columnHeader.frame.intersects(rect) { result.append(columnHeader) }
-        // Rows are uniform: only the visible range.
-        let first = max(1, Int((rect.minY - headerHeight) / rowHeight))
-        let last = min(cache.count - 1, Int((rect.maxY - headerHeight) / rowHeight) + 1)
-        if first <= last { result += cache[first...last].filter { $0.frame.intersects(rect) } }
+        // Uniform rows: only the visible range.
+        let start = headerHeight + rowHeight
+        let first = max(0, Int((rect.minY - start) / rowHeight))
+        let last = min(items.count - 1, Int((rect.maxY - start) / rowHeight) + 1)
+        if first <= last {
+            for a in items[first...last] {
+                if a.representedElementCategory == .supplementaryView { a.frame.origin.x = cv.contentOffset.x }
+                if a.frame.intersects(rect) { result.append(a) }
+            }
+        }
         return result
     }
 
     override func layoutAttributesForItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
-        ip.section == 0 ? cache.first : (ip.item + 1 < cache.count ? cache[ip.item + 1] : nil)
+        ip.section == 0 ? top : cells[ip]
     }
 
-    override func layoutAttributesForSupplementaryView(ofKind kind: String, at ip: IndexPath) -> UICollectionViewLayoutAttributes? { columnHeader }
+    override func layoutAttributesForSupplementaryView(ofKind kind: String, at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
+        kind == Self.groupHeader ? groupHeaders[ip.section] : columnHeader
+    }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         guard let cv = collectionView else { return false }
@@ -871,386 +1010,5 @@ private final class HeaderCell: UICollectionViewCell {
 
     func configure(count n: Int, total: Int) {
         count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
-    }
-}
-
-/// The column names (semibold, secondary), firm rule above, lighter below;
-/// a tap sorts, a long press edits the property.
-final class TableHeaderRow: UICollectionReusableView, UIContextMenuInteractionDelegate {
-    static let id = "columns"
-    private var labels: [UIButton] = []
-    private var keys: [String] = []
-    private var onTap: ((String) -> Void)?
-    private var menu: ((String) -> UIMenu?)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        backgroundColor = .clear
-        contentMode = .redraw
-        addInteraction(UIContextMenuInteraction(delegate: self))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    func configure(columns: [PropDef], widths: [CGFloat], sort: CollectionView.Sort?, onTap: @escaping (String) -> Void,
-                   menu: @escaping (String) -> UIMenu?) {
-        self.onTap = onTap
-        self.menu = menu
-        keys = ["title"] + columns.map(\.key)
-        let names = ["Name"] + columns.map(\.name)
-        while labels.count > keys.count { labels.removeLast().removeFromSuperview() }
-        while labels.count < keys.count {
-            let b = UIButton(type: .system)
-            b.contentHorizontalAlignment = .leading
-            b.titleLabel?.lineBreakMode = .byTruncatingTail
-            b.addAction(UIAction { [weak self, weak b] _ in
-                guard let self, let b, let i = self.labels.firstIndex(of: b) else { return }
-                self.onTap?(self.keys[i])
-            }, for: .primaryActionTriggered)
-            addSubview(b)
-            labels.append(b)
-        }
-        var x: CGFloat = 0
-        for (i, b) in labels.enumerated() {
-            let sorted = sort?.key == keys[i]
-            var c = UIButton.Configuration.plain()
-            c.attributedTitle = AttributedString(names[i], attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)]))
-            c.baseForegroundColor = .secondaryLabel
-            c.image = sorted ? UIImage(systemName: TableLook.chevron(descending: sort!.descending),
-                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: TableLook.chevronPointSize, weight: .semibold)) : nil
-            c.imagePlacement = .trailing
-            c.imagePadding = TableLook.chevronGap
-            c.titleLineBreakMode = .byTruncatingTail
-            c.contentInsets = .init(top: 0, leading: i == 0 ? 0 : 8, bottom: 0, trailing: 8)
-            b.configuration = c
-            b.accessibilityLabel = "Sort by \(names[i])"
-            b.frame = CGRect(x: x, y: 0, width: i < widths.count ? widths[i] : 100, height: bounds.height)
-            x += i < widths.count ? widths[i] : 100
-        }
-        setNeedsDisplay()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for b in labels { b.frame.size.height = bounds.height }
-    }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        TableLook.firmRule.setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: TableLook.firmRuleWidth))
-        TableLook.headerRule.setFill()
-        ctx.fill(CGRect(x: 0, y: bounds.height - TableLook.headerRuleWidth, width: bounds.width, height: TableLook.headerRuleWidth))
-    }
-
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let i = labels.firstIndex(where: { $0.frame.contains(location) }), i > 0, let menu = menu?(keys[i]) else { return nil }
-        return UIContextMenuConfiguration(actionProvider: { _ in menu })
-    }
-}
-
-/// One table row: the title (a tap opens the page) and a stock control per value.
-private final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
-    static let id = "row"
-    private var views: [UIView] = []
-    private var kinds: [PropType?] = []
-    private var row: CollectionRow?
-    private var columns: [PropDef] = []
-    private weak var owner: (any CollectionTableOwner)?
-    private var last = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    func configure(_ r: CollectionRow, columns: [PropDef], widths: [CGFloat], owner: any CollectionTableOwner, last: Bool) {
-        row = r
-        self.columns = columns
-        self.owner = owner
-        self.last = last
-        let types: [PropType?] = [nil] + columns.map(\.type)
-        if types != kinds {
-            views.forEach { $0.removeFromSuperview() }
-            views = types.enumerated().map { make($1, view: $0) }
-            views.forEach(contentView.addSubview)
-            kinds = types
-        }
-        var x: CGFloat = 0
-        for (i, v) in views.enumerated() {
-            let w = i < widths.count ? widths[i] : 100
-            v.frame = CGRect(x: x + (i == 0 ? 0 : 8), y: 0, width: w - (i == 0 ? 8 : 16), height: bounds.height)
-            x += w
-            if i == 0 {
-                var c = UIButton.Configuration.plain()
-                c.attributedTitle = AttributedString(r.displayTitle, attributes: AttributeContainer([
-                    .font: UIFont.systemFont(ofSize: 16, weight: .semibold)]))
-                c.baseForegroundColor = r.title.isEmpty ? .tertiaryLabel : .label
-                c.titleLineBreakMode = .byTruncatingTail
-                c.contentInsets = .zero
-                (v as? UIButton)?.configuration = c
-                v.accessibilityLabel = "Open \(r.displayTitle)"
-                continue
-            }
-            let def = columns[i - 1]
-            fill(v, def: def, value: r.value(def))
-        }
-        setNeedsDisplay()
-    }
-
-    /// The control for `views[i]` (`i` 0 is the title; value `i` is column `i - 1`).
-    private func make(_ type: PropType?, view i: Int) -> UIView {
-        switch type {
-        case nil:
-            let b = UIButton(type: .system)
-            b.contentHorizontalAlignment = .leading
-            b.addAction(UIAction { [weak self] _ in
-                guard let self, let id = self.row?.id else { return }
-                self.owner?.open(id)
-            }, for: .primaryActionTriggered)
-            return b
-        case .checkbox:
-            let b = UIButton(type: .system)
-            b.contentHorizontalAlignment = .leading
-            b.addAction(UIAction { [weak self] _ in self?.toggle(column: i - 1) }, for: .primaryActionTriggered)
-            return b
-        case .select, .multiSelect:
-            let b = UIButton(type: .system)
-            b.contentHorizontalAlignment = .leading
-            b.showsMenuAsPrimaryAction = true
-            b.titleLabel?.lineBreakMode = .byTruncatingTail
-            return b
-        case .date:
-            let b = UIButton(type: .system)
-            b.contentHorizontalAlignment = .leading
-            b.addAction(UIAction { [weak self] _ in self?.pickDate(column: i - 1) }, for: .primaryActionTriggered)
-            return b
-        case let type?:
-            let f = UITextField()
-            f.font = .systemFont(ofSize: 16)
-            f.delegate = self
-            f.configureForValue(type)
-            return f
-        }
-    }
-
-    private func fill(_ v: UIView, def: PropDef, value: PropValue?) {
-        switch def.type {
-        case .checkbox:
-            let on = value?.bool == true
-            (v as? UIButton)?.configuration = .checkbox(on)
-            v.accessibilityLabel = "\(def.name), \(on ? "checked" : "not checked")"
-        case .select, .multiSelect:
-            let b = v as! UIButton
-            let text = CollectionSupport.text(value)
-            var c = UIButton.Configuration.plain()
-            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: max(20, b.bounds.width)) {
-                c.image = pills          // tags as pills (your note)
-            } else {
-                c.title = text.isEmpty ? "—" : text
-            }
-            c.baseForegroundColor = text.isEmpty ? .tertiaryLabel : .label
-            c.contentInsets = .zero
-            c.titleLineBreakMode = .byTruncatingTail
-            b.configuration = c
-            if let id = row?.id {
-                b.menu = CollectionSupport.optionsMenu(def, value: value, in: owner?.collectionContext, ask: { [weak self] p, d in self?.owner?.ask(p, done: d) }) {
-                    CollectionSupport.set($0, type: def.type, onLoosePage: false, row: id, key: def.key)
-                }
-            }
-            b.accessibilityLabel = "\(def.name), \(text.isEmpty ? "empty" : text)"
-        case .date:
-            var c = UIButton.Configuration.plain()
-            c.title = value?.display.isEmpty == false ? value!.display : "—"
-            c.baseForegroundColor = value?.isEmpty == false ? .label : .tertiaryLabel
-            c.titleLineBreakMode = .byTruncatingTail
-            c.contentInsets = .zero
-            (v as? UIButton)?.configuration = c
-            v.accessibilityLabel = "\(def.name), \(value?.display ?? "empty")"
-        default:
-            let f = v as! UITextField
-            if !f.isFirstResponder { f.text = value?.formatted ?? "" }
-            f.textAlignment = def.type == .number ? .right : .natural
-            f.textColor = def.type == .url ? .link : .label
-            f.placeholder = ""
-            f.accessibilityLabel = def.name
-        }
-    }
-
-    private func toggle(column c: Int) {
-        guard let r = row, c < columns.count else { return }
-        let def = columns[c]
-        CollectionSupport.set(r.value(def)?.bool == true ? nil : .checkbox(true), type: def.type, onLoosePage: false, row: r.id, key: def.key)
-    }
-
-    private func pickDate(column c: Int) {
-        guard let r = row, c < columns.count else { return }
-        let def = columns[c]
-        owner?.pickDate(r.value(def)?.string) { iso in
-            CollectionSupport.set(iso.map { .date($0) }, type: def.type, onLoosePage: false, row: r.id, key: def.key)
-        }
-    }
-
-    // Text, number and URL cells: edited in place, saved on Return or when focus leaves.
-
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.resignFirstResponder()
-        return false
-    }
-
-    func textFieldDidBeginEditing(_ textField: UITextField) {
-        guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
-        textField.text = r.value(columns[i - 1])?.display ?? ""      // raw while editing (no grouping)
-    }
-
-    func textFieldDidEndEditing(_ textField: UITextField) {
-        guard let i = views.firstIndex(of: textField), i > 0, let r = row else { return }
-        let def = columns[i - 1], old = r.value(def)
-        if case .invalid = CollectionSupport.commit(textField.text ?? "", def: def, old: old, onLoosePage: false, row: r.id) {
-            textField.text = old?.formatted
-        }
-    }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        if last {
-            TableLook.firmRule.setFill()
-            ctx.fill(CGRect(x: 0, y: bounds.height - TableLook.firmRuleWidth, width: bounds.width, height: TableLook.firmRuleWidth))
-        } else {
-            UIColor.separator.setFill()
-            let hair = 1 / max(1, traitCollection.displayScale)
-            ctx.fill(CGRect(x: 0, y: bounds.height - hair, width: bounds.width, height: hair))
-        }
-    }
-}
-
-/// A gallery tile, like an album in Photos or a book in Books: a rounded
-/// thumbnail (the first image, or the start of the text on a quiet page-like
-/// fill), then the title and two properties under it.
-final class CardCell: UICollectionViewCell {
-    static let id = "card"
-    private let tile = UIView()
-    private let image = UIImageView()
-    private let skeleton = SkeletonGlyphView()
-    /// The photo whose skeleton is showing: it fades in once when it arrives (PLAN §20.6).
-    private var waitingFor: String?
-    private let preview = UILabel()
-    private let icon = UIImageView()
-    private let title = UILabel()
-    private let meta = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        tile.backgroundColor = .secondarySystemBackground
-        tile.layer.cornerRadius = 12
-        tile.layer.cornerCurve = .continuous
-        tile.layer.borderWidth = 1 / 3
-        tile.layer.borderColor = UIColor.separator.cgColor
-        tile.clipsToBounds = true
-        image.contentMode = .scaleAspectFill
-        image.clipsToBounds = true
-        preview.font = .preferredFont(forTextStyle: .caption1)
-        preview.textColor = .secondaryLabel
-        preview.numberOfLines = 0
-        icon.preferredSymbolConfiguration = .init(textStyle: .caption1)
-        icon.tintColor = .tertiaryLabel
-        title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
-        title.lineBreakMode = .byTruncatingTail
-        meta.font = .preferredFont(forTextStyle: .footnote)
-        meta.textColor = .secondaryLabel
-        meta.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(tile)
-        for v in [preview, icon, skeleton, image] { tile.addSubview(v) }
-        contentView.addSubview(title)
-        contentView.addSubview(meta)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        tile.layer.borderColor = UIColor.separator.cgColor
-    }
-
-    func configure(_ r: CollectionRow, meta text: String) {
-        title.text = r.displayTitle
-        title.textColor = r.title.isEmpty ? .tertiaryLabel : .label
-        meta.text = text
-        preview.text = r.preview
-        icon.image = UIImage(systemName: r.symbol)
-        image.image = nil
-        image.alpha = 1
-        skeleton.isHidden = true
-        if let src = r.firstImage {
-            let max: CGFloat = 600
-            if let cg = Attachments.cachedImage(src, maxPixel: max) {
-                image.image = UIImage(cgImage: cg)
-                if waitingFor == src, !UIAccessibility.isReduceMotionEnabled {
-                    skeleton.isHidden = false
-                    image.alpha = 0
-                    UIView.animate(withDuration: Attachments.fadeDuration, animations: { self.image.alpha = 1 }) { _ in
-                        if self.waitingFor == nil { self.skeleton.isHidden = true }
-                    }
-                }
-                waitingFor = nil
-            } else {
-                // Loading: the static skeleton over the tile (not the text preview).
-                skeleton.isHidden = false
-                waitingFor = src
-                _ = Attachments.describe(src)          // a photo another device added starts downloading
-                Attachments.request(src, maxPixel: max)
-            }
-        } else {
-            waitingFor = nil
-        }
-        preview.isHidden = r.firstImage != nil
-        icon.isHidden = r.firstImage != nil
-        image.isHidden = r.firstImage == nil
-        accessibilityLabel = [r.displayTitle, text].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-
-    /// The tile is 4:3; title and meta take 44 pt under it.
-    static func height(width: CGFloat) -> CGFloat { (width * 0.75).rounded() + 48 }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let w = contentView.bounds.width
-        let th = (w * 0.75).rounded()
-        tile.frame = CGRect(x: 0, y: 0, width: w, height: th)
-        image.frame = tile.bounds
-        skeleton.frame = tile.bounds
-        icon.frame = CGRect(x: 10, y: 10, width: 14, height: 14)
-        let size = preview.sizeThatFits(CGSize(width: w - 20, height: th - 40))
-        preview.frame = CGRect(x: 10, y: 30, width: w - 20, height: min(size.height, th - 40))
-        title.frame = CGRect(x: 2, y: th + 7, width: w - 4, height: 20)
-        meta.frame = CGRect(x: 2, y: th + 27, width: w - 4, height: 17)
-    }
-}
-
-/// A photo still loading: the static skeleton (`Skeleton`), no shimmer.
-final class SkeletonGlyphView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SkeletonGlyphView, _: UITraitCollection) in view.setNeedsDisplay() }
-    }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        Skeleton.draw(in: bounds, radius: 0, fill: UIColor.tertiarySystemFill.cgColor,
-                      glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).cgColor, in: ctx)
     }
 }

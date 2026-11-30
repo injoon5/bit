@@ -141,6 +141,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         switch nav.topViewController {
         case let editor as EditorViewController: place = ["page": editor.pageId]
         case let collection as CollectionViewController: place = ["page": collection.collectionId]
+        case let search as SavedSearchViewController: place = ["page": search.searchId]
         case is JournalViewController: place = ["place": "journal"]
         case is TasksViewController: place = ["place": "tasks"]
         default: return nil

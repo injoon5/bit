@@ -92,6 +92,7 @@ enum LaunchHooks {
         case "journal": library.openJournal(animated: false)
         case "tasks": library.openTasks(animated: false)
         case "undo": Task { await checkUndo(library) }
+        case let m6 where M6Show.shows.contains(m6): Task { await M6Show.run(m6, library: library) }
         default: break
         }
     }

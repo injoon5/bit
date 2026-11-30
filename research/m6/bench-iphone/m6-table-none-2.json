@@ -1,0 +1,10 @@
+{
+  "collection" : {
+    "groupedBy" : "none",
+    "openToAppearedMs" : 229.80000000000001,
+    "rows" : 500,
+    "textHeightRelayoutMs" : 1.7,
+    "view" : "table"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

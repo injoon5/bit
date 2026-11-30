@@ -17,6 +17,27 @@ enum PageActions {
         if let open {
             top.append(UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in open() })
         }
+        // A saved search (M6-8): what fits it of the page menu, plus its name and query.
+        if s.kind == .search {
+            top += [
+                UIAction(title: "Rename…", image: UIImage(systemName: "pencil")) { [weak vc] _ in SavedSearches.rename(s.id, from: vc) },
+                UIAction(title: "Edit Query…", image: UIImage(systemName: "magnifyingglass")) { [weak vc] _ in SavedSearches.editQuery(s.id, from: vc) },
+                UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
+                    Task { try? await App.store.setPinned(s.id, !s.pinned) }
+                },
+                UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
+                    let nav = UINavigationController(rootViewController: IconPickerSheet(pageId: s.id))
+                    nav.sheetPresentationController?.detents = [.medium(), .large()]
+                    vc.present(nav, animated: true)
+                },
+            ]
+            let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
+                PageUndo.trash(s.id)
+                if vc?.canBecomeFirstResponder == true { vc?.becomeFirstResponder() }
+                onDeleted()
+            }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: [trash])])
+        }
         top.append(UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
             Task { try? await App.store.setPinned(s.id, !s.pinned) }
         })

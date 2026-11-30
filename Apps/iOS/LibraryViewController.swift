@@ -7,12 +7,14 @@ import BitKit
 /// context menus and swipe actions; the toolbar search field is quick open.
 final class LibraryViewController: UICollectionViewController {
 
-    nonisolated private enum Section: Hashable, Sendable { case today, pinned, recent, pages }
+    nonisolated private enum Section: Hashable, Sendable { case today, pinned, searches, recent, pages }
     nonisolated private enum Item: Hashable, Sendable {
         case today
         case tasks
         case journal
         case pinned(String)
+        /// A saved search (M6-8).
+        case search(String)
         case recent(String)
         case page(String)
     }
@@ -20,6 +22,7 @@ final class LibraryViewController: UICollectionViewController {
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var tree = PageTree([])
     private var recent: [RecentPage] = []
+    private var searches: [SavedSearch] = []
     private var todayTasks = (done: 0, total: 0)
     private var observations: [StoreObservation] = []
     private var agendaObservation: StoreObservation?
@@ -47,6 +50,10 @@ final class LibraryViewController: UICollectionViewController {
         collectionView.dropDelegate = self
         observations.append(App.store.observeSummaries { [weak self] s in
             self?.tree = PageTree(s)
+            self?.applySnapshot()
+        })
+        observations.append(App.store.observeSearches { [weak self] s in
+            self?.searches = s
             self?.applySnapshot()
         })
         observations.append(App.store.observeRecent(limit: 10) { [weak self] r in
@@ -185,11 +192,38 @@ final class LibraryViewController: UICollectionViewController {
             UIAction(title: "Trash", image: UIImage(systemName: "trash")) { [weak self] _ in
                 self?.navigationController?.pushViewController(TrashViewController(), animated: true)
             },
+            UIAction(title: "Import Markdown…", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                self?.importMarkdown()
+            },
             UIAction(title: "Export All as Markdown", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 guard let self else { return }
                 ShareExport.markdown(rootId: nil, name: Export.allName, from: self, sourceItem: navigationItem.rightBarButtonItem)
             },
         ])
+    }
+
+    /// Back to the Library with its search showing `text` (a tapped `#tag`, M6-6).
+    func search(_ text: String) {
+        guard let search = navigationItem.searchController else { return }
+        let show = {
+            search.isActive = true
+            search.searchBar.text = text
+        }
+        navigationController?.popToRootViewController(animated: true)
+        // After the pop: the search field lives in the Library's toolbar.
+        if let pop = navigationController?.transitionCoordinator {
+            pop.animate(alongsideTransition: nil) { _ in show() }
+        } else {
+            show()
+        }
+    }
+
+    /// ⋯ ▸ Import Markdown… (M6-7): several `.md` files from Files become
+    /// top-level pages; one file opens.
+    private func importMarkdown() {
+        MarkdownImportPicker.pick(from: self) { [weak self] pages in
+            if pages.count == 1 { self?.open(pages[0].id, animated: true) }
+        }
     }
 
     // MARK: - Layout
@@ -289,6 +323,17 @@ final class LibraryViewController: UICollectionViewController {
             }
             cell.accessories = accessories
         }
+        // A saved search (M6-8): its name, the query beside it.
+        let searchCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            guard let self, case .search(let id) = item, let s = searches.first(where: { $0.id == id }) else { return }
+            var content = UIListContentConfiguration.valueCell()
+            content.text = s.name
+            content.secondaryText = s.query
+            content.image = UIImage(systemName: s.summary.icon ?? "magnifyingglass")
+            content.imageProperties.tintColor = s.summary.tint
+            cell.contentConfiguration = content
+            cell.accessories = [.disclosureIndicator()]
+        }
         let recentCell = UICollectionView.CellRegistration<RecentCardCell, Item> { [weak self] cell, _, item in
             guard let self, case .recent(let id) = item, let r = recent.first(where: { $0.id == id }) else { return }
             cell.configure(r)
@@ -296,7 +341,7 @@ final class LibraryViewController: UICollectionViewController {
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, ip in
             guard let self, let section = dataSource.sectionIdentifier(for: ip.section) else { return }
             var content = UIListContentConfiguration.prominentInsetGroupedHeader()
-            content.text = switch section { case .pinned: "Pinned"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
+            content.text = switch section { case .pinned: "Pinned"; case .searches: "Searches"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
             // The card row isn't a list section, so its header lacks the list's
             // own inset: give it the same leading as Pinned and Pages (your note).
             if section == .recent {
@@ -314,6 +359,7 @@ final class LibraryViewController: UICollectionViewController {
             case .tasks: cv.dequeueConfiguredReusableCell(using: tasksCell, for: ip, item: item)
             case .journal: cv.dequeueConfiguredReusableCell(using: journalCell, for: ip, item: item)
             case .recent: cv.dequeueConfiguredReusableCell(using: recentCell, for: ip, item: item)
+            case .search: cv.dequeueConfiguredReusableCell(using: searchCell, for: ip, item: item)
             default: cv.dequeueConfiguredReusableCell(using: pageCell, for: ip, item: item)
             }
         }
@@ -384,6 +430,8 @@ final class LibraryViewController: UICollectionViewController {
         pendingSnapshot = false
         var sections: [Section] = [.today]
         if !tree.pinned.isEmpty { sections.append(.pinned) }
+        // Saved searches between Pinned and the pages (M6-8).
+        if !searches.isEmpty { sections.append(.searches) }
         if !recent.isEmpty { sections.append(.recent) }
         sections.append(.pages)
         var snap = NSDiffableDataSourceSnapshot<Section, Item>()
@@ -397,6 +445,7 @@ final class LibraryViewController: UICollectionViewController {
         }
         apply([.today, .tasks, .journal], to: .today)
         if sections.contains(.pinned) { apply(tree.pinned.map { .pinned($0.id) }, to: .pinned) }
+        if sections.contains(.searches) { apply(searches.map { .search($0.id) }, to: .searches) }
         if sections.contains(.recent) { apply(recent.map { .recent($0.id) }, to: .recent) }
         var pages = NSDiffableDataSourceSectionSnapshot<Item>()
         func add(_ nodes: [PageTree.Node], to parent: Item?) {
@@ -422,7 +471,7 @@ final class LibraryViewController: UICollectionViewController {
         case .today: openToday()
         case .tasks: openTasks()
         case .journal: openJournal()
-        case .pinned(let id), .recent(let id), .page(let id): open(id, animated: true)
+        case .pinned(let id), .search(let id), .recent(let id), .page(let id): open(id, animated: true)
         }
     }
 
@@ -467,7 +516,7 @@ final class LibraryViewController: UICollectionViewController {
 
     private func pageId(at ip: IndexPath) -> String? {
         switch dataSource.itemIdentifier(for: ip) {
-        case .pinned(let id), .recent(let id), .page(let id): id
+        case .pinned(let id), .search(let id), .recent(let id), .page(let id): id
         default: nil
         }
     }
@@ -496,7 +545,7 @@ final class LibraryViewController: UICollectionViewController {
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
         guard let ip = indexPaths.first, let id = pageId(at: ip), let s = tree.all[id] else { return nil }
-        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: {
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: s.kind == .search ? nil : {
             PagePreviewController(pageId: id)
         }) { [weak self] _ in
             guard let self else { return nil }
@@ -538,7 +587,7 @@ final class LibraryViewController: UICollectionViewController {
         }
         move.image = UIImage(systemName: "folder.fill")
         move.backgroundColor = .systemIndigo
-        return UISwipeActionsConfiguration(actions: s.kind == .daily ? [trash] : [trash, move])
+        return UISwipeActionsConfiguration(actions: s.kind == .daily || s.kind == .search ? [trash] : [trash, move])
     }
 
 }

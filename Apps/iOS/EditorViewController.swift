@@ -81,9 +81,10 @@ final class EditorViewController: UIViewController {
         // Properties (Q-E): a grid in the space after the title.
         properties.host = self
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
+        properties.onOpenPage = { [weak self] id in self?.openPage(id) }
         textView.titleAccessory = properties
         textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
-        PageHost.wire(textView, in: self, openPage: { [weak self] id in self?.openPage(id) },
+        PageHost.wire(textView, in: self, pageId: { [weak self] in self?.pageId }, openPage: { [weak self] id in self?.openPage(id) },
                       openDate: { [weak self] iso in self?.openDay(iso) })
 
         let session = PageSession(pageId: pageId, textView: textView)

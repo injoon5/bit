@@ -1,19 +1,23 @@
 import UIKit
 import BitKit
-import BitTextKit
+@_spi(Checks) import BitTextKit
 
 /// `-BitShow` checks and screenshots for M7 on a `-BitSeed` store (tools/README.md):
 /// - `revert`: the sample page with an older version kept, its Revert To sheet open (M7-6)
+/// - `gallerymove`: on "Photos", drags without gestures: a gallery's first image after its third, the
+///   second section's single image into the first gallery, then undoes both (logs `BITCHECK gallerymove:`)
 /// - `photos`: makes "Photos" once (single images with captions, galleries, set widths) and opens it;
 ///   later launches on the same store reach it with `-BitPage Photos` (the `pagescroll` bench)
 @MainActor
 enum M7Show {
-    static let shows: Set<String> = ["revert", "photos"]
+    static let shows: Set<String> = ["revert", "photos", "gallerymove"]
 
     static func run(_ what: String, library: LibraryViewController) async {
-        if what == "photos" {
+        if what == "photos" || what == "gallerymove" {
             let id = await photosPage()
-            library.navigationController?.pushViewController(EditorViewController(pageId: id), animated: false)
+            let editor = EditorViewController(pageId: id)
+            library.navigationController?.pushViewController(editor, animated: false)
+            if what == "gallerymove" { await checkGalleryMove(editor) }
             return
         }
         guard let sample = App.page(matching: SampleDocuments.Titles.sample) else { return }
@@ -74,5 +78,32 @@ enum M7Show {
         }
         let page = try? await App.store.createPage(body: body)
         return page?.id ?? ""
+    }
+
+    private static func checkGalleryMove(_ editor: EditorViewController) async {
+        func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK gallerymove: \(s)\n".utf8)) }
+        try? await Task.sleep(for: .milliseconds(800))
+        let tv = editor.textView
+        func names() -> [String] {
+            tv.text.components(separatedBy: "\n").compactMap { l in
+                l.hasPrefix("![") ? String(l.dropFirst(2).prefix { $0 != "]" && $0 != "|" }).replacingOccurrences(of: "Walk ", with: "") : nil
+            }.prefix(8).map { $0.replacingOccurrences(of: ".jpg", with: "") }
+        }
+        log("before \(names())")
+        let src = tv.attachmentSources()
+        guard src.count > 5, let a = tv.attachmentRect(src[1]), let c = tv.attachmentRect(src[3]) else { return log("no gallery") }
+        let center = { (r: CGRect) in CGPoint(x: r.midX, y: r.midY) }
+        let bar = tv.checkImageDrop(from: center(a), to: CGPoint(x: c.maxX - 4, y: c.midY))
+        log("2 after 4: \(names()), drawn \(tv.drawnGalleries().prefix(4)), indicator \(bar.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none")")
+        try? await Task.sleep(for: .milliseconds(300))
+        guard let single = tv.attachmentRect(src[4]), let g = tv.attachmentRect(tv.attachmentSources()[1]) else { return }
+        let bar2 = tv.checkImageDrop(from: center(single), to: CGPoint(x: g.minX + 4, y: g.midY))
+        log("5 before 3: \(names()), indicator \(bar2.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none"), undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
+        tv.undoManager?.undo()
+        try? await Task.sleep(for: .milliseconds(300))
+        log("after one undo \(names()), can undo \(tv.undoManager?.canUndo ?? false), manager \(tv.undoManager.map { String(describing: type(of: $0)) } ?? "nil")")
+        tv.undoManager?.undo()
+        try? await Task.sleep(for: .milliseconds(300))
+        log("after two undos \(names()) drawn \(tv.drawnGalleries().prefix(4))")
     }
 }

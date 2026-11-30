@@ -52,6 +52,7 @@ public final class BitTextView: UITextView {
     private let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
     private let linkMenuHandler = LinkMenuHandler()
+    private let imageDrag = ImageDragHandler()
     private var isApplying = false
     private var lastCaret = 0
 
@@ -68,6 +69,7 @@ public final class BitTextView: UITextView {
         tapHandler.install(on: self)
         linkMenuHandler.owner = self
         addInteraction(UIContextMenuInteraction(delegate: linkMenuHandler))
+        imageDrag.install(on: self)
         pasteHandler.owner = self
         pasteDelegate = pasteHandler
         configure()
@@ -735,6 +737,238 @@ public final class BitTextView: UITextView {
             animator.preferredCommitStyle = .pop
             animator.addCompletion { [weak owner] in owner?.callbacks.openPage?(link) }
         }
+    }
+
+    // MARK: - Moving images (M7-4)
+
+    /// Where a dragged image line would go: before line `line`, with the
+    /// indicator's rect (a bar between gallery cells, or across the column).
+    fileprivate struct ImageDropTarget: Equatable {
+        var line: Int
+        var indicator: CGRect
+    }
+
+    /// The image (or file) drawn at `point` and its line.
+    fileprivate func attachmentLine(at point: CGPoint) -> (src: String, line: Int, rect: CGRect)? {
+        guard let src = attachment(at: point), let rect = attachmentRect(src),
+              let run = engine.attachmentRuns.first(where: { $0.sources.contains(src) }),
+              let k = run.sources.firstIndex(of: src), run.lines.count == run.sources.count else { return nil }
+        return (src, run.lines.lowerBound + k, rect)
+    }
+
+    /// Before which line a drop at `point` puts an image: beside a gallery
+    /// cell (left or right half), above or below a single image, else at the
+    /// nearest line boundary (never above the title or inside a table or an embed).
+    fileprivate func imageDropTarget(at point: CGPoint) -> ImageDropTarget? {
+        let doc = engine.document
+        guard doc.lines.count > 1 else { return nil }
+        let origin = textOrigin
+        let bar: CGFloat = 3
+        for run in engine.attachmentRuns where run.lines.count == run.sources.count {
+            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
+            let top = origin.y + f.minY
+            guard point.y >= top, point.y <= top + f.height else { continue }
+            let rects = run.sources.compactMap(attachmentRect)
+            guard rects.count == run.sources.count else { continue }
+            if rects.count == 1 {
+                let r = rects[0]
+                let before = point.y < r.midY
+                let y = before ? r.minY - 6 : r.maxY + 6
+                return ImageDropTarget(line: run.lines.lowerBound + (before ? 0 : 1),
+                                       indicator: CGRect(x: origin.x, y: y - bar / 2, width: columnWidth, height: bar))
+            }
+            // The cells in the touched row, then the nearest one in it.
+            let row = rects.enumerated().filter { $0.element.minY <= point.y && point.y <= $0.element.maxY }
+            let pool = row.isEmpty ? Array(rects.enumerated()) : row
+            guard let (k, r) = pool.min(by: { abs($0.element.midX - point.x) < abs($1.element.midX - point.x) }) else { continue }
+            let before = point.x < r.midX
+            let x = before ? r.minX - 4 : r.maxX + 4
+            return ImageDropTarget(line: run.lines.lowerBound + k + (before ? 0 : 1),
+                                   indicator: CGRect(x: x - bar / 2, y: r.minY, width: bar, height: r.height))
+        }
+        guard let pos = closestPosition(to: point) else { return nil }
+        var i = doc.lineIndex(containing: offset(from: beginningOfDocument, to: pos))
+        guard let f = fragmentFrame(at: doc.lines[i].start) else { return nil }
+        if point.y > origin.y + f.midY { i += 1 }
+        // Not inside a table or an embed: before it.
+        for lines in engine.tables.map(\.lines) + engine.embeds.map(\.lines) where lines.contains(i) && i != lines.lowerBound {
+            i = lines.lowerBound
+        }
+        i = max(1, min(i, doc.lines.count))
+        let y: CGFloat
+        if i < doc.lines.count, let g = fragmentFrame(at: doc.lines[i].start) {
+            y = origin.y + g.minY
+        } else if let g = fragmentFrame(at: doc.lines[i - 1].start) {
+            y = origin.y + g.maxY
+        } else { return nil }
+        return ImageDropTarget(line: i, indicator: CGRect(x: origin.x, y: y - bar / 2, width: columnWidth, height: bar))
+    }
+
+    /// Moves line `from` to just before line `to` (`lines.count`: the end), as
+    /// one undo step ("Move Image"). Two small edits through UIKit's own
+    /// `replace` (an insert, a delete) in one undo group: a direct storage edit
+    /// (`replaceBlock`) makes UIKit's text undo manager drop the steps before it.
+    fileprivate func moveLine(_ from: Int, toBefore to: Int) {
+        let old = engine.document
+        let n = old.lines.count
+        guard from < n, to <= n, to != from, to != from + 1 else { return }
+        let ns = engine.storage.string as NSString
+        let line = old.lines[from]
+        let text = ns.substring(with: NSRange(location: line.start, length: line.length))
+        // What goes away: the line and its newline (the newline before it for the last line).
+        let removal = from + 1 < n ? line.start..<old.lines[from + 1].start : old.lines[from - 1].end..<line.end
+        // Where it goes: before line `to`, or after the last line.
+        let at = to < n ? old.lines[to].start : ns.length
+        let insertion = to < n ? text + "\n" : "\n" + text
+        var sel = selectedRange
+        let offset = contentOffset
+        func edit(_ r: Range<Int>, _ replacement: String) {
+            guard let range = textRange(r) else { return }
+            sel = Self.shiftedSelection(sel, afterReplacing: NSRange(location: r.lowerBound, length: r.count),
+                                        withLength: (replacement as NSString).length)
+            replace(range, withText: replacement)
+        }
+        undoManager?.beginUndoGrouping()
+        registerGalleryRestyle()
+        isApplying = true
+        if at > removal.lowerBound {
+            edit(at..<at, insertion)
+            edit(removal, "")
+        } else {
+            edit(removal, "")
+            edit(at..<at, insertion)
+        }
+        isApplying = false
+        undoManager?.endUndoGrouping()
+        undoManager?.setActionName("Move Image")
+        selectedRange = NSRange(location: min(sel.location, (self.text as NSString).length), length: 0)
+        restyleGalleries()
+        setContentOffset(offset, animated: false)
+        textDidChange()
+    }
+
+    /// Every gallery restyled and laid out again: each draws from its first
+    /// line, which a line moving in or out of it below doesn't touch.
+    private func restyleGalleries() {
+        let doc = engine.document
+        var lines = IndexSet()
+        for run in engine.attachmentRuns { lines.insert(integersIn: run.lines) }
+        let valid = lines.filter { $0 < doc.lines.count }
+        guard !valid.isEmpty else { return }
+        engine.restyleLines(valid)
+        if let tlm = textLayoutManager, let cm = tlm.textContentManager,
+           let a = cm.location(cm.documentRange.location, offsetBy: doc.lines[valid[0]].start),
+           let b = cm.location(cm.documentRange.location, offsetBy: doc.lines[valid[valid.count - 1]].end),
+           let r = NSTextRange(location: a, end: b) {
+            tlm.invalidateLayout(for: r)
+            tlm.textViewportLayoutController.layoutViewport()
+        }
+    }
+
+    /// Undo and Redo of a move restyle the galleries once UIKit has put the text back.
+    private func registerGalleryRestyle() {
+        undoManager?.registerUndo(withTarget: self) { tv in
+            tv.registerGalleryRestyle()
+            DispatchQueue.main.async { tv.restyleGalleries() }
+        }
+    }
+
+    /// A drag of the image at `from` dropped at `to`, without gestures
+    /// (`-BitShow gallerymove`): the indicator it showed, or nil if nothing moved.
+    @_spi(Checks) public func checkImageDrop(from: CGPoint, to: CGPoint) -> CGRect? {
+        guard let hit = attachmentLine(at: from), let t = imageDropTarget(at: to),
+              t.line != hit.line, t.line != hit.line + 1 else { return nil }
+        moveLine(hit.line, toBefore: t.line)
+        return t.indicator
+    }
+
+    @_spi(Checks) public func drawnGalleries() -> [Int] {
+        engine.attachmentRuns.map { run in
+            (engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? [String])?.count ?? -1
+        }
+    }
+
+    /// Touch and hold an image to lift it, then drop it beside another cell of
+    /// a gallery, onto another gallery or between lines: the image's line moves.
+    /// Only within this text view: the text's drop delegate performs that drop
+    /// itself (by line, with a bar for where it goes) and leaves every other drop to UIKit.
+    private final class ImageDragHandler: NSObject, UIDragInteractionDelegate, UITextDropDelegate {
+        weak var owner: BitTextView?
+        private let indicator = UIView()
+        private final class Lifted: NSObject {
+            let line: Int
+            weak var view: BitTextView?
+            init(line: Int, view: BitTextView) { self.line = line; self.view = view }
+        }
+
+        func install(on view: BitTextView) {
+            owner = view
+            view.addInteraction(UIDragInteraction(delegate: self))
+            view.textDropDelegate = self
+            indicator.backgroundColor = view.tintColor
+            indicator.layer.cornerRadius = 1.5
+            indicator.isUserInteractionEnabled = false
+        }
+
+        // Drag
+
+        func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+            guard let owner, owner.isEditable, owner.markedTextRange == nil,
+                  let hit = owner.attachmentLine(at: session.location(in: owner)) else { return [] }
+            let item = UIDragItem(itemProvider: NSItemProvider())
+            item.localObject = Lifted(line: hit.line, view: owner)
+            return [item]
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
+            guard let owner, let hit = owner.attachmentLine(at: session.location(in: owner)) else { return nil }
+            let params = UIDragPreviewParameters()
+            params.visiblePath = UIBezierPath(roundedRect: hit.rect, cornerRadius: 8)
+            return UITargetedDragPreview(view: owner, parameters: params)
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool { true }
+
+        func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+            indicator.removeFromSuperview()
+        }
+
+        // Drop (the text view's own drop interaction)
+
+        private func lifted(_ session: any UIDropSession) -> Lifted? {
+            guard let l = session.localDragSession?.items.first?.localObject as? Lifted, l.view === owner else { return nil }
+            return l
+        }
+
+        private func target(_ session: any UIDropSession) -> ImageDropTarget? {
+            guard let owner, let l = lifted(session), let t = owner.imageDropTarget(at: session.location(in: owner)),
+                  t.line != l.line, t.line != l.line + 1 else { return nil }
+            return t
+        }
+
+        func textDroppableView(_ view: any UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest) -> UITextDropProposal {
+            guard lifted(drop.dropSession) != nil else { return drop.suggestedProposal }
+            let p = UITextDropProposal(operation: target(drop.dropSession) == nil ? .cancel : .move)
+            p.dropPerformer = .delegate
+            return p
+        }
+
+        func textDroppableView(_ view: any UIView & UITextDroppable, dropSessionDidUpdate session: any UIDropSession) {
+            guard let owner, lifted(session) != nil else { return }
+            guard let t = target(session) else { return indicator.removeFromSuperview() }
+            if indicator.superview !== owner { owner.addSubview(indicator) }
+            indicator.frame = t.indicator
+        }
+
+        func textDroppableView(_ view: any UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest) {
+            indicator.removeFromSuperview()
+            guard let owner, let l = lifted(drop.dropSession), let t = target(drop.dropSession) else { return }
+            owner.moveLine(l.line, toBefore: t.line)
+        }
+
+        func textDroppableView(_ view: any UIView & UITextDroppable, dropSessionDidExit session: any UIDropSession) { indicator.removeFromSuperview() }
+        func textDroppableView(_ view: any UIView & UITextDroppable, dropSessionDidEnd session: any UIDropSession) { indicator.removeFromSuperview() }
     }
 
     // MARK: - Marked text (IME)

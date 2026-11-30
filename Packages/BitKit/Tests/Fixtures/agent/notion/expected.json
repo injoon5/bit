@@ -1,0 +1,371 @@
+{
+  "blobs": [
+    {
+      "mime": "image/png",
+      "name": "photo.png",
+      "sha": "a8f534fccba3f3d60b2235707586cfb96b5fadf165069390b998eca61129f3db",
+      "size": 75
+    }
+  ],
+  "pages": [
+    {
+      "body": "# Home\n\nPlans for the year live here.\n\n[[Trip to Busan|p:{Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md}]]\n\n[[Books|p:{Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv}]]\n",
+      "kind": "note",
+      "parent": null,
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+      "title": "Home"
+    },
+    {
+      "body": "# Books\n",
+      "columns": [
+        {
+          "name": "Author",
+          "options": [],
+          "type": "text"
+        },
+        {
+          "name": "Status",
+          "options": [
+            "Done",
+            "Reading"
+          ],
+          "type": "select"
+        },
+        {
+          "name": "Pages",
+          "options": [],
+          "type": "number"
+        },
+        {
+          "name": "Read on",
+          "options": [],
+          "type": "date"
+        },
+        {
+          "name": "Tags",
+          "options": [
+            "Fiction",
+            "Korea"
+          ],
+          "type": "multi"
+        },
+        {
+          "name": "Owned",
+          "options": [],
+          "type": "checkbox"
+        }
+      ],
+      "kind": "collection",
+      "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+      "title": "Books"
+    },
+    {
+      "body": "# Pachinko\n\nA family saga across four generations.\nRead before [[Trip to Busan|p:{Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md}]].\n",
+      "kind": "note",
+      "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+      "props": {
+        "Author": {
+          "type": "text",
+          "value": "Min Jin Lee"
+        },
+        "Owned": {
+          "type": "checkbox",
+          "value": true
+        },
+        "Pages": {
+          "type": "number",
+          "value": 496
+        },
+        "Read on": {
+          "type": "date",
+          "value": "2026-11-03"
+        },
+        "Status": {
+          "type": "select",
+          "value": "Done"
+        },
+        "Tags": {
+          "type": "multi",
+          "value": [
+            "Fiction",
+            "Korea"
+          ]
+        },
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/Pachinko 4d5e6f708192a3b4c5d6e7f809101112.md"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/Pachinko 4d5e6f708192a3b4c5d6e7f809101112.md",
+      "title": "Pachinko"
+    },
+    {
+      "body": "# The Vegetarian\n\nThree parts, three voices.\n",
+      "kind": "note",
+      "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+      "props": {
+        "Author": {
+          "type": "text",
+          "value": "Han Kang"
+        },
+        "Owned": {
+          "type": "checkbox",
+          "value": false
+        },
+        "Pages": {
+          "type": "number",
+          "value": 188
+        },
+        "Status": {
+          "type": "select",
+          "value": "Reading"
+        },
+        "Tags": {
+          "type": "multi",
+          "value": [
+            "Fiction"
+          ]
+        },
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/The Vegetarian 5e6f708192a3b4c5d6e7f80910111213.md"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/The Vegetarian 5e6f708192a3b4c5d6e7f80910111213.md",
+      "title": "The Vegetarian"
+    },
+    {
+      "body": "# Kim Jiyoung Born 1982\n",
+      "kind": "note",
+      "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+      "props": {
+        "Author": {
+          "type": "text",
+          "value": "Cho Nam-joo"
+        },
+        "Owned": {
+          "type": "checkbox",
+          "value": true
+        },
+        "Read on": {
+          "type": "date",
+          "value": "2026-10-12"
+        },
+        "Status": {
+          "type": "select",
+          "value": "Done"
+        },
+        "Tags": {
+          "type": "multi",
+          "value": [
+            "Fiction",
+            "Korea"
+          ]
+        },
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv#3"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv#3",
+      "title": "Kim Jiyoung Born 1982"
+    },
+    {
+      "body": "# Trip to Busan\n\nDay 1: the fish market.\n\n![photo.png](blob:a8f534fccba3f3d60b2235707586cfb96b5fadf165069390b998eca61129f3db)\n\nReading on the train: [[Pachinko|p:{Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/Pachinko 4d5e6f708192a3b4c5d6e7f809101112.md}]]\n",
+      "kind": "note",
+      "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md"
+        }
+      },
+      "source": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md",
+      "title": "Trip to Busan"
+    }
+  ],
+  "result": {
+    "created": 6,
+    "dryRun": false,
+    "files": [
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md",
+            "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv"
+          ],
+          "unresolved": []
+        },
+        "parent": null,
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+        "props": {},
+        "title": "Home"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "columns": [
+          {
+            "name": "Author",
+            "options": [],
+            "type": "text"
+          },
+          {
+            "name": "Status",
+            "options": [
+              "Done",
+              "Reading"
+            ],
+            "type": "select"
+          },
+          {
+            "name": "Pages",
+            "options": [],
+            "type": "number"
+          },
+          {
+            "name": "Read on",
+            "options": [],
+            "type": "date"
+          },
+          {
+            "name": "Tags",
+            "options": [
+              "Fiction",
+              "Korea"
+            ],
+            "type": "multi"
+          },
+          {
+            "name": "Owned",
+            "options": [],
+            "type": "checkbox"
+          }
+        ],
+        "kind": "collection",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+        "props": {},
+        "title": "Books"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "../Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md"
+          ],
+          "unresolved": []
+        },
+        "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/Pachinko 4d5e6f708192a3b4c5d6e7f809101112.md",
+        "props": {
+          "Author": "Min Jin Lee",
+          "Owned": true,
+          "Pages": 496,
+          "Read on": "2026-11-03",
+          "Status": "Done",
+          "Tags": [
+            "Fiction",
+            "Korea"
+          ]
+        },
+        "title": "Pachinko"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011/The Vegetarian 5e6f708192a3b4c5d6e7f80910111213.md",
+        "props": {
+          "Author": "Han Kang",
+          "Owned": false,
+          "Pages": 188,
+          "Status": "Reading",
+          "Tags": [
+            "Fiction"
+          ]
+        },
+        "title": "The Vegetarian"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv",
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Books 3c4d5e6f708192a3b4c5d6e7f8091011.csv#3",
+        "props": {
+          "Author": "Cho Nam-joo",
+          "Owned": true,
+          "Read on": "2026-10-12",
+          "Status": "Done",
+          "Tags": [
+            "Fiction",
+            "Korea"
+          ]
+        },
+        "title": "Kim Jiyoung Born 1982"
+      },
+      {
+        "attachments": {
+          "resolved": [
+            "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910/photo.png"
+          ],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "Books 3c4d5e6f708192a3b4c5d6e7f8091011/Pachinko 4d5e6f708192a3b4c5d6e7f809101112.md"
+          ],
+          "unresolved": []
+        },
+        "parent": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9.md",
+        "path": "Home 1a2b3c4d5e6f40718293a4b5c6d7e8f9/Trip to Busan 2b3c4d5e6f708192a3b4c5d6e7f80910.md",
+        "props": {},
+        "title": "Trip to Busan"
+      }
+    ],
+    "skipped": 0
+  }
+}

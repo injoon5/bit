@@ -1,0 +1,281 @@
+{
+  "blobs": [
+    {
+      "mime": "application/pdf",
+      "name": "manual.pdf",
+      "sha": "2424e4b37c25d8dac4c66fd4ecd780c717b828582c3f9a9fc718672d2d5e31f1",
+      "size": 50
+    },
+    {
+      "mime": "image/png",
+      "name": "cat.png",
+      "sha": "63ef318d96b5d0d0ceba6e04a4e622b1158335cdc67c49e27839132c6f655058",
+      "size": 68
+    },
+    {
+      "mime": "image/png",
+      "name": "swatch.png",
+      "sha": "bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928",
+      "size": 70
+    }
+  ],
+  "pages": [
+    {
+      "body": "# Projects\nEverything I'm building.\n",
+      "kind": "note",
+      "parent": null,
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Projects.md"
+        }
+      },
+      "source": "Projects.md",
+      "title": "Projects"
+    },
+    {
+      "body": "# Garden\n\nPlans for the garden. Back to [[Welcome|p:{Welcome.md}]].\n\n## Tomatoes\n- [ ] Stake them @2026-12-01\n",
+      "kind": "note",
+      "parent": "Projects.md",
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Projects/Garden.md"
+        },
+        "due": {
+          "type": "date",
+          "value": "2026-11-30"
+        },
+        "link": {
+          "type": "url",
+          "value": "https://example.com/garden"
+        },
+        "started": {
+          "type": "date",
+          "value": "2026-03-01"
+        },
+        "status": {
+          "type": "text",
+          "value": "active"
+        }
+      },
+      "source": "Projects/Garden.md",
+      "title": "Garden"
+    },
+    {
+      "body": "# Shed\n",
+      "kind": "note",
+      "parent": "Projects.md",
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Projects/Shed/"
+        }
+      },
+      "source": "Projects/Shed/",
+      "title": "Shed"
+    },
+    {
+      "body": "# Paint the shed\nThe colour:\n![swatch.png](blob:bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928)\n![cat.png|200](blob:63ef318d96b5d0d0ceba6e04a4e622b1158335cdc67c49e27839132c6f655058)\n",
+      "kind": "note",
+      "parent": "Projects/Shed/",
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Projects/Shed/Paint.md"
+        }
+      },
+      "source": "Projects/Shed/Paint.md",
+      "title": "Paint the shed"
+    },
+    {
+      "body": "# Reading list\n\n- [[the shed|p:{Projects/Shed/Paint.md}]] isn't a book.\n- The manual: ![manual.pdf](blob:2424e4b37c25d8dac4c66fd4ecd780c717b828582c3f9a9fc718672d2d5e31f1)\n- A missing picture: ![[gone.png]]\n\n```\n[[Not a link]]\n```\n",
+      "kind": "note",
+      "parent": null,
+      "props": {
+        "_source": {
+          "type": "text",
+          "value": "Reading list.md"
+        },
+        "related": {
+          "type": "page",
+          "value": [
+            "[[Welcome|p:{Welcome.md}]]"
+          ]
+        },
+        "source": {
+          "type": "url",
+          "value": "https://example.com/list"
+        }
+      },
+      "source": "Reading list.md",
+      "title": "Reading list"
+    },
+    {
+      "body": "# Welcome\n\nStart with [[Garden|p:{Projects/Garden.md}]] and [[my books|p:{Reading list.md}]].\nSee [[Garden › Tomatoes|p:{Projects/Garden.md}#Tomatoes]] for the plan, and [[Notes|p:{Welcome.md}#Notes]] below.\nA missing link: [[Nowhere]]. Code stays as written: `[[Garden]]`.\n![cat.png](blob:63ef318d96b5d0d0ceba6e04a4e622b1158335cdc67c49e27839132c6f655058)\n![[Garden|p:{Projects/Garden.md}]]\n\n## Notes\nTagged #inbox.\n",
+      "kind": "note",
+      "parent": null,
+      "props": {
+        "Aliases": {
+          "type": "multi",
+          "value": [
+            "Home"
+          ]
+        },
+        "Tags": {
+          "type": "multi",
+          "value": [
+            "inbox",
+            "start"
+          ]
+        },
+        "_source": {
+          "type": "text",
+          "value": "Welcome.md"
+        },
+        "rating": {
+          "type": "number",
+          "value": 4
+        }
+      },
+      "source": "Welcome.md",
+      "title": "Welcome"
+    }
+  ],
+  "result": {
+    "created": 6,
+    "dryRun": false,
+    "files": [
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": null,
+        "path": "Projects.md",
+        "props": {},
+        "title": "Projects"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "Welcome"
+          ],
+          "unresolved": []
+        },
+        "parent": "Projects.md",
+        "path": "Projects/Garden.md",
+        "props": {
+          "due": "2026-11-30",
+          "link": "https://example.com/garden",
+          "started": "2026-03-01",
+          "status": "active"
+        },
+        "title": "Garden"
+      },
+      {
+        "attachments": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": "Projects.md",
+        "path": "Projects/Shed/",
+        "props": {},
+        "title": "Shed"
+      },
+      {
+        "attachments": {
+          "resolved": [
+            "attachments/swatch.png",
+            "attachments/cat.png"
+          ],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [],
+          "unresolved": []
+        },
+        "parent": "Projects/Shed/",
+        "path": "Projects/Shed/Paint.md",
+        "props": {},
+        "title": "Paint the shed"
+      },
+      {
+        "attachments": {
+          "resolved": [
+            "attachments/manual.pdf"
+          ],
+          "unresolved": [
+            "gone.png"
+          ]
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "Paint"
+          ],
+          "unresolved": []
+        },
+        "parent": null,
+        "path": "Reading list.md",
+        "props": {
+          "related": [
+            "[[Welcome|p:{Welcome.md}]]"
+          ],
+          "source": "https://example.com/list"
+        },
+        "title": "Reading list"
+      },
+      {
+        "attachments": {
+          "resolved": [
+            "attachments/cat.png"
+          ],
+          "unresolved": []
+        },
+        "kind": "note",
+        "links": {
+          "resolved": [
+            "Projects/Garden",
+            "Reading list",
+            "Garden",
+            "#Notes"
+          ],
+          "unresolved": [
+            "Nowhere"
+          ]
+        },
+        "parent": null,
+        "path": "Welcome.md",
+        "props": {
+          "Aliases": [
+            "Home"
+          ],
+          "Tags": [
+            "inbox",
+            "start"
+          ],
+          "rating": 4
+        },
+        "title": "Welcome"
+      }
+    ],
+    "skipped": 0
+  }
+}

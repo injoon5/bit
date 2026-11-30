@@ -110,6 +110,19 @@ public enum PageText {
             max(1, Int((Double(hangul) / 500 + Double(latinWords) / 230).rounded()))
         }
 
+        /// One of the Aa counts: a number and what it counts.
+        public struct Figure: Sendable, Equatable {
+            public var value: String
+            public var label: String
+        }
+
+        /// The Aa counts, the same on both apps (parity-4): characters, words, reading time.
+        public var figures: [Figure] {
+            [Figure(value: characters.formatted(), label: characters == 1 ? "character" : "characters"),
+             Figure(value: words.formatted(), label: words == 1 ? "word" : "words"),
+             Figure(value: readingMinutes.formatted(), label: "min read")]
+        }
+
         /// "1,234 characters" on Korean pages, "153 words" otherwise.
         public var short: String {
             isMostlyKorean ? Self.plural(characters, "character") : Self.plural(words, "word")

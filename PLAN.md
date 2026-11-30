@@ -7,6 +7,7 @@
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
 > **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
 > **M4 is built** on branch `m4` (collections, properties, share links): decisions M4-1…M4-18 in §15e, [results](research/m4/results.md). Server deployed. The M5 plan is in §20.
+> **M6 is done** on branch `m6` (Collections 2): decisions M6-1…M6-18 in §15g, [results](research/m6/results.md).
 > **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
 ---
@@ -271,7 +272,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M3 | Tables, slash commands, print templates, math, images + R2 attachments, synced revisions, Korean writing. Built on branch `m3`: [results](research/m3/results.md), decisions in §15d |
 | M4 | Collections (table / list / gallery), properties, share links (no web view: your call). Built on branch `m4`: [results](research/m4/results.md), decisions in §15e |
 | M5 | The daily driver: journal stream, Tasks, recurrence, calendar views, property registry and order, unlinked mentions, iPhone pages as one screen, UX pass. Built on branch `m5`: [results](research/m5/results.md), decisions in §15f; then an untangle pass, branding and a design pass |
-| M6 | Collections 2 (§21) |
+| M6 ✓ | Collections 2 (§21): named views, group by, richer filters, row templates, page-link property, tags, front matter import, saved searches, editable iPhone embeds. Built on branch `m6`: [results](research/m6/results.md), decisions in §15g. Worker deploy for `pageLinks` and `searches` pending your OK |
 | M7 | Editor and links (§21) |
 | M8 | Agent API: CLI + MCP, remote, bulk import for Obsidian/Notion (§20, §21) |
 | M9 | Nearby (D15): P2P sync + presence signals, Handoff (§21) |
@@ -501,6 +502,28 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M5-27 | **iPhone**: one page menu everywhere (Library, editor ⋯, rows, search); a daily note's ‹ › in the bottom toolbar; the Aa sheet leaves the page undimmed; Settings at half height; hardware-keyboard shortcuts copy the Mac's keys and titles, and the formatting bar hides with a hardware keyboard; state restoration for collections, Journal and Tasks; Quick Look full screen, zooming from the tapped attachment and paging through all of them (Mac too); the editor's first text view is pre-built while idle after launch | Native conventions; first editor open 97 to 35 ms |
 | M5-28 | **Motion**: no Wave dependency; stock springs only where research/design-pass/wave.md lists them (Tasks checkbox, a leaving Tasks row); nothing animates on typing, keyboard actions or place switching. Mac journal day headers 22 pt like the iPhone. Tabs follow the system "Prefer tabs" setting. Handoff waits for M9 | The owner's taste: quiet, native, keyboard first |
 
+## 15g. Decisions made during M6
+
+| # | Decision | Why |
+|---|---|---|
+| M6-1 | **Named views** (2-6): `CollectionView` gets `name`; a stored list whose views have names is authoritative (a deleted kind stays deleted), a list without names (M4/M5) is still completed with one view per kind. Any number of views of a kind; New View, Rename, Duplicate ("<name> copy"), Delete (never the last), reorder. `bit-view view=` names an id, a kind name resolves to the first of that kind. Which view you look at stays per device | Notion's views without new storage; old collections read unchanged |
+| M6-2 | **Group by** (2-4): per view `group`, a select (option order, then other values, then "No <Property>"), multi-select (a row in each of its groups) or checkbox (Checked / Unchecked); sections in table, list, gallery (not calendar); count in the header; folds per device and view; + in a header starts the row with that value; sort applies within groups | §21 |
+| M6-3 | **Filters** (2-5): `match: all \| any`; ops per type (text, URL, title: contains / does not contain / is / is not / empty; number: = ≠ < > ≤ ≥ / empty; date: is / before / after and today, this week, past, next 7 days, overdue (M5-2's done rules); select is / is not; multi contains; checkbox; page link contains); relative dates evaluated each day; filters decode one by one (an unknown op skips only itself); new rows take filter values only under All. Mac: stock `NSPredicateEditor` in a popover; iPhone: an inset-grouped sheet | Finder's smart-folder editor is the stock control for exactly this |
+| M6-4 | **Row templates** (2-7): one `kind: template` page under the collection, id derived from the collection id (UUIDv5), never a row, never in the tree, search, Tasks or the journal; New (and a group's +, a calendar day) copies its text after the title, its properties (filter and group values win) and icon | The daily template's model (M1-19), reused |
+| M6-5 | **Page-link property** (2-8): type `page`, the value an array of `[[Title\|p:id]]` strings shown with each id's current title; property links go into the link index, so backlinks list them ("<Property> property"); no rollups. Server feature `pageLinks` | Text is text; backlinks for free |
+| M6-6 | **Tags** (3-3): a multi-select property named Tags (any case) counts with inline `#tags`; `#tag` search finds both; `#` alone lists every tag with counts (the tags list); clicking or tapping an inline `#tag` searches it; Tags options suggest known tags. Tags stay out of the sidebar (Q25) | One notion of a tag; no new place |
+| M6-7 | **Front matter import** (3-5): a YAML subset, never an error (what it can't read is text); types inferred; `title`, `aliases`, `tags`; collection columns matched any case (M4-24). For dropped, pasted and imported `.md` files (Mac File ▸ Import Markdown…, iPhone Library ⋯ ▸ Import Markdown…) and M8's API. Export then import keeps properties (test) | §21; the agent API's way in |
+| M6-8 | **Saved searches** (8-3): a page of kind `search`, its query a synced field `query`; top level, in a Searches section (Mac sidebar between Pinned and Pages, iPhone Library), live results (Mac: a place like Tasks; iPhone: a screen), saved from the search UI. Server feature `searches`; until the server has it, those pages stay on the device (held in the outbox, never stripped into notes) | Pages give sync, order, pin, rename and trash for free |
+| M6-9 | **Editable embeds on iPhone** (2-9): a `bit-view` block is the collection screen's own cells (`CollectionCells`), editing in place, 6 rows then "N more"; its title's menu picks the view | One iPhone cell layer for screen and block |
+| M6-10 | Empty groups are left out (also an empty "No …") | Every option as a header is noise under filters |
+| M6-11 | A new row template's text is the constant `# Row Template`; Remove moves it to the Trash, unlisted | Two devices make the same base for the merge |
+| M6-12 | Mac: views reorder with Move View Left / Right in the views menu; extra views overflow into it | The stock segmented control doesn't drag |
+| M6-13 | Mac page links are a stock `NSTokenField` with its own title completion; a token opens from its menu | The token field owns its field editor |
+| M6-14 | Saved searches are `Place.page(id)`: history, restoration and new windows work unchanged; the content picks the results view by kind | No fourth place type |
+| M6-15 | Front matter keys a bit export writes (`id`, `kind`, `created`…) are page settings only when the file has an `id:`; elsewhere (Obsidian) they're ordinary properties; date-times become dates; a body without a title line gets `title:` or the file name | Round trip for bit files without misreading others |
+| M6-16 | A `.md` file dropped or pasted into a page becomes a subpage (a row in a collection) with a link where it landed; other text files still insert their text | Text is text, a file is a page |
+| M6-17 | `#a` matches `#a` and nested `#a/…`, not tags that only start with `a`; `#pre` in search lists matching tags until a whole tag is typed | Obsidian's nested tags |
+| M6-18 | iPhone: blocks in a page don't group; the filter sheet saves each change at once (no Cancel); Save Search is the results' first row; a tap on `#tag` searches (tap beside it to edit) | Six rows under headers read badly; a live sheet needs no Cancel |
 
 ## 16. M1 plan (done)
 

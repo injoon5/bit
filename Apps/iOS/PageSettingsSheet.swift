@@ -24,7 +24,8 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        // The navigation controller's opaque background shows through (`presentFitting(opaque:)`).
+        view.backgroundColor = nil
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })

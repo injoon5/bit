@@ -139,11 +139,13 @@ extension UIViewController {
     /// Presents `root` in a sheet that fits its content (and can grow to large).
     /// `keepsPageLive`: at its fitting height the page behind isn't dimmed
     /// and takes touches, so a change (the Aa sheet's font and width) shows
-    /// on the page as you make it (B3).
-    func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false) {
+    /// on the page as you make it (B3). `opaque`: drawn on `.systemBackground`,
+    /// not the glass a sheet at a partial height has (`setOpaqueSheetBackground`).
+    func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false, opaque: Bool = false) {
         // An undimmed sheet leaves the page's keyboard up, over the sheet: put it away first.
         if keepsPageLive { view.endEditing(true) }
         let nav = UINavigationController(rootViewController: root)
+        if opaque { nav.setOpaqueSheetBackground(.systemBackground) }
         if let sheet = nav.sheetPresentationController {
             let fit = UISheetPresentationController.Detent.Identifier("fit")
             sheet.detents = [.custom(identifier: fit) { [weak root] ctx in
@@ -156,5 +158,17 @@ extension UIViewController {
             }
         }
         present(nav, animated: true)
+    }
+
+    /// Keeps a sheet opaque at a partial height. iOS 27 draws a sheet there as
+    /// glass and draws a system background color on its view as part of that
+    /// glass, so the page shows through, washed out; a fixed color is drawn as
+    /// it is. So the view gets `color` resolved for its own traits (the sheet's
+    /// elevated level), again whenever light and dark switch.
+    func setOpaqueSheetBackground(_ color: UIColor) {
+        view.backgroundColor = color.resolvedColor(with: traitCollection)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitUserInterfaceLevel.self]) { (vc: UIViewController, _: UITraitCollection) in
+            vc.view.backgroundColor = color.resolvedColor(with: vc.traitCollection)
+        }
     }
 }

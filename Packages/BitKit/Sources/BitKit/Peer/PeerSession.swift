@@ -60,6 +60,7 @@ public actor PeerSession {
             sentUpTo = batch.upTo
             log?("peer \(peer.device): sent \(batch.ops.count) ops up to \(batch.upTo)")
             guard await send(.ops(batch.ops, upTo: batch.upTo)) else { close(); return }
+            try? await store.rememberSent(batch.ops)
             return
         }
     }

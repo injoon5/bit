@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import BitKit
 
 /// Peer sync and server sync running together (M9, the owner's requirement):
@@ -52,6 +53,8 @@ struct Fuzz {
     var next = 0
     var trace: [String] = []
     let day = "2026-12-01"
+
+    static let lastDump = Mutex("")
 
     /// false: the peer link never comes up (server sync alone, for comparison).
     let peers: Bool
@@ -110,6 +113,26 @@ struct Fuzz {
 
     /// `BIT_FUZZ_WATCH=<token>`: where the token is after each step.
     func watch(_ what: String) {
+        if let w = ProcessInfo.processInfo.environment["BIT_FUZZ_DUMP"] {
+            // Each store's body, clocks and outbox rows for one page, when they change.
+            func short(_ s: String?) -> String { (s ?? "nil").replacingOccurrences(of: "\n", with: "⏎") }
+            var out = ""
+            for (n, st) in zip(["A", "B", "C"], stores) {
+                let p = st.allPages().first { $0.id.hasSuffix(w) }
+                out += "  \(n) body@\(p?.clocks["body"] ?? "-") synced@\(p?.syncedClock ?? "-"): \(short(p?.body))\n"
+                for r in st.pendingOps(includeInFlight: true) where r.entityId.hasSuffix(w) {
+                    let base = r.fields[Page.bodyBaseField].map { "\($0)" } ?? "-"
+                    let body = r.fields["body"].map { if case .string(let b) = $0 { short(b) } else { "?" } } ?? "-"
+                    out += "    out \(r.hlc) \(r.sentAt == nil ? "u" : "f") [\(r.fields.keys.sorted().joined(separator: ","))] base=\(base) body=\(body)\n"
+                }
+            }
+            let e = server.entities.first { $0.key.hasSuffix(w) }?.value
+            if case .string(let b)? = e?.fields["body"] { out += "  S body@\(e?.clocks["body"] ?? "-"): \(short(b))\n" }
+            if out != Fuzz.lastDump.withLock({ $0 }) {
+                Fuzz.lastDump.withLock { $0 = out }
+                print("DUMP \(what)\n\(out)", terminator: "")
+            }
+        }
         if let h = ProcessInfo.processInfo.environment["BIT_FUZZ_WATCHHLC"] {
             for (n, st) in zip(["A", "B", "C"], stores) {
                 let have = ((try? st.pool.read { db in try String.fetchAll(db, sql: "SELECT hlc FROM body_history WHERE hlc = ?", arguments: [h]) }) ?? []).count
@@ -240,11 +263,19 @@ struct Fuzz {
             SyncOp(opId: "op-\(rev)", entity: "revision", id: rev,
                    fields: ["pageId": .string(id), "body": .string(body), "at": .number(Double(clock.now)), "reason": .string("agent"), "device": .string("agent-fuzz")],
                    hlc: hlc, device: "agent-fuzz"),
-            SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(body + "\nagent \(t)"), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null],
+            SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(body + "\nagent \(t)"), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null,
+                                                                      BodyLineage.field: BodyLineage.encode(Self.serverLineage(e))],
                    hlc: hlc, device: "agent-fuzz"),
         ])
         typed.append((id, t))
         trace.append("agent \(id.suffix(6)) \(t)")
+    }
+
+    /// The full lineage of the server's body (what the Worker gives an agent's write, M9-c):
+    /// its stored lineage when it came with that body, and the body itself.
+    static func serverLineage(_ e: SimServer.Entity) -> BodyLineage.VV {
+        let vv = e.clocks[BodyLineage.field] == e.clocks["body"] ? BodyLineage.decode(e.fields[BodyLineage.field]) : nil
+        return BodyLineage.full(vv, e.clocks["body"])
     }
 
     /// Everything online until nothing moves (a bound catches anything resent forever).
@@ -259,6 +290,12 @@ struct Fuzz {
             if let big = stores.flatMap({ $0.allPages() }).first(where: { $0.body.utf8.count > 20_000 }) {
                 Issue.record("seed \(seed): a body keeps growing (\(big.id.suffix(6)), \(big.body.utf8.count) bytes) at round \(round)\n\(trace.suffix(40).joined(separator: "\n"))")
                 return
+            }
+            if round >= 1995 {
+                for l in links { print("STUCK up \(l.store.deviceId): \(l.store.pendingOps(includeInFlight: true).map { "\($0.entityId.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]" })") }
+                for l in links { print("STUCK down \(l.store.deviceId): \(Self.describe(l.inbox.first))") }
+                print("STUCK peer a->b \(peer.aToB.sentOps.last.map { $0.map { "\($0.id.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]@\($0.hlc)" } } ?? [])")
+                print("STUCK peer b->a \(peer.bToA.sentOps.last.map { $0.map { "\($0.id.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]@\($0.hlc)" } } ?? [])")
             }
             for l in links { l.deliverUp(); watch("settle up \(l.store.deviceId)") }
             for l in links { let m = l.inbox.first; try await l.deliverDown(); watch("settle down \(l.store.deviceId) \(Self.describe(m))") }
@@ -283,7 +320,7 @@ struct Fuzz {
         // 1. Field by field, every store and the server.
         let livePages = snap.filter { $0.value.entity == "page" && !$0.value.deleted }
         func normalized(_ f: [String: JSONValue]) -> [String: JSONValue] {
-            f.filter { !($0.key.hasPrefix(Page.propsPrefix) && $0.value == .null) && $0.key != Page.bodyBaseField }
+            f.filter { !($0.key.hasPrefix(Page.propsPrefix) && $0.value == .null) && $0.key != Page.bodyBaseField && $0.key != BodyLineage.field }
         }
         for s in stores {
             let pages = Dictionary(uniqueKeysWithValues: s.allPages().map { ($0.id, $0) })

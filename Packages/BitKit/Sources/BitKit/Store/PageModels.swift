@@ -93,6 +93,9 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     /// body the server's snapshot has (per-field LWW), whatever order acks
     /// and remote ops come in.
     public var syncedClock: String? = nil
+    /// The lineage of `body` (M9-c, `BodyLineage`): the newest version of
+    /// each device's body it was made from. nil: unknown (made before M9-c).
+    public var bodyVV: [String: String]? = nil
 
     public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }

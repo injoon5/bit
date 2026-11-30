@@ -67,10 +67,17 @@ extension Store {
             let clock = HLC(wallMs: UInt64(max(0, r.at.timeIntervalSince1970 * 1000)), counter: 0, node: device).description
             return op(RevisionFields.encode(r), clock, "revision").map { [$0] } ?? []
         }
+        // The last delete first (M9-c): a tombstone with what it keeps out of sight, or the
+        // floor of a page made again since (the device drops what is older).
+        var ops: [SyncOp] = []
         guard let page = try Page.fetchOne(db, key: id) else {
-            guard let tomb = try String.fetchOne(db, sql: "SELECT hlc FROM tombstone WHERE id = ?", arguments: [id]), known["deleted"] != tomb else { return [] }
-            return op(["deleted": .bool(true)], tomb).map { [$0] } ?? []
+            guard let tomb = try tombstone(id, db: db) else { return [] }
+            if known["deleted"] != tomb.hlc, let o = op(["deleted": .bool(true)], tomb.hlc) { ops.append(o) }
+            var byClock: [String: [String: JSONValue]] = [:]
+            for (key, f) in tomb.hidden where known[key] != f.clock { byClock[f.clock, default: [:]][key] = f.value }
+            return ops + byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
         }
+        if let floor = page.clocks["deleted"], known["deleted"] != floor, let o = op(["deleted": .bool(true)], floor) { ops.append(o) }
         var fields = page.syncFields()
         // A removed property travels as null (its clock stays).
         for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && fields[key] == nil { fields[key] = .null }
@@ -79,7 +86,23 @@ extension Store {
             guard let clock = page.clocks[key], known[key] != clock else { continue }
             byClock[clock, default: [:]][key] = value
         }
-        return byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
+        // The body travels with its lineage (M9-c), so the device merges from a body both had.
+        if let clock = page.clocks["body"], byClock[clock]?["body"] != nil, let vv = page.bodyVV {
+            byClock[clock]?[BodyLineage.field] = BodyLineage.encode(vv)
+        }
+        return ops + byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
+    }
+
+    /// Bodies sent to a nearby device: merge base candidates from now on (M9-c).
+    func rememberSent(_ ops: [SyncOp]) async throws {
+        let bodies = ops.filter { $0.entity == "page" && $0.fields["body"] != nil }
+        guard !bodies.isEmpty else { return }
+        try await pool.write { db in
+            for op in bodies {
+                guard case .string(let body)? = op.fields["body"] else { continue }
+                try Self.rememberBody(op.id, hlc: op.hlc, body: body, vv: BodyLineage.decode(op.fields[BodyLineage.field]), db: db)
+            }
+        }
     }
 
     /// Applies a nearby device's ops (M9-3). `peer` is its device id.
@@ -100,10 +123,6 @@ extension Store {
     }
 
     func setPeerWatermark(_ peer: String, _ seq: Int64) async throws {
-        try await pool.write { db in
-            try Self.setMeta(Self.watermarkKey(peer), String(seq), db: db)
-            // Bodies peers gave us whose server copy never came (coalesced away there): forget them after a month.
-            try db.execute(sql: "DELETE FROM peer_body WHERE at < ?", arguments: [Date().addingTimeInterval(-30 * 86_400)])
-        }
+        try await pool.write { db in try Self.setMeta(Self.watermarkKey(peer), String(seq), db: db) }
     }
 }

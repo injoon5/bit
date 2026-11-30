@@ -81,21 +81,23 @@ final class SimServer {
         log.append(op)
         seqByOpId[op.opId] = op.seq
         var e = entities[op.id] ?? Entity(entity: op.entity)
-        if e.deleted {
-            let isCreate = op.fields["kind"] != nil && op.fields["createdAt"] != nil
-            guard isCreate, op.hlc > (e.clocks["deleted"] ?? "") else { return }
-            e = Entity(entity: op.entity)
-        }
+        // The Worker's `fold` (M9-c): a delete is a floor (fields older than it go); the entity is
+        // deleted while no create newer than its last delete survives; newer fields stay, hidden.
         if op.fields["deleted"] == .bool(true) {
-            if !e.deleted, let created = e.clocks["createdAt"], op.hlc < created { return }
-            e.deleted = true
-            e.fields = [:]
-            e.clocks["deleted"] = op.hlc
+            let floor = max(e.clocks["deleted"] ?? "", op.hlc)
+            e.clocks["deleted"] = floor
+            for (k, c) in e.clocks where k != "deleted" && c < floor {
+                e.clocks.removeValue(forKey: k)
+                e.fields.removeValue(forKey: k)
+            }
+            e.deleted = e.fields["createdAt"] == nil
         } else {
+            guard op.hlc > (e.clocks["deleted"] ?? "") else { return }
             for (k, v) in op.fields where e.clocks[k].map({ op.hlc > $0 }) ?? true {
                 e.fields[k] = v
                 e.clocks[k] = op.hlc
             }
+            if e.deleted, op.fields["kind"] != nil, op.fields["createdAt"] != nil { e.deleted = false }
         }
         entities[op.id] = e
     }

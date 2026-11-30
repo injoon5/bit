@@ -215,6 +215,23 @@ enum Schema {
                     FROM revision WHERE uid IS NOT NULL;
                 """)
         }
+        m.registerMigration("v10-lineage") { db in
+            // M9-c: a body's lineage (`BodyLineage`), on the page and on each
+            // remembered body, so a merge starts from a body both sides had.
+            // `tombstone.hidden`: fields newer than the delete (JSON
+            // `{key: [value, clock]}`), kept out of sight; a newer create
+            // brings the page back with them, as on the server.
+            try db.execute(sql: """
+                ALTER TABLE page ADD COLUMN bodyVV TEXT;
+                ALTER TABLE body_history ADD COLUMN vv TEXT;
+                ALTER TABLE tombstone ADD COLUMN hidden TEXT;
+                -- A page made again under its tombstone (its create not acked yet, M2-15): the
+                -- delete is now its floor, and the tombstone goes.
+                UPDATE page SET clocks = json_set(clocks, '$.deleted', (SELECT hlc FROM tombstone t WHERE t.id = page.id))
+                    WHERE id IN (SELECT id FROM tombstone);
+                DELETE FROM tombstone WHERE id IN (SELECT id FROM page);
+                """)
+        }
         return m
     }
 

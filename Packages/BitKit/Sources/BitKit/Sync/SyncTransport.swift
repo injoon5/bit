@@ -59,7 +59,7 @@ public enum SyncError: Error, Sendable, Equatable, LocalizedError {
 /// op for one unknown field).
 enum SyncFeatures {
     static let gatedFields: [String: String] = Dictionary(uniqueKeysWithValues: Page.syncedFields.compactMap { f in f.feature.map { (f.name, $0) } })
-        .merging([Page.bodyBaseField: "bodyBase"]) { a, _ in a }
+        .merging([Page.bodyBaseField: "bodyBase", BodyLineage.field: "bodyVV"]) { a, _ in a }
     /// Field prefixes (M4: `props.<key>`, one field per property).
     static let gatedPrefixes: [String: String] = [Page.propsPrefix: Page.propsFeature]
     static let gatedEntities: [String: String] = ["revision": "revisions"]

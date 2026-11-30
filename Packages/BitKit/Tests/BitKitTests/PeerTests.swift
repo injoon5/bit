@@ -210,4 +210,34 @@ import Testing
         #expect(w.b.page(child.id)?.parentId == parent.id)
         #expect(w.b.outboxCount == 0)
     }
+    /// M9-c: a delete for good is a floor, the same rule on every device and the server. Today's
+    /// note moved (newer by clock than a delete made elsewhere), deleted and made again: in
+    /// whatever order the four ops arrive, the move survives the delete and the new create
+    /// (it is the newest), and a property older than the delete is gone.
+    @Test func deleteIsAFloorInAnyOrder() async throws {
+        let id = PageID.daily("2026-12-01")
+        func hlc(_ ms: UInt64, _ node: String) -> HLC { HLC(wallMs: 1_790_000_000_000 + ms, counter: 0, node: node) }
+        func create(_ ms: UInt64, _ node: String) -> SyncOp {
+            SyncOp(opId: "c\(ms)", entity: "page", id: id, fields: [
+                "kind": .string("daily"), "createdAt": .number(Double(1_790_000_000_000 + ms)), "sortKey": .string("2026-12-01"),
+                "dailyDate": .string("2026-12-01"), "body": .string("# Tuesday, December 1\n"), BodyLineage.field: .object([:]),
+            ], hlc: hlc(ms, node), device: node)
+        }
+        let made = create(10, "aaaa0001")
+        let tagged = SyncOp(opId: "p", entity: "page", id: id, fields: ["props.Status": .object(["type": .string("text"), "value": .string("old")])],
+                            hlc: hlc(15, "aaaa0001"), device: "aaaa0001")
+        let deleted = SyncOp(opId: "d", entity: "page", id: id, fields: ["deleted": .bool(true)], hlc: hlc(20, "bbbb0002"), device: "bbbb0002")
+        let madeAgain = create(30, "bbbb0002")
+        let moved = SyncOp(opId: "m", entity: "page", id: id, fields: ["sortKey": .string("moved")], hlc: hlc(40, "cccc0003"), device: "cccc0003")
+        let server = SimServer()
+        var seen: [(String?, PropValue?)] = []
+        for order in [[made, tagged, moved, deleted, madeAgain], [made, tagged, deleted, madeAgain, moved], [made, tagged, deleted, moved, madeAgain]] {
+            let store = try Store.sim("dddd0004", clock: SimClock())
+            for op in order { try await store.applyRemote([op], lastSeq: nil) }
+            seen.append((store.page(id)?.sortKey, store.page(id)?.props["Status"]))
+        }
+        server.inject([made, tagged, moved, deleted, madeAgain])
+        #expect(seen.allSatisfy { $0.0 == "moved" && $0.1 == nil }, "\(seen)")
+        #expect(server.entities[id]?.fields["sortKey"] == .string("moved") && server.entities[id]?.fields["props.Status"] == nil)
+    }
 }

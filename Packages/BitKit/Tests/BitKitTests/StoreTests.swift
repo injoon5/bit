@@ -44,7 +44,8 @@ import Testing
 
     /// The op format is a contract with the server (field names, value
     /// encodings): a full create sends every synced field, an edit only what
-    /// changed, a property as `props.<key>: {type, value}` (null when removed).
+    /// changed, a property as `props.<key>: {type, value}` (null when removed), a body with
+    /// its lineage (`bodyVV`) and base.
     @Test func opPayloadsKeepTheirShape() async throws {
         let store = try makeStore()
         let page = try await store.createPage(title: "Draft")
@@ -55,6 +56,8 @@ import Testing
             "icon": .null, "iconColor": .null, "font": .null, "width": .null, "printTemplate": .null, "pinned": .bool(false),
             "createdAt": .number((page.createdAt.timeIntervalSince1970 * 1000).rounded()), "trashedAt": .null,
             "dailyDate": .null, "schema": .null, "views": .null, "share": .null, "propOrder": .null, "query": .null,
+            // M9-c: the body's lineage (a new page's body was made from nothing).
+            "bodyVV": .object([:]),
         ])
         func nextOp(_ change: () async throws -> Void) async throws -> [String: JSONValue] {
             try await store.markSent(store.outbox().map(\.opId))

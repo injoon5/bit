@@ -46,6 +46,8 @@ final class PageLinkSheet: UITableViewController, UISearchResultsUpdating {
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
         search.hidesNavigationBarDuringPresentation = false
+        // The sheet's Cancel closes it; the field needs no second one.
+        search.automaticallyShowsCancelButton = false
         search.searchBar.placeholder = "Search Pages"
         search.searchBar.autocapitalizationType = .none
         navigationItem.searchController = search

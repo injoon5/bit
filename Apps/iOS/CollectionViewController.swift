@@ -376,11 +376,8 @@ final class CollectionViewController: UICollectionViewController {
             s.interGroupSpacing = 18
             s.contentInsets = .init(top: 4, leading: edge, bottom: grouped ? 12 : 24, trailing: edge)
             if grouped {
-                // The group's header runs the full width; it lines its title up with the tiles itself.
                 let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(44)),
                                                                          elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
-                header.extendsBoundary = true
-                header.contentInsets = .init(top: 0, leading: -edge, bottom: 0, trailing: -edge)
                 s.boundarySupplementaryItems = [header]
             }
             return s
@@ -827,7 +824,8 @@ final class CollectionViewController: UICollectionViewController {
             let s = ip.section - 1
             guard s >= 0, s < sections.count, let group = sections[s].group else { return v }
             // The list's headers line up with its inset rows' text; the others with the margin.
-            v.inset = current.kind == .list ? collectionView.layoutMargins.left + 20 : collectionView.layoutMargins.left
+            // (A gallery's section is already inset to the tiles' edge.)
+            v.inset = current.kind == .list ? collectionView.layoutMargins.left + 20 : current.kind == .gallery ? 0 : collectionView.layoutMargins.left
             v.configure(group, folded: sections[s].folded, onToggle: { [weak self] in self?.toggleFold(group.id) },
                         onAdd: { [weak self] in self?.newRow(in: group) })
             return v

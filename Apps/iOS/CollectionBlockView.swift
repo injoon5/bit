@@ -123,10 +123,10 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
                 rows = []
             }
         }
-        // The block's view after its name when the collection has several (M6-1).
+        // The block's view after its name once the collection's views have names (M6-1).
         var name = AttributedString(s.page.displayTitle, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)]))
-        if s.views.count > 1 {
+        if s.views.contains(where: { $0.name != nil }) {
             name += AttributedString("  " + v.title, attributes: AttributeContainer([
                 .font: UIFont.preferredFont(forTextStyle: .subheadline), .foregroundColor: UIColor.secondaryLabel]))
         }

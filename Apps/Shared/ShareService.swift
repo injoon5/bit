@@ -57,7 +57,7 @@ final class ShareService {
         guard let token = SyncController.shared.credentials?.token else { return nil }
         if let cached, cached.token == token { return cached.sync }
         let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.serverURL, token: token),
-                          render: { page, slug in ShareService.render(page, slug: slug) })
+                          render: { page, slug, server in ShareService.render(page, slug: slug, server: server) })
         cached = (token, s)
         return s
     }
@@ -88,7 +88,7 @@ final class ShareService {
 
     // MARK: - Rendering
 
-    nonisolated static func render(_ page: Page, slug: String) -> (html: String, blobs: [String]) {
+    nonisolated static func render(_ page: Page, slug: String, server: Set<String> = []) -> (html: String, blobs: [String]) {
         let schema = App.store.schema(forRow: page.id)
         let properties = page.propertyRows(schema: schema).compactMap { row -> (name: String, value: PropValue)? in
             guard let v = row.value, !v.isEmpty || v.type == .checkbox else { return nil }
@@ -113,11 +113,28 @@ final class ShareService {
             App.store.page(id).flatMap { ShareSetting($0.share) }.map { url($0.slug).absoluteString }
         }
         options.url = url(slug).absoluteString
-        // Link previews: the page's first image (it is copied into the share).
-        options.ogImage = PageText.firstImage(page.body).flatMap(BlobRef.sha(of:))
+        options.pageId = page.id
+        // The brand icons, where the server serves them (M7-7; an M6 server doesn't).
+        options.icons = server.contains("icons")
+        // Link previews: the page's first image (it is copied into the share), else a card
+        // with its title (M7-7), stored as a blob and copied the same way.
+        let card = PageText.firstImage(page.body) == nil ? cardBlob(title: PageText.title(fromBody: page.body)) : nil
+        options.ogImage = (PageText.firstImage(page.body).flatMap(BlobRef.sha(of:)) ?? card)
             .map { SyncController.serverURL.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }
-        return HTMLRenderer.render(body, options: options)
+        var out = HTMLRenderer.render(body, options: options)
+        if let card { out.blobs.append(card) }
+        return out
     }
+
+    /// The title card's blob (`ShareCard`), made once per title.
+    nonisolated private static func cardBlob(title: String) -> String? {
+        if let hit = cardLock.withLock({ cards[title] }) { return hit }
+        guard let png = ShareCard.png(title: title), let sha = try? App.store.addBlobNow(png, mime: "image/png", name: "Link Preview.png") else { return nil }
+        cardLock.withLock { cards[title] = sha }
+        return sha
+    }
+    nonisolated(unsafe) private static var cards: [String: String] = [:]
+    nonisolated private static let cardLock = NSLock()
 
     /// A formula as SVG from the embedded Typst (the print math font), sized
     /// in em so it scales with the text; drawn in `currentColor` by the CSS.

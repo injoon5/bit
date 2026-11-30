@@ -101,6 +101,8 @@ struct RenderGoldenTests {
             options.pageURL = { $0 == "shared1" ? "https://bit.ij5.dev/s/other" : nil }
             options.ogImage = "https://bit.ij5.dev/s/slug/b/og"
             options.url = "https://bit.ij5.dev/s/slug"
+            options.pageId = "fig1"
+            options.icons = true
         }
         let (out, blobs) = HTMLRenderer.render(markdown, options: options)
         #expect(out.components(separatedBy: HTMLRenderer.css).count == 2, "the CSS appears once")
@@ -134,6 +136,7 @@ enum Fixtures {
         ("seedMath", seedMath), ("seedReading", seedReading), ("seedWinter", seedWinter),
         ("demoWriting", demoWriting), ("demoTables", demoTables), ("demoPhotos", demoPhotos), ("demoKorean", demoKorean),
         ("kitchen", kitchen),
+        ("figures", figures),
         ("endInCode", "# Ends in code\ntext\n```swift\nlet a = \"<1>\""),
         ("endInMath", "# Ends in math\ntext\n$$\nx^2\n+ y"),
         ("endInEmbed", "# Ends in an embed\n```bit-view collection=p:c1 view=v1"),
@@ -242,6 +245,23 @@ enum Fixtures {
         - [ ] 결론 다시 쓰기 @2026-11-30
         > [!warning]
         > 경고 본문
+        """
+
+    /// M7: heading links (here, to a shared page, to an unshared one), image widths, captions under an image and a gallery.
+    static let figures = """
+        # Figures and headings
+        See [[Setup|p:fig1#Setup]] below, [[Shared page › Notes|p:shared1#Notes]] and [[Some page › Gone|p:abc123#Gone]].
+        ## Setup
+        ![wide.png|320](\(blobA))
+        *The bench, from the **left***
+        ## Setup
+        ![a.jpg](\(blobB))
+        ![b.jpg|200x100](\(blobC))
+        *Two views, one caption*
+        ![c.png](\(blobD))
+        not a caption: *only part* of the line
+        ### 도쿄 & Kyoto!
+        text
         """
 
     static let kitchen = #"""

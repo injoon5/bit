@@ -24,6 +24,12 @@ struct RenderPage {
 
     // MARK: - Blocks
 
+    struct Figure {
+        var alt: String
+        var src: String
+        var width: Int?
+    }
+
     enum Block {
         case heading(level: Int, line: Int)
         case paragraph(line: Int)
@@ -40,8 +46,9 @@ struct RenderPage {
         case code(info: String, lines: Range<Int>, closed: Bool, embed: (collection: String, view: String?)?)
         /// `$$` … `$$` (lines joined by spaces) or `$$x$$`.
         case math(latex: String, closed: Bool)
-        /// Consecutive attachment lines: one image, or a gallery.
-        case attachments([(alt: String, src: String)])
+        /// Consecutive attachment lines: one image, or a gallery; each image's
+        /// width (points of the column, M7-3) and the caption line under them.
+        case attachments([Figure], caption: Int?)
         case table(PipeTable)
         /// Pipes that don't make a table (no delimiter row).
         case pipes(line: Int)
@@ -97,13 +104,14 @@ struct RenderPage {
                 n = k
             case .image:
                 var k = n
-                var items: [(alt: String, src: String)] = []
+                var items: [Figure] = []
                 while k < lines.count, lines[k].style.block == .image {
-                    if let a = lines[k].style.attachment(units(of: k)) { items.append(a) }
+                    if let a = lines[k].style.attachment(units(of: k)) { items.append(Figure(alt: a.alt, src: a.src, width: lines[k].style.imageWidth)) }
                     k += 1
                 }
-                out.append(.attachments(items))
-                n = k
+                let caption = k < lines.count && lines[k].style.isCaption ? k : nil
+                out.append(.attachments(items, caption: caption))
+                n = caption.map { $0 + 1 } ?? k
             case .tableRow, .tableDelimiter, .tableAttributes:
                 out.append(.pipes(line: n))
                 n += 1

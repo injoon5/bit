@@ -137,6 +137,11 @@ public struct LineStyle: Sendable, Hashable {
     public var contentStart: Int
     public var runs: [StyleRun]
     public var markers: [HiddenMarker]
+    /// An `.image` line's width in points of the column (M7-3): `![name|320](src)`. Nil: the image's own.
+    public var imageWidth: Int? = nil
+    /// A line directly after an image line that is wholly emphasized (`*A caption*`, M7-3):
+    /// that image's (or gallery's) caption. The block stays `.paragraph`.
+    public var isCaption = false
 
     public init(block: BlockKind, isTitle: Bool = false, contentStart: Int = 0,
                 runs: [StyleRun] = [], markers: [HiddenMarker] = []) {
@@ -183,7 +188,7 @@ extension LineStyle {
         return out
     }
 
-    /// An `.image` line's name and source: `![name](src)`.
+    /// An `.image` line's name and source: `![name](src)` (the `|320` of a width is not part of the name).
     func attachment(_ line: [UInt16]) -> (alt: String, src: String)? {
         guard case .image = block, let run = runs.first, let src = run.payload, run.range.upperBound <= line.count else { return nil }
         return (String(decoding: line[run.range], as: UTF16.self), src)
@@ -198,6 +203,8 @@ public enum BlockState: Sendable, Hashable {
     case table
     /// Inside `$$` … `$$` display math.
     case math
+    /// After an image line: a wholly emphasized line is its caption (M7-3).
+    case image
 }
 
 /// Read access to UTF-16 text. `NSString` and `[UInt16]` conform, so the

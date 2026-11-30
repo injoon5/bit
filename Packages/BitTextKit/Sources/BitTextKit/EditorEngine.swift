@@ -218,6 +218,10 @@ import UIKit
         var lines: Range<Int>
         var range: Range<Int>
         var sources: [String]
+        /// The width set on each line (`![name|320](…)`, M7-3).
+        var widths: [CGFloat?]
+        /// The caption line under the run (M7-3), styled with it.
+        var caption: Int?
     }
 
     /// Every table, embed, display formula and attachment run, found once
@@ -265,12 +269,16 @@ import UIKit
                 case .image:
                     var j = i
                     var sources: [String] = []
+                    var widths: [CGFloat?] = []
                     while j < lines.count, case .image = lines[j].style.block {
                         sources.append(lines[j].style.runs.first?.payload ?? "")
+                        widths.append(lines[j].style.imageWidth.map { CGFloat($0) })
                         j += 1
                     }
                     add(.attachments(attachments.count), lines: i..<j)
-                    attachments.append(AttachmentRun(lines: i..<j, range: lines[i].start..<lines[j - 1].end, sources: sources))
+                    let caption = j < lines.count && lines[j].style.isCaption ? j : nil
+                    attachments.append(AttachmentRun(lines: i..<j, range: lines[i].start..<lines[j - 1].end, sources: sources,
+                                                     widths: widths, caption: caption))
                     i = j
                 default:
                     i += 1
@@ -289,7 +297,8 @@ import UIKit
             case .table(let n): tables[n].lines
             case .embed(let n): embeds[n].lines
             case .math(let n): math[n].lines
-            case .attachments(let n): attachments[n].lines
+            // The caption restyles with its images (it centers under them); it shows as text.
+            case .attachments(let n): attachments[n].lines.lowerBound..<((attachments[n].caption ?? (attachments[n].lines.upperBound - 1)) + 1)
             }
         }
 
@@ -428,11 +437,23 @@ import UIKit
         for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
     }
 
+    /// Where each attachment of a run goes (its first line fragment's coordinates), and the run's height.
+    func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
+        AttachmentLayout.layout(run.sources.map { Attachments.describe($0) }, widths: run.widths, width: containerWidth, maxHeight: attachmentMaxHeight)
+    }
+
     /// The attachment under a point in the run's first line fragment coordinates, if any.
     func attachment(in run: AttachmentRun, at point: CGPoint) -> String? {
-        let infos = run.sources.map { Attachments.describe($0) }
-        let rects = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight).rects
-        return rects.firstIndex { $0.contains(point) }.map { run.sources[$0] }
+        layout(of: run).rects.firstIndex { $0.contains(point) }.map { run.sources[$0] }
+    }
+
+    /// How far a caption line's image ends short of the column's right edge
+    /// (a caption centers under its image; a gallery fills the column).
+    private func captionTail(line i: Int) -> CGFloat {
+        guard let run = blocks.attachments.first(where: { $0.caption == i }), run.sources.count == 1,
+              revealedAttachments(styledSelection).map({ blocks.lines(of: $0).contains(i) }) != true,
+              let r = layout(of: run).rects.first else { return 0 }
+        return max(0, containerWidth - r.maxX)
     }
 
     // MARK: - How a line shows
@@ -459,13 +480,13 @@ import UIKit
             let run = index.attachments[n]
             guard i == run.lines.lowerBound else { return .collapsed }
             let infos = run.sources.map { Attachments.describe($0) }
-            let layout = AttachmentLayout.layout(infos, width: containerWidth, maxHeight: attachmentMaxHeight)
+            let layout = layout(of: run)
             // Each image decoded for the size it's drawn at (a gallery cell is small).
             for (k, (src, info)) in zip(run.sources, infos).enumerated() where info.kind == .image {
                 let r = layout.rects[k]
                 Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
             }
-            return .attachments(sources: run.sources, height: layout.height)
+            return .attachments(AttachmentDrawing(sources: run.sources, widths: run.widths), height: layout.height)
         case nil:
             return nil
         }
@@ -476,6 +497,8 @@ import UIKit
     /// What a click or tap on the text opens.
     enum Target: Equatable {
         case page(String)
+        /// A heading link (M7-1): the page and the heading's text as the link names it.
+        case heading(page: String, heading: String)
         case date(String)
         /// A task's checkbox: toggle the task on this line.
         case task(line: Int)
@@ -489,8 +512,8 @@ import UIKit
     /// (`attachment(in:at:)`).
     func target(at index: Int) -> Target? {
         guard index < storage.length, !document.lines.isEmpty else { return nil }
-        if let link = storage.attribute(.bitLink, at: index, effectiveRange: nil) as? String, link.hasPrefix("p:") {
-            return .page(String(link.dropFirst(2)))
+        if let link = storage.attribute(.bitLink, at: index, effectiveRange: nil) as? String, let target = PageLink.target(link) {
+            return target.heading.map { .heading(page: target.id, heading: $0) } ?? .page(target.id)
         }
         if let date = storage.attribute(.bitDate, at: index, effectiveRange: nil) as? String { return .date(date) }
         let i = document.lineIndex(containing: index)
@@ -629,7 +652,9 @@ import UIKit
         storage.beginEditing()
         for i in lines where i < document.lines.count {
             if index.isOverlay(line: i) { touchedOverlay = true }
-            styler.apply(line: document.lines[i], to: storage, selection: selection, mode: blockMode(line: i, selection: selection))
+            let line = document.lines[i]
+            styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
+                         captionTail: line.style.isCaption ? captionTail(line: i) : 0)
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }

@@ -6,6 +6,8 @@ import BitTextKit
 struct CompletionItem: Hashable {
     enum Action: Hashable {
         case page(id: String, title: String)
+        /// A heading of a page (M7-1); `title` nil for a heading of the page being typed in.
+        case heading(id: String, title: String?, heading: String)
         case create(title: String)
         case date(iso: String)
         case slash(SlashCommand)
@@ -44,14 +46,47 @@ enum Completion {
     }
 
     /// The iPhone's strip: the rows, and the create row it pins.
-    static func strip(for trigger: CompletionTrigger, excluding currentId: String?) -> (suggestions: [CompletionItem], create: CompletionItem?) {
+    static func strip(for trigger: CompletionTrigger, excluding currentId: String?,
+                      currentHeadings: [PageHeading]? = nil) -> (suggestions: [CompletionItem], create: CompletionItem?) {
         guard case .link(_, let query) = trigger else { return (items(for: trigger, excluding: currentId), nil) }
+        // Headings (`[[Page#`) never create a page.
+        if headingQuery(query) != nil { return (items(for: trigger, excluding: currentId, currentHeadings: currentHeadings), nil) }
         return (items(for: trigger, excluding: currentId, listsCreate: false),
                 createItem(query.trimmingCharacters(in: .whitespaces), pinned: true))
     }
 
+    /// `[[Page#heading` (or `[[#heading` for this page): the page part and the heading part, split at the last `#` (M7-1).
+    static func headingQuery(_ query: String) -> (page: String, heading: String)? {
+        guard let hash = query.lastIndex(of: "#") else { return nil }
+        return (String(query[..<hash]).trimmingCharacters(in: .whitespaces), String(query[query.index(after: hash)...]))
+    }
+
+    /// The headings of the page a `[[Page#` names, fuzzy (M7-1): the page by its
+    /// exact title (any case), else the best match; `[[#` lists this page's own.
+    private static func headingItems(page: String, heading: String, currentId: String?, currentHeadings: [PageHeading]?) -> [CompletionItem] {
+        let target: (id: String, title: String?, headings: [PageHeading])
+        if page.isEmpty {
+            guard let currentId else { return [] }
+            target = (currentId, nil, currentHeadings ?? PageHeadings.list(App.store.page(currentId)?.body ?? ""))
+        } else {
+            let summaries = App.store.summaries().filter { $0.kind != .template && $0.kind != .search }
+            let exact = summaries.first { $0.displayTitle.compare(page, options: .caseInsensitive) == .orderedSame }
+            guard let s = exact ?? summaries.compactMap({ s in FuzzyMatch.score(page, s.displayTitle).map { (s, $0) } }).max(by: { $0.1 < $1.1 })?.0
+            else { return [] }
+            let headings = s.id == currentId ? (currentHeadings ?? []) : PageHeadings.list(App.store.page(s.id)?.body ?? "")
+            target = (s.id, s.displayTitle, headings)
+        }
+        let symbol = "number"
+        return PageHeadings.matching(heading, in: target.headings).prefix(12).map { h in
+            CompletionItem(title: h.text, subtitle: target.title ?? "This page", symbol: symbol,
+                           action: .heading(id: target.id, title: target.title, heading: h.text))
+        }
+    }
+
     /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
-    static func items(for trigger: CompletionTrigger, excluding currentId: String?, listsCreate: Bool = true) -> [CompletionItem] {
+    /// `currentHeadings`: the headings of the text being typed in, as it is now (the store may lag a keystroke behind).
+    static func items(for trigger: CompletionTrigger, excluding currentId: String?, listsCreate: Bool = true,
+                      currentHeadings: [PageHeading]? = nil) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
             return SlashCommand.matches(query).prefix(12).map {
@@ -63,6 +98,9 @@ enum Completion {
                                action: .date(iso: $0.iso))
             }
         case .link(_, let query):
+            if let (page, heading) = headingQuery(query) {
+                return headingItems(page: page, heading: heading, currentId: currentId, currentHeadings: currentHeadings)
+            }
             let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
             let tree = PageTree(summaries)
             let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -136,6 +174,8 @@ enum Completion {
             return "@\(iso)"
         case .page(let id, let title):
             return PageLink.markdown(id: id, title: title)
+        case .heading(let id, let title, let heading):
+            return PageLink.markdown(id: id, title: title, heading: heading)
         case .create(let title):
             guard let page = try? await App.store.createPage(title: title, parentId: parentId) else { return nil }
             return PageLink.markdown(id: page.id, title: title.isEmpty ? PageText.untitled : title)

@@ -515,7 +515,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     @Test func shareLifecycle() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
-        let render: ShareSync.Renderer = { page, slug in
+        let render: ShareSync.Renderer = { page, slug, _ in
             HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
         }
         let shareA = ShareSync(store: a.store, transport: vault, render: render)

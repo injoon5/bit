@@ -16,6 +16,9 @@
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:url" content="https://bit.ij5.dev/s/slug">
 <meta property="og:image" content="https://bit.ij5.dev/s/slug/b/og">
 <style>/* css */</style>
@@ -36,7 +39,7 @@
 <p>Most of my notes apps wanted me to build a system before I could write a sentence. This essay is about the opposite: tools that stay out of the way, and the <span class="pagelink">Craft, and the cost of whimsy</span> when they don&#39;t.<sup class="fnref" id="ref-1"><a href="#fn-1">1</a></sup></p>
 <p>Good tools are <strong>quiet</strong>. They show up when you need them and <em>disappear</em> the rest of the time. 좋은 도구는 조용하다. Mixed lines like this one should keep <strong>one baseline</strong> — 한글과 English가 섞여도.</p>
 <aside class="callout note"><p class="callout-title">Rule of thumb</p><p>If a feature needs a tutorial, it probably belongs in a different app.</p></aside>
-<h2>What I kept from each app</h2>
+<h2 id="what-i-kept-from-each-app">What I kept from each app</h2>
 <ul>
 <li>Notion: calm layout, nested pages</li>
 <li>Obsidian: plain markdown and <code>[[links]]</code></li>
@@ -52,12 +55,12 @@
 <tr><td>Obsidian</td><td>2020</td><td class="r">860</td><td class="r">$0</td></tr>
 <tr><td>bit</td><td>2026</td><td class="r">214</td><td class="r">$0</td></tr>
 </tbody></table></div>
-<h2>A little arithmetic</h2>
+<h2 id="a-little-arithmetic">A little arithmetic</h2>
 <p>If a page takes <span class="math" role="math" aria-label="t = \frac{w}{v}"><svg data-latex="I">15</svg></span> minutes to read at <span class="math" role="math" aria-label="v"><svg data-latex="I">1</svg></span> words a minute, a year of daily notes is</p>
 <div class="math display" role="math" aria-label="T = \sum_{d=1}^{365} \frac{w_d}{v} \approx 365 \cdot \bar{w} / v"><svg data-latex="D">64</svg></div>
 <pre><code class="language-swift">let quiet = notes.filter { $0.isQuiet }</code></pre>
 <blockquote><p>Simplicity is not the absence of clutter; that&#39;s a consequence of simplicity.</p></blockquote>
-<h2>Before the next draft</h2>
+<h2 id="before-the-next-draft">Before the next draft</h2>
 <ul class="tasks">
 <li class="task done"><span class="box" aria-hidden="true">✓</span><span>Cut the second section in half</span></li>
 <li class="task"><span class="box" aria-hidden="true"></span><span>Find a closing quote <time datetime="2026-11-29">2026-11-29</time></span></li>

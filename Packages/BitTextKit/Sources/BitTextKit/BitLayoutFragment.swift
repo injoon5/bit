@@ -182,10 +182,11 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     // MARK: - Attachments (M3)
 
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
-        guard text.length > 0, let sources = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? [String],
+        guard text.length > 0, let drawing = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing,
               let metrics = layoutDelegate else { return }
+        let sources = drawing.sources
         let infos = sources.map { Attachments.describe($0) }
-        let rects = AttachmentLayout.layout(infos, width: metrics.attachmentWidth, maxHeight: metrics.attachmentMaxHeight).rects
+        let rects = AttachmentLayout.layout(infos, widths: drawing.widths, width: metrics.attachmentWidth, maxHeight: metrics.attachmentMaxHeight).rects
         let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: point.y)
         for (i, src) in sources.enumerated() {
             let r = rects[i].offsetBy(dx: origin.x, dy: origin.y)

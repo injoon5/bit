@@ -128,6 +128,10 @@ nonisolated public enum EditorMetrics {
 
     static func attachmentMaxHeight(bodySize: CGFloat) -> CGFloat { (bodySize * 26).rounded() }
 
+    /// A caption under an image (M7-3): the footnote size of the text, and its line.
+    static func captionSize(bodySize: CGFloat) -> CGFloat { (bodySize * 0.8).rounded() }
+    static func captionLineHeight(bodySize: CGFloat) -> CGFloat { (captionSize(bodySize: bodySize) * 1.4).rounded() }
+
     /// The least width of a block marker's slot at a font size: the text after
     /// the marker starts this far in.
     public static func bulletSlot(size: CGFloat) -> CGFloat { (size * 1.25).rounded() }

@@ -58,7 +58,7 @@ function validProp(v: unknown): boolean {
 }
 
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches"];
+export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons"];
 
 /**
  * A conflict's losing version (M3): its own entity, written once, so every

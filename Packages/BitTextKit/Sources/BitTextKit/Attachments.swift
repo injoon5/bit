@@ -214,16 +214,26 @@ nonisolated public enum AttachmentLayout {
     public static let gap: CGFloat = 8
     public static let chipHeight: CGFloat = 52
 
-    public static func layout(_ infos: [Attachments.Info], width: CGFloat, maxHeight: CGFloat) -> (rects: [CGRect], height: CGFloat) {
+    /// An image's own width in the column: its points at 2x, at least 120, at most the column.
+    public static func naturalWidth(_ info: Attachments.Info, column: CGFloat) -> CGFloat {
+        let px = info.pixels ?? CGSize(width: 1200, height: 900)
+        return min(column, max(120, px.width / 2))
+    }
+
+    /// `widths`: a width set on an image line (`![name|320](…)`, M7-3), by
+    /// attachment; it holds for a single image (capped at the column, its
+    /// aspect kept, no height cap: the width was chosen). A gallery's cells ignore it.
+    public static func layout(_ infos: [Attachments.Info], widths: [CGFloat?] = [], width: CGFloat, maxHeight: CGFloat) -> (rects: [CGRect], height: CGFloat) {
         var rects = [CGRect](repeating: .zero, count: infos.count)
         var y = margin
         // A blob still downloading is most likely a photo: it holds a photo's place (4:3) until it lands.
         let images = infos.indices.filter { infos[$0].kind == .image || infos[$0].kind == .missing }
         if images.count == 1, let i = images.first {
             let px = infos[i].pixels ?? CGSize(width: 1200, height: 900)
-            var w = min(width, max(120, px.width / 2))
+            let chosen = i < widths.count ? widths[i] : nil
+            var w = chosen.map { min(width, max(48, $0)) } ?? naturalWidth(infos[i], column: width)
             var h = w * px.height / max(1, px.width)
-            if h > maxHeight { w *= maxHeight / h; h = maxHeight }
+            if chosen == nil, h > maxHeight { w *= maxHeight / h; h = maxHeight }
             rects[i] = CGRect(x: 0, y: y, width: w.rounded(), height: h.rounded())
             y += h.rounded() + gap
         } else if images.count > 1 {
@@ -242,4 +252,11 @@ nonisolated public enum AttachmentLayout {
         }
         return (rects, y - gap + margin)
     }
+}
+
+/// What an attachment run's first line carries for drawing (`.bitAttachments`):
+/// its sources and the width set on each line (M7-3).
+nonisolated struct AttachmentDrawing: Equatable, @unchecked Sendable {
+    var sources: [String]
+    var widths: [CGFloat?]
 }

@@ -124,8 +124,7 @@ extension BitTextView {
             guard let i = run.sources.firstIndex(of: src),
                   engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
                   let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let infos = run.sources.map { Attachments.describe($0) }
-            let rects = AttachmentLayout.layout(infos, width: engine.containerWidth, maxHeight: engine.attachmentMaxHeight).rects
+            let rects = engine.layout(of: run).rects
             guard rects.indices.contains(i) else { return nil }
             let origin = textOrigin
             return rects[i].offsetBy(dx: origin.x, dy: origin.y + f.minY)
@@ -432,6 +431,8 @@ extension BitTextView {
     func open(_ target: EditorEngine.Target) -> Bool {
         switch target {
         case .page(let id): callbacks.openPage?(id)
+        case .heading(let id, let heading):
+            if let openHeading = callbacks.openHeading { openHeading(id, heading) } else { callbacks.openPage?(id) }
         case .date(let iso): callbacks.openDate?(iso)
         case .attachment(let src): callbacks.openAttachment?(src)
         case .tag(let tag): callbacks.openTag?(tag)

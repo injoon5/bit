@@ -14,7 +14,8 @@ import Foundation
 /// What this device last uploaded is kept in `meta` (`share.uploaded.<id>` =
 /// `slug|updatedAt|mode`). Rendering is the app's (`HTMLRenderer` + math SVG).
 public actor ShareSync {
-    public typealias Renderer = @Sendable (_ page: Page, _ slug: String) -> (html: String, blobs: [String])
+    /// `server`: the server's features (`icons`: it serves the brand icons, M7-7).
+    public typealias Renderer = @Sendable (_ page: Page, _ slug: String, _ server: Set<String>) -> (html: String, blobs: [String])
 
     let store: Store
     let transport: any SyncTransport
@@ -24,6 +25,15 @@ public actor ShareSync {
         self.store = store
         self.transport = transport
         self.render = render
+    }
+
+    /// The server's features, asked once (a failed ask is asked again next time).
+    private var features: Set<String>?
+    private func serverFeatures() async -> Set<String> {
+        if let features { return features }
+        guard let f = try? await transport.features() else { return [] }
+        features = f
+        return f
     }
 
     static let metaPrefix = "share.uploaded."
@@ -77,7 +87,7 @@ public actor ShareSync {
 
     func publish(_ page: Page) async throws {
         guard let setting = ShareSetting(page.share) else { return }
-        let (html, blobs) = render(page, setting.slug)
+        let (html, blobs) = render(page, setting.slug, await serverFeatures())
         let missing = try await transport.putShare(setting.slug, pageId: page.id, html: html, blobs: blobs)
         if !missing.isEmpty {
             for sha in missing {
@@ -93,7 +103,7 @@ public actor ShareSync {
     /// if another page holds it), then written to the page.
     public func claim(_ slug: String, for id: String) async throws {
         guard ShareSetting.isValid(slug), let page = store.page(id), let current = ShareSetting(page.share) else { return }
-        let (html, blobs) = render(page, slug)
+        let (html, blobs) = render(page, slug, await serverFeatures())
         _ = try await transport.putShare(slug, pageId: id, html: html, blobs: blobs)
         try await store.setShare(id, ShareSetting(mode: current.mode, slug: slug))
     }

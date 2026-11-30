@@ -31,6 +31,11 @@ public enum HTMLRenderer {
         public var ogImage: String? = nil
         /// The share's own address, for `og:url` (link previews group by it).
         public var url: String? = nil
+        /// The page's own id: a heading link to it is an anchor on this page (M7-1).
+        public var pageId: String? = nil
+        /// Link the server's brand icons (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, M7-7):
+        /// only when the server serves them (its `icons` feature).
+        public var icons = false
 
         public init(serif: Bool = false, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
@@ -52,6 +57,8 @@ public enum HTMLRenderer {
         let korean = PageText.stats(page.text).isMostlyKorean
         var ctx = Context(options: o, footnoteDefs: page.footnotes)
         ctx.korean = korean
+        let headings = PageHeadings.list(page.doc, page.units)
+        ctx.anchors = Dictionary(zip(headings.map(\.line), PageHeadings.slugs(headings)), uniquingKeysWith: { a, _ in a })
         let hasTitle = !page.doc.lines.isEmpty
         let title = hasTitle ? PageText.plain(page.units(of: 0), page.style(of: 0)).trimmingCharacters(in: .whitespaces) : ""
         var body = ""
@@ -94,7 +101,7 @@ public enum HTMLRenderer {
             <meta property="og:locale" content="\(lang == "ko" ? "ko_KR" : "en_US")">
             <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
             <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-            <meta name="twitter:card" content="\(o.ogImage == nil ? "summary" : "summary_large_image")">\(o.url.map { "\n<meta property=\"og:url\" content=\"\(esc($0))\">" } ?? "")\(o.ogImage.map { "\n<meta property=\"og:image\" content=\"\(esc($0))\">" } ?? "")
+            <meta name="twitter:card" content="\(o.ogImage == nil ? "summary" : "summary_large_image")">\(o.icons ? "\n" + iconLinks : "")\(o.url.map { "\n<meta property=\"og:url\" content=\"\(esc($0))\">" } ?? "")\(o.ogImage.map { "\n<meta property=\"og:image\" content=\"\(esc($0))\">" } ?? "")
             <style>\(css)</style>
             </head>
             <body class="\(o.serif ? "serif" : "sans")">
@@ -116,6 +123,8 @@ public enum HTMLRenderer {
         var noteIndex: [String: Int] = [:]
         var blobs: [String] = []
         var korean = false
+        /// Each heading line's anchor (`id`), M7-1.
+        var anchors: [Int: String] = [:]
 
         init(options: Options, footnoteDefs: [String: String]) {
             self.options = options
@@ -138,7 +147,8 @@ public enum HTMLRenderer {
                 switch block {
                 case .heading(let level, let n):
                     let h = min(6, max(2, level))
-                    out += "<h\(h)>\(inline(page.units(of: n), page.style(of: n)))</h\(h)>\n"
+                    let id = anchors[n].map { $0.isEmpty ? "" : " id=\"\(esc($0))\"" } ?? ""
+                    out += "<h\(h)\(id)>\(inline(page.units(of: n), page.style(of: n)))</h\(h)>\n"
                 case .paragraph(let n):
                     out += "<p>\(inline(page.units(of: n), page.style(of: n)))</p>\n"
                 case .item(let n, let level, _):
@@ -177,10 +187,15 @@ public enum HTMLRenderer {
                     }
                 case .math(let latex, _):
                     out += displayMath(latex)
-                case .attachments(let items):
-                    let figures = items.map { attachment($0.alt, $0.src) }
-                    if figures.count == 1 { out += "<figure>\(figures[0])</figure>\n" }
-                    else if !figures.isEmpty { out += "<div class=\"gallery\">\(figures.map { "<figure>\($0)</figure>" }.joined())</div>\n" }
+                case .attachments(let items, let captionLine):
+                    let figures = items.map { attachment($0.alt, $0.src, width: $0.width) }
+                    let caption = captionLine.map { "<figcaption>\(inline(page.units(of: $0), page.style(of: $0)))</figcaption>" }
+                    if figures.count == 1 { out += "<figure>\(figures[0])\(caption ?? "")</figure>\n" }
+                    else if !figures.isEmpty {
+                        let gallery = "<div class=\"gallery\">\(figures.map { "<figure>\($0)</figure>" }.joined())</div>"
+                        // A gallery takes one caption, under all of it (M7-3).
+                        out += caption.map { "<figure class=\"captioned\">\(gallery)\($0)</figure>\n" } ?? gallery + "\n"
+                    }
                 case .table(let t):
                     out += table(t)
                 case .pipes(let n):
@@ -201,12 +216,13 @@ public enum HTMLRenderer {
         }
 
         /// `![name](src)` → an image, or a file name for PDFs and other files.
-        mutating func attachment(_ alt: String, _ src: String) -> String {
+        mutating func attachment(_ alt: String, _ src: String, width: Int? = nil) -> String {
             // Share pages have always shown `.md` and `.json` attachments as images.
             let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {
                 if let sha = BlobRef.sha(of: src) { blobs.append(sha) }
-                return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\" loading=\"lazy\">"
+                // A width in points of the column (M7-3) as the image's CSS pixels; CSS caps it at the column.
+                return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\"\(width.map { " width=\"\($0)\"" } ?? "") loading=\"lazy\">"
             }
             return "<span class=\"file\">\(esc(alt.isEmpty ? "File" : alt))</span>"
         }
@@ -275,8 +291,13 @@ public enum HTMLRenderer {
             if style.contains(.strong) { s = "<strong>\(s)</strong>" }
             // Page links: a real link when that page is shared too; otherwise a quiet span.
             if style.contains(.link) {
-                if let id = run.payload.flatMap({ $0.hasPrefix("p:") ? String($0.dropFirst(2)) : nil }), let url = options.pageURL(id) {
-                    s = "<a class=\"pagelink\" href=\"\(esc(url))\">\(s)</a>"
+                let target = run.payload.flatMap(PageLink.target)
+                // A heading link (M7-1) goes to the heading's anchor: on this page, or on the linked share.
+                let anchor = target?.heading.map { "#" + PageHeadings.slug($0) } ?? ""
+                if let target, target.id == options.pageId, !anchor.isEmpty {
+                    s = "<a class=\"pagelink\" href=\"\(esc(anchor))\">\(s)</a>"
+                } else if let target, let url = options.pageURL(target.id) {
+                    s = "<a class=\"pagelink\" href=\"\(esc(url + anchor))\">\(s)</a>"
                 } else {
                     s = "<span class=\"pagelink\">\(s)</span>"
                 }
@@ -399,6 +420,13 @@ public enum HTMLRenderer {
         return out
     }
 
+    /// The brand icons the Worker serves (M7-7, research/brand/brand.md).
+    static let iconLinks = """
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+        <link rel="icon" href="/favicon.ico" sizes="32x32">
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+        """
+
     /// The print templates' structure as CSS: a quiet column, the title as
     /// the only large type, booktabs tables, light and dark.
     static let css = """
@@ -438,6 +466,8 @@ public enum HTMLRenderer {
         figure img{display:block;max-width:100%;max-height:80vh;height:auto;border-radius:8px;margin:0 auto}
         .gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:1em 0}
         .gallery figure{margin:0}.gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;max-height:none}
+        figcaption{text-align:center;color:var(--secondary);font-size:.85em;line-height:1.4;margin-top:.5em}
+        figure.captioned .gallery{margin:0}
         @media (max-width:520px){.gallery{grid-template-columns:repeat(2,1fr)}}
         .file{display:inline-block;padding:4px 10px;border-radius:8px;background:var(--fill);font-size:.9em}
         .table{overflow-x:auto;margin:1em 0}

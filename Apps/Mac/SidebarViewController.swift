@@ -550,10 +550,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return menu
     }
 
-    func menuDidClose(_ menu: NSMenu) {
+    /// The page menu's items, for a list that keeps its own menu (a saved
+    /// search's rows); it calls `pageMenuClosed` when that menu closes.
+    func pageMenuItems(for id: String) -> [NSMenuItem] {
+        guard let menu = pageMenu(for: id) else { return [] }
+        let items = menu.items
+        menu.removeAllItems()
+        return items
+    }
+
+    func pageMenuClosed() {
         // Actions run after the menu closes; clear the clicked page on the next turn.
         DispatchQueue.main.async { [weak self] in self?.clickedPageId = nil }
     }
+
+    func menuDidClose(_ menu: NSMenu) { pageMenuClosed() }
 
     @objc private func openInNewWindowMenu(_ sender: Any?) {
         if let id = clickedPageId { onOpenInNewWindow?(id) }
@@ -733,5 +744,5 @@ private final class PageMenuCloser: NSObject, NSMenuDelegate {
     static let shared = PageMenuCloser()
     weak var sidebar: SidebarViewController?
 
-    func menuDidClose(_ menu: NSMenu) { sidebar?.menuDidClose(menu) }
+    func menuDidClose(_ menu: NSMenu) { sidebar?.pageMenuClosed() }
 }

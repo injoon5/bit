@@ -116,6 +116,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.tasks.onNewTask = { [weak self] in self?.newTask(nil) }
         content.search.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.search.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        content.search.pageMenuItems = { [weak self] id in self?.sidebar.pageMenuItems(for: id) ?? [] }
+        content.search.pageMenuClosed = { [weak self] in self?.sidebar.pageMenuClosed() }
         content.search.onChange = { [weak self, weak pane] name, query in
             guard let self, let pane, pane === self.panes[self.active], let id = pane.content.search.searchId, self.pageId == id else { return }
             self.window?.title = name

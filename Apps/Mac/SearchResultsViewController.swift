@@ -183,6 +183,9 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
     // MARK: - Context menu
 
     private var menuPage: String?
+    /// The sidebar's page menu for a row's page (parity-8, as the iPhone's rows have it), and its close.
+    var pageMenuItems: ((String) -> [NSMenuItem])?
+    var pageMenuClosed: (() -> Void)?
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -190,8 +193,15 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         guard row >= 0, row < results.count else { menuPage = nil; return }
         menuPage = results[row].id
         menu.addItem(withTitle: "Open", action: #selector(menuOpen), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Open in New Window", action: #selector(menuOpenInNewWindow), keyEquivalent: "").target = self
+        let items = pageMenuItems?(results[row].id) ?? []
+        guard !items.isEmpty else {
+            menu.addItem(withTitle: "Open in New Window", action: #selector(menuOpenInNewWindow), keyEquivalent: "").target = self
+            return
+        }
+        for item in items { menu.addItem(item) }
     }
+
+    func menuDidClose(_ menu: NSMenu) { pageMenuClosed?() }
 
     @objc private func menuOpen() { if let id = menuPage { onOpenPage?(id) } }
     @objc private func menuOpenInNewWindow() { if let id = menuPage { onOpenInNewWindow?(id) } }

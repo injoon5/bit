@@ -20,12 +20,13 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     private var results: [Row] = []
     private weak var target: MainWindowController?
     private var tree = PageTree([])
+    private let runner = PageSearch.Runner()
 
     /// Always centered over the window, a little above the middle, like
     /// Spotlight. The sidebar's search field is only a button for it (M2-2).
     func show(for window: MainWindowController, query: String = "") {
         target = window
-        tree = PageTree(App.store.summaries())
+        tree = PageFeed.shared.tree
         let panel = self.panel ?? makePanel()
         self.panel = panel
         anchorTop = nil
@@ -38,7 +39,10 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         panel.makeFirstResponder(field)
     }
 
-    func close() { panel?.orderOut(nil) }
+    func close() {
+        runner.cancel()
+        panel?.orderOut(nil)
+    }
 
     private static let width: CGFloat = 640
     private static let fieldHeight: CGFloat = 52
@@ -155,18 +159,48 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
             let all = App.store.allTags()
             if !all.contains(where: { $0.id == prefix }) { tags = all.filter { prefix.isEmpty || $0.id.hasPrefix(prefix) } }
         }
-        // Empty: recently opened, then the newest day and the pinned pages.
-        let pages = q == "#" ? [] : PageSearch.results(query: q, tree: tree) { [tree] in
+        guard q != "#" else {
+            runner.cancel()
+            show(tags: tags, pages: [], query: q, keepSelection: false)
+            searchCompleted?()
+            return
+        }
+        // Empty: recently opened, then the newest day and the pinned pages. Title
+        // matches show at once, the full-text hits when the store's search returns.
+        var first = true
+        runner.run(q, tree: tree, whenEmpty: { [tree] in
             let recents = RecentPages.ids.compactMap { tree.all[$0] }
             let fill = tree.journal.prefix(1) + tree.pinned
             var seen = Set<String>()
             return Array((recents + fill).filter { seen.insert($0.id).inserted }.prefix(20))
+        }) { [weak self] pages, complete in
+            self?.show(tags: tags, pages: pages, query: q, keepSelection: !first)
+            first = false
+            if complete { self?.searchCompleted?() }
         }
+    }
+
+    /// Bench hook: called when a query's full results are shown.
+    var searchCompleted: (() -> Void)?
+
+    /// The rows for `query`. The full-text hits arriving after the title
+    /// matches keep the row you moved to.
+    private func show(tags: [TagCount], pages: [SearchResult], query q: String, keepSelection: Bool) {
+        let selected = keepSelection && results.indices.contains(table.selectedRow) ? Self.key(results[table.selectedRow]) : nil
         results = tags.map(Row.tag) + pages.map(Row.page)
         if !q.isEmpty, q != "#" { results.append(.save(q)) }
         table.reloadData()
-        if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+        let row = selected.flatMap { key in results.firstIndex { Self.key($0) == key } } ?? 0
+        if !results.isEmpty { table.selectRowIndexes([row], byExtendingSelection: false) }
         fitToResults()
+    }
+
+    private static func key(_ row: Row) -> String {
+        switch row {
+        case .page(let r): "p:" + r.id
+        case .tag(let t): "t:" + t.id
+        case .save: "s"
+        }
     }
 
     /// The panel grows with its results (up to 8 rows), keeping its top edge.

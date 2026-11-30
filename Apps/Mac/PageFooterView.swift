@@ -9,45 +9,35 @@ final class PageFooterView: NSView {
     var onLinkMention: ((Mention) -> Void)?
     private var agenda: [TaskItem] = []
     private var mentions: [Mention] = []
-    private let stack = NSStackView()
+    private let stack = FooterColumn()
     private(set) var isEmpty = true
 
     override var isFlipped: Bool { true }
 
     init() {
         super.init(frame: .zero)
-        stack.orientation = .vertical
-        stack.alignment = .leading
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 28, left: 0, bottom: 0, right: 0)
-        stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The height for a width, solved once per content and width: the
-    /// document lays out on every text-height change while a page opens,
-    /// and each Auto Layout solve of a long footer cost tens of ms (perf audit).
+    /// The height for a width, laid out once per content and width (the
+    /// document lays out on every text-height change while a page opens).
     func fittingHeight(width: CGFloat) -> CGFloat {
         if let cached = fitted, abs(cached.width - width) < 0.5 { return cached.height }
-        frame.size.width = width
-        layoutSubtreeIfNeeded()
-        let height = stack.fittingSize.height + 8
-        fitted = (width, height)
-        return height
+        let height = stack.layOut(width: width)
+        stack.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        fitted = (width, height + 8)
+        return height + 8
     }
     private var fitted: (width: CGFloat, height: CGFloat)?
 
     func show(_ content: PageFooterModel.Content) {
         fitted = nil
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        stack.removeArrangedSubviews()
         agenda = content.agenda ?? []
         mentions = content.mentions
         isEmpty = content.isEmpty
@@ -116,7 +106,6 @@ final class PageFooterView: NSView {
                 col.alignment = .leading
                 col.spacing = 2
                 stack.addArrangedSubview(col)
-                context.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
                 stack.setCustomSpacing(10, after: col)
             }
         }
@@ -147,7 +136,6 @@ final class PageFooterView: NSView {
                 col.alignment = .leading
                 col.spacing = 2
                 stack.addArrangedSubview(col)
-                context.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
                 stack.setCustomSpacing(10, after: col)
             }
             stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
@@ -157,8 +145,6 @@ final class PageFooterView: NSView {
     private func separator() -> NSView {
         let box = NSBox()
         box.boxType = .separator
-        box.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(equalToConstant: 2000).priority = .defaultLow
         return box
     }
 
@@ -206,5 +192,65 @@ final class PageFooterView: NSView {
         guard agenda.indices.contains(sender.tag) else { return }
         let task = agenda[sender.tag]
         Task { try? await App.store.toggle(task) }
+    }
+}
+
+/// The footer's rows, top to bottom, laid out by frame, each measured alone
+/// (a vertical `NSStackView`'s API, leading-aligned; a separator box spans
+/// the width). One Auto Layout solve over a daily note's agenda, hundreds of
+/// nested stacks, took seconds (perf audit).
+final class FooterColumn: NSView {
+    var spacing: CGFloat = 0
+    var edgeInsets = NSEdgeInsets()
+    private(set) var arrangedSubviews: [NSView] = []
+    private var spacingAfter: [ObjectIdentifier: CGFloat] = [:]
+
+    override var isFlipped: Bool { true }
+
+    func addArrangedSubview(_ view: NSView) {
+        arrangedSubviews.append(view)
+        addSubview(view)
+    }
+
+    func setCustomSpacing(_ spacing: CGFloat, after view: NSView) {
+        spacingAfter[ObjectIdentifier(view)] = spacing
+    }
+
+    func removeArrangedSubviews() {
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        arrangedSubviews = []
+        spacingAfter = [:]
+    }
+
+    /// Places the rows for `width` (by their alignment rects, as a stack
+    /// does); returns the height they take.
+    func layOut(width: CGFloat) -> CGFloat {
+        let inner = max(0, width - edgeInsets.left - edgeInsets.right)
+        var y = edgeInsets.top
+        for (i, view) in arrangedSubviews.enumerated() {
+            if i > 0 { y += spacingAfter[ObjectIdentifier(arrangedSubviews[i - 1])] ?? spacing }
+            let size = Self.alignmentSize(of: view, width: inner)
+            view.frame = view.frame(forAlignmentRect: NSRect(x: edgeInsets.left, y: y, width: size.width, height: size.height))
+            y += size.height
+        }
+        return y + edgeInsets.bottom
+    }
+
+    /// A row's own size (its alignment rect), at most `width` wide; wrapping
+    /// labels in it wrap at `width`; a separator spans the width.
+    private static func alignmentSize(of view: NSView, width: CGFloat) -> NSSize {
+        wrapAt(width, in: view)
+        let fit = view.fittingSize
+        let insets = view.alignmentRectInsets
+        let height = fit.height - insets.top - insets.bottom
+        if let box = view as? NSBox, box.boxType == .separator { return NSSize(width: width, height: height) }
+        return NSSize(width: min(fit.width - insets.left - insets.right, width), height: height)
+    }
+
+    private static func wrapAt(_ width: CGFloat, in view: NSView) {
+        if let field = view as? NSTextField, field.maximumNumberOfLines != 1, field.cell?.wraps == true {
+            field.preferredMaxLayoutWidth = width
+        }
+        view.subviews.forEach { wrapAt(width, in: $0) }
     }
 }

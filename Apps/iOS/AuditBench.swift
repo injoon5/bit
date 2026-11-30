@@ -66,7 +66,7 @@ enum AuditBench {
         for (name, q) in queries {
             search.searchBar.text = q
             try? await Task.sleep(for: .milliseconds(400))
-            var storeMs: [Double] = [], fullMs: [Double] = [], uiMs: [Double] = []
+            var storeMs: [Double] = [], fullMs: [Double] = [], uiMs: [Double] = [], allMs: [Double] = []
             var count = 0
             for _ in 0..<5 {
                 let t0 = CACurrentMediaTime()
@@ -75,14 +75,20 @@ enum AuditBench {
                 let t1 = CACurrentMediaTime()
                 _ = PageSearch.results(query: q, tree: tree) { [] }
                 fullMs.append((CACurrentMediaTime() - t1) * 1000)
+                // listUpdateMs: the main thread's part; toAllResultsMs: until the full-text hits are shown too.
                 let t2 = CACurrentMediaTime()
-                results.run(q)
+                var done = false
+                results.run(q) { done = true }
                 results.collectionView.layoutIfNeeded()
                 CATransaction.flush()
                 uiMs.append((CACurrentMediaTime() - t2) * 1000)
+                while !done, CACurrentMediaTime() - t2 < 2 { try? await Task.sleep(for: .milliseconds(1)) }
+                results.collectionView.layoutIfNeeded()
+                CATransaction.flush()
+                allMs.append((CACurrentMediaTime() - t2) * 1000)
             }
-            rows.append(["name": name, "query": q, "storeResults": count,
-                         "storeSearchMs": spread(storeMs), "withTitleFuzzyMs": spread(fullMs), "listUpdateMs": spread(uiMs)])
+            rows.append(["name": name, "query": q, "storeResults": count, "storeSearchMs": spread(storeMs),
+                         "withTitleFuzzyMs": spread(fullMs), "listUpdateMs": spread(uiMs), "toAllResultsMs": spread(allMs)])
             benchLog("search \(name) “\(q)”: list update \(spread(uiMs)["median"] ?? 0) ms, \(count) store results")
         }
         // Typing a word: each key updates the field (the full search waits for a pause, 0.12 s).

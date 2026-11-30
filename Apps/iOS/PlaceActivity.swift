@@ -91,7 +91,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         return a
     }
 
-    private static func place(of vc: UIViewController?) -> Place? {
+    static func place(of vc: UIViewController?) -> Place? {
         switch vc {
         case let editor as EditorViewController: .page(editor.pageId)
         case let collection as CollectionViewController: .page(collection.collectionId)
@@ -127,8 +127,10 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         return .page(page.id)
     }
 
-    private func log(_ s: String) {
+    /// Logs only with `-BitSyncLog` or `-BitShow handoff`; the message isn't
+    /// even made otherwise (describing the activity's info cost ms a page open).
+    private func log(_ s: @autoclosure () -> String) {
         guard LaunchOptions.current.syncLog || LaunchOptions.current.show == "handoff" else { return }
-        FileHandle.standardError.write(Data("BITCHECK handoff: \(s)\n".utf8))
+        FileHandle.standardError.write(Data("BITCHECK handoff: \(s())\n".utf8))
     }
 }

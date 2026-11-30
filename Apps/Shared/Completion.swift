@@ -69,7 +69,7 @@ enum Completion {
             guard let currentId else { return [] }
             target = (currentId, nil, currentHeadings ?? PageHeadings.list(App.store.page(currentId)?.body ?? ""))
         } else {
-            let summaries = App.store.summaries().filter { $0.kind != .template && $0.kind != .search }
+            let summaries = PageFeed.shared.summaries.filter { $0.kind != .template && $0.kind != .search }
             let exact = summaries.first { $0.displayTitle.compare(page, options: .caseInsensitive) == .orderedSame }
             guard let s = exact ?? summaries.compactMap({ s in FuzzyMatch.score(page, s.displayTitle).map { (s, $0) } }).max(by: { $0.1 < $1.1 })?.0
             else { return [] }
@@ -102,8 +102,16 @@ enum Completion {
             if headings, let (page, heading) = headingQuery(query) {
                 return headingItems(page: page, heading: heading, currentId: currentId, currentHeadings: currentHeadings)
             }
-            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
-            let tree = PageTree(summaries)
+            // The app's shared summaries and tree (not a fetch and a tree per keystroke, perf audit).
+            let feed = PageFeed.shared
+            let summaries = feed.summaries.filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
+            let tree = feed.tree
+            // Where a page lives, with this page left out (its subpages read as top level, as before).
+            func location(_ s: PageSummary) -> String {
+                var chain = tree.ancestors(of: s.id)
+                if let currentId, let i = chain.firstIndex(where: { $0.id == currentId }) { chain.removeFirst(i + 1) }
+                return PageTree.locationLabel(kind: s.kind, ancestors: chain)
+            }
             let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
             let q = query.trimmingCharacters(in: .whitespaces)
             let aliases = q.isEmpty ? [:] : App.store.aliases()
@@ -127,7 +135,7 @@ enum Completion {
                     return CompletionItem(title: alias, subtitle: "\(s.displayTitle), alias", symbol: s.symbol, tint: s.tint,
                                           action: .page(id: s.id, title: alias))
                 }
-                return CompletionItem(title: s.displayTitle, subtitle: tree.locationLabel(of: s),
+                return CompletionItem(title: s.displayTitle, subtitle: location(s),
                                       symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
             }
             if listsCreate, !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
@@ -192,7 +200,7 @@ enum Completion {
     }
 
     static func collectionChoices() -> [CollectionChoice] {
-        App.store.summaries().filter { $0.kind == .collection }.flatMap { c in
+        PageFeed.shared.summaries.filter { $0.kind == .collection }.flatMap { c in
             CollectionView.Kind.allCases.map { kind in
                 CollectionChoice(title: "\(c.displayTitle) — \(kind.title)", kind: kind,
                                  markdown: CollectionEmbed.markdown(collection: c.id, view: kind.rawValue))

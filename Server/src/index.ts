@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyAccessJWT } from "./access";
-import { prepareImport, runTool, TOOLS, ToolError, type AgentContext, type PageRec } from "./agent";
+import { PageTable, prepareImport, runTool, TOOLS, ToolError, type AgentContext, type PageRow } from "./agent";
 import { mcp } from "./mcp";
 import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
@@ -290,11 +290,13 @@ export class Vault extends DurableObject<Env> {
       return { status: 429, error: { code: "rate_limited", message: `At most ${AGENT_WRITES_PER_MINUTE} writes a minute per token: try again shortly` } };
     }
     const device = agentDevice(agent.name);
-    const pages = new Map<string, PageRec>();
-    for (const r of this.sql.exec<{ id: string; fields: string; clocks: string }>(
-      "SELECT id, fields, clocks FROM entities WHERE entity = 'page' AND deleted = 0")) {
-      pages.set(r.id, { id: r.id, f: JSON.parse(r.fields), clocks: JSON.parse(r.clocks) });
-    }
+    // The snapshot is read as the tool needs it, not parsed whole for every call (perf audit).
+    const live = "SELECT id, fields, clocks FROM entities WHERE entity = 'page' AND deleted = 0";
+    const pages = new PageTable({
+      one: (id) => this.sql.exec<PageRow>(`${live} AND id = ?`, id).toArray()[0] ?? null,
+      all: () => this.sql.exec<PageRow>(live),
+      children: (parentId) => this.sql.exec<PageRow>(`${live} AND json_extract(fields, '$.parentId') IS ?`, parentId),
+    });
     const ctx: AgentContext = {
       name: agent.name, device, canWrite: agent.scope === "write", pages, today,
       hlc: (after) => this.agentClock(device, after),

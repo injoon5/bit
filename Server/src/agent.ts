@@ -31,14 +31,82 @@ export interface PageRec {
   clocks: Record<string, string>;
 }
 
+/** A snapshot row as the Durable Object stores it: JSON text. */
+export type PageRow = { id: string; fields: string; clocks: string };
+
+/** How the page table reads the snapshot (every row is a live, not deleted, page). */
+export interface PageSource {
+  one(id: string): PageRow | null;
+  all(): Iterable<PageRow>;
+  /** The pages whose `parentId` is `parentId` (null: none). */
+  children(parentId: string | null): Iterable<PageRow>;
+}
+
+/** A stored page whose clocks are parsed only when read (a write, or `updated`). */
+class StoredPage implements PageRec {
+  private parsed: Record<string, string> | null = null;
+  readonly f: Record<string, unknown>;
+  constructor(readonly id: string, fields: string, private readonly raw: string) { this.f = JSON.parse(fields); }
+  get clocks(): Record<string, string> { return (this.parsed ??= JSON.parse(this.raw) as Record<string, string>); }
+  set clocks(value: Record<string, string>) { this.parsed = value; }
+}
+
+/**
+ * The pages one call sees, read from the snapshot as the tools ask (perf audit,
+ * Mac #11: every call parsed the whole vault first): a page by id, a parent's
+ * children, or every page only for the tools that go through them all. Pages a
+ * write makes or changes in the call are kept here and win over the stored rows.
+ */
+export class PageTable {
+  private cache = new Map<string, PageRec | null>();
+  private complete = false;
+  constructor(private readonly source: PageSource) {}
+
+  get(id: string): PageRec | undefined {
+    const hit = this.cache.get(id);
+    if (hit !== undefined || this.complete) return hit ?? undefined;
+    const row = this.source.one(id);
+    const p = row ? new StoredPage(row.id, row.fields, row.clocks) : null;
+    this.cache.set(id, p);
+    return p ?? undefined;
+  }
+
+  set(id: string, p: PageRec) { this.cache.set(id, p); }
+
+  /** Every page (the whole snapshot is read once, on first use). */
+  values(): PageRec[] {
+    if (!this.complete) {
+      for (const r of this.source.all()) if (!this.cache.get(r.id)) this.cache.set(r.id, new StoredPage(r.id, r.fields, r.clocks));
+      this.complete = true;
+    }
+    return [...this.cache.values()].filter((p): p is PageRec => p !== null);
+  }
+
+  /** The pages under `parentId`, whatever their kind or state. */
+  childrenOf(parentId: string | null): PageRec[] {
+    const parentOf = (p: PageRec) => (typeof p.f.parentId === "string" ? p.f.parentId : null);
+    if (this.complete) return this.values().filter((p) => parentOf(p) === parentId);
+    const out = new Map<string, PageRec>();
+    for (const r of this.source.children(parentId)) {
+      const cached = this.cache.get(r.id);
+      const p = cached ?? new StoredPage(r.id, r.fields, r.clocks);
+      if (!cached) this.cache.set(r.id, p);
+      if (parentOf(p) === parentId) out.set(p.id, p);
+    }
+    // Pages this call made or moved here that the stored rows don't have yet.
+    for (const p of this.cache.values()) if (p && parentOf(p) === parentId) out.set(p.id, p);
+    return [...out.values()];
+  }
+}
+
 /** What a tool may do with the Vault (implemented by the Durable Object). */
 export interface AgentContext {
   /** The token's name, and the device its ops carry (`agent-<slug>`). */
   name: string;
   device: string;
   canWrite: boolean;
-  /** Every page that isn't deleted for good (trashed ones too). */
-  pages: Map<string, PageRec>;
+  /** Every page that isn't deleted for good (trashed ones too), read as needed. */
+  pages: PageTable;
   /** An HLC newer than every clock in `after` and than the Vault's last agent clock. */
   hlc(after: Record<string, string>[]): string;
   /** Sequences ops (as this agent) and broadcasts them to every device. */
@@ -246,7 +314,7 @@ export class Vault {
   }
 
   children(parentId: string | null, kinds = ["note", "collection"]): PageRec[] {
-    return [...this.ctx.pages.values()]
+    return this.ctx.pages.childrenOf(parentId)
       .filter((p) => this.live(p) && this.parent(p) === parentId && kinds.includes(this.kind(p)))
       .sort((a, b) => (this.sortKey(a) < this.sortKey(b) ? -1 : this.sortKey(a) > this.sortKey(b) ? 1 : a.id < b.id ? -1 : 1));
   }

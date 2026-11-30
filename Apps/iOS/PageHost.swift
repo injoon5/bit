@@ -567,23 +567,38 @@ final class FormattingBar: UIView {
 /// Simulator): the first `BitTextView` sets up TextKit 2, the fonts and the
 /// spelling checker, and the first formatting bar its glass. Both are made
 /// once, off screen, when the app is idle after launch, so the first page
-/// opens like any other. Runs in the default run-loop mode only: never in
+/// opens like any other. Then, one step per run-loop turn (perf audit, the
+/// first page still paid ~200 ms more): a page read and observed as a page's
+/// session does (the store's decode and observation), a footer with a few
+/// rows, and a place activity like the one an open page makes. Nothing shows
+/// and nothing is written. Runs in the default run-loop mode only: never in
 /// the middle of a scroll.
 @MainActor
 enum EditorPrewarm {
     private static var done = false
+    private static var pageId: String?
+    private static var agenda: StoreObservation?
 
     static func schedule(after delay: TimeInterval = 0.3) {
         guard !done else { return }
         done = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            RunLoop.main.perform(inModes: [.default]) {
-                MainActor.assumeIsolated { run() }
+            steps([editor, store, footer, activity])
+        }
+    }
+
+    /// Each step in its own turn of the run loop, when it's idle.
+    private static func steps(_ list: [@MainActor @Sendable () -> Void]) {
+        guard let first = list.first else { return }
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                first()
+                steps(Array(list.dropFirst()))
             }
         }
     }
 
-    private static func run() {
+    private static func editor() {
         let tv = BitTextView(theme: .iPhone)
         tv.automaticFullLayout = false
         tv.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
@@ -591,5 +606,39 @@ enum EditorPrewarm {
         tv.layoutIfNeeded()
         let bar = FormattingBar()
         bar.layoutIfNeeded()
+    }
+
+    /// The page you're likeliest to open, decoded and observed as `PageSession` does, then let go.
+    private static func store() {
+        let id = RecentPages.ids.first { App.store.summary($0) != nil } ?? PageID.daily(DailyNotes.today())
+        guard App.store.page(id) != nil else { return }
+        pageId = id
+        App.store.observePage(id) { _ in }.cancel()
+    }
+
+    /// A footer with a few of today's tasks and the page's backlinks, laid out off screen.
+    private static func footer() {
+        let id = pageId
+        agenda = App.store.observeAgenda(DailyNotes.today(), immediately: false) { tasks in
+            agenda?.cancel()
+            agenda = nil
+            var content = PageFooterModel.Content(agenda: Array(tasks.prefix(2)))
+            content.backlinks = id.map { Array(App.store.backlinks($0).prefix(2)) } ?? []
+            let view = PageFooterView()
+            view.show(content)
+            _ = view.fittingHeight(width: 358)
+        }
+    }
+
+    /// An activity like the one an open page makes current (`PlaceActivity`), never made current.
+    private static func activity() {
+        let a = NSUserActivity(activityType: PlaceActivity.type)
+        a.isEligibleForHandoff = true
+        a.isEligibleForSearch = false
+        a.isEligibleForPrediction = false
+        a.isEligibleForPublicIndexing = false
+        a.title = "Prewarm"
+        a.userInfo = pageId.map { ["page": $0, "line": 0] } ?? [:]
+        _ = PlaceActivity.place(of: UIViewController())   // its casts' first lookups
     }
 }

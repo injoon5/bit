@@ -6,29 +6,33 @@ import BitKit
 final class PageFooterView: UIView {
     var onOpenPage: ((String) -> Void)?
     var onLinkMention: ((Mention) -> Void)?
-    private let stack = UIStackView()
+    private let stack = FooterColumn()
     private(set) var isEmpty = true
 
     init() {
         super.init(frame: .zero)
-        stack.axis = .vertical
-        stack.alignment = .fill
         stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.topInset = 20
         addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The height for a width, laid out once per content and width (the
+    /// editor lays the footer out on every content-size change).
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        if let cached = fitted, abs(cached.width - width) < 0.5 { return cached.height }
+        let height = stack.layOut(width: width)
+        stack.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        fitted = (width, height)
+        return height
+    }
+    private var fitted: (width: CGFloat, height: CGFloat)?
+
     func show(_ content: PageFooterModel.Content) {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        fitted = nil
+        stack.removeArrangedSubviews()
         isEmpty = content.isEmpty
         guard !isEmpty else { return }
         let line = UIView()
@@ -153,5 +157,44 @@ final class PageFooterView: UIView {
         let row = UIStackView(arrangedSubviews: [label, d, UIView()])
         row.spacing = 8
         return row
+    }
+}
+
+/// The footer's rows, top to bottom, each the full width, laid out by frame
+/// and measured alone (a vertical `UIStackView`'s API). One Auto Layout
+/// fitting pass over a daily note's agenda, hundreds of rows, cost a quarter
+/// of a second (perf audit).
+final class FooterColumn: UIView {
+    var spacing: CGFloat = 0
+    var topInset: CGFloat = 0
+    private(set) var arrangedSubviews: [UIView] = []
+    private var spacingAfter: [ObjectIdentifier: CGFloat] = [:]
+
+    func addArrangedSubview(_ view: UIView) {
+        arrangedSubviews.append(view)
+        addSubview(view)
+    }
+
+    func setCustomSpacing(_ spacing: CGFloat, after view: UIView) {
+        spacingAfter[ObjectIdentifier(view)] = spacing
+    }
+
+    func removeArrangedSubviews() {
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        arrangedSubviews = []
+        spacingAfter = [:]
+    }
+
+    /// Places the rows for `width`; returns the height they take.
+    func layOut(width: CGFloat) -> CGFloat {
+        var y = topInset
+        for (i, view) in arrangedSubviews.enumerated() {
+            if i > 0 { y += spacingAfter[ObjectIdentifier(arrangedSubviews[i - 1])] ?? spacing }
+            let height = view.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                                      verticalFittingPriority: .fittingSizeLevel).height
+            view.frame = CGRect(x: 0, y: y, width: width, height: height)
+            y += height
+        }
+        return y
     }
 }

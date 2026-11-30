@@ -81,8 +81,10 @@ final class PageFooterModel {
                 if mentionsTask == nil { scanMentions() } else { scheduleMentions() }
             })
         }
+        // The agenda (hundreds of rows in a big vault) arrives after the page's
+        // first frame: it sits below the text (perf audit).
         if let date = page.dailyDate {
-            observations.append(App.store.observeAgenda(date) { [weak self] tasks in
+            observations.append(App.store.observeAgenda(date, immediately: false) { [weak self] tasks in
                 self?.content.agenda = tasks.filter { $0.page.id != page.id }
                 self?.publish()
             })

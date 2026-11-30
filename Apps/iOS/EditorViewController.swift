@@ -312,9 +312,7 @@ final class EditorViewController: UIViewController {
     private func layoutFooter() {
         let width = textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right
         guard width > 0 else { return }
-        let height = footer.isEmpty ? 0 : footer.systemLayoutSizeFitting(CGSize(width: width, height: 0),
-                                                                          withHorizontalFittingPriority: .required,
-                                                                          verticalFittingPriority: .fittingSizeLevel).height
+        let height = footer.isEmpty ? 0 : footer.fittingHeight(width: width)
         // Subpages (M5-11) come right after the text, the footer after them.
         let childHeight = subpages.fittingHeight
         let bottom = 48 + childHeight + height

@@ -115,15 +115,138 @@ struct PageTree {
     }
 }
 
+/// Every live page's summary and the tree, from one store observation the
+/// whole app shares: the Library (iPhone) or the sidebar (Mac), search and
+/// the `[[` completion read it instead of each fetching every summary (perf
+/// audit). It starts on first use and runs for the app's life.
+@MainActor
+final class PageFeed {
+    static let shared = PageFeed()
+
+    /// As `Store.summaries()`, current as of the last commit.
+    var summaries: [PageSummary] { start(); return current }
+
+    /// The tree of `summaries`, built once per change.
+    var tree: PageTree {
+        start()
+        if let built { return built }
+        let t = PageTree(current)
+        built = t
+        return t
+    }
+
+    /// Calls `onChange` with the tree now and after every change to the pages.
+    func subscribe(_ onChange: @escaping @MainActor (PageTree) -> Void) -> Subscription {
+        start()
+        let id = UUID()
+        subscribers[id] = onChange
+        onChange(tree)
+        return Subscription { [weak self] in self?.subscribers[id] = nil }
+    }
+
+    /// Ends a subscription when cancelled or let go.
+    @MainActor
+    final class Subscription {
+        private var stop: (@MainActor () -> Void)?
+        init(_ stop: @escaping @MainActor () -> Void) { self.stop = stop }
+        func cancel() { stop?(); stop = nil }
+        isolated deinit { cancel() }
+    }
+
+    private var current: [PageSummary] = []
+    private var built: PageTree?
+    private var observation: StoreObservation?
+    private var subscribers: [UUID: @MainActor (PageTree) -> Void] = [:]
+
+    private var started = false
+
+    private func start() {
+        // Set first: the store delivers the first summaries during the call below.
+        guard !started else { return }
+        started = true
+        observation = App.store.observeSummaries { [weak self] summaries in
+            guard let self else { return }
+            current = summaries
+            built = nil
+            guard !subscribers.isEmpty else { return }
+            let tree = self.tree
+            for onChange in subscribers.values { onChange(tree) }
+        }
+    }
+}
+
 /// Open Quickly (Mac) and the Library's search (iPhone): fuzzy title matches
 /// first (they also catch 초성 and partial words), then full-text hits from
 /// FTS5. An empty query shows the app's own list.
 enum PageSearch {
     static func results(query q: String, tree: PageTree, whenEmpty: () -> [PageSummary]) -> [SearchResult] {
         guard !q.isEmpty else { return whenEmpty().map { SearchResult(summary: $0, snippet: "", titleMatch: true) } }
-        let fuzzy = tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
+        return merged(titleMatches(q, tree: tree), App.store.search(q))
+    }
+
+    /// The ten best fuzzy title matches.
+    static func titleMatches(_ q: String, tree: PageTree) -> [SearchResult] {
+        tree.all.values.compactMap { s in FuzzyMatch.score(q, s.displayTitle).map { (s, $0) } }
             .sorted { $0.1 > $1.1 }.prefix(10).map { SearchResult(summary: $0.0, snippet: "", titleMatch: true) }
+    }
+
+    /// Title matches, then the full-text hits not among them.
+    static func merged(_ fuzzy: [SearchResult], _ full: [SearchResult]) -> [SearchResult] {
         var seen = Set(fuzzy.map(\.id))
-        return fuzzy + App.store.search(q).filter { seen.insert($0.id).inserted }
+        return fuzzy + full.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Runs searches as a field changes: the title matches at once on the main
+    /// thread (the top hits), the store's full-text search off it, and only
+    /// the latest query's results arrive (perf audit: the store search held
+    /// the main thread 8–40 ms per query on 5,000 pages). The title matches
+    /// show on their own only if the full results take longer than a frame,
+    /// so a quick search draws once.
+    @MainActor
+    final class Runner {
+        private var latest = 0
+        private var pending: Task<Void, Never>?
+        private var early: Task<Void, Never>?
+
+        /// How long the full results may take before the title matches show alone.
+        static let grace: Duration = .milliseconds(16)
+
+        /// `deliver` gets the title matches (`complete` false) if the store's
+        /// search takes longer than `grace`, then all results (`complete` true)
+        /// unless a later query came first. An empty query delivers `whenEmpty` once.
+        func run(_ q: String, tree: PageTree, whenEmpty: () -> [PageSummary],
+                 deliver: @escaping @MainActor (_ results: [SearchResult], _ complete: Bool) -> Void) {
+            cancel()
+            guard !q.isEmpty else {
+                deliver(whenEmpty().map { SearchResult(summary: $0, snippet: "", titleMatch: true) }, true)
+                return
+            }
+            let fuzzy = titleMatches(q, tree: tree)
+            let id = latest
+            let store = App.store
+            early = Task { [weak self] in
+                try? await Task.sleep(for: Self.grace)
+                guard let self, !Task.isCancelled, id == latest else { return }
+                early = nil
+                deliver(fuzzy, false)
+            }
+            pending = Task { [weak self] in
+                let full = await Task.detached(priority: .userInitiated) { store.search(q) }.value
+                guard let self, !Task.isCancelled, id == latest else { return }
+                early?.cancel()
+                early = nil
+                pending = nil
+                deliver(merged(fuzzy, full), true)
+            }
+        }
+
+        /// Drops a search still running (the field closed).
+        func cancel() {
+            latest += 1
+            pending?.cancel()
+            pending = nil
+            early?.cancel()
+            early = nil
+        }
     }
 }

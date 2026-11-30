@@ -251,7 +251,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         add("Open Page", #selector(menuOpen(_:)))
         add("Open in New Window", #selector(menuOpenInNewWindow(_:)))
         menu.addItem(.separator())
-        if !item.checked { add(item.repeats == nil ? "Check" : "Complete", #selector(menuCheck(_:))) }
+        if !item.checked { add("Mark as Done", #selector(menuCheck(_:))) }
         let reschedule = NSMenu(title: "Reschedule")
         let today = DailyNotes.today()
         for (n, (title, iso)) in Self.rescheduleDays(today: today).enumerated() {

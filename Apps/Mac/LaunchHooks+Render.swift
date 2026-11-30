@@ -1,0 +1,387 @@
+import AppKit
+import BitKit
+@_spi(Checks) import BitTextKit
+
+/// Checks for the rendering track (research/perf/rendering-audit.md), on scratch stores.
+/// No system events: the caret is set directly and clicks are sent in-process.
+///
+/// - `-BitShow reveal[:long|:short|:small|:keys]`: on "Photos and files" (the demo's, or made here),
+///   the caret goes onto the single image's line (its source shows) and away again (a click
+///   on the first paragraph; `:keys` sets the selection instead). After each step it logs the
+///   text view's geometry (`BITCHECK reveal:`): the frame against what the text uses, how far
+///   the viewport reaches, where the blocks below the image are, and whether AppKit's own
+///   fragment views have anything drawn in them (the bug was layout right, views empty). `:long` appends 60 lines
+///   first (a page taller than the window); `:short` makes the window 420 pt tall; `:small` sets the
+///   image at 360 pt, so the page is shorter than the window in both states. With
+///   `-BitSnapshot <png>`, the hidden state goes to `<png>` and the state after a 4 pt window
+///   resize to `<png>-resized.png`.
+/// - `-BitShow embedswitch` on a `-BitSeed YES` store: a page with two embeds of the Bookshelf;
+///   the first goes through every view and back, then the window narrows and widens. Each time
+///   the reserved line is compared with what the pane needs, and the text under it with the
+///   pane's frame (`BITCHECK embedswitch:`). (After perf-a's hand-off sketch.)
+/// - `-BitShow blockheights` on a `-BitSeed YES` store: a page shorter than the window with the
+///   blocks whose height changes late (an image, math, an embed), then a first property, a
+///   30-line paste, its undo and redo; after each the text must all be there (`BITCHECK blockheights:`).
+extension LaunchHooks {
+    static func showRender(_ what: String, in wc: MainWindowController) -> Bool {
+        switch what {
+        case "reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small":
+            Task { @MainActor in await RevealCheck.run(wc, variant: what.split(separator: ":").dropFirst().first.map(String.init)) }
+        case "embedswitch":
+            Task { @MainActor in await EmbedSwitchCheck.run(wc) }
+        case "blockheights":
+            Task { @MainActor in await BlockHeightsCheck.run(wc) }
+        default: return false
+        }
+        return true
+    }
+}
+
+@MainActor
+enum RenderChecks {
+    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights"]
+
+    /// Lets layout and display run for a while, as the run loop would.
+    static func settle(_ wc: MainWindowController, _ ms: Int = 400) async {
+        for _ in 0..<max(1, ms / 25) {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    /// Before a check resizes the window: the frame it leaves must not be saved. A scratch
+    /// launch shares the app's defaults, and the next window of the owner's own bit would open
+    /// at the check's size.
+    static func forgetFrame(_ wc: MainWindowController) {
+        wc.window?.setFrameAutosaveName("")
+    }
+
+    static func finish(_ wc: MainWindowController) {
+        if LaunchOptions.current.quitAfterSnapshot { LaunchHooks.quitAfterSnapshot() }
+    }
+
+    /// An in-process click (down, then up) on the text at `p` (the text view's coordinates).
+    static func click(_ tv: BitTextView, at p: NSPoint) async {
+        guard let window = tv.window else { return }
+        let wp = tv.convert(p, to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: wp, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+        // The text view tracks the mouse until the up arrives: queue it first.
+        NSApp.postEvent(up, atStart: false)
+        tv.checkActsAsMouse = true
+        tv.mouseDown(with: down)
+        tv.checkActsAsMouse = false
+        try? await Task.sleep(for: .milliseconds(80))
+    }
+
+    /// The views AppKit shows the text in (macOS 27: a content view holding one view per
+    /// fragment in the viewport), by their class names: there is no public way to ask.
+    struct Surfaces: CustomStringConvertible {
+        /// The content view's height (it should be the text view's).
+        var contentHeight: CGFloat = 0
+        /// Each fragment's view: its place in the text view, and whether it has anything to show.
+        var fragments: [(minY: CGFloat, maxY: CGFloat, drawn: Bool)] = []
+        var empty: Int { fragments.filter { !$0.drawn }.count }
+        var description: String {
+            "content \(Int(contentHeight)), \(fragments.count) fragment views, \(empty) empty"
+                + (empty > 0 ? " (" + fragments.filter { !$0.drawn }.map { "\(Int($0.minY)) to \(Int($0.maxY))" }.joined(separator: ", ") + ")" : "")
+        }
+    }
+
+    static func surfaces(of tv: BitTextView) -> Surfaces {
+        var out = Surfaces()
+        for sub in tv.subviews where String(describing: type(of: sub)) == "_NSTextContentView" {
+            out.contentHeight = sub.frame.height
+            for element in sub.subviews where !element.isHidden {
+                let f = element.convert(element.bounds, to: tv)
+                // Shown: it has its drawing (a sublayer) and the content view doesn't clip it away.
+                out.fragments.append((f.minY, f.maxY, (element.layer?.sublayers?.count ?? 0) > 0 && f.minY < sub.frame.maxY))
+            }
+        }
+        out.fragments.sort { $0.minY < $1.minY }
+        return out
+    }
+
+    /// Whether the text is all there: the view is as tall as its text, the viewport reaches the
+    /// last line the scroll view shows, and every fragment's view on screen has something drawn.
+    static func reaches(_ tv: BitTextView) -> Bool {
+        let r = tv.layoutReport
+        // What the text needs: the last fragment's bottom when the viewport reaches it (the usage
+        // bounds can stay at an older, larger height after text was removed).
+        let needed = (r.viewportEnd >= r.length ? r.lastFragmentMaxY : r.usageMaxY) + 2 * tv.textContainerInset.height
+        let clip = tv.enclosingScrollView.map { tv.convert($0.contentView.bounds, from: $0.contentView) } ?? tv.bounds
+        let viewportReaches = r.viewportEnd >= r.length || r.lastFragmentMaxY + tv.textContainerOrigin.y >= min(clip.maxY, needed) - 1
+        let s = surfaces(of: tv)
+        // A table's or an embed's reserved line draws nothing itself (a view lies over it), and
+        // AppKit leaves its fragment view empty while it runs past the window's bottom: not a blank.
+        var reserved: [CGRect] = []
+        if let storage = tv.textStorage {
+            storage.enumerateAttribute(NSAttributedString.Key("bit.table"), in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard value as? String == "t", let f = tv.lineFrame(at: range.location) else { return }
+                reserved.append(f.offsetBy(dx: 0, dy: tv.textContainerOrigin.y).insetBy(dx: -4000, dy: -20))
+            }
+        }
+        let drawn = !s.fragments.contains { f in
+            !f.drawn && f.maxY > clip.minY && f.minY < clip.maxY && !reserved.contains { $0.minY <= f.minY && f.maxY <= $0.maxY }
+        }
+        return r.frameHeight >= needed - 1 && viewportReaches && drawn && (s.fragments.isEmpty || s.contentHeight >= min(r.frameHeight, clip.maxY) - 1)
+    }
+}
+
+@MainActor
+enum RevealCheck {
+    static func run(_ wc: MainWindowController, variant: String?) async {
+        // The demo's page (`-BitDemo YES` with photos), or the same page made here from drawn photos.
+        var found = App.store.summaries().first(where: { $0.title == "Photos and files" })?.id
+        if found == nil {
+            var images: [String] = []
+            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
+            let pdf = try? await App.store.addBlob(Data("%PDF-1.4\n%%EOF\n".utf8), mime: "application/pdf", name: "Notes.pdf")
+            if images.count == 4, let pdf {
+                let body = "# Photos and files\nPaste or drop images (on iPhone: the photo button above the keyboard). One image shows at its own shape:\n\(images[0])\n"
+                    + "Images on consecutive lines make a gallery:\n\(images[1])\n\(images[2])\n\(images[3])\n"
+                    + "Other files, like this PDF, show as a chip. Click or tap any of them for Quick Look.\n\(pdf)\n"
+                found = try? await App.store.createPage(body: body).id
+            }
+        }
+        guard var page = found else {
+            benchLog("BITCHECK reveal: couldn’t make “Photos and files”")
+            return RenderChecks.finish(wc)
+        }
+        if variant == "long", let body = App.store.page(page)?.body {
+            let filler = String(repeating: "A line of filler under the page, so the page is taller than the window.\n", count: 60)
+            let title = "Photos and files, long"
+            if let made = App.store.summaries().first(where: { $0.title == title })?.id { page = made }
+            else if let made = try? await App.store.createPage(body: body.replacingOccurrences(of: "# Photos and files", with: "# " + title) + filler) { page = made.id }
+        }
+        if variant == "small", let body = App.store.page(page)?.body {
+            // The single image at 360 pt: the whole page is shorter than the window, drawn or as source.
+            let title = "Photos and files, small"
+            if let made = App.store.summaries().first(where: { $0.title == title })?.id { page = made }
+            else if let r = body.range(of: "]("),
+                    let made = try? await App.store.createPage(body: body.replacingCharacters(in: r, with: "|360](").replacingOccurrences(of: "# Photos and files", with: "# " + title)) {
+                page = made.id
+            }
+        }
+        RenderChecks.forgetFrame(wc)
+        if variant == "short", let w = wc.window {
+            w.setContentSize(NSSize(width: w.contentLayoutRect.width, height: 420))
+        }
+        wc.open(page)
+        await RenderChecks.settle(wc, 1800)
+        let tv = wc.editor.textView
+        let text = tv.string as NSString
+        let image = text.range(of: "\n![")
+        let lines = text.components(separatedBy: "\n")
+        guard image.location != NSNotFound, lines.count > 3 else { benchLog("BITCHECK reveal: no image line"); return RenderChecks.finish(wc) }
+        let imageLine = image.location + 1
+        let imageEnd = text.lineRange(for: NSRange(location: imageLine, length: 0)).upperBound - 1
+        // The blocks under the image: the gallery's text line, the gallery, the chip's text line and the chip.
+        var below: [(String, Int)] = []
+        var at = imageEnd + 1
+        for name in ["gallery text", "gallery", "skip", "skip", "chip text", "chip"] where at < text.length {
+            if name != "skip" { below.append((name, at)) }
+            at = text.lineRange(for: NSRange(location: at, length: 0)).upperBound
+        }
+        // Where to click away: the middle of the first paragraph's first line (above the image, so it never moves).
+        let firstParagraph = (lines[0] as NSString).length + 1
+        let away = tv.rect(for: NSRange(location: firstParagraph + 4, length: 1)).map { NSPoint(x: $0.midX, y: $0.midY) }
+
+        func log(_ step: String) -> Bool {
+            let r = tv.layoutReport
+            let ok = RenderChecks.reaches(tv)
+            let window = wc.editor.scrollView.contentView.bounds.height
+            let places = below.map { name, at in "\(name) \(tv.lineFrame(at: at).map { "\(Int($0.minY))+\(Int($0.height))" } ?? "none")" }.joined(separator: ", ")
+            benchLog("BITCHECK reveal: \(step): \(r), window \(Int(window)); \(places); \(RenderChecks.surfaces(of: tv)) \(ok ? "ok" : "BLANK")")
+            return ok
+        }
+        var failures = 0
+        if !log("open") { failures += 1 }
+        tv.window?.makeFirstResponder(tv)
+        if variant == "keys" {
+            tv.setSelectedRange(NSRange(location: imageEnd, length: 0))
+        } else if let f = tv.lineFrame(at: imageLine) {
+            // A click in the image, as the owner did (straight to the text view: no gesture recognizer, so no Quick Look).
+            await RenderChecks.click(tv, at: NSPoint(x: tv.textContainerOrigin.x + 120, y: tv.textContainerOrigin.y + f.minY + 150))
+            benchLog("BITCHECK reveal: clicked the image, caret at \(tv.selectedRange().location) (the image's line is \(imageLine) to \(imageEnd))")
+        }
+        await RenderChecks.settle(wc, 700)
+        if !log("revealed") { failures += 1 }
+        if variant == "keys" || away == nil {
+            tv.setSelectedRange(NSRange(location: firstParagraph + 4, length: 0))
+        } else if let away {
+            await RenderChecks.click(tv, at: away)
+        }
+        await RenderChecks.settle(wc, 700)
+        if !log("hidden") { failures += 1 }
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
+        // What a resize of the window does to it (it should change nothing).
+        if let w = wc.window {
+            var f = w.frame
+            f.size.height += 4
+            w.setFrame(f, display: true)
+            await RenderChecks.settle(wc, 500)
+            if !log("after a 4 pt resize") { failures += 1 }
+            if let path = LaunchOptions.current.snapshot { LaunchHooks.snapshot(w, to: path.replacingOccurrences(of: ".png", with: "-resized.png")) }
+        }
+        benchLog("BITCHECK reveal: \(failures == 0 ? "PASS" : "FAIL \(failures)")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum EmbedSwitchCheck {
+    static func run(_ wc: MainWindowController) async {
+        let title = "Two embeds"
+        var page = App.store.summaries().first { $0.title == title }?.id
+        if page == nil {
+            guard let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id else {
+                benchLog("BITCHECK embedswitch: no collection (-BitSeed YES)")
+                return RenderChecks.finish(wc)
+            }
+            page = try? await App.store.createPage(body: "# \(title)\nThe first:\n\(CollectionEmbed.markdown(collection: shelf, view: "gallery"))\n"
+                                                   + "Between the two.\n\(CollectionEmbed.markdown(collection: shelf, view: "table"))\nAfter both.\n").id
+        }
+        guard let page else { return RenderChecks.finish(wc) }
+        RenderChecks.forgetFrame(wc)
+        wc.open(page)
+        await RenderChecks.settle(wc, 1800)
+        let tv = wc.editor.textView
+        var failures = 0
+        func place(_ needle: String) -> CGFloat? {
+            let r = (tv.string as NSString).range(of: needle)
+            return r.location == NSNotFound ? nil : tv.lineFrame(at: r.location).map { $0.minY + tv.textContainerOrigin.y }
+        }
+        func check(_ label: String) async {
+            let panes = OverlayChecks.all(MacCollectionPane.self, in: tv).sorted { $0.frame.minY < $1.frame.minY }
+            guard panes.count == 2, let between = place("Between the two."), let after = place("After both.") else {
+                benchLog("BITCHECK embedswitch: \(label): panes \(panes.count)")
+                failures += 1
+                return
+            }
+            let first = panes[0], second = panes[1]
+            let need = first.fittingHeight(width: first.frame.width)
+            let ok = first.frame.maxY <= between + 0.5 && abs(first.frame.height - need) < 1 && second.frame.minY >= between
+                && second.frame.maxY <= after + 0.5 && RenderChecks.reaches(tv)
+            if !ok { failures += 1 }
+            // Every line's frame, and the view the first block names (what an undo should change).
+            let text = tv.string as NSString
+            var frames: [String] = []
+            var at = 0
+            while at < text.length {
+                let line = text.lineRange(for: NSRange(location: at, length: 0))
+                frames.append(tv.lineFrame(at: at).map { "\(Int($0.minY))+\(String(format: "%.4g", $0.height))" } ?? "none")
+                at = NSMaxRange(line)
+            }
+            let view = text.range(of: "view=").location == NSNotFound ? "?" : text.substring(with: text.lineRange(for: text.range(of: "view="))).components(separatedBy: "view=").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
+            benchLog("BITCHECK embedswitch: \(label): text names \(view); lines \(frames.joined(separator: " "))")
+            benchLog("BITCHECK embedswitch: \(label): first \(Int(first.frame.minY)) to \(Int(first.frame.maxY)), needs \(Int(need)), "
+                     + "text at \(Int(between)); second \(Int(second.frame.minY)) to \(Int(second.frame.maxY)), text at \(Int(after)); "
+                     + "\(tv.layoutReport); \(RenderChecks.surfaces(of: tv)) \(ok ? "ok" : "WRONG")")
+            if !ok, let path = LaunchOptions.current.snapshot, let w = wc.window {
+                LaunchHooks.snapshot(w, to: path.replacingOccurrences(of: ".png", with: "-\(label).png"))
+            }
+        }
+        await check("start")
+        for (n, view) in ["List", "Gallery", "Table", "Gallery", "List", "Calendar", "Gallery"].enumerated() {
+            OverlayChecks.all(MacCollectionPane.self, in: tv).sorted { $0.frame.minY < $1.frame.minY }.first?.showView(titled: view)
+            await RenderChecks.settle(wc, 700)
+            await check("\(n + 1)-\(view.lowercased())")
+        }
+        // Undo and redo. (A check runs without events, so every switch above is one undo
+        // group: undo goes back to the page as it opened, a gallery, and redo to the list.)
+        OverlayChecks.all(MacCollectionPane.self, in: tv).sorted { $0.frame.minY < $1.frame.minY }.first?.showView(titled: "List")
+        await RenderChecks.settle(wc, 700)
+        await check("8-list")
+        tv.undoManager?.undo()
+        await RenderChecks.settle(wc, 700)
+        await check("undo")
+        tv.undoManager?.redo()
+        await RenderChecks.settle(wc, 700)
+        await check("redo")
+        // A gallery's height depends on the width: narrow the window, then widen it again.
+        OverlayChecks.all(MacCollectionPane.self, in: tv).sorted { $0.frame.minY < $1.frame.minY }.first?.showView(titled: "Gallery")
+        await RenderChecks.settle(wc, 700)
+        await check("9-gallery")
+        if let w = wc.window {
+            let frame = w.frame
+            w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+            await RenderChecks.settle(wc, 700)
+            await check("narrow")
+            w.setFrame(frame, display: true)
+            await RenderChecks.settle(wc, 700)
+            await check("wide")
+        }
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
+        benchLog("BITCHECK embedswitch: \(failures == 0 ? "PASS" : "FAIL \(failures)")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum BlockHeightsCheck {
+    static func run(_ wc: MainWindowController) async {
+        let title = "Block heights"
+        var page = App.store.summaries().first { $0.title == title }?.id
+        if page == nil {
+            var lines: [String] = []
+            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { lines.append(l) } }
+            guard lines.count >= 4 else { benchLog("BITCHECK blockheights: no photos"); return RenderChecks.finish(wc) }
+            // Small blocks: the whole page stays shorter than the window, where a late height change showed blank.
+            var body = "# \(title)\nOne image:\n\(lines[0].replacingOccurrences(of: "](", with: "|240]("))\nAfter the image.\n"
+            body += "$$\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n$$\nAfter the math.\n"
+            if let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id {
+                body += CollectionEmbed.markdown(collection: shelf, view: "table") + "\nAfter the embed.\n"
+            }
+            body += "The last line."
+            page = try? await App.store.createPage(body: body).id
+        }
+        guard let page else { return RenderChecks.finish(wc) }
+        wc.open(page)
+        await RenderChecks.settle(wc, 2200)
+        let tv = wc.editor.textView
+        var failures = 0
+        func check(_ step: String) {
+            let ok = RenderChecks.reaches(tv)
+            if !ok { failures += 1 }
+            benchLog("BITCHECK blockheights: \(step): \(tv.layoutReport); \(RenderChecks.surfaces(of: tv)) \(ok ? "ok" : "BLANK")")
+            if !ok, let path = LaunchOptions.current.snapshot, let w = wc.window {
+                LaunchHooks.snapshot(w, to: path.replacingOccurrences(of: ".png", with: "-\(step.replacingOccurrences(of: " ", with: "-")).png"))
+            }
+        }
+        check("open")
+        tv.window?.makeFirstResponder(tv)
+        let text = tv.string as NSString
+        for (name, needle, offset) in [("image", "One image:\n!", 0), ("math", "$$\n\\sum", 0)] {
+            let r = text.range(of: needle)
+            guard r.location != NSNotFound else { continue }
+            tv.setSelectedRange(NSRange(location: NSMaxRange(r) + offset, length: 0))
+            await RenderChecks.settle(wc, 600)
+            check("caret in the \(name)")
+            tv.setSelectedRange(NSRange(location: 3, length: 0))
+            await RenderChecks.settle(wc, 600)
+            check("caret out of the \(name)")
+        }
+        // A first property: the grid's room opens under the title.
+        try? await App.store.setProp(page, key: "Status", .select("Reading"))
+        await RenderChecks.settle(wc, 900)
+        check("a property added")
+        // A long paste at the end, then its undo and redo.
+        let end = (tv.string as NSString).length
+        tv.setSelectedRange(NSRange(location: end, length: 0))
+        tv.insertText(String(repeating: "\nA pasted line.", count: 30), replacementRange: NSRange(location: end, length: 0))
+        await RenderChecks.settle(wc, 600)
+        check("30 lines pasted")
+        tv.undoManager?.undo()
+        await RenderChecks.settle(wc, 600)
+        check("undo")
+        tv.undoManager?.redo()
+        await RenderChecks.settle(wc, 600)
+        check("redo")
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
+        benchLog("BITCHECK blockheights: \(failures == 0 ? "PASS" : "FAIL \(failures)")")
+        RenderChecks.finish(wc)
+    }
+}

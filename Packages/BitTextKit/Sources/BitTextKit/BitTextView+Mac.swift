@@ -130,6 +130,49 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Debug check callers can sprinkle in (benchmarks call it after every phase).
     @_spi(Checks) public var isOnTextKit2: Bool { textLayoutManager != nil && BitTextView.fallbackCount == 0 }
 
+    // MARK: - Layout checks
+
+    /// What the text's geometry is right now, without laying anything out
+    /// (`-BitShow reveal`): the view's own height against what the text uses,
+    /// how far the viewport reaches into the text, and how many paragraphs have
+    /// layout in it.
+    @_spi(Checks) public struct LayoutReport: Sendable, CustomStringConvertible {
+        public var frameHeight: CGFloat
+        public var visibleMaxY: CGFloat
+        public var usageMaxY: CGFloat
+        public var viewportEnd: Int
+        public var length: Int
+        public var viewportFragments: Int
+        public var lastFragmentMaxY: CGFloat
+        public var description: String {
+            "frame \(Int(frameHeight)) visible to \(Int(visibleMaxY)) usage \(Int(usageMaxY)) viewport to \(viewportEnd)/\(length) "
+                + "fragments \(viewportFragments) last at \(Int(lastFragmentMaxY))"
+        }
+    }
+
+    /// Checks send clicks in-process, where there is no current event: this makes a
+    /// selection change count as a click's (no "keep the caret on screen" pass after it).
+    @_spi(Checks) public var checkActsAsMouse = false
+
+    @_spi(Checks) public var layoutReport: LayoutReport {
+        var r = LayoutReport(frameHeight: frame.height, visibleMaxY: visibleRect.maxY, usageMaxY: 0, viewportEnd: 0,
+                             length: (string as NSString).length, viewportFragments: 0, lastFragmentMaxY: 0)
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return r }
+        r.usageMaxY = tlm.usageBoundsForTextContainer.maxY
+        guard let viewport = tlm.textViewportLayoutController.viewportRange else { return r }
+        r.viewportEnd = cm.offset(from: cm.documentRange.location, to: viewport.endLocation)
+        tlm.enumerateTextLayoutFragments(from: viewport.location, options: []) { f in
+            guard f.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else { return false }
+            r.viewportFragments += 1
+            r.lastFragmentMaxY = f.layoutFragmentFrame.maxY
+            return true
+        }
+        return r
+    }
+
+    /// The layout frame of the line that starts at `location` (container coordinates), as it is now.
+    @_spi(Checks) public func lineFrame(at location: Int) -> CGRect? { fragmentFrame(at: location) }
+
     // MARK: - Layout: a centered text column
 
     override public func setFrameSize(_ newSize: NSSize) {
@@ -371,6 +414,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Whether the event being handled is one of these mouse events (a
     /// selection change from a click), not a stale one left from earlier.
     private func isRecentMouse(_ types: [NSEvent.EventType]) -> Bool {
+        if checkActsAsMouse { return true }
         guard let e = NSApp.currentEvent else { return false }
         return types.contains(e.type) && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5
     }

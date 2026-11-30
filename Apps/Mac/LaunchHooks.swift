@@ -29,6 +29,8 @@ enum LaunchHooks {
         let o = options
         if let what = o.show, what == "cursors" || what == "hits" { return .overlayCheck(what) }
         if let what = o.show, what == "propreorder" || what == "addproperty" { return .properties(what, snapshot: o.snapshot) }
+        // The rendering checks take their own snapshots, when they are done.
+        if let what = o.show, RenderChecks.names.contains(what) { return .show(what) }
         if let path = o.snapshot { return .snapshot(path, show: o.show) }
         if let what = o.show { return .show(what) }
         if let path = o.exportMarkdown { return .exportMarkdown(path) }
@@ -309,7 +311,7 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: if !showM7(what, in: wc) { _ = showM9(what, in: wc) }
+        default: if !showM7(what, in: wc), !showM9(what, in: wc) { _ = showRender(what, in: wc) }
         }
     }
 

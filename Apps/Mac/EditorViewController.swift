@@ -15,12 +15,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var collectionPane: MacCollectionPane?
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
-    private let wordCount = NSTextField(labelWithString: "")
+    private let wordCount = WordCountButton()
     private lazy var completion = CompletionController(textView: textView) { [weak self] in .page(self?.session?.pageId) }
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
     private var wordCountTimer: Timer?
-    private var defaultTheme = EditorTheme.mac
+    private var defaultTheme = EditorViewController.themeFromDefaults()
+    /// `-BitFont`: a launch's font wins over Settings ▸ General.
+    private var launchFont: PageFont?
 
     var onOpenPage: ((String) -> Void)?
     var onOpenDate: ((String) -> Void)?
@@ -46,10 +48,11 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         scrollView.documentView = document
         root.addSubview(scrollView)
 
-        // Word count (Q12): quiet, bottom right corner.
-        wordCount.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        wordCount.textColor = .tertiaryLabelColor
+        // Word count (Q12): quiet, bottom right corner; a click shows the next count.
         wordCount.translatesAutoresizingMaskIntoConstraints = false
+        wordCount.target = self
+        wordCount.action = #selector(cycleWordCount(_:))
+        wordCount.isHidden = !Self.showsWordCount
         root.addSubview(wordCount)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: root.topAnchor),
@@ -70,6 +73,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
+        textView.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
         // Properties (Q-E): a grid in the space after the title.
@@ -86,6 +90,25 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             MainActor.assumeIsolated { self?.document.layoutContents() }
         }
         scrollView.contentView.postsFrameChangedNotifications = true
+        // Settings ▸ General: the font and width of pages without their own.
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.defaultsChanged() }
+        }
+    }
+
+    private static func themeFromDefaults() -> EditorTheme {
+        var theme = EditorTheme.mac
+        theme.font = PageDefaults.font
+        theme.width = PageDefaults.width
+        return theme
+    }
+
+    private func defaultsChanged() {
+        var theme = Self.themeFromDefaults()
+        if let launchFont { theme.font = launchFont }
+        guard theme != defaultTheme else { return }
+        defaultTheme = theme
+        applySettings(session?.page)
     }
 
     // MARK: - Pages
@@ -130,6 +153,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     func focusTitle() {
         textView.focusEndOfTitle()
     }
+
+    /// File ▸ Rename… with the sidebar hidden: the title's text, selected.
+    func selectTitle() { textView.selectTitle() }
 
     func focusEnd() {
         view.window?.makeFirstResponder(textView)
@@ -247,20 +273,47 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
     }
 
-    /// "1,234 characters" on a mostly Korean page, "153 words" otherwise; with
-    /// a selection, "12 of 1,234 characters" (Korean counts 글자 수).
+    /// "1,234 characters" on a mostly Korean page, "153 words" otherwise; a
+    /// click shows the other count, then the reading time, then back (as in
+    /// Notes and iA Writer; remembered). With a selection, "12 of 1,234 characters".
     func updateWordCount() {
+        guard !wordCount.isHidden else { return }
         let all = PageText.stats(textView.string)
         let sel = textView.selectedRange()
-        guard sel.length > 0 else {
-            wordCount.stringValue = all.short
-            return
+        // 0: the page's lead count, 1: the other one, 2: reading time.
+        let mode = UserDefaults.standard.integer(forKey: Self.wordCountModeKey) % 3
+        let characters = all.isMostlyKorean ? mode != 1 : mode == 1
+        func count(_ s: PageText.Stats) -> Int { characters ? s.characters : s.words }
+        let noun = characters ? "character" : "word"
+        func plural(_ n: Int) -> String { n == 1 ? "1 \(noun)" : "\(n.formatted()) \(noun)s" }
+        if mode == 2, sel.length == 0 {
+            wordCount.title = "\(all.readingMinutes) min read"
+        } else if sel.length > 0 {
+            let part = PageText.stats((textView.string as NSString).substring(with: sel))
+            wordCount.title = "\(count(part).formatted()) of \(plural(count(all)))"
+        } else {
+            wordCount.title = plural(count(all))
         }
-        let part = PageText.stats((textView.string as NSString).substring(with: sel))
-        wordCount.stringValue = all.isMostlyKorean
-            ? "\(part.characters.formatted()) of \(all.short)"
-            : "\(part.words.formatted()) of \(all.short)"
+        wordCount.toolTip = "Click to show \(mode == 0 ? (all.isMostlyKorean ? "words" : "characters") : mode == 1 ? "reading time" : (all.isMostlyKorean ? "characters" : "words"))"
     }
+
+    private static let wordCountModeKey = "BitWordCountMode"
+    private static let wordCountHiddenKey = "BitWordCountHidden"
+    private static var showsWordCount: Bool { !UserDefaults.standard.bool(forKey: wordCountHiddenKey) }
+
+    @objc private func cycleWordCount(_ sender: Any?) {
+        let mode = UserDefaults.standard.integer(forKey: Self.wordCountModeKey)
+        UserDefaults.standard.set((mode + 1) % 3, forKey: Self.wordCountModeKey)
+        updateWordCount()
+    }
+
+    /// View ▸ Word Count: shows or hides the count in the corner (every window).
+    @objc func toggleWordCount(_ sender: Any?) {
+        UserDefaults.standard.set(Self.showsWordCount, forKey: Self.wordCountHiddenKey)
+        NotificationCenter.default.post(name: Self.wordCountToggled, object: nil)
+    }
+
+    static let wordCountToggled = Notification.Name("BitWordCountToggled")
 
     // MARK: - Settings ("Aa")
 
@@ -280,6 +333,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     func setFont(_ font: PageFont) {
+        launchFont = font
         defaultTheme.font = font
         textView.setPage(font: font)
     }
@@ -299,28 +353,44 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     // MARK: - Quick Look (attachments, M3)
 
-    private var previewURL: URL?
+    /// Every attachment on the page, in order, so Left and Right page through
+    /// them; the one clicked opens first, zooming from where it sits in the text.
+    private var previewItems: [(url: URL, src: String)] = []
+    private var previewIndex = 0
 
     func quickLook(_ src: String) {
-        guard let url = AttachmentServices.namedFile(src), let panel = QLPreviewPanel.shared() else { return }
-        previewURL = url
+        guard let panel = QLPreviewPanel.shared() else { return }
+        let all = textView.attachmentSources().compactMap { s in AttachmentServices.namedFile(s).map { ($0, s) } }
+        guard let index = all.firstIndex(where: { $0.1 == src }) else { return }
+        previewItems = all
+        previewIndex = index
         view.window?.makeFirstResponder(textView)
-        if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+        // A panel that opens from a click must come with the app in front.
+        NSApp.activate()
+        if panel.isVisible {
+            panel.reloadData()
+            panel.currentPreviewItemIndex = index
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        MainActor.assumeIsolated { previewURL != nil }
+        MainActor.assumeIsolated { !previewItems.isEmpty }
     }
     nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated {
             panel.dataSource = self
+            panel.delegate = self
             panel.reloadData()
+            panel.currentPreviewItemIndex = previewIndex
         }
     }
     nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
         MainActor.assumeIsolated {
             panel.dataSource = nil
-            previewURL = nil
+            panel.delegate = nil
+            previewItems = []
         }
     }
 
@@ -347,6 +417,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             return kind == .note || kind == .collection
         case #selector(addProperty(_:)): return session?.page != nil
         case #selector(exportCSV(_:)): return session?.page?.kind == .collection
+        case #selector(toggleWordCount(_:)): item.state = Self.showsWordCount ? .on : .off
         default: break
         }
         return true
@@ -402,7 +473,55 @@ final class EditorDocumentView: NSView {
     }
 }
 
-extension EditorViewController: @preconcurrency QLPreviewPanelDataSource {
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURL as NSURL? }
+extension EditorViewController: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewItems.count }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        previewItems.indices.contains(index) ? previewItems[index].url as NSURL : nil
+    }
+
+    /// The zoom starts and ends on the attachment in the text (when it is on screen).
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        guard let url = item as? URL ?? (item as? NSURL) as URL?, let src = previewItems.first(where: { $0.url == url })?.src,
+              let rect = textView.attachmentRect(src), let window = textView.window else { return .zero }
+        let visible = textView.visibleRect
+        guard visible.intersects(rect) else { return .zero }
+        return window.convertToScreen(textView.convert(rect.intersection(visible), to: nil))
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, transitionImageFor item: (any QLPreviewItem)!, contentRect: UnsafeMutablePointer<NSRect>!) -> Any! {
+        guard let url = item as? URL ?? (item as? NSURL) as URL? else { return nil }
+        return NSImage(contentsOf: url)
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool { false }
+}
+
+/// The word count in the editor's corner: quiet text that cycles on click.
+final class WordCountButton: NSButton {
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        contentTintColor = .tertiaryLabelColor
+        setButtonType(.momentaryChange)
+        alignment = .right
+        NotificationCenter.default.addObserver(forName: EditorViewController.wordCountToggled, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isHidden = UserDefaults.standard.bool(forKey: "BitWordCountHidden")
+                (self.target as? EditorViewController)?.updateWordCount()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var title: String {
+        didSet {
+            attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: font ?? .systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.tertiaryLabelColor,
+            ])
+        }
+    }
 }

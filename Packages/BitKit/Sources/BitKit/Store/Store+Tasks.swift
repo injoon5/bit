@@ -209,6 +209,26 @@ extension Store {
         }
     }
 
+    /// Moves a task to another day (Tasks ▸ Reschedule): a line's date is
+    /// rewritten in its text (`EditCommands.setTaskDate`), a collection row's
+    /// date property set (the one it shows by, else its collection's first date column).
+    public func reschedule(_ item: TaskItem, to iso: String) async throws {
+        if item.isRow {
+            guard let schema = schema(forRow: item.page.id) else { return }
+            let dates = schema.filter { $0.type == .date }
+            try await modify(item.page.id) { page, _ in
+                let key = dates.first { page.props[$0.key]?.coerced(to: .date).string.map(LineParser.isISODate) == true }?.key ?? dates.first?.key
+                if let key { page.props[key] = .date(iso) }
+            }
+        } else {
+            let line = item.line
+            try await modify(item.page.id) { page, tx in
+                guard let body = EditCommands.setTaskDate(in: page.body, line: line, to: iso) else { return }
+                page.setBody(body, now: tx.now)
+            }
+        }
+    }
+
     /// Checks a task wherever it lives, or unchecks a checked one: a line is
     /// toggled (a repeating one moves to its next date), a row is marked done
     /// or not.

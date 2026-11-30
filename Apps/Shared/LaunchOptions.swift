@@ -56,6 +56,8 @@ nonisolated struct LaunchOptions: Sendable {
     /// `-BitSnapshot <png>` (Mac): draws the window into a PNG.
     var snapshot: String?
     var quitAfterSnapshot: Bool
+    /// `-BitSnapshotChrome YES` (Mac): the snapshot draws the title bar and toolbar too.
+    var snapshotChrome: Bool
     /// `-BitCaretAfter <text> [-BitSelectThrough <text>]` (Mac): the caret (or a selection) for a snapshot.
     var caretAfter: String?
     var selectThrough: String?
@@ -106,6 +108,7 @@ nonisolated struct LaunchOptions: Sendable {
         query = d.string(forKey: "BitQuery")
         snapshot = d.string(forKey: "BitSnapshot")
         quitAfterSnapshot = d.bool(forKey: "BitQuitAfterSnapshot")
+        snapshotChrome = d.bool(forKey: "BitSnapshotChrome")
         caretAfter = d.string(forKey: "BitCaretAfter")
         selectThrough = d.string(forKey: "BitSelectThrough")
         scrollFraction = d.double(forKey: "BitScrollFraction")

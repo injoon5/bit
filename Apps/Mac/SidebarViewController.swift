@@ -1,20 +1,26 @@
 import AppKit
 import BitKit
+import UniformTypeIdentifiers
 
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
 /// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
 ///
 /// Today, Tasks, Journal (the stream), Pinned, Pages (the tree: drag to
-/// reorder or nest, rename inline, context menu).
+/// reorder or nest, rename inline, context menu). Like Finder: Return
+/// renames, Delete or ⌘⌫ moves to the Trash, typing selects, the section
+/// headers collapse; a page dragged out is a Markdown file (Finder, Mail) or
+/// a link (a bit page); Markdown and text files dropped in become pages.
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate,
-                                   NSMenuDelegate, NSTextFieldDelegate {
+                                   NSMenuDelegate, NSTextFieldDelegate, NSFilePromiseProviderDelegate {
 
     var onOpen: ((Place) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
+    var onTrash: ((String) -> Void)?
     /// Icon center and title left edge of top-level rows (window coordinates).
     var onCellGeometry: ((CGFloat, CGFloat) -> Void)?
 
-    private let outline = NSOutlineView()
+    private let outline = SidebarOutlineView()
+    var outlineView: NSOutlineView { outline }
     private var tree = PageTree([])
     private var observations: [StoreObservation] = []
     private var todayLeft = 0
@@ -67,8 +73,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.dataSource = self
         outline.delegate = self
         outline.autosaveExpandedItems = false
-        outline.registerForDraggedTypes([Self.pasteType])
+        outline.registerForDraggedTypes([Self.pasteType, .fileURL])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outline.onReturn = { [weak self] in self?.renameSelected() }
+        outline.onDelete = { [weak self] in self?.trashSelected() }
         outline.draggingDestinationFeedbackStyle = .sourceList
         outline.target = self
         outline.doubleAction = #selector(doubleClicked(_:))
@@ -150,7 +159,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         isReloading = true
         outline.reloadData()
-        for r in roots where r.kind == .section { outline.expandItem(r) }
+        // Section headers collapse (Show/Hide on hover); they start open.
+        for r in roots where r.kind == .section && !expanded.contains("collapsed:" + r.key) { outline.expandItem(r) }
         restoreExpansion(roots)
         if let selected { selectRow(for: selected) }
         isReloading = false
@@ -193,7 +203,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func restoreExpansion(_ items: [Item]) {
-        for i in items where !i.children.isEmpty {
+        for i in items where !i.children.isEmpty && i.kind != .section {
             if expanded.contains(i.key) { outline.expandItem(i) }
             restoreExpansion(i.children)
         }
@@ -258,18 +268,22 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return i.kind != .section
     }
 
-    func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
-        (item as? Item)?.kind != .section
-    }
+    func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { true }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
         guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
-        setExpanded(i.key, true)
+        if i.kind == .section { setExpanded("collapsed:" + i.key, false) } else { setExpanded(i.key, true) }
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !isReloading, let i = notification.userInfo?["NSObject"] as? Item else { return }
-        setExpanded(i.key, false)
+        if i.kind == .section { setExpanded("collapsed:" + i.key, true) } else { setExpanded(i.key, false) }
+    }
+
+    /// Type to select: the rows' titles (view-based outlines need it said).
+    func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+        guard let i = item as? Item, i.kind != .section else { return nil }
+        return i.title
     }
 
     private func setExpanded(_ key: String, _ on: Bool) {
@@ -353,15 +367,52 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     // MARK: - Drag and drop (reorder, nest)
 
+    /// A page dragged: moved inside the tree (the private type), a Markdown
+    /// file for Finder and Mail (a file promise), a link for a bit page (`.string`).
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
-        guard let i = item as? Item, i.kind == .page, !i.key.hasPrefix("pin:"), let id = i.pageId else { return nil }
-        let p = NSPasteboardItem()
-        p.setString(id, forType: Self.pasteType)
+        guard let i = item as? Item, i.kind == .page, let id = i.pageId, let s = i.summary else { return nil }
+        let p = PageDragItem(fileType: (UTType("net.daringfireball.markdown") ?? .plainText).identifier, delegate: self)
+        p.pageId = id
+        p.movable = !i.key.hasPrefix("pin:")
+        p.link = PageLink.markdown(id: id, title: s.displayTitle)
+        p.fileName = MarkdownExporter.fileName(s.displayTitle) + ".md"
         return p
+    }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        (provider as? PageDragItem)?.fileName ?? "Page.md"
+    }
+
+    /// The promise is kept on the main queue: the store and the exporter are main-actor code.
+    nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue { .main }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                                         completionHandler: @escaping ((any Error)?) -> Void) {
+        let id = (provider as? PageDragItem)?.pageId ?? ""
+        let file = MainActor.assumeIsolated { Export.markdownFile(id) }
+        guard let file else { completionHandler(CocoaError(.fileWriteUnknown)); return }
+        do {
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: file, to: url)
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    /// Markdown and plain-text files from Finder.
+    private static func droppedTextFiles(_ info: any NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { url in UTType(filenameExtension: url.pathExtension).map { $0.conforms(to: .plainText) } ?? false }
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
                      proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        if info.draggingSource as? NSOutlineView !== outline, !Self.droppedTextFiles(info).isEmpty {
+            // Files become pages: on a page (its subpages) or in Pages.
+            guard let target = item as? Item, (target.kind == .section && target.key == "pages") || (target.kind == .page && !target.key.hasPrefix("pin:")) else { return [] }
+            return .copy
+        }
         guard let id = info.draggingPasteboard.string(forType: Self.pasteType),
               let target = item as? Item else { return [] }
         // Into the Pages section (top level) or onto/into a page of the tree.
@@ -376,6 +427,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        if info.draggingSource as? NSOutlineView !== outline {
+            let files = Self.droppedTextFiles(info)
+            guard !files.isEmpty, let target = item as? Item else { return false }
+            importFiles(files, parent: target.kind == .section ? nil : target.pageId)
+            return true
+        }
         guard let id = info.draggingPasteboard.string(forType: Self.pasteType), let target = item as? Item else { return false }
         let parent: String? = target.kind == .section ? nil : target.pageId
         var siblings = target.children.compactMap(\.pageId)
@@ -390,6 +447,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return true
     }
 
+    /// Text files dropped on the tree: a page each, titled by the file (or
+    /// its first line, when that is a `# ` heading), the text as it is.
+    private func importFiles(_ urls: [URL], parent: String?) {
+        Task { @MainActor in
+            var last: String?
+            for url in urls {
+                guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
+                let clean = PageText.nfc(text.replacingOccurrences(of: "\r\n", with: "\n"))
+                let name = url.deletingPathExtension().lastPathComponent
+                let body = clean.hasPrefix("# ") ? clean : "# \(name)\n\n" + clean
+                if let page = try? await App.store.createPage(body: body, parentId: parent) { last = page.id }
+            }
+            if let parent { expand(parent) }
+            if let last { onOpen?(.page(last)) }
+        }
+    }
+
     // MARK: - Context menu
 
     /// The page under a right-click, if the menu is open; otherwise nil.
@@ -397,20 +471,42 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard let i = outline.item(atRow: outline.clickedRow) as? Item, let id = i.pageId,
-              let summary = tree.all[id] else { clickedPageId = nil; return }
+        guard let i = outline.item(atRow: outline.clickedRow) as? Item, let id = i.pageId else { clickedPageId = nil; return }
+        fill(menu, for: id)
+    }
+
+    /// The right-click menu's titles for a page (`-BitShow sidebarmenu`, menus can't be drawn).
+    func menuTitles(for id: String) -> String {
+        let menu = NSMenu()
+        fill(menu, for: id)
+        clickedPageId = nil
+        return menu.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.submenu.map { " ▸ (\($0.items.count))" } ?? "") }.joined(separator: ", ")
+    }
+
+    private func fill(_ menu: NSMenu, for id: String) {
+        guard let summary = tree.all[id] else { clickedPageId = nil; return }
         clickedPageId = id
+        // Three groups (HIG): open and new; the page itself; the Trash. Each
+        // command is also in the File menu, under the same name.
+        menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
-        if summary.kind != .daily {
+        if summary.kind == .note || summary.kind == .collection {
             menu.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "")
         }
         menu.addItem(.separator())
         if summary.kind != .daily {
-            menu.addItem(withTitle: "Rename", action: #selector(rename(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Rename…", action: #selector(rename(_:)), keyEquivalent: "").target = self
+            let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
+            let moveMenu = NSMenu(title: "Move To")
+            for item in MoveToMenuDelegate.items(moving: summary, target: nil) { moveMenu.addItem(item) }
+            move.submenu = moveMenu
+            menu.addItem(move)
+            menu.addItem(withTitle: "Duplicate", action: #selector(MainWindowController.duplicatePage(_:)), keyEquivalent: "")
         }
-        menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
-        menu.addItem(.separator())
+        menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Copy Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
+        menu.addItem(PageShare.menuItem(id))
         menu.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
@@ -447,17 +543,50 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             ?? (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? Item)?.pageId == id }
     }
 
+    // MARK: - Keyboard and the window's page commands
+
+    /// The selected row's page (File menu commands while the sidebar has the focus).
+    var selectedPageId: String? { (outline.item(atRow: outline.selectedRow) as? Item)?.pageId }
+
+    /// Return on a page row: rename it (Finder).
+    private func renameSelected() {
+        guard let id = selectedPageId, tree.all[id]?.kind != .daily else { NSSound.beep(); return }
+        beginRename(id)
+    }
+
+    /// Delete or ⌘⌫ on a page row: Move to Trash (the Trash window puts it back).
+    private func trashSelected() {
+        guard let id = selectedPageId, tree.all[id]?.kind != .template else { NSSound.beep(); return }
+        onTrash?(id)
+    }
+
+    /// Opens a page's row (and its parents), so its subpages show.
+    func expand(_ id: String) {
+        setExpanded(id, true)
+        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
+        if let i = cache[id] { outline.expandItem(i) }
+    }
+
     // MARK: - Rename (inline, stock text field editing)
 
     @objc private func rename(_ sender: Any?) {
-        guard let id = clickedPageId, let row = rowFor(id),
+        if let id = clickedPageId { beginRename(id) }
+    }
+
+    /// Starts renaming a page's row in place. False when it has no row here.
+    @discardableResult
+    func beginRename(_ id: String) -> Bool {
+        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
+        guard let row = rowFor(id),
               let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
-              let field = cell.textField else { return }
+              let field = cell.textField else { return false }
+        outline.scrollRowToVisible(row)
         renamingId = id
         field.isEditable = true
         field.stringValue = tree.all[id]?.title ?? ""
         view.window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
+        return true
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -472,6 +601,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             field.stringValue = tree.all[id]?.displayTitle ?? ""
         }
         if pendingReload { pendingReload = false; reload() }
+        // Return or Esc leave the focus on the row, as in Finder.
+        if movement == NSTextMovement.return.rawValue || movement == NSTextMovement.cancel.rawValue {
+            view.window?.makeFirstResponder(outline)
+        }
     }
 }
 
@@ -516,4 +649,45 @@ final class SidebarCell: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The sidebar's outline: Return and Delete (or ⌘⌫) act on the selected row.
+final class SidebarOutlineView: NSOutlineView {
+    var onReturn: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        switch event.keyCode {
+        case 36, 76 where mods.isEmpty: onReturn?()                       // Return, Enter
+        case 51, 117 where mods.isEmpty || mods == .command: onDelete?()   // Delete, Forward Delete
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+/// A page on the drag pasteboard: our id (moves in the tree), a link (bit
+/// pages take it as text) and a Markdown file promise (Finder, Mail).
+nonisolated final class PageDragItem: NSFilePromiseProvider {
+    static let pageType = NSPasteboard.PasteboardType("dev.ij5.bit.page")
+    var pageId = ""
+    var link = ""
+    var fileName = "Page.md"
+    /// Pinned rows are shortcuts: they drag out, but don't move in the tree.
+    var movable = true
+
+    override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        var types = super.writableTypes(for: pasteboard)
+        if movable { types.append(Self.pageType) }
+        types.append(.string)
+        return types
+    }
+
+    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        switch type {
+        case .string: link
+        case Self.pageType: pageId
+        default: super.pasteboardPropertyList(forType: type)
+        }
+    }
 }

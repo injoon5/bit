@@ -144,5 +144,10 @@ const op = seen.slice(before).find((o) => o.id === page && o.fields.body);
 check(op && op.fields.bodyBase === edit.hlc && op.fields.bodyVV?.aaaa0001 === edit.hlc,
   "the agent's body carries its base and the lineage of the body it changed", op);
 
+// Leave the vault joinable: four live daily pages for one date under made-up ids (a device's are
+// `PageID.daily(date)`, one per date) would stop any device bootstrapping it later (dailyDate is unique).
+const cleanup = [...ids, hid].map((id) => ({ opId: crypto.randomUUID(), entity: "page", id, hlc: hlc(60, "dddd0004"), device: me, fields: { deleted: true } }));
+check((await push(cleanup)).every((a) => a && !a.error), "this run's daily pages deleted again");
+
 ws.close();
 console.log(`\n${passed} checks passed`);

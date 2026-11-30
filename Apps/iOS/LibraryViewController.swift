@@ -171,8 +171,29 @@ final class LibraryViewController: UICollectionViewController {
         present(host, animated: true)
     }
 
+    /// ⋯: places first (Daily Template, Trash), then files in and out, then
+    /// how the app opens and Settings, as three inline sections (HIG menus).
     private func moreMenu() -> UIMenu {
-        UIMenu(children: [
+        let places = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Daily Template", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
+                Task { @MainActor in
+                    if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
+                }
+            },
+            UIAction(title: "Trash", image: UIImage(systemName: "trash")) { [weak self] _ in
+                self?.navigationController?.pushViewController(TrashViewController(), animated: true)
+            },
+        ])
+        let files = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Import Markdown…", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                self?.importMarkdown()
+            },
+            UIAction(title: "Export All as Markdown", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self else { return }
+                ShareExport.markdown(rootId: nil, name: Export.allName, from: self, sourceItem: navigationItem.rightBarButtonItem)
+            },
+        ])
+        let app = UIMenu(options: .displayInline, children: [
             UIDeferredMenuElement.uncached { completion in
                 completion([
                     UIMenu(title: "Open to", image: UIImage(systemName: "house"), children: [
@@ -184,22 +205,8 @@ final class LibraryViewController: UICollectionViewController {
             UIAction(title: "Settings", image: UIImage(systemName: "gear")) { [weak self] _ in
                 self?.showSettings()
             },
-            UIAction(title: "Daily Template", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
-                Task { @MainActor in
-                    if let t = try? await App.store.dailyTemplate() { self?.open(t.id, animated: true) }
-                }
-            },
-            UIAction(title: "Trash", image: UIImage(systemName: "trash")) { [weak self] _ in
-                self?.navigationController?.pushViewController(TrashViewController(), animated: true)
-            },
-            UIAction(title: "Import Markdown…", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-                self?.importMarkdown()
-            },
-            UIAction(title: "Export All as Markdown", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
-                guard let self else { return }
-                ShareExport.markdown(rootId: nil, name: Export.allName, from: self, sourceItem: navigationItem.rightBarButtonItem)
-            },
         ])
+        return UIMenu(children: [places, files, app])
     }
 
     /// Back to the Library with its search showing `text` (a tapped `#tag`, M6-6).

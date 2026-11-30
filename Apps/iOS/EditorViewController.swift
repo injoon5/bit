@@ -232,7 +232,8 @@ final class EditorViewController: UIViewController {
                    content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                                  self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
                              },
-                             CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
+                             UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                                    children: CollectionSupport.uiMenu(self.properties.addMenu()).children),
                              UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection",
                                       image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.turnIntoCollection(page) }],
                    output: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in

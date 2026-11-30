@@ -130,6 +130,8 @@ extension UIViewController {
     /// and takes touches, so a change (the Aa sheet's font and width) shows
     /// on the page as you make it (B3).
     func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false) {
+        // An undimmed sheet leaves the page's keyboard up, over the sheet: put it away first.
+        if keepsPageLive { view.endEditing(true) }
         let nav = UINavigationController(rootViewController: root)
         if let sheet = nav.sheetPresentationController {
             let fit = UISheetPresentationController.Detent.Identifier("fit")

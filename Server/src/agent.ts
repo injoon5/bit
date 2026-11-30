@@ -8,12 +8,13 @@
  */
 
 import {
-  between, coerce, dailyBody, dailyId, dailyTemplateId, formatNumber, headingLinkMarkdown, inlineTags, isISODate, isTagsProperty,
+  between, coerce, parseFrontMatter, dailyBody, dailyId, dailyTemplateId, formatNumber, headingLinkMarkdown, inlineTags, isISODate, isTagsProperty,
   linkMarkdown, merge, normalizedBody, PAGE_REF, pageFromMarkdown, plainLine, propDisplay, propIsEmpty, propNumber, propStrings,
   PROP_TYPES, quoted, splitTitle, tagValues, titleOf, uuid7, yamlKey, yamlValue,
   type PageRef, type PropDef, type PropType, type PropValue,
 } from "./markdown";
 import type { Op } from "./validate";
+import { importFiles } from "./import";
 
 export type ErrorCode = "not_found" | "ambiguous" | "read_only" | "invalid" | "conflict";
 
@@ -148,7 +149,7 @@ export const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
 
 const s = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-class Vault {
+export class Vault {
   constructor(readonly ctx: AgentContext) {}
 
   get(id: string): PageRec | undefined { return this.ctx.pages.get(id); }
@@ -199,13 +200,13 @@ class Vault {
     const schema = this.rowSchema(p);
     if (schema) return schema.filter((d) => raw.has(d.key)).map((d) => [d.name, coerce(raw.get(d.key)!, d.type)]);
     const order = (Array.isArray(p.f.propOrder) ? (p.f.propOrder as string[]) : []).filter((k) => raw.has(k));
-    const rest = [...raw.keys()].filter((k) => !order.includes(k)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    return [...order, ...rest].map((k) => [k, raw.get(k)!]);
+    const rest = [...raw.keys()].filter((k) => !order.includes(k) && !isHidden(k)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return [...order.filter((k) => !isHidden(k)), ...rest].map((k) => [k, raw.get(k)!]);
   }
 
-  /** Property values as JSON (page links as `[[Title|p:id]]` strings). */
+  /** Property values as plain JSON (`PropValue.plain`): page links as `[[Title|p:id]]` strings. */
   propsJSON(p: PageRec): Record<string, unknown> {
-    return Object.fromEntries(this.props(p).filter(([k]) => k !== SOURCE_PROP).map(([k, v]) => [k, v.value]));
+    return Object.fromEntries(this.props(p).map(([k, v]) => [k, plain(v)]));
   }
 
   tags(p: PageRec): string[] {
@@ -277,7 +278,7 @@ class Vault {
       const schema = this.schema(p);
       if (schema) schema.forEach((d) => note(d.name, d.type, 2));
       if (this.kind(p) === "template" || this.rowSchema(p)) continue;
-      for (const [k, v] of this.rawProps(p)) note(k, v.type, 1);
+      for (const [k, v] of this.rawProps(p)) if (!isHidden(k)) note(k, v.type, 1);
     }
     const out = new Map<string, PropType>();
     for (const a of acc.values()) {
@@ -287,34 +288,60 @@ class Vault {
     return out;
   }
 
+  /** A page by `id` (plain, `p:id` or a whole `[[Title|p:id]]`) or by `title` (or a daily note's date, or an alias); live pages only. */
   find(args: { id?: unknown; title?: unknown }): PageRec {
-    if (typeof args.id === "string" && args.id) {
-      const p = this.get(args.id);
-      if (!p || this.kind(p) === "search") throw new ToolError("not_found", `No page with id ${args.id}`);
+    if (typeof args.id === "string" && args.id.trim()) {
+      const id = pageId(args.id);
+      const p = this.get(id);
+      if (!this.live(p) || this.kind(p) === "search") throw new ToolError("not_found", `No page with id ${id}.`);
       return p;
     }
-    if (typeof args.title !== "string" || !args.title.trim()) throw new ToolError("invalid", "Give an id or a title");
-    const want = args.title.trim().normalize("NFC").toLowerCase();
-    let hits = this.readable().filter((p) => this.title(p).toLowerCase() === want);
-    if (!hits.length) {
-      hits = this.readable().filter((p) => this.props(p).some(([n, v]) => n.toLowerCase() === "aliases" && propStrings(v).some((a) => a.toLowerCase() === want)));
+    if (typeof args.title !== "string" || !args.title.trim()) throw new ToolError("invalid", "Give an id or a title.");
+    const title = args.title.normalize("NFC").trim();
+    const want = title.toLowerCase();
+    const pages = [...this.ctx.pages.values()].filter((p) => this.live(p) && !["template", "search"].includes(this.kind(p)));
+    const exact = pages.filter((p) => this.title(p).toLowerCase() === want || p.f.dailyDate === title);
+    const aliased = pages.filter((p) => this.props(p).some(([n, v]) => n.toLowerCase() === "aliases" && propStrings(v).some((a) => a.toLowerCase() === want)));
+    const all = [...new Set([...exact, ...aliased])];
+    if (!all.length) throw new ToolError("not_found", `No page titled “${title}”.`);
+    // An exact title beats an alias.
+    const pick = exact.length === 1 ? exact : all;
+    if (pick.length > 1) {
+      throw new ToolError("ambiguous", `${pick.length} pages are titled “${title}”; pass an id.`,
+        { candidates: pick.map((p) => ({ id: p.id, title: this.shownTitle(p), path: this.path(p) })) });
     }
-    if (!hits.length) throw new ToolError("not_found", `No page titled “${args.title}”`);
-    if (hits.length > 1) {
-      throw new ToolError("ambiguous", `${hits.length} pages are titled “${args.title}”`,
-        { candidates: hits.map((p) => ({ id: p.id, title: this.title(p), path: this.path(p) })) });
-    }
-    return hits[0];
+    return pick[0];
+  }
+}
+
+/** An id as given: plain, `p:id`, or a whole `[[Title|p:id]]` link. */
+function pageId(raw: string): string {
+  const t = raw.trim();
+  const m = PAGE_REF.exec(t);
+  if (m) return m[2];
+  return t.startsWith("p:") ? t.slice(2) : t;
+}
+
+/** A value as plain JSON for agents (`PropValue.plain`). */
+export function plain(v: PropValue): unknown {
+  switch (v.type) {
+    case "number": return propNumber(v);
+    case "checkbox": return v.value === true;
+    case "multi": case "page": return propStrings(v);
+    default: return v.value === null || v.value === undefined ? null : propDisplay(v);
   }
 }
 
 /** Where a re-import finds the file a page came from (M8-6): a property m8-a's import also writes. */
-export const SOURCE_PROP = "source";
+export const SOURCE_PROP = "_source";
+
+/** Properties the grids, export and the registry leave out (`Page.isHidden`). */
+export const isHidden = (key: string) => key === SOURCE_PROP;
 
 // MARK: - Writing
 
 /** Every synced page field, as a device's create op carries them (`Page.syncFields()`). */
-function createFields(f: {
+export function createFields(f: {
   parentId: string | null; sortKey: string; kind: string; body: string; createdAt: number; dailyDate?: string | null;
   schema?: unknown; views?: unknown; propOrder?: string[] | null; icon?: string | null; iconColor?: string | null;
   font?: string | null; width?: string | null; props?: Map<string, PropValue>;
@@ -328,7 +355,7 @@ function createFields(f: {
   return out;
 }
 
-class Writer {
+export class Writer {
   ops: Op[] = [];
   /** Pages this call made or changed, as the snapshot will hold them (later steps of the same call read them). */
   constructor(readonly v: Vault, readonly hlc: string, readonly now: number) {}
@@ -349,9 +376,9 @@ class Writer {
   }
 
   /** M8-5: the body before an agent changes it, kept on every device (Revert To). */
-  revision(pageId: string, body: string) {
+  revision(pageId: string, body: string, reason = "agent") {
     if (!body) return;
-    this.op("revision", crypto.randomUUID().toLowerCase(), { pageId, body, at: this.now, reason: "agent", device: this.v.ctx.device });
+    this.op("revision", crypto.randomUUID().toLowerCase(), { pageId, body, at: this.now, reason, device: this.v.ctx.device });
   }
 
   /** A body change, after its revision. */
@@ -376,10 +403,16 @@ function need(args: Record<string, unknown>, key: string): string {
   return v;
 }
 
-function endAfter(text: string, add: string): string {
-  const t = add.replace(/^\n+/, "");
-  if (!t) return text;
-  return text === "" ? t : text + (text.endsWith("\n") ? "" : "\n") + t;
+/** Lines added after the last line, one newline between (`AgentTools.appending`). */
+function appending(text: string, body: string): string {
+  const b = body !== "" && !body.endsWith("\n") ? body + "\n" : body;
+  return b + (text.endsWith("\n") ? text : text + "\n");
+}
+
+/** A body sent back as read_page's markdown: our own front matter (an `id:` of this page) is dropped. */
+function droppingOwnFrontMatter(text: string, id: string): string {
+  const { fields, body } = parseFrontMatter(text);
+  return fields.some((f) => f.key === "id" && f.value.k === "text" && f.value.s === id) ? body.replace(/^\n+/, "") : text;
 }
 
 // MARK: - Tools
@@ -407,17 +440,17 @@ export async function runTool(ctx: AgentContext, tool: string, args: Record<stri
   throw new ToolError("invalid", `Unknown tool ${tool}`);
 }
 
-function commit(v: Vault, w: Writer) {
+export function commit(v: Vault, w: Writer) {
   if (w.ops.length) v.ctx.write(w.ops);
 }
 
-function writer(v: Vault, touched: (PageRec | undefined)[]): Writer {
+export function writer(v: Vault, touched: (PageRec | undefined)[]): Writer {
   return new Writer(v, v.ctx.hlc(touched.filter((p): p is PageRec => !!p).map((p) => p.clocks)), Date.now());
 }
 
 function search(v: Vault, args: Record<string, unknown>) {
   const query = need(args, "query").normalize("NFC");
-  const limit = clamp(args.limit, 1, 100, 20);
+  const limit = clamp(args.limit, 1, 200, 20);
   const words = query.split(/\s+/).filter((x) => x);
   const tags = words.filter((w) => w.startsWith("#") && w.length > 1).map((w) => w.slice(1).toLowerCase());
   const terms = words.filter((w) => !w.startsWith("#")).map((w) => w.toLowerCase());
@@ -430,14 +463,14 @@ function search(v: Vault, args: Record<string, unknown>) {
     }
     const title = v.title(p).toLowerCase();
     const body = v.body(p).toLowerCase();
-    const props = v.props(p).filter(([n]) => n !== SOURCE_PROP);
+    const props = v.props(p);
     const propText = props.map(([n, x]) => `${n}: ${propDisplay(x)}`.toLowerCase());
     if (!terms.every((t) => title.includes(t) || body.includes(t) || propText.some((x) => x.includes(t)))) continue;
     hits.push({ p, titleHit: terms.length > 0 && terms.every((t) => title.includes(t)), snippet: snippet(v, p, terms, props) });
   }
   hits.sort((a, b) => Number(b.titleHit) - Number(a.titleHit) || v.updatedMs(b.p) - v.updatedMs(a.p));
   return hits.slice(0, limit).map(({ p, snippet }) => ({
-    id: p.id, title: v.title(p), path: v.path(p), snippet, kind: v.kind(p), updated: v.updated(p),
+    id: p.id, title: v.shownTitle(p), path: v.path(p), snippet, kind: v.kind(p), updated: v.updated(p),
   }));
 }
 
@@ -466,7 +499,7 @@ function frontMatter(v: Vault, p: PageRec): string {
   for (const k of ["icon", "iconColor", "font", "width"] as const) if (s(p.f[k])) lines.push(`${k === "iconColor" ? "color" : k}: ${p.f[k]}`);
   if (p.f.pinned === true) lines.push("pinned: true");
   for (const [name, x] of v.props(p)) {
-    if (name === SOURCE_PROP || (propIsEmpty(x) && x.type !== "checkbox")) continue;
+    if (propIsEmpty(x) && x.type !== "checkbox") continue;
     lines.push(`${yamlKey(name)}: ${yamlValue(x)}`);
   }
   lines.push("---");
@@ -475,13 +508,24 @@ function frontMatter(v: Vault, p: PageRec): string {
 
 function pageJSON(v: Vault, p: PageRec, markdown: boolean) {
   const out: Record<string, unknown> = {
-    id: p.id, title: v.title(p), path: v.path(p), kind: v.kind(p), parentId: v.parent(p), props: v.propsJSON(p), body: v.body(p),
+    id: p.id, title: v.shownTitle(p), path: v.path(p), kind: v.kind(p), parentId: v.parent(p), props: v.propsJSON(p), updated: v.updated(p),
   };
+  if (s(p.f.dailyDate)) out.date = p.f.dailyDate;
+  const schema = v.schema(p);
+  if (schema) {
+    out.columns = columnsJSON(schema);
+    out.views = views(p).map((x) => ({ id: x.id, name: viewTitle(x), kind: x.kind }));
+  }
+  out.body = v.body(p);
   if (markdown) out.markdown = frontMatter(v, p) + v.body(p);
-  out.updated = v.updated(p);
-  if (!v.live(p)) out.trashed = true;
   return out;
 }
+
+function columnsJSON(schema: PropDef[]) {
+  return schema.map((d) => ({ name: d.name, type: d.type, ...(d.type === "select" || d.type === "multi" ? { options: d.options ?? [] } : {}) }));
+}
+
+const viewTitle = (x: { name?: string; kind: string }) => x.name ?? x.kind[0].toUpperCase() + x.kind.slice(1);
 
 function readPage(v: Vault, args: Record<string, unknown>) {
   const p = v.find(args);
@@ -489,23 +533,23 @@ function readPage(v: Vault, args: Record<string, unknown>) {
 }
 
 function listTree(v: Vault, args: Record<string, unknown>) {
-  const parentId = typeof args.parentId === "string" && args.parentId ? args.parentId : null;
-  if (parentId && !v.live(v.get(parentId))) throw new ToolError("not_found", `No page with id ${parentId}`);
+  const parent = typeof args.parentId === "string" && args.parentId ? v.find({ id: args.parentId }) : null;
+  if (parent && v.kind(parent) === "collection") throw new ToolError("invalid", "A collection's rows: use query_collection.");
   const depth = clamp(args.depth, 1, 5, 1);
-  const level = (pid: string | null, d: number): unknown[] => {
-    // Collection rows stay out of the tree (M4-22).
-    const parent = pid ? v.get(pid) : undefined;
-    if (parent && v.kind(parent) === "collection") return [];
-    return v.children(pid).map((p) => {
-      const node: Record<string, unknown> = { id: p.id, title: v.title(p), kind: v.kind(p) };
-      if (d > 1) {
-        const kids = level(p.id, d - 1);
+  const level = (pid: string | null, d: number): unknown[] =>
+    v.children(pid).map((p) => {
+      const node: Record<string, unknown> = { id: p.id, title: v.shownTitle(p), kind: v.kind(p) };
+      if (v.kind(p) === "collection") {
+        // Rows stay out of the tree (M4-22): a count instead.
+        node.rows = v.children(p.id).length;
+      } else if (d < depth) {
+        const kids = level(p.id, d + 1);
         if (kids.length) node.children = kids;
       }
       return node;
     });
-  };
-  return level(parentId, depth);
+  const parentId = parent?.id ?? null;
+  return level(parentId, 1);
 }
 
 function listTags(v: Vault) {
@@ -526,7 +570,9 @@ interface View { id: string; name?: string; kind: string; sort?: { key: string; 
 interface Filter { key: string; op: string; value?: string }
 
 const VIEW_KINDS = ["table", "list", "gallery", "calendar"];
-const defaultViews = (): View[] => VIEW_KINDS.map((k) => ({ id: k, kind: k, filters: [] }));
+const FILTER_OPS = new Set(["is", "isNot", "isEmpty", "isNotEmpty", "checked", "unchecked", "contains", "doesNotContain", "lessThan", "greaterThan",
+  "lessOrEqual", "greaterOrEqual", "before", "after", "today", "thisWeek", "past", "next7Days", "overdue"]);
+export const defaultViews = (): View[] => VIEW_KINDS.map((k) => ({ id: k, kind: k, filters: [] }));
 
 /** `CollectionView.complete`. */
 function views(p: PageRec): View[] {
@@ -603,34 +649,37 @@ function queryCollection(v: Vault, args: Record<string, unknown>) {
   const schema = v.schema(c);
   if (!schema) throw new ToolError("invalid", `${v.shownTitle(c)} isn't a collection`);
   const all = views(c);
-  let view = all[0];
-  if (typeof args.view === "string" && args.view) {
-    const want = args.view.toLowerCase();
-    const found = all.find((x) => x.id === args.view) ?? all.find((x) => (x.name ?? x.kind).toLowerCase() === want);
-    if (!found) throw new ToolError("not_found", `No view “${args.view}”; views: ${all.map((x) => x.name ?? x.kind).join(", ")}`);
-    view = found;
-  }
-  const keyOf = (k: string): string | null => {
-    if (k.toLowerCase() === "title" || ["created", "updated"].includes(k)) return k.toLowerCase();
-    return schema.find((d) => d.key === k)?.key ?? schema.find((d) => d.name.toLowerCase() === k.toLowerCase())?.key ?? null;
+  const keyOf = (k: string): string => {
+    if (["title", "created", "updated"].includes(k.toLowerCase())) return k.toLowerCase();
+    const def = schema.find((d) => d.name.toLowerCase() === k.toLowerCase() || d.key === k);
+    if (!def) throw new ToolError("invalid", `No column “${k}”; columns: ${schema.map((d) => d.name).join(", ")}.`);
+    return def.key;
   };
-  let filters = view.filters;
-  let match = view.match === "any" ? "any" : "all";
-  let sort = view.sort;
-  if (Array.isArray(args.filters)) {
-    filters = (args.filters as Filter[]).map((f) => {
-      const key = typeof f?.key === "string" ? keyOf(f.key) : null;
-      if (!key) throw new ToolError("invalid", `No column “${f?.key}”; columns: ${schema.map((d) => d.name).join(", ")}`);
-      return { key, op: String(f.op), value: f.value === undefined || f.value === null ? undefined : String(f.value) };
-    });
-    if (args.match === "any" || args.match === "all") match = args.match;
+  let view: View;
+  if (args.filters !== undefined || args.sort !== undefined) {
+    // Your own filters and sort: a table view of every column.
+    view = { id: "table", kind: "table", filters: [] };
+    for (const f of Array.isArray(args.filters) ? (args.filters as Record<string, unknown>[]) : []) {
+      const prop = typeof f?.property === "string" ? f.property : typeof f?.key === "string" ? f.key : null;
+      if (!prop || typeof f.op !== "string" || !FILTER_OPS.has(f.op)) throw new ToolError("invalid", "A filter is {property, op, value?}.");
+      const value = typeof f.value === "string" ? f.value : typeof f.value === "number" ? formatNumber(f.value) : undefined;
+      view.filters.push({ key: keyOf(prop), op: f.op, value });
+    }
+    if (args.match === "any" || args.match === "all") view.match = args.match;
+    const so = args.sort as { property?: unknown; key?: unknown; descending?: unknown } | undefined;
+    const prop = so ? (typeof so.property === "string" ? so.property : typeof so.key === "string" ? so.key : null) : null;
+    if (prop) view.sort = { key: keyOf(prop), descending: so!.descending === true };
+  } else if (typeof args.view === "string" && args.view) {
+    const want = args.view.toLowerCase();
+    const found = all.find((x) => x.id === args.view) ?? all.find((x) => viewTitle(x).toLowerCase() === want);
+    if (!found) throw new ToolError("not_found", `No view “${args.view}”; views: ${all.map(viewTitle).join(", ")}.`);
+    view = found;
+  } else {
+    view = all[0];
   }
-  if (args.sort && typeof args.sort === "object") {
-    const so = args.sort as { key?: unknown; descending?: unknown };
-    const key = typeof so.key === "string" ? keyOf(so.key) : null;
-    if (!key) throw new ToolError("invalid", `No column “${so.key}” to sort by`);
-    sort = { key, descending: so.descending === true };
-  }
+  const filters = view.filters;
+  const match = view.match === "any" ? "any" : "all";
+  const sort = view.sort;
   const defs = new Map(schema.map((d) => [d.key, d]));
   const done = (row: PageRec) => {
     const raw = v.rawProps(row);
@@ -675,18 +724,16 @@ function queryCollection(v: Vault, args: Record<string, unknown>) {
       return sort!.descending ? -order : order;
     });
   }
-  const columns = view.visible ? schema.filter((d) => view.visible!.includes(d.key)) : schema;
   return {
-    view: { id: view.id, name: view.name ?? view.kind[0].toUpperCase() + view.kind.slice(1) },
-    columns: columns.map((d) => ({ key: d.key, name: d.name, type: d.type, ...(d.options?.length ? { options: d.options } : {}) })),
+    columns: columnsJSON(schema), view: viewTitle(view),
     rows: rows.map((row) => {
       const raw = v.rawProps(row);
       const props: Record<string, unknown> = {};
-      for (const d of columns) {
+      for (const d of schema) {
         const x = raw.get(d.key);
-        if (x) props[d.name] = coerce(x, d.type).value;
+        if (x) props[d.name] = plain(coerce(x, d.type));
       }
-      return { id: row.id, title: v.title(row), props };
+      return { id: row.id, title: v.shownTitle(row), props };
     }),
   };
 }
@@ -708,13 +755,13 @@ function placeProps(v: Vault, parentId: string | null, named: { name: string; va
   return { props, propOrder: !schema && order.length ? order : null };
 }
 
-function typesFor(v: Vault, parentId: string | null): Map<string, PropType> {
+export function typesFor(v: Vault, parentId: string | null): Map<string, PropType> {
   const parent = parentId ? v.get(parentId) : undefined;
   const schema = parent ? v.schema(parent) : null;
   return schema ? new Map(schema.map((d) => [d.name, d.type])) : v.registry();
 }
 
-function checkParent(v: Vault, parentId: unknown): string | null {
+export function checkParent(v: Vault, parentId: unknown): string | null {
   if (parentId === undefined || parentId === null || parentId === "") return null;
   if (typeof parentId !== "string") throw new ToolError("invalid", "`parentId` must be a page id");
   const p = v.get(parentId);
@@ -764,7 +811,7 @@ function createPage(v: Vault, args: Record<string, unknown>) {
     icon: extra.icon, iconColor: extra.iconColor, font: extra.font, width: extra.width,
   }));
   commit(v, w);
-  return { id, title: titleOf(text) };
+  return { id, title: titleOf(text) || "Untitled", updated: v.updated(v.get(id)!) };
 }
 
 function updatePage(v: Vault, args: Record<string, unknown>) {
@@ -775,24 +822,28 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
   const current = v.body(p);
   let next: string;
   let merged = false;
+  let conflicts = 0;
+  let losing: string | null = null;
   if (modes[0] === "body") {
     if (typeof args.body !== "string") throw new ToolError("invalid", "`body` must be a string");
-    next = normalizedBody(args.body);
+    next = normalizedBody(droppingOwnFrontMatter(args.body, p.id));
     if (args.baseUpdated !== undefined && args.baseUpdated !== null) {
       const ms = typeof args.baseUpdated === "number" ? args.baseUpdated : Date.parse(String(args.baseUpdated));
       if (!Number.isFinite(ms)) throw new ToolError("invalid", "`baseUpdated` is the `updated` read_page returned");
       if (v.updatedMs(p) > ms) {
-        // Edited since the agent read it: merge per paragraph, the agent's text winning a conflict (the loser is the revision).
+        // Edited since the agent read it: merge per paragraph, yours winning a conflict (M1-8, M8-2); the agent's losing text is kept.
         const base = v.ctx.bodyAt(p.id, ms);
-        if (base === null) throw new ToolError("conflict", "The page changed since baseUpdated and that version is gone from the server: read it again");
-        const m = merge(base, current, next, "remote");
+        if (base === null) throw new ToolError("conflict", `The page changed since ${args.baseUpdated} (now ${v.updated(p)}) and that version is gone from the server; read it again.`);
+        const m = merge(base, current, next, "local");
+        if (m.conflicts > 0) losing = next;
+        conflicts = m.conflicts;
         next = normalizedBody(m.text);
         merged = true;
       }
     }
   } else if (modes[0] === "append") {
     if (typeof args.append !== "string") throw new ToolError("invalid", "`append` must be a string");
-    next = endAfter(current, args.append.normalize("NFC"));
+    next = appending(args.append.normalize("NFC"), current);
   } else {
     const r = args.replace as { find?: unknown; with?: unknown };
     if (!r || typeof r.find !== "string" || !r.find || typeof r.with !== "string") throw new ToolError("invalid", "`replace` is {find, with}");
@@ -802,8 +853,12 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
     next = current.slice(0, at) + r.with.normalize("NFC") + current.slice(at + find.length);
   }
   const w = writer(v, [p]);
-  if (w.setBody(p, next)) commit(v, w);
-  return { id: p.id, updated: v.updated(v.get(p.id)!), merged };
+  if (losing !== null) w.revision(p.id, losing, "conflict");
+  w.setBody(p, next);
+  commit(v, w);
+  const out: Record<string, unknown> = { id: p.id, updated: v.updated(v.get(p.id)!), merged };
+  if (conflicts > 0) out.conflicts = conflicts;
+  return out;
 }
 
 /** A JSON value as a property of `type` (`PropValue.parse` for text). */
@@ -863,10 +918,12 @@ function setProperty(v: Vault, args: Record<string, unknown>) {
   const raw = v.rawProps(p);
   let key: string;
   let type: PropType;
+  if (isHidden(name)) throw new ToolError("invalid", `“${name}” is reserved.`);
   if (schema) {
     const def = schema.find((d) => d.name.toLowerCase() === name.toLowerCase());
-    if (def) { key = def.key; type = def.type; }
-    else { key = [...raw.keys()].find((k) => k.toLowerCase() === name.toLowerCase()) ?? name; type = raw.get(key)?.type ?? inferType(value, resolve); }
+    if (!def) throw new ToolError("invalid", `“${v.shownTitle(v.get(v.parent(p)!)!)}” has no column “${name}”; columns: ${schema.map((d) => d.name).join(", ")}.`);
+    key = def.key;
+    type = def.type;
   } else {
     key = [...raw.keys()].find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
     const known = raw.get(key)?.type ?? [...v.registry()].find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1];
@@ -883,10 +940,9 @@ function setProperty(v: Vault, args: Record<string, unknown>) {
   } else {
     const pv = typed(value, type, resolve);
     fields["props." + key] = { type: pv.type, value: pv.value };
-    if (!schema && !raw.has(key)) {
+    if (!schema && !raw.has(key) && (Array.isArray(p.f.propOrder) || v.props(p).length > 0)) {
       // A loose page's grid order (3-2): a new property goes last.
-      const order = Array.isArray(p.f.propOrder) ? (p.f.propOrder as string[]) : [...raw.keys()];
-      fields.propOrder = [...order.filter((k) => k !== key), key];
+      fields.propOrder = [...v.props(p).map(([k]) => k), key];
     }
   }
   const w = writer(v, [p]);
@@ -906,366 +962,14 @@ async function appendDaily(v: Vault, args: Record<string, unknown>) {
   const w = writer(v, [existing]);
   if (existing && v.kind(existing) === "daily") {
     if (!v.live(existing)) w.page(id, { trashedAt: null });
-    w.setBody(existing, endAfter(v.body(existing), text.normalize("NFC")));
+    w.setBody(existing, appending(text.normalize("NFC"), v.body(existing)));
   } else {
     const template = v.get(await dailyTemplateId());
     const body = dailyBody(date, template && v.live(template) ? v.body(template) : null);
-    w.page(id, createFields({ parentId: null, sortKey: date, kind: "daily", body: normalizedBody(endAfter(body, text.normalize("NFC"))), createdAt: w.now, dailyDate: date }));
+    w.page(id, createFields({ parentId: null, sortKey: date, kind: "daily", body: normalizedBody(appending(text.normalize("NFC"), body)), createdAt: w.now, dailyDate: date }));
   }
   commit(v, w);
-  return { id, date };
+  return { id, date, updated: v.updated(v.get(id)!) };
 }
 
-// MARK: Import (M8-6)
-
-export const MAX_IMPORT_FILES = 200;
-export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-
-const MIME: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", heic: "image/heic", svg: "image/svg+xml",
-  pdf: "application/pdf", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp",
-};
-
-/** `Title 0123…(32 hex)` → `Title` (Notion's export names). */
-export function notionName(name: string): string {
-  return name.replace(/\s+[0-9a-f]{32}$/i, "");
-}
-
-const stripExt = (n: string) => n.replace(/\.[^./]+$/, "");
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const dirName = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-function normPath(p: string): string {
-  const parts: string[] = [];
-  for (const seg of p.replace(/\\/g, "/").split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join("/");
-}
-function decodePath(p: string): string {
-  try { return decodeURIComponent(p); } catch { return p; }
-}
-
-interface Planned {
-  path: string;
-  /** A folder's page has no file of its own unless a same-named `.md` gives it text. */
-  folder: boolean;
-  id: string;
-  title: string;
-  parentPath: string | null;
-  text: string;
-  csv?: string;
-  skipped?: string;
-  existingId?: string;
-  /** A CSV database's columns, once made (its rows key their values by them). */
-  schemaCache?: PropDef[];
-}
-
-function parseCSV(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], cell = "", quotedCell = false, i = 0;
-  const t = text.startsWith("﻿") ? text.slice(1) : text;
-  while (i < t.length) {
-    const c = t[i];
-    if (quotedCell) {
-      if (c === '"' && t[i + 1] === '"') { cell += '"'; i += 2; continue; }
-      if (c === '"') { quotedCell = false; i++; continue; }
-      cell += c; i++; continue;
-    }
-    if (c === '"') { quotedCell = true; i++; continue; }
-    if (c === ",") { row.push(cell); cell = ""; i++; continue; }
-    if (c === "\r") { i++; continue; }
-    if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; i++; continue; }
-    cell += c; i++;
-  }
-  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter((r) => r.some((x) => x !== ""));
-}
-
-/** An attachment as the Vault sees it: the Worker decoded and stored it (R2) before the call. */
-export interface StoredAttachment { path: string; sha: string; size: number; mime: string }
-
-/**
- * Runs in the Worker before `import` reaches the Vault: decodes each
- * attachment, hashes it and (unless a dry run) stores it in R2, so the
- * Vault's call carries only hashes. Attachments over 10 MB aren't stored
- * (the result lists them; the embed stays as written).
- */
-export async function prepareImport(args: Record<string, unknown>, put: ((sha: string, data: Uint8Array, mime: string) => Promise<void>) | null) {
-  const list = Array.isArray(args.attachments) ? (args.attachments as { path?: unknown; base64?: unknown }[]) : [];
-  if (list.length > MAX_IMPORT_FILES * 5) throw new ToolError("invalid", `At most ${MAX_IMPORT_FILES * 5} attachments per call`);
-  const out: StoredAttachment[] = [];
-  for (const a of list) {
-    if (typeof a?.path !== "string" || typeof a.base64 !== "string") throw new ToolError("invalid", "Each attachment is {path, base64}");
-    let data: Uint8Array;
-    try { data = b64bytes(a.base64); } catch { throw new ToolError("invalid", `${a.path}: not base64`); }
-    const ext = (/\.([^.]+)$/.exec(a.path)?.[1] ?? "").toLowerCase();
-    const stored = { path: a.path, sha: await sha256hex(data), size: data.length, mime: MIME[ext] ?? "application/octet-stream" };
-    // Only images and PDFs become attachments; anything else stays a name in the text.
-    if (put && !args.dryRun && data.length <= MAX_ATTACHMENT_BYTES && MIME[ext]) await put(stored.sha, data, stored.mime);
-    out.push(stored);
-  }
-  return { ...args, attachments: out };
-}
-
-function b64bytes(b64: string): Uint8Array {
-  const bin = atob(b64.replace(/\s+/g, ""));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-async function sha256hex(data: Uint8Array): Promise<string> {
-  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function importFiles(v: Vault, args: Record<string, unknown>) {
-  if (!Array.isArray(args.files) || args.files.length === 0) throw new ToolError("invalid", "`files` is a list of {path, markdown}");
-  const files = args.files as { path?: unknown; markdown?: unknown }[];
-  const attachments = Array.isArray(args.attachments) ? (args.attachments as StoredAttachment[]) : [];
-  if (files.length > MAX_IMPORT_FILES) throw new ToolError("invalid", `At most ${MAX_IMPORT_FILES} files per call; send the rest in another call`);
-  let bytes = 0;
-  for (const f of files) {
-    if (typeof f?.path !== "string" || typeof f.markdown !== "string") throw new ToolError("invalid", "Each file is {path, markdown}");
-    bytes += f.markdown.length;
-  }
-  for (const a of attachments) {
-    if (typeof a?.path !== "string" || typeof a.sha !== "string") throw new ToolError("invalid", "Each attachment is {path, base64}");
-    bytes += a.size;
-  }
-  if (bytes > MAX_IMPORT_BYTES) throw new ToolError("invalid", "At most 50 MB per call; send the rest in another call");
-  const dryRun = args.dryRun === true;
-  const rootParent = checkParent(v, args.parentId);
-
-  // Pages already imported, by their source path (a re-import skips them).
-  const imported = new Map<string, string>();
-  for (const p of v.ctx.pages.values()) {
-    if (!v.live(p)) continue;
-    const src = v.rawProps(p).get(SOURCE_PROP);
-    if (src && typeof src.value === "string") imported.set(src.value, p.id);
-  }
-
-  // 1. The pages: one per .md file, one per folder (a same-named .md gives it text), a Notion CSV for its folder.
-  const md = new Map<string, string>();
-  const csvs = new Map<string, string>();
-  for (const f of files) {
-    const path = normPath(f.path as string);
-    const text = (f.markdown as string).replace(/\r\n/g, "\n");
-    if (/\.csv$/i.test(path)) csvs.set(path, text);
-    else md.set(path, text);
-  }
-  const plans = new Map<string, Planned>();
-  const folderPaths = new Set<string>();
-  for (const path of md.keys()) {
-    for (let d = dirName(path); d; d = dirName(d)) folderPaths.add(d);
-  }
-  for (const csv of csvs.keys()) {
-    const folder = stripExt(csv);
-    if ([...md.keys()].some((p) => p.startsWith(folder + "/"))) folderPaths.add(folder);
-    for (let d = dirName(folder); d; d = dirName(d)) folderPaths.add(d);
-  }
-  const now = Date.now();
-  for (const d of [...folderPaths].sort()) {
-    const own = md.get(d + ".md");
-    plans.set(d, {
-      path: own !== undefined ? d + ".md" : d, folder: true, id: uuid7(now), title: notionName(baseName(d)),
-      parentPath: dirName(d) || null, text: own ?? "", csv: csvs.get(d + ".csv"),
-    });
-  }
-  for (const [path, text] of md) {
-    if (folderPaths.has(stripExt(path))) continue;   // the folder's own text
-    plans.set(path, { path, folder: false, id: uuid7(now), title: notionName(stripExt(baseName(path))), parentPath: dirName(path) || null, text });
-  }
-  for (const p of plans.values()) {
-    const prior = imported.get(p.path);
-    if (prior) { p.existingId = prior; p.id = prior; p.skipped = "imported before"; }
-  }
-
-  // 2. Titles first (front matter, the first heading, else the file's name), so links resolve to pages of this import.
-  const index = v.titleIndex();
-  const byTitle = new Map<string, Planned>();
-  const byPath = new Map<string, Planned>();
-  for (const p of plans.values()) {
-    const fm = pageFromMarkdown(p.text, p.title, new Map(), () => null);
-    p.title = titleOf(normalizedBody(fm.body)) || p.title;
-    byTitle.set(p.title.toLowerCase(), byTitle.get(p.title.toLowerCase()) ?? p);
-    byPath.set(p.path.toLowerCase(), p);
-    byPath.set(stripExt(p.path).toLowerCase(), p);
-    for (const pr of fm.props) {
-      if (pr.name.toLowerCase() === "aliases") for (const a of propStrings(pr.value)) if (!byTitle.has(a.toLowerCase())) byTitle.set(a.toLowerCase(), p);
-    }
-  }
-  const resolveTitle = (t: string): PageRef | null => {
-    const key = notionName(t.trim()).toLowerCase();
-    const mine = byTitle.get(key) ?? byPath.get(key) ?? byPath.get(key.replace(/\.md$/, ""));
-    if (mine) return { id: mine.id, title: mine.title };
-    return index.get(key) ?? null;
-  };
-
-  // 3. Attachments by path (and by file name, as Obsidian embeds name them), hashed and stored by the Worker (`prepareImport`).
-  const blobs = new Map<string, { sha: string; mime: string; name: string; tooBig: boolean }>();
-  for (const a of attachments) {
-    const path = normPath(a.path);
-    const entry = { sha: a.sha, mime: a.mime, name: baseName(path), tooBig: a.size > MAX_ATTACHMENT_BYTES || !Object.values(MIME).includes(a.mime) };
-    blobs.set(path.toLowerCase(), entry);
-    if (!blobs.has(baseName(path).toLowerCase())) blobs.set(baseName(path).toLowerCase(), entry);
-  }
-  const usedBlobs = new Set<string>();
-
-  // 4. Each page's body and properties.
-  const results: Record<string, unknown>[] = [];
-  const w = writer(v, rootParent ? [v.get(rootParent)] : []);
-  const keys = new Map<string | null, string | null>();
-  const orderOf = [...plans.values()].sort((a, b) => (a.path.split("/").length - b.path.split("/").length) || a.path.localeCompare(b.path, undefined, { numeric: true }));
-  for (const p of orderOf) {
-    const parentPlan = p.parentPath ? plans.get(p.parentPath) : undefined;
-    const parentId = parentPlan ? parentPlan.id : rootParent;
-    const resolved: string[] = [], unresolved: string[] = [];
-    const attached: string[] = [];
-    const rewrite = (body: string) => rewriteBody(body, dirName(p.path), resolveTitle, (target) => {
-      const key = normPath((dirName(p.path) ? dirName(p.path) + "/" : "") + decodePath(target)).toLowerCase();
-      const b = blobs.get(key) ?? blobs.get(baseName(decodePath(target)).toLowerCase());
-      if (!b) return null;
-      attached.push(b.name);
-      if (b.tooBig) return null;
-      usedBlobs.add(b.sha);
-      return { sha: b.sha, name: b.name };
-    }, resolved, unresolved);
-
-    // A Notion database: its CSV's columns, and its rows' values by title.
-    const parentRec = parentId ? v.get(parentId) : undefined;
-    const parentCSV = parentPlan?.csv ? parseCSV(parentPlan.csv) : null;
-    let types = parentPlan?.csv ? new Map<string, PropType>() : parentRec ? typesFor(v, parentId) : v.registry();
-    const fm = pageFromMarkdown(p.text, p.title, types, (t) => {
-      const r = resolveTitle(t);
-      if (r) resolved.push(t); else unresolved.push(t);
-      return r;
-    });
-    let named = fm.props;
-    if (parentCSV && parentCSV.length > 1) {
-      const header = parentCSV[0];
-      const row = parentCSV.slice(1).find((r) => (r[0] ?? "").trim().toLowerCase() === p.title.toLowerCase());
-      if (row) {
-        const extra = header.slice(1).map((name, i) => ({ name: name.trim(), cell: (row[i + 1] ?? "").trim() })).filter((x) => x.name && x.cell);
-        const fmNames = new Set(named.map((x) => x.name.toLowerCase()));
-        for (const x of extra) if (!fmNames.has(x.name.toLowerCase())) named.push({ name: x.name, value: csvValue(x.cell, resolveTitle) });
-      }
-    }
-    if (!p.existingId) named = [...named, { name: SOURCE_PROP, value: { type: "text", value: p.path } }];
-    const body = normalizedBody(rewrite(fm.body));
-    let schema: PropDef[] | null = null;
-    if (p.csv) schema = csvSchema(p.csv, resolveTitle);
-    const result: Record<string, unknown> = {
-      path: p.path, title: titleOf(body) || p.title,
-      props: Object.fromEntries(named.filter((x) => x.name !== SOURCE_PROP).map((x) => [x.name, x.value.value])),
-      links: { resolved: [...new Set(resolved)], unresolved: [...new Set(unresolved)] }, attachments: [...new Set(attached)],
-    };
-    if (p.csv) result.kind = "collection";
-    if (p.skipped) { result.id = p.existingId; result.skipped = p.skipped; results.push(result); continue; }
-    if (!dryRun) result.id = p.id;
-    results.push(result);
-    if (dryRun) continue;
-    // Props keyed by the parent's columns (a CSV's new columns, or an existing collection's).
-    const parentSchema = parentPlan?.csv ? parentPlan.schemaCache ?? null : null;
-    let placed: { props: Map<string, PropValue>; propOrder: string[] | null };
-    if (parentSchema) {
-      const props = new Map<string, PropValue>();
-      for (const x of named) {
-        const def = parentSchema.find((d: PropDef) => d.name.toLowerCase() === x.name.toLowerCase());
-        if (def) props.set(def.key, coerce(x.value, def.type)); else if (!props.has(x.name)) props.set(x.name, x.value);
-      }
-      placed = { props, propOrder: null };
-    } else {
-      placed = placeProps(v, parentId, named);
-    }
-    if (!keys.has(parentId)) keys.set(parentId, v.children(parentId).at(-1) ? v.sortKey(v.children(parentId).at(-1)!) : null);
-    const sortKey = between(keys.get(parentId) ?? null, null);
-    keys.set(parentId, sortKey);
-    const kind = p.csv ? "collection" : "note";
-    if (schema) p.schemaCache = schema;
-    w.page(p.id, createFields({
-      parentId, sortKey, kind, body, createdAt: w.now, props: placed.props, propOrder: placed.propOrder,
-      schema: kind === "collection" ? schema : null, views: kind === "collection" ? defaultViews() : null,
-      icon: fm.icon, iconColor: fm.iconColor, font: fm.font, width: fm.width,
-    }));
-  }
-  if (!dryRun) commit(v, w);
-  return results;
-}
-
-function csvValue(cell: string, resolve: (t: string) => PageRef | null): PropValue {
-  if (/^(yes|no)$/i.test(cell)) return { type: "checkbox", value: /^yes$/i.test(cell) };
-  if (/^[-+]?\d+(\.\d+)?$/.test(cell)) return { type: "number", value: Number(cell) };
-  if (isISODate(cell)) return { type: "date", value: cell };
-  const d = Date.parse(cell);
-  if (/^[A-Z][a-z]+ \d{1,2}, \d{4}/.test(cell) && Number.isFinite(d)) return { type: "date", value: new Date(d + 12 * 3_600_000).toISOString().slice(0, 10) };
-  if (/^https?:\/\/\S+$/.test(cell)) return { type: "url", value: cell };
-  return { type: "text", value: cell };
-}
-
-/** A Notion database's columns from its CSV header, typed by their values (the first column is the title). */
-function csvSchema(csv: string, resolve: (t: string) => PageRef | null): PropDef[] {
-  const rows = parseCSV(csv);
-  if (!rows.length) return [];
-  const key = () => "k" + [...crypto.getRandomValues(new Uint8Array(6))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
-  return rows[0].slice(1).map((name, i) => {
-    const cells = rows.slice(1).map((r) => (r[i + 1] ?? "").trim()).filter((x) => x);
-    const types = new Set(cells.map((c) => csvValue(c, resolve).type));
-    let type: PropType = types.size === 1 ? [...types][0] : "text";
-    const distinct = [...new Set(cells)];
-    if (type === "text" && cells.some((c) => c.includes(", "))) type = "multi";
-    else if (type === "text" && cells.length >= 2 && distinct.length <= Math.max(2, cells.length / 2) && distinct.every((c) => c.length <= 40)) type = "select";
-    const options = type === "select" ? distinct : type === "multi" ? [...new Set(cells.flatMap((c) => c.split(",").map((x) => x.trim())))] : [];
-    return { key: key(), name: name.trim(), type, options };
-  }).filter((d) => d.name);
-}
-
-/**
- * Links and embeds in an imported body (M8-6): Obsidian `[[Title]]`,
- * `[[Title|alias]]`, `[[Title#Heading]]`, Notion's `[Title](Title%20<hex>.md)`
- * → `[[Title|p:id]]` (heading links per M7-1); `![[a.png]]` and `![](a.png)`
- * → `![a.png](blob:<sha>)`. What finds nothing stays as written.
- */
-function rewriteBody(body: string, dir: string, resolve: (t: string) => PageRef | null,
-  blob: (target: string) => { sha: string; name: string } | null, resolved: string[], unresolved: string[]): string {
-  let fence: string | null = null;
-  return body.split("\n").map((line) => {
-    const m = /^\s*(```+|~~~+)/.exec(line);
-    if (fence) { if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null; return line; }
-    if (m) { fence = m[1]; return line; }
-    return line
-      .replace(/!\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]/g, (all, target: string, size: string | undefined) => {
-        const b = blob(target.trim());
-        if (!b) return all;
-        const width = size && /^\d{1,5}$/.test(size.trim()) ? `|${size.trim()}` : "";
-        return `![${b.name}${width}](blob:${b.sha})`;
-      })
-      .replace(/!\[([^\]\n]*)\]\(([^)\n]+)\)/g, (all, alt: string, target: string) => {
-        if (/^(blob:|https?:|data:)/.test(target)) return all;
-        const b = blob(target.trim().replace(/^<|>$/g, ""));
-        return b ? `![${alt || b.name}](blob:${b.sha})` : all;
-      })
-      .replace(/(?<!!)\[\[([^\]\n]+)\]\]/g, (all, inner: string) => {
-        if (/\|p:[A-Za-z0-9_:.-]+(#[^\]]*)?$/.test(inner)) return all;   // already bit's
-        const [target, alias] = inner.split("|");
-        const [title, heading] = target.split("#");
-        const ref = title.trim() ? resolve(title) : null;
-        if (!ref) { unresolved.push(target.trim()); return all; }
-        resolved.push(target.trim());
-        if (heading && heading.trim()) return headingLinkMarkdown(ref.id, alias?.trim() || ref.title, heading.trim());
-        return linkMarkdown(ref.id, alias?.trim() || ref.title);
-      })
-      .replace(/(?<!!)\[([^\]\n]+)\]\(([^)\n]+\.md)(#[^)\n]*)?\)/g, (all, text: string, target: string, anchor: string | undefined) => {
-        if (/^https?:/.test(target)) return all;
-        const name = notionName(stripExt(baseName(decodePath(target))));
-        const ref = resolve(name);
-        if (!ref) { unresolved.push(name); return all; }
-        resolved.push(name);
-        return anchor ? headingLinkMarkdown(ref.id, ref.title, decodePath(anchor.slice(1)).replace(/-/g, " ")) : linkMarkdown(ref.id, ref.title);
-      });
-  }).join("\n");
-}
-
-export { formatNumber, splitTitle };
+export { importFiles, prepareImport, MAX_IMPORT_FILES, MAX_IMPORT_BYTES, type StoredAttachment } from "./import";

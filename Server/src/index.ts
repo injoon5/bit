@@ -101,7 +101,7 @@ const STATUS: Record<string, number> = { not_found: 404, ambiguous: 409, read_on
 
 /** An agent's device id in ops (M8-2): `agent-<name>`, as a slug the HLC format allows. */
 export function agentDevice(name: string): string {
-  const slug = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  const slug = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return "agent-" + (slug || "agent");
 }
 

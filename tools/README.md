@@ -75,7 +75,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow propreorder\|addproperty` | The properties grid mid-drag, or the Add Property sheet completing "Ta" (with `-BitSnapshot <png>`, the sheet also goes to `<png>-sheet.png`). iPhone: the Reorder and Add Property sheets |
 | `-BitShow settings\|icon\|quickopen\|completion\|trash\|print\|export` | Opens that panel for a screenshot (`trash` first trashes two sample pages) |
 | `-BitShow newpage\|emptycaret\|spelling\|tabletest\|images` | M2/M3 checks that log what they find (`images` inserts the files in `-BitImages <dir>`) |
-| `-BitShow search\|journal\|tasks` | iPhone: the Library's search, the journal, Tasks |
+| `-BitShow search\|journal\|tasks\|undo` | iPhone: the Library's search, the journal, Tasks; `undo` checks page and text undo without gestures (logs `BITCHECK undo:`) |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
 | `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
 | `-BitQuitAfterSnapshot YES` | Quits after the snapshot |
@@ -88,7 +88,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 
 | Flag | What it does |
 |---|---|
-| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal,collection` (`pagescroll` sweeps the `-BitPage` page; `journal` and `collection` each run alone). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
+| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal,collection,editoropen,searchdismiss` (`pagescroll` sweeps the `-BitPage` page; `journal`, `collection`, `editoropen` (the first editor of the process, then a second) and `searchdismiss` (closing the Library search) each run alone). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
 | `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
 | `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
 | `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |

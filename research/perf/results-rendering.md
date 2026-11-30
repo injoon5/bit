@@ -13,7 +13,7 @@ where that matters, the proof is the logged geometry instead.
 |---|---|
 | Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Written; first baseline runs done |
 | B, embed height | Written for both platforms; reproduced on the unfixed build; proof run pending a free build slot |
-| A, image reveal | **Cause not confirmed yet** (see below); a first candidate is written, not applied |
+| A, image reveal | **Reproduced; cause found** (not the audit's); the fix is written; proof run pending a free build slot |
 | C, D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) |
 
 ## Baseline: what the unfixed build does
@@ -40,38 +40,50 @@ All on scratch stores, `-BitBackground YES`, the Release build of `fable-text` p
 two." Every reserved height is the one the previous view left under that key, which is the stale closure key of audit
 §1.3; the width row is §1.3's second trigger.
 
-### Bug 2 does not reproduce with a programmatic caret, and my explanation is in doubt
+### Bug 2 reproduces, and the cause is not the one the audit gave
 
-`-BitShow reveal` on "Photos and files" (caret onto the image's line, then an in-process click on the first
-paragraph):
+`-BitShow reveal` puts the caret on the single image's line of "Photos and files" (a click in the image, sent
+in-process) and takes it away again (a click on the first paragraph). My first run looked only at layout and passed;
+the second run also looked at the views AppKit draws the fragments in, and there it is:
 
-| State | Frame | Text uses | Viewport reaches | Fragments in it |
-|---|---|---|---|---|
-| open | 966 | 894 | the end | 9 |
-| source shown | 576 | 504 | the end | 9 |
-| image drawn again | 966 | 894 | the end | 9 |
+| State | Text view | Text uses | Viewport reaches | AppKit's content view | Fragment views with nothing drawn |
+|---|---|---|---|---|---|
+| open | 966 | 894 | the end, 9 paragraphs | 966 | 0 |
+| source shown | 576 | 504 | the end, 9 | 966 | 0 |
+| image drawn again | 966 | 894 | the end, 9 | **576** | **5: everything below the image** |
+| after a 4 pt window resize | 966 | 894 | the end, 9 | **576** | **5** |
 
-The frame grew back, the viewport reached the last line, and all nine paragraphs had layout. So AppKit **did** lay the
-viewport out again after resizing the view, at least on this path. The audit's R4 ("the viewport is clipped by the
-frame and nothing lays out again") is not what happened here. I am not claiming the bug is absent: this run differs
-from the owner's in three ways, and each is being closed in the next run.
+The same with the image at 360 pt (a page shorter than the window in both states: 4 empty views) and with the caret
+moved by the keyboard path (5 empty). With 60 lines added under the page, nothing is empty.
 
-1. **The click path.** A selection change that doesn't come from a real mouse event runs the "keep the caret on
-   screen" pass, which calls `ensureLayout` (`BitTextView+Mac.swift`, `setSelectedRanges`). A real click skips it. The
-   next run takes the click path (a check-only flag), and clicks the image itself to show the source, as the owner did.
-2. **The page was 17 pt taller than the window** (966 against 949), so the view was never much shorter than what the
-   scroll view shows. A variant with the image at 360 pt keeps the page shorter than the window in both states.
-3. **What is drawn, not what is laid out.** On macOS 27 `NSTextView` shows each fragment in its own rendering
-   surface (`_NSTextRenderingSurfacesGroupView` and `_NSTextContentView` are its subviews; it doesn't draw fragments in
-   its own `draw`). "Blank below the image" can be surfaces that are missing, hidden or left at the old place while
-   the layout is right. The in-app snapshot can't see that. The next run logs every surface's place after each step.
+**What happens.** On macOS 27 `NSTextView` doesn't draw fragments in its own `draw`: it holds a content view
+(`_NSTextContentView`) with one view per fragment in the viewport. Two things run in this order:
 
-The three checks of audit §1.4 need a real window and eyes (or a real capture), which the downtime rules out tonight.
-They run in the morning with `tools/shot.sh`; until then the logged surfaces stand in.
+1. in `layout()`, AppKit sizes that content view to the text view;
+2. at the end of the viewport layout, AppKit makes the text view as tall as its text.
 
-One more thing the baseline showed: after undoing a 30-line paste, `usageBoundsForTextContainer` still reported the
-old, larger height (1954 against a frame of 1372). That is audit R3 (geometry going stale without notice) seen in a
-log, and it is step G's subject.
+So the content view is always one step behind the text view. When the text shrinks it is too tall, which shows
+nothing. When the text grows (the caret leaves an image: 576 to 966), it stays at the old height, and the fragment
+views that sit below that height get nothing drawn into them. The layout is right, the frame is right, the views
+are there and in place; they are empty. Nothing asks for another layout pass, so it stays that way until something
+else does: a width change, a scroll that lays the viewport out again. A height-only window resize doesn't.
+
+**Why only bit.** A text view that is its scroll view's document is never shorter than the window, so its content
+view always covers what's on screen. bit's text view is exactly as tall as its text (the page footer sits under it
+in a container), so on a page that fits the window the content view's height is the limit.
+
+**Against the audit.** §1.2's R4 said the *viewport* was clipped by the frame, so the text below wasn't laid out.
+That is wrong: the viewport reached the end every time, and the override of `viewportBounds(for:)` I proposed isn't
+needed. What was right is the shape: the frame follows the layout, and what depends on the frame isn't told. The
+three checks of §1.4 came out as predicted for a different reason (a taller page: no blank; a scroll: fixed), except
+the first: a height-only window resize does not fix it.
+
+**The fix (step A).** When the text view's height changes, ask for one more layout pass (`needsLayout = true` in
+`setFrameSize`). It is the same pump `wireEngine` already runs once, after the idle layout; this makes it hold for
+every height change. Proof below once the build with it has run.
+
+The baseline also showed: after undoing a 30-line paste, `usageBoundsForTextContainer` still reported the old,
+larger height (1954 against a frame of 1372). That is audit R3 seen in a log, and it is step G's subject.
 
 ## What Paper's write-ups change
 

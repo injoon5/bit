@@ -30,9 +30,19 @@ actor FakeVault: SyncTransport {
     /// `GET /api/health` fails this many more times (offline, an error page).
     private var featureFailures = 0
     func setFeatureFailures(_ n: Int) { featureFailures = n }
+    /// What the server lists; nil = everything this build knows.
+    private var featureList: Set<String>?
+    func setFeatures(_ f: Set<String>?) { featureList = f }
     func features() async throws -> Set<String> {
         if featureFailures > 0 { featureFailures -= 1; throw URLError(.notConnectedToInternet) }
-        return SyncFeatures.all.union(["blobs"])
+        return featureList ?? SyncFeatures.all.union(["blobs"])
+    }
+    /// What the M5 Worker rejects: an op with an unknown kind or property type (the client drops it).
+    private func rejected(_ op: SyncOp) -> Bool {
+        guard let features = featureList else { return false }
+        if !features.contains("searches"), op.fields["kind"] == .string("search") { return true }
+        if !features.contains("pageLinks"), op.fields.contains(where: { $0.key.hasPrefix("props.") && PropValue(json: $0.value)?.type == .page }) { return true }
+        return false
     }
     private var blobs: [String: (Data, String)] = [:]
     func putBlob(_ sha: String, data: Data, mime: String) async throws { blobs[sha] = (data, mime) }
@@ -63,6 +73,10 @@ actor FakeVault: SyncTransport {
         var acks: [SyncAck] = []
         var fresh: [SyncOp] = []
         for var op in ops {
+            if rejected(op) {
+                acks.append(SyncAck(opId: op.opId, seq: nil, error: "bad value"))
+                continue
+            }
             if let seq = seqByOpId[op.opId] {
                 acks.append(SyncAck(opId: op.opId, seq: seq))
                 continue
@@ -422,6 +436,38 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
             #expect(p.printTemplate == "simple:serif")
             #expect(d.store.outboxCount == 0)
         }
+    }
+
+    /// M6: a saved search and a page-link value never reach a server
+    /// without their features (the M5 Worker rejects them, and a rejected op
+    /// is dropped with the body edit coalesced into it); the body edit goes
+    /// now, the rest waits in the outbox and goes once the feature appears.
+    @Test func newKindsAndTypesWaitForTheServer() async throws {
+        let vault = FakeVault()
+        await vault.setFeatures(SyncFeatures.all.subtracting(["searches", "pageLinks"]).union(["blobs"]))
+        let a = try device(vault), b = try device(vault)
+        let target = try await a.store.createPage(title: "Target")
+        let page = try await a.store.createPage(title: "Notes")
+        await settle([a, b])
+
+        await offline([a])
+        let search = try await a.store.createSearch(name: "Travel", query: "#travel")
+        try await a.store.setProp(page.id, key: "Related", .pages([PageRef(id: target.id, title: "Target")]))
+        try await a.store.updateBody(page.id, body: "# Notes\nTyped while offline")       // coalesced with the property
+        await settle([a, b])
+        #expect(b.store.page(page.id)?.body == "# Notes\nTyped while offline")
+        #expect(b.store.page(page.id)?.props.isEmpty == true)
+        #expect(b.store.page(search.id) == nil)
+        #expect(a.store.outboxCount == 2)                                                  // held, not dropped
+
+        // The Worker is deployed: on the next connect they go up.
+        await vault.setFeatures(nil)
+        await offline([a])
+        await settle([a, b])
+        #expect(b.store.page(page.id)?.props["Related"]?.pageRefs.map(\.id) == [target.id])
+        #expect(b.store.page(search.id)?.kind == .search && b.store.page(search.id)?.query == "#travel")
+        #expect(a.store.outboxCount == 0)
+        #expect(b.store.backlinks(target.id).map(\.source.id) == [page.id])
     }
 
     /// A schema change on one device (rename a column, change its type, add

@@ -38,11 +38,139 @@ public enum CollectionSupport {
         return views.first { $0.id == currentViewId(ctx.pageId) } ?? views[0]
     }
 
-    /// A view tab: that kind's view (`views` has one of each) becomes the one this device shows.
+    /// A view tab by kind: the first view of that kind becomes the one this device shows.
     public static func switchView(to kind: CollectionView.Kind, in ctx: CollectionContext) {
         guard let view = ctx.views.first(where: { $0.kind == kind }) else { return }
         setCurrentViewId(view.id, for: ctx.pageId)
     }
+
+    /// A view tab (M6-1): that view becomes the one this device shows.
+    public static func switchView(toId id: String, in ctx: CollectionContext) {
+        guard ctx.views.contains(where: { $0.id == id }) else { return }
+        setCurrentViewId(id, for: ctx.pageId)
+    }
+
+    // MARK: - Named views (M6-1)
+
+    public static func saveViews(_ views: [CollectionView], in ctx: CollectionContext) {
+        let id = ctx.pageId
+        write { try await $0.setViews(id, views) }
+    }
+
+    /// New View: one of `kind` at the end, shown on this device.
+    public static func newView(_ kind: CollectionView.Kind, in ctx: CollectionContext) {
+        let (views, view) = CollectionViews.adding(kind, to: ctx.views)
+        setCurrentViewId(view.id, for: ctx.pageId)
+        saveViews(views, in: ctx)
+    }
+
+    public static func duplicateView(_ view: CollectionView, in ctx: CollectionContext) {
+        guard let (views, copy) = CollectionViews.duplicating(view.id, in: ctx.views) else { return }
+        setCurrentViewId(copy.id, for: ctx.pageId)
+        saveViews(views, in: ctx)
+    }
+
+    public static func renameView(_ view: CollectionView, to name: String, in ctx: CollectionContext) {
+        saveViews(CollectionViews.renaming(view.id, to: name, in: ctx.views), in: ctx)
+    }
+
+    /// Delete View: never the last one; the device shows the one before it.
+    public static func deleteView(_ view: CollectionView, in ctx: CollectionContext) {
+        guard let views = CollectionViews.deleting(view.id, in: ctx.views) else { return }
+        if currentViewId(ctx.pageId) == view.id || currentViewId(ctx.pageId) == nil {
+            let i = ctx.views.firstIndex { $0.id == view.id } ?? 0
+            setCurrentViewId(views[max(0, min(i - 1, views.count - 1))].id, for: ctx.pageId)
+        }
+        saveViews(views, in: ctx)
+    }
+
+    public static func moveView(from: Int, to: Int, in ctx: CollectionContext) {
+        saveViews(CollectionViews.moving(from: from, to: to, in: ctx.views), in: ctx)
+    }
+
+    /// A view's menu: Rename…, Duplicate, Delete (not the last view).
+    public static func viewMenu(_ view: CollectionView, in ctx: CollectionContext, ask: @escaping Ask) -> [MenuItem] {
+        [
+            MenuItem("Rename View…", symbol: "pencil") {
+                ask(Prompt("Rename View", value: view.title)) { name in renameView(view, to: name, in: ctx) }
+            },
+            MenuItem("Duplicate View", symbol: "plus.square.on.square") { duplicateView(view, in: ctx) },
+            .separator,
+            MenuItem("Delete View", symbol: "trash", destructive: true, action: ctx.views.count > 1 ? { deleteView(view, in: ctx) } : nil),
+        ]
+    }
+
+    /// New View: one item per kind.
+    public static func newViewMenu(_ ctx: CollectionContext) -> [MenuItem] {
+        CollectionView.Kind.allCases.map { kind in MenuItem(kind.title, symbol: kind.symbol) { newView(kind, in: ctx) } }
+    }
+
+    // MARK: - Rows a view shows (M6-2, M6-3)
+
+    /// The view's rows, filtered (relative dates against the snapshot's day
+    /// and Settings ▸ Journal's week start) and sorted.
+    @MainActor
+    public static func rows(_ snap: CollectionSnapshot, view: CollectionView) -> [CollectionRow] {
+        CollectionQuery.apply(view, schema: snap.schema, rows: snap.rows, day: day(snap))
+    }
+
+    @MainActor
+    public static func day(_ snap: CollectionSnapshot) -> CollectionQuery.Day {
+        CollectionQuery.Day(today: snap.today, firstWeekday: firstWeekday())
+    }
+
+    /// Group By: None, then every select, multi-select and checkbox column.
+    public static func groupMenu(_ ctx: CollectionContext, view: CollectionView) -> [MenuItem] {
+        let defs = ctx.schema.filter(CollectionQuery.canGroup(by:))
+        let current = CollectionQuery.groupDef(view, schema: ctx.schema)?.key
+        var items = [MenuItem("None", checked: current == nil) { var v = view; v.group = nil; save(v, in: ctx) }]
+        if !defs.isEmpty { items.append(.separator) }
+        items += defs.map { def in
+            MenuItem(def.name, symbol: def.type.symbol, checked: current == def.key) { var v = view; v.group = def.key; save(v, in: ctx) }
+        }
+        return items
+    }
+
+    /// Which groups are folded (per device, per view).
+    public static func foldedGroups(_ view: CollectionView, in collection: String) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "BitCollectionFolds.\(collection).\(view.id)") ?? [])
+    }
+
+    public static func setFolded(_ folded: Bool, group: String, view: CollectionView, in collection: String) {
+        var set = foldedGroups(view, in: collection)
+        if folded { set.insert(group) } else { set.remove(group) }
+        UserDefaults.standard.set(set.isEmpty ? nil : Array(set).sorted(), forKey: "BitCollectionFolds.\(collection).\(view.id)")
+    }
+
+    // MARK: - Row templates (M6-4)
+
+    /// Edit Row Template… (makes it on first use and opens it), Remove Row Template.
+    public static func templateMenu(_ ctx: CollectionContext, hasTemplate: Bool, open: @escaping @MainActor @Sendable (String) -> Void) -> [MenuItem] {
+        let id = ctx.pageId
+        var items = [MenuItem("Edit Row Template…", symbol: "doc.badge.gearshape") {
+            write { store in
+                let page = try await store.makeRowTemplate(for: id)
+                await MainActor.run { open(page.id) }
+            }
+        }]
+        if hasTemplate {
+            items.append(MenuItem("Remove Row Template", symbol: "trash") { write { try await $0.removeRowTemplate(of: id) } })
+        }
+        return items
+    }
+
+    // MARK: - Tags and page links (M6-5, M6-6)
+
+    /// A select's or multi-select's choices: its options and values; a Tags
+    /// property's also every tag the vault knows (M6-6).
+    public static func choices(_ def: PropDef, value: PropValue?) -> [String] {
+        let own = def.choices(value)
+        guard PageTags.isTagsProperty(def.name), let store else { return own }
+        return store.tagSuggestions(adding: own)
+    }
+
+    /// A page id's current title (page-link values show it, M6-5).
+    public static func title(of id: String) -> String? { store?.summary(id)?.title }
 
     // MARK: - Writes
 
@@ -247,7 +375,17 @@ public enum CollectionSupport {
         case .isNotEmpty: "Is Not Empty"
         case .checked: "Checked"
         case .unchecked: "Unchecked"
+        default: f.op.title(for: nil).capitalized
         }
+    }
+
+    /// A filter in words: "Status is Done", "Due is overdue", "Name contains tea".
+    public static func describe(_ f: CollectionView.Filter, schema: [PropDef]) -> String {
+        let def = schema.first { $0.key == f.key }
+        let name = f.key == "title" ? "Name" : def?.name ?? f.key
+        var value = f.value ?? ""
+        if def?.type == .page, let ref = PageRef(markdown: value) { value = title(of: ref.id) ?? ref.title }
+        return f.op.takesValue ? "\(name) \(f.op.title(for: def?.type)) \(value)" : "\(name) \(f.op.title(for: def?.type))"
     }
 
     /// Add Property: one item per type, each asking for the name.
@@ -387,7 +525,7 @@ public enum CollectionSupport {
                                    set: @escaping (PropValue?) -> Void) -> UIMenu {
         let chosen = Set(value?.strings ?? [])
         let multi = def.type == .multiSelect
-        let options = def.choices(value).map { o in
+        let options = choices(def, value: value).map { o in
             UIAction(title: o, attributes: multi ? .keepsMenuPresented : [], state: chosen.contains(o) ? .on : .off) { _ in
                 set(def.choosing(o, in: value))
             }
@@ -411,6 +549,7 @@ public enum CollectionSupport {
         guard let v else { return "" }
         switch v.type {
         case .checkbox: return v.bool ? "✓" : ""
+        case .page: return v.display(titles: title(of:))
         default: return v.formatted
         }
     }

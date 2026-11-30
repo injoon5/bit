@@ -25,6 +25,12 @@ public enum PageID {
     /// The template page's id (also deterministic: one template per vault).
     public static let dailyTemplate = uuid5(namespace: dailyNamespace, name: "daily-template")
 
+    /// A collection's row template (M6-4): derived from the collection's id,
+    /// so two devices that make it make the same page.
+    public static func rowTemplate(_ collectionId: String) -> String {
+        uuid5(namespace: dailyNamespace, name: "row-template-\(collectionId)")
+    }
+
     private static let dailyNamespace: [UInt8] = [
         0x6b, 0x69, 0x74, 0x2e, 0x62, 0x69, 0x74, 0x2d, 0x9d, 0x61, 0x69, 0x6c, 0x79, 0x2d, 0x6e, 0x73,
     ]

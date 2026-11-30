@@ -63,11 +63,13 @@ extension Store {
 
     /// The schema a page's properties follow: its parent collection's, if any.
     public nonisolated func schema(forRow id: String) -> [PropDef]? {
-        (try? pool.read { db -> [PropDef]? in
-            guard let parent = try String.fetchOne(db, sql: "SELECT parentId FROM page WHERE id = ?", arguments: [id]) else { return nil }
-            guard let p = try Page.fetchOne(db, key: parent), p.kind == .collection else { return nil }
-            return p.schema ?? []
-        }) ?? nil
+        (try? pool.read { db in try Self.schema(forRow: id, db: db) }) ?? nil
+    }
+
+    static func schema(forRow id: String, db: Database) throws -> [PropDef]? {
+        guard let parent = try String.fetchOne(db, sql: "SELECT parentId FROM page WHERE id = ?", arguments: [id]) else { return nil }
+        guard let p = try Page.fetchOne(db, key: parent), p.kind == .collection else { return nil }
+        return p.schema ?? []
     }
 
     /// A collection's rows (its live children), in sidebar order.
@@ -115,20 +117,84 @@ extension Store {
     }
 
     /// A collection and its rows, kept current (views, `bit-view` blocks).
+    /// Day-aware: a view's relative date filters (M6-3) roll over at midnight.
     @MainActor
     public func observeCollection(_ id: String, _ onChange: @escaping @MainActor (CollectionSnapshot?) -> Void) -> StoreObservation {
-        observe({ db -> CollectionSnapshot? in
+        observeDaily({ db, today -> CollectionSnapshot? in
             guard let p = try Page.fetchOne(db, key: id), p.trashedAt == nil else { return nil }
-            return CollectionSnapshot(page: p, rows: try Self.fetchRows(id, db))
+            return CollectionSnapshot(page: p, rows: try Self.fetchRows(id, db), today: today,
+                                      hasTemplate: try Self.liveTemplate(id, db) != nil)
         }, onChange: onChange)
     }
 
-    /// A new row: a child page with optional starting values.
+    /// A new row: a child page with optional starting values (a view's
+    /// filter or group values). With a row template (M6-4) the row starts
+    /// from it: its text after the title line, its properties (`props` win),
+    /// its icon. The row's own title starts as `title` (empty: the caret goes there).
     @discardableResult
     public func addRow(to collectionId: String, title: String = "", props: [String: PropValue] = [:]) async throws -> Page {
-        let page = try await createPage(title: title, parentId: collectionId)
-        guard !props.isEmpty else { return page }
-        return try await modify(page.id) { p, _ in p.props = props }
+        try await write { tx in
+            let siblings = try Self.siblingKeys(parentId: collectionId, excluding: nil, db: tx.db)
+            let template = try Self.liveTemplate(collectionId, tx.db)
+            let body = template.map { PageText.body($0.body, withTitle: title) } ?? (title.isEmpty ? "" : "# \(title)\n")
+            var page = Page(id: PageID.make(now: tx.now), parentId: collectionId, sortKey: FractionalIndex.between(siblings.last?.key, nil),
+                            kind: .note, body: PageText.normalizedBody(body), createdAt: tx.now)
+            page.props = (template?.props ?? [:]).merging(props) { _, new in new }
+            page.icon = template?.icon
+            page.iconColor = template?.iconColor
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
+    // MARK: - Row templates (M6-4)
+
+    /// What a new row template holds: a title line naming it; you write the rest.
+    static let rowTemplateBody = "# Row Template\n"
+
+    static func liveTemplate(_ collectionId: String, _ db: Database) throws -> Page? {
+        try Page.fetchOne(db, sql: "SELECT * FROM page WHERE id = ? AND trashedAt IS NULL AND kind = 'template'",
+                          arguments: [PageID.rowTemplate(collectionId)])
+    }
+
+    /// The collection's row template, if it has one.
+    public nonisolated func rowTemplate(of collectionId: String) -> Page? {
+        try? pool.read { db in try Self.liveTemplate(collectionId, db) }
+    }
+
+    /// Edit Row Template…: the collection's template, made on first use (a
+    /// child of the collection, kind `template`, id derived from the
+    /// collection's). One removed earlier comes back empty.
+    @discardableResult
+    public func makeRowTemplate(for collectionId: String) async throws -> Page {
+        if let p = rowTemplate(of: collectionId) { return p }
+        let id = PageID.rowTemplate(collectionId)
+        return try await write { tx in
+            if let live = try Self.liveTemplate(collectionId, tx.db) { return live }
+            if let old = try Page.fetchOne(tx.db, key: id) {
+                var page = old
+                page.trashedAt = nil
+                page.parentId = collectionId
+                page.setBody(Self.rowTemplateBody, now: tx.now)
+                page.props = [:]
+                page.icon = nil
+                page.iconColor = nil
+                try Self.commit(&page, old: old, tx: tx)
+                return page
+            }
+            // Deleted for good earlier: a newer full create brings the id back (as for a daily note).
+            try tx.db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [id])
+            var page = Page(id: id, parentId: collectionId, sortKey: "0", kind: .template, body: Self.rowTemplateBody, createdAt: tx.now)
+            try Self.commit(&page, old: nil, tx: tx)
+            return page
+        }
+    }
+
+    /// Remove Row Template: it goes to the Trash (where nothing shows it; it
+    /// is purged with the rest after 30 days). New rows start empty again.
+    public func removeRowTemplate(of collectionId: String) async throws {
+        guard rowTemplate(of: collectionId) != nil else { return }
+        try await trash(PageID.rowTemplate(collectionId))
     }
 
     // MARK: - Share links
@@ -147,11 +213,17 @@ extension Store {
 public struct CollectionSnapshot: Sendable, Equatable {
     public var page: Page { didSet { views = CollectionView.complete(page.views) } }
     public var rows: [CollectionRow]
-    /// The page's views, one of every kind (`CollectionView.complete`).
+    /// The page's views (`CollectionView.complete`).
     public private(set) var views: [CollectionView]
-    public init(page: Page, rows: [CollectionRow]) {
+    /// The day the snapshot was read on (relative date filters, M6-3).
+    public var today: String
+    /// Whether the collection has a row template (M6-4).
+    public var hasTemplate: Bool
+    public init(page: Page, rows: [CollectionRow], today: String = DailyNotes.today(), hasTemplate: Bool = false) {
         self.page = page
         self.rows = rows
+        self.today = today
+        self.hasTemplate = hasTemplate
         views = CollectionView.complete(page.views)
     }
     public var schema: [PropDef] { page.schema ?? [] }

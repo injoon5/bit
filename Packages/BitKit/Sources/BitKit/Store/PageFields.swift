@@ -40,6 +40,7 @@ extension Page {
         PageField("views", feature: "collections", { .encoding($0.views) }, { $0.views = $1.decodedOrNil() }),
         PageField("share", feature: "shares", { .orNull($0.share) }, { $0.share = $1.stringValue }),
         PageField("propOrder", feature: "propOrder", { .encoding($0.propOrder) }, { $0.propOrder = $1.decodedOrNil() }),
+        PageField("query", feature: "searches", { .orNull($0.query) }, { $0.query = $1.stringValue }),
     ]
 
     private static let syncedFieldsByName = Dictionary(uniqueKeysWithValues: syncedFields.map { ($0.name, $0) })

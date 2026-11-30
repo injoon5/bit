@@ -101,7 +101,7 @@ public actor SyncEngine {
     public func waitUntilIdle(timeout: Duration) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if connection != nil, caughtUp, awaiting.isEmpty, store.outboxCount == 0 { return true }
+            if connection != nil, caughtUp, awaiting.isEmpty, store.unheldOutboxCount == 0 { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return false
@@ -269,14 +269,33 @@ public actor SyncEngine {
     private func send() async {
         defer { Task { await uploadBlobs() } }
         guard let connection, caughtUp else { return }
+        // Pages and values the server would reject wait in the outbox until it lists their feature (M6).
+        let heldPages = store.pageIds(ofKinds: SyncFeatures.heldKinds(supported: serverFeatures))
+        var held = Set<String>()
+        defer { store.setHeldCount(held.count) }
         while true {
-            let rows = store.pendingOps(includeInFlight: resendInFlight, limit: 200).filter { awaiting[$0.opId] == nil }
+            let rows = store.pendingOps(includeInFlight: resendInFlight, limit: 200 + held.count)
+                .filter { awaiting[$0.opId] == nil && !held.contains($0.opId) }
             resendInFlight = false
             guard !rows.isEmpty else { return }
             var chunk: [SyncOp] = []
             var bytes = 0
             var unsupported: [String] = []
-            for row in rows {
+            var heldNow = 0
+            for var row in rows {
+                if row.sentAt == nil {
+                    let keys = SyncFeatures.heldFields(row.op, heldPages: heldPages, supported: serverFeatures)
+                    if keys.count == row.fields.count {
+                        held.insert(row.opId)
+                        heldNow += 1
+                        continue
+                    }
+                    // Some fields wait (a page-link value next to a body edit): they move to a row of their own.
+                    if !keys.isEmpty {
+                        guard let rest = try? await store.holdBack(row.opId, keys: keys) else { held.insert(row.opId); heldNow += 1; continue }
+                        row = rest
+                    }
+                }
                 // Fields and entities the server doesn't know yet stay home (SyncFeatures).
                 guard let op = SyncFeatures.filter(row.op, supported: serverFeatures) else { unsupported.append(row.opId); continue }
                 let size = (try? JSONEncoder().encode(op).count) ?? 0
@@ -287,7 +306,7 @@ public actor SyncEngine {
             if !unsupported.isEmpty {
                 try? await store.acknowledge(unsupported.map { SyncAck(opId: $0, seq: nil, error: "unsupported by the server") })
             }
-            if chunk.isEmpty { if unsupported.count == rows.count { continue } else { return } }
+            if chunk.isEmpty { if !unsupported.isEmpty || heldNow > 0 { continue } else { return } }
             do {
                 try await store.markSent(chunk.map(\.opId))
                 let now = ContinuousClock.now
@@ -298,7 +317,7 @@ public actor SyncEngine {
                 // The socket is going away; these rows stay in flight and go again on reconnect.
                 return
             }
-            if chunk.count + unsupported.count == rows.count { return }
+            if chunk.count + unsupported.count + heldNow == rows.count { return }
         }
     }
 }

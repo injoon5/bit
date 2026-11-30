@@ -52,7 +52,7 @@ import Testing
             "parentId": .null, "sortKey": .string(page.sortKey), "kind": .string("note"), "body": .string("# Draft\n"),
             "icon": .null, "iconColor": .null, "font": .null, "width": .null, "printTemplate": .null, "pinned": .bool(false),
             "createdAt": .number((page.createdAt.timeIntervalSince1970 * 1000).rounded()), "trashedAt": .null,
-            "dailyDate": .null, "schema": .null, "views": .null, "share": .null, "propOrder": .null,
+            "dailyDate": .null, "schema": .null, "views": .null, "share": .null, "propOrder": .null, "query": .null,
         ])
         func nextOp(_ change: () async throws -> Void) async throws -> [String: JSONValue] {
             try await store.markSent(store.outbox().map(\.opId))

@@ -96,7 +96,7 @@ public actor Store {
             try page.insert(tx.db)
         }
         try enqueue(entity: "page", id: page.id, fields: changed, tx: tx)
-        if old?.body != page.body { try reindex(page, db: tx.db) }
+        try reindexAfterChange(page, old: old, db: tx.db)
     }
 
     /// Appends an op, merging it into the newest unsent op for the same entity
@@ -135,17 +135,87 @@ public actor Store {
             try db.execute(sql: "INSERT INTO page_search(rowid, noSpace, choseong) VALUES (?, ?, ?)",
                            arguments: [rowid, forms.noSpace, forms.choseong])
         }
-        try db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [page.id])
         try db.execute(sql: "DELETE FROM task WHERE pageId = ?", arguments: [page.id])
         let (links, tasks) = PageText.index(page.body)
-        for l in links {
-            try db.execute(sql: "INSERT INTO link(sourceId, target, kind, line, context) VALUES (?, ?, ?, ?, ?)",
-                           arguments: [page.id, l.target, l.kind.rawValue, l.line, l.context])
-        }
+        try writeLinks(page, bodyLinks: links, db: db)
         for t in tasks {
             try db.execute(sql: "INSERT INTO task(pageId, line, text, due, checked, repeats) VALUES (?, ?, ?, ?, ?, ?)",
                            arguments: [page.id, t.line, t.text, t.due, t.checked, t.repeats])
         }
+    }
+
+    /// What a saved change needs indexed again: a new body everything; new
+    /// properties the links they make (page links, Tags, M6-5/M6-6); a
+    /// collection's renamed or retyped link or Tags column its rows' links.
+    static func reindexAfterChange(_ page: Page, old: Page?, db: Database) throws {
+        if old?.body != page.body {
+            try reindex(page, db: db)
+        } else if let old, old.props != page.props, mayLink(old.props) || mayLink(page.props) {
+            try reindexLinks(page, db: db)
+        }
+        if page.kind == .collection, let old, linkColumns(old.schema) != linkColumns(page.schema) {
+            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND props != '{}'", arguments: [page.id]) {
+                try reindexLinks(row, db: db)
+            }
+        }
+    }
+
+    /// The link index of one page (body and properties), without the rest.
+    static func reindexLinks(_ page: Page, db: Database) throws {
+        try writeLinks(page, bodyLinks: PageText.index(page.body).links, db: db)
+    }
+
+    private static func writeLinks(_ page: Page, bodyLinks: [PageText.LinkRef], db: Database) throws {
+        try db.execute(sql: "DELETE FROM link WHERE sourceId = ?", arguments: [page.id])
+        var schema: [PropDef]?
+        if !page.props.isEmpty, let parent = page.parentId,
+           let row = try Row.fetchOne(db, sql: "SELECT kind, schema FROM page WHERE id = ?", arguments: [parent]),
+           row["kind"] as String? == PageKind.collection.rawValue {
+            schema = (row["schema"] as String?).flatMap { try? JSONDecoder().decode([PropDef].self, from: Data($0.utf8)) } ?? []
+        }
+        for l in bodyLinks + propertyLinks(page.props, schema: schema) {
+            try db.execute(sql: "INSERT INTO link(sourceId, target, kind, line, context) VALUES (?, ?, ?, ?, ?)",
+                           arguments: [page.id, l.target, l.kind.rawValue, l.line, l.context])
+        }
+    }
+
+    /// Links a page's properties make: each page a page-link property points
+    /// to (kind `page`, a negative line, the property's name as context, so
+    /// backlinks can say which), and each Tags value (kind `tag`). `schema`:
+    /// a row's columns (values read as their type, named by them).
+    static func propertyLinks(_ props: [String: PropValue], schema: [PropDef]?) -> [PageText.LinkRef] {
+        var out: [PageText.LinkRef] = []
+        var line = -1
+        let defs = schema.map { Dictionary($0.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a }) }
+        for (key, stored) in props.sorted(by: { $0.key < $1.key }) {
+            let def = defs?[key]
+            if defs != nil && def == nil { continue }     // a value the schema doesn't show
+            let name = def?.name ?? key
+            let v = def.map { stored.coerced(to: $0.type) } ?? stored
+            if v.type == .page {
+                var seen = Set<String>()
+                for ref in v.pageRefs where seen.insert(ref.id).inserted {
+                    out.append(.init(target: ref.id, kind: .page, line: line, context: name))
+                }
+                line -= 1
+            } else if PageTags.isTagsProperty(name) {
+                var seen = Set<String>()
+                for t in PageTags.values(v) where seen.insert(t.lowercased()).inserted {
+                    out.append(.init(target: t.lowercased(), kind: .tag, line: -1, context: t))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Properties that may make links (a page link, a multi-select that may be Tags).
+    private static func mayLink(_ props: [String: PropValue]) -> Bool {
+        props.contains { $0.value.type == .page || $0.value.type == .multiSelect || PageTags.isTagsProperty($0.key) }
+    }
+
+    /// A schema's columns that make links, as what matters for the index.
+    private static func linkColumns(_ schema: [PropDef]?) -> [String] {
+        (schema ?? []).filter { $0.type == .page || PageTags.isTagsProperty($0.name) }.map { "\($0.key)\u{0}\($0.name)\u{0}\($0.type.rawValue)" }
     }
 
     static func fetch(_ id: String, _ db: Database) throws -> Page {
@@ -542,7 +612,7 @@ public actor Store {
 
     public nonisolated func pagesForExport() -> [Page] {
         (try? pool.read { db in
-            try Page.fetchAll(db, sql: "SELECT * FROM page WHERE trashedAt IS NULL AND kind != 'template' ORDER BY sortKey, id")
+            try Page.fetchAll(db, sql: "SELECT * FROM page WHERE trashedAt IS NULL AND kind NOT IN ('template', 'search') ORDER BY sortKey, id")
         }) ?? []
     }
 
@@ -564,15 +634,31 @@ public actor Store {
     /// syllable initials, both through the `page_search` shadow index.
     /// Title hits first, then recent.
     public nonisolated func search(_ query: String, limit: Int = 50) -> [SearchResult] {
-        let terms = PageText.nfc(query).split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
-        guard !terms.isEmpty else { return [] }
+        (try? pool.read { db in try Self.search(query, limit: limit, db: db) }) ?? []
+    }
+
+    /// `search` in one read (a saved search's live results observe it, M6-8).
+    static func search(_ query: String, limit: Int, db: Database) throws -> [SearchResult] {
+        let all = PageText.nfc(query).split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
+        // `#tag` (M6-6): the inline tag or a Tags property value (any case; `#a` also finds `#a/b`).
+        let tags = all.filter { $0.hasPrefix("#") && $0.count > 1 }.map { String($0.dropFirst()).lowercased() }
+        let terms = all.filter { !$0.hasPrefix("#") }
+        guard !terms.isEmpty || !tags.isEmpty else { return [] }
         func like(_ t: String) -> String {
             "%" + t.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
                 .replacingOccurrences(of: "_", with: "\\_") + "%"
         }
         var long: [String] = []
-        var conditions = ["page.trashedAt IS NULL", "page.kind != 'template'"]
+        var conditions = ["page.trashedAt IS NULL", "page.kind NOT IN ('template', 'search')"]
         var args: [any DatabaseValueConvertible] = []
+        var tagConditions: [String] = []
+        var tagArgs: [any DatabaseValueConvertible] = []
+        for t in tags {
+            tagConditions.append("page.id IN (SELECT sourceId FROM link WHERE kind = 'tag' AND (target = ? OR substr(target, 1, ?) = ?))")
+            tagArgs += [t, t.unicodeScalars.count + 1, t + "/"]
+        }
+        conditions += tagConditions
+        args += tagArgs
         for t in terms {
             if PageText.isChoseong(t) {
                 conditions.append("page.rowid IN (SELECT rowid FROM page_search_fts WHERE choseong LIKE ?)")
@@ -596,18 +682,15 @@ public actor Store {
             args.insert(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "), at: 0)
         }
         sql += " WHERE " + conditions.joined(separator: " AND ") + " ORDER BY page.updatedAt DESC LIMIT 400"
-        let rows: [(String, String, String)] = (try? pool.read { db in
-            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { ($0["id"], $0["body"], $0["title"]) }
-        }) ?? []
+        let rows: [(String, String, String)] = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { ($0["id"], $0["body"], $0["title"]) }
         // Property values match too (M4, 3-4): every term somewhere in the page's properties.
-        let propRows: [(String, String, String, String)] = (try? pool.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT id, body, title, props FROM page WHERE trashedAt IS NULL AND kind != 'template' AND props != '{}'
-                  AND \(terms.map { _ in "lower(props) LIKE ? ESCAPE '\\'" }.joined(separator: " AND "))
+        let propRows: [(String, String, String, String)] = terms.isEmpty ? [] : try Row.fetchAll(db, sql: """
+                SELECT id, body, title, props FROM page WHERE trashedAt IS NULL AND kind NOT IN ('template', 'search') AND props != '{}'
+                  AND \((terms.map { _ in "lower(props) LIKE ? ESCAPE '\\'" } + tagConditions.map { $0.replacingOccurrences(of: "page.id", with: "id") })
+                        .joined(separator: " AND "))
                 ORDER BY updatedAt DESC LIMIT 100
-                """, arguments: StatementArguments(terms.map(like))).map { ($0["id"], $0["body"], $0["title"], $0["props"]) }
-        }) ?? []
-        let summaries = Dictionary(summaries().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                """, arguments: StatementArguments(terms.map(like) + tagArgs)).map { ($0["id"], $0["body"], $0["title"], $0["props"]) }
+        let summaries = Dictionary(try fetchSummaries(db).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var results: [SearchResult] = []
         var seen = Set(rows.map(\.0))
         for (id, _, title, json) in propRows where !seen.contains(id) {
@@ -615,16 +698,16 @@ public actor Store {
             seen.insert(id)
             // The snippet names the matching property: "Author: 한강".
             let props = (try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8))) ?? [:]
-            let schema = self.schema(forRow: id)
+            let schema = try schema(forRow: id, db: db)
             let hit = props.first { _, v in terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
             let name = hit.map { k, _ in schema?.first { $0.key == k }?.name ?? k }
             let snippet = hit.map { "\(name!): \($0.value.display)" } ?? ""
-            results.append(SearchResult(summary: s, snippet: snippet, titleMatch: terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))
+            results.append(SearchResult(summary: s, snippet: snippet, titleMatch: !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))
         }
         for (id, body, title) in rows {
             guard let s = summaries[id] else { continue }
-            let titleMatch = terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }
-            let snippet = titleMatch ? "" : PageText.snippet(body, matching: terms.max(by: { $0.count < $1.count }) ?? "")
+            let titleMatch = !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }
+            let snippet = titleMatch ? "" : PageText.snippet(body, matching: terms.max(by: { $0.count < $1.count }) ?? tags.first.map { "#" + $0 } ?? "")
             results.append(SearchResult(summary: s, snippet: snippet, titleMatch: titleMatch))
         }
         // Stable: title matches first, otherwise keep recency.
@@ -715,22 +798,29 @@ extension Store {
         observe({ db in try Page.fetchOne(db, key: id) }, onChange: onChange)
     }
 
-    /// Pages linking to `id`, plus pages mentioning `date` (for daily notes).
+    /// Pages linking to `id` (in their text or a page-link property, M6-5),
+    /// plus pages mentioning `date` (for daily notes).
     @MainActor
     public func observeBacklinks(_ id: String, date: String?, _ onChange: @escaping @MainActor ([Backlink]) -> Void) -> StoreObservation {
-        observe({ db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT \(Self.summaryColumns("p")),
-                       l.context, l.line
-                FROM link l JOIN page p ON p.id = l.sourceId
-                WHERE p.trashedAt IS NULL AND p.id != ? AND p.kind != 'template'
-                  AND ((l.kind = 'page' AND l.target = ?) OR (l.kind = 'date' AND l.target = ?))
-                ORDER BY p.updatedAt DESC, l.line
-                """, arguments: [id, id, date ?? "\u{0}"])
-            return try rows.map { row in
-                Backlink(source: try PageSummary(row: row), context: row["context"], line: row["line"])
-            }
-        }, onChange: onChange)
+        observe({ db in try Self.fetchBacklinks(id, date: date, db) }, onChange: onChange)
+    }
+
+    public nonisolated func backlinks(_ id: String, date: String? = nil) -> [Backlink] {
+        (try? pool.read { db in try Self.fetchBacklinks(id, date: date, db) }) ?? []
+    }
+
+    static func fetchBacklinks(_ id: String, date: String?, _ db: Database) throws -> [Backlink] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT \(Self.summaryColumns("p")),
+                   l.context, l.line
+            FROM link l JOIN page p ON p.id = l.sourceId
+            WHERE p.trashedAt IS NULL AND p.id != ? AND p.kind != 'template'
+              AND ((l.kind = 'page' AND l.target = ?) OR (l.kind = 'date' AND l.target = ?))
+            ORDER BY p.updatedAt DESC, l.line
+            """, arguments: [id, id, date ?? "\u{0}"])
+        return try rows.map { row in
+            Backlink(source: try PageSummary(row: row), context: row["context"], line: row["line"])
+        }
     }
 
     /// Recently edited pages (not daily notes), with a preview.
@@ -747,10 +837,14 @@ extension Store {
         }, onChange: onChange)
     }
 
-    /// Rows waiting in the outbox (the Mac holds off App Nap while any are unsent).
+    /// Rows waiting in the outbox (the Mac holds off App Nap while any are
+    /// unsent), not counting those held for a server feature (M6).
     @MainActor
     public func observeOutboxCount(_ onChange: @escaping @MainActor (Int) -> Void) -> StoreObservation {
-        observe({ db in try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0 }, onChange: onChange)
+        observe({ db in
+            let held = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.heldKey]).flatMap(Int.init) ?? 0
+            return max(0, (try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0) - held)
+        }, onChange: onChange)
     }
 
     /// Tops of trashed subtrees, newest first.

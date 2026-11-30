@@ -8,8 +8,12 @@ public enum PageKind: String, Codable, Sendable, CaseIterable {
     case daily
     /// M4: a page whose children share a schema.
     case collection
-    /// The editable daily template (D17). Never shown in the tree.
+    /// The editable daily template (D17), or a collection's row template
+    /// (M6-4, its parent the collection). Never shown in the tree.
     case template
+    /// A saved search (M6-8): its title is the name, `query` the search.
+    /// Top level, kept out of the Pages tree.
+    case search
 
     /// The SF Symbol used when the page has no icon of its own (Q-P).
     public var defaultSymbol: String {
@@ -18,6 +22,7 @@ public enum PageKind: String, Codable, Sendable, CaseIterable {
         case .daily: "calendar"
         case .collection: "square.grid.2x2"
         case .template: "doc.badge.gearshape"
+        case .search: "magnifyingglass"
         }
     }
 }
@@ -82,6 +87,8 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     /// A loose page's property keys in the order you dragged them (3-2);
     /// nil = name order. Synced as one field.
     public var propOrder: [String]? = nil
+    /// A saved search's query (M6-8), in the search's own syntax (words, `#tags`).
+    public var query: String? = nil
 
     public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }
@@ -146,10 +153,13 @@ public struct RecentPage: Sendable, Hashable, Identifiable {
 /// A page that links to another page (or mentions a date).
 public struct Backlink: Sendable, Hashable, Identifiable {
     public var source: PageSummary
-    /// The linking line, as plain text.
+    /// The linking line, as plain text; for a link from a property (M6-5), the property's name.
     public var context: String
+    /// The line in the source's body; negative for a property's link.
     public var line: Int
     public var id: String { "\(source.id):\(line)" }
+    /// The name of the page-link property that links here (M6-5), nil for a link in the text.
+    public var property: String? { line < 0 ? context : nil }
 }
 
 /// A task line, indexed from page bodies (PLAN §3: `- [ ] text @date`).

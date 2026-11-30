@@ -19,7 +19,8 @@ const ID = /^[A-Za-z0-9_:.-]{1,80}$/;
 const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   parentId: (v) => v === null || (typeof v === "string" && ID.test(v)),
   sortKey: (v) => typeof v === "string" && v.length <= 200,
-  kind: (v) => v === "note" || v === "daily" || v === "collection" || v === "template",
+  // M6: `search`, a saved search (feature `searches`).
+  kind: (v) => v === "note" || v === "daily" || v === "collection" || v === "template" || v === "search",
   body: (v) => typeof v === "string",
   icon: (v) => v === null || (typeof v === "string" && v.length <= 100),
   iconColor: (v) => v === null || (typeof v === "string" && v.length <= 40),
@@ -37,6 +38,8 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   share: (v) => v === null || (typeof v === "string" && SHARE_FIELD.test(v)),
   // M5: a loose page's property order (3-2).
   propOrder: (v) => v === null || (Array.isArray(v) && v.length <= 200 && v.every((k) => typeof k === "string" && k.length <= 80)),
+  // M6: a saved search's query (feature `searches`).
+  query: (v) => v === null || (typeof v === "string" && v.length <= 2_000),
 };
 
 /** `snapshot:<slug>` / `live:<slug>`: a random 22-character slug, or one you set (3–64 of letters, digits, `-`). */
@@ -45,7 +48,8 @@ const SHARE_FIELD = /^(snapshot|live):[A-Za-z0-9](?:[A-Za-z0-9-]{1,62}[A-Za-z0-9
 
 /** A property (M4): one field per key, `props.<key>` = `{type, value}` or null (removed). */
 const PROP_KEY = /^props\.[^\u0000-\u001f]{1,80}$/;
-const PROP_TYPES = new Set(["text", "number", "date", "select", "multi", "checkbox", "url"]);
+// M6: `page`, a page link: an array of `[[Title|p:id]]` strings (feature `pageLinks`).
+const PROP_TYPES = new Set(["text", "number", "date", "select", "multi", "checkbox", "url", "page"]);
 function validProp(v: unknown): boolean {
   if (v === null) return true;
   if (typeof v !== "object" || Array.isArray(v)) return false;
@@ -54,7 +58,7 @@ function validProp(v: unknown): boolean {
 }
 
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder"];
+export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches"];
 
 /**
  * A conflict's losing version (M3): its own entity, written once, so every

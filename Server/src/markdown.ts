@@ -474,22 +474,51 @@ export function yamlValue(v: PropValue): string {
 
 const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-/** `FractionalIndex.between`: a key strictly between `a` and `b` (null = open end). */
-export function between(a: string | null, b: string | null): string {
-  return midpoint(a ?? "", b);
+function digitValue(c: string): number {
+  const v = DIGITS.indexOf(c);
+  if (v < 0) throw new Error("sort key: not a key digit");
+  return v;
 }
 
-function midpoint(a: string, b: string | null): string {
-  if (b !== null) {
-    let n = 0;
-    while (n < b.length && (n < a.length ? a[n] : "0") === b[n]) n++;
-    if (n > 0) return b.slice(0, n) + midpoint(a.slice(Math.min(n, a.length)), b.slice(n));
+/** `FractionalIndex.between`: a key strictly between `a` and `b` (null = open end). Appends grow with the log of the list. */
+export function between(a: string | null, b: string | null): string {
+  return b === null ? after(a ?? "") : midpoint(a ?? "", b);
+}
+
+/** `FractionalIndex.after`: `a`'s leading z's, then its next digits (1 to 4 as the z's grow) plus one. */
+function after(a: string): string {
+  let h = 0;
+  while (h < a.length && a[h] === "z") h++;
+  const width = Math.min(h + 1, 4);
+  if (h === a.length) return h === 0 ? "V" : a + "0".repeat(width - 1) + "1";
+  const t = a.slice(h, h + width).padEnd(width, "0").split("");
+  for (let i = t.length - 1; ; i--) {
+    const v = digitValue(t[i]) + 1;
+    if (v < DIGITS.length) { t[i] = DIGITS[v]; break; }
+    t[i] = "0";
   }
-  const da = a === "" ? 0 : DIGITS.indexOf(a[0]);
-  const db = b === null ? DIGITS.length : b === "" ? DIGITS.length : DIGITS.indexOf(b[0]);
-  if (db - da > 1) return DIGITS[Math.floor((da + db) / 2)];
-  if (b !== null && b.length > 1) return b[0];
-  return DIGITS[da] + midpoint(a.slice(1), null);
+  while (t[t.length - 1] === "0") t.pop();
+  return a.slice(0, h) + t.join("");
+}
+
+/** `FractionalIndex.midpoint`, one digit at a time. */
+function midpoint(a: string, bIn: string): string {
+  let out = "";
+  let b: string | null = bIn;
+  while (true) {
+    if (b !== null) {
+      let n = 0;
+      while (n < b.length && (n < a.length ? a[n] : "0") === b[n]) n++;
+      if (n > 0) { out += b.slice(0, n); a = a.slice(Math.min(n, a.length)); b = b.slice(n); continue; }
+    }
+    const da = a === "" ? 0 : digitValue(a[0]);
+    const db = b === null || b === "" ? DIGITS.length : digitValue(b[0]);
+    if (db - da > 1) return out + DIGITS[Math.floor((da + db) / 2)];
+    if (b !== null && b.length > 1) return out + b[0];
+    out += DIGITS[da];
+    a = a.slice(1);
+    b = null;
+  }
 }
 
 // MARK: - Ids (PageID)

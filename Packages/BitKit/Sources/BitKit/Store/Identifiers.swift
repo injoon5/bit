@@ -80,13 +80,23 @@ public enum PageID {
 /// Fractional indexing for sibling order (PLAN §2 `sortKey`). Keys are base-62
 /// strings that sort with plain byte comparison (Swift, SQLite, the server),
 /// and there is always room between two keys, so a move writes one row.
+///
+/// Any string of these digits not ending in `0` is a key, and every key ever
+/// made stays valid: old and new builds both read any key and make one
+/// strictly between their bounds, so their keys interleave. Appends step a
+/// key's digits after its leading `z`s (one digit with none, then two, three
+/// and four as the run of `z`s grows), so a long list's keys grow with the
+/// log of its length: 5,000 appends end at 5 characters (halving the room
+/// left reached 834, perf audit). `Server/src/markdown.ts` is the same.
 public enum FractionalIndex {
-    static let digits = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    static let digits = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".utf8)
+    private static let zero = digits[0], top = digits[digits.count - 1]
 
     /// A key strictly between `a` and `b` (`nil` = open end). Requires `a < b`.
     public static func between(_ a: String?, _ b: String?) -> String {
-        if let a, let b { precondition(a < b, "FractionalIndex.between: \(a) !< \(b)") }
-        return midpoint(Array(a ?? ""), b.map(Array.init))
+        guard let b else { return after(Array((a ?? "").utf8)) }
+        if let a { precondition(a < b, "FractionalIndex.between: \(a) !< \(b)") }
+        return midpoint(Array((a ?? "").utf8), Array(b.utf8))
     }
 
     /// `n` increasing keys after `a` (for appending several siblings).
@@ -97,23 +107,69 @@ public enum FractionalIndex {
         return keys
     }
 
-    private static func index(_ c: Character) -> Int { digits.firstIndex(of: c)! }
+    private static let values: [Int] = {
+        var t = [Int](repeating: -1, count: 256)
+        for (i, d) in digits.enumerated() { t[Int(d)] = i }
+        return t
+    }()
 
-    private static func midpoint(_ a: [Character], _ b: [Character]?) -> String {
-        if let b {
-            // Shared prefix (with a padded by "0").
-            var n = 0
-            while n < b.count, (n < a.count ? a[n] : "0") == b[n] { n += 1 }
-            if n > 0 {
-                return String(b[0..<n]) + midpoint(Array(a.dropFirst(min(n, a.count))), Array(b.dropFirst(n)))
+    private static func value(_ c: UInt8) -> Int {
+        let v = values[Int(c)]
+        precondition(v >= 0, "FractionalIndex: not a key digit")
+        return v
+    }
+
+    /// The next key after `a` at the end of a list: `a`'s leading `z`s, then
+    /// its next digits (as many as the `z`s allow, see above) plus one.
+    private static func after(_ a: [UInt8]) -> String {
+        var h = 0
+        while h < a.count, a[h] == top { h += 1 }
+        let width = min(h + 1, 4)
+        if h == a.count {
+            // Nothing after the z's: the first key of the next width.
+            if h == 0 { return "V" }
+            return String(decoding: a + [UInt8](repeating: zero, count: width - 1) + [digits[1]], as: UTF8.self)
+        }
+        // The digits after the z's (padded with 0 or cut to `width`) plus one; the first isn't z, so it never carries out.
+        var t = Array(a[h..<min(a.count, h + width)])
+        while t.count < width { t.append(zero) }
+        var i = t.count - 1
+        while true {
+            let v = value(t[i]) + 1
+            if v < digits.count { t[i] = digits[v]; break }
+            t[i] = zero
+            i -= 1
+        }
+        while t.last == zero { t.removeLast() }
+        return String(decoding: a[..<h] + t, as: UTF8.self)
+    }
+
+    /// The midpoint of `a` and `b` (`a < b`), one digit at a time (a loop: a
+    /// long shared prefix recursed once per character).
+    private static func midpoint(_ a: [UInt8], _ b: [UInt8]) -> String {
+        var out: [UInt8] = []
+        var ia = 0                                  // where `a` continues
+        var b: ArraySlice<UInt8>? = b[...]          // nil once only `a` bounds what's left
+        while true {
+            if let rest = b {
+                // Shared prefix (with a padded by "0").
+                var n = 0
+                while n < rest.count, (ia + n < a.count ? a[ia + n] : zero) == rest[rest.startIndex + n] { n += 1 }
+                if n > 0 {
+                    out += rest.prefix(n)
+                    ia = min(ia + n, a.count)
+                    b = rest.dropFirst(n)
+                    continue
+                }
             }
+            let da = ia < a.count ? value(a[ia]) : 0
+            let db = b.map { $0.isEmpty ? digits.count : value($0[$0.startIndex]) } ?? digits.count
+            if db - da > 1 { out.append(digits[(da + db) / 2]); break }
+            if let rest = b, rest.count > 1 { out.append(rest[rest.startIndex]); break }
+            out.append(digits[da])
+            ia = min(ia + 1, a.count)
+            b = nil
         }
-        let da = a.isEmpty ? 0 : index(a[0])
-        let db = b.map { $0.isEmpty ? digits.count : index($0[0]) } ?? digits.count
-        if db - da > 1 {
-            return String(digits[(da + db) / 2])
-        }
-        if let b, b.count > 1 { return String(b[0]) }
-        return String(digits[da]) + midpoint(Array(a.dropFirst()), nil)
+        return String(decoding: out, as: UTF8.self)
     }
 }

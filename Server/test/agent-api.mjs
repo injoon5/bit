@@ -230,7 +230,7 @@ check(statuses.slice(0, 59).every((s) => s === 200) && statuses[59] === 429, "60
 check((await tool(burst, "search", { query: "Burst" })).status === 200, "reads aren't rate limited");
 
 const ids = (await http("GET", "/api/agents", device)).json.agents;
-const writerId = ids.find((a) => a.name === "Test Writer").id;
+const writerId = writeMint.json.id;
 check((await http("DELETE", `/api/agents/${writerId}`, device)).status === 204, "revoke a token");
 const after = await tool(W, "search", { query: "x" });
 check(after.status === 401, "a revoked token is refused at once", after);

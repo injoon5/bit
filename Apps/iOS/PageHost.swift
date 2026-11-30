@@ -15,17 +15,51 @@ enum PageHost {
     /// attachments in Quick Look, tables in the table editor sheet.
     static func wire(_ textView: BitTextView, in screen: UIViewController, pageId: @escaping () -> String? = { nil },
                      openPage: @escaping (String) -> Void, openDate: @escaping (String) -> Void) {
+        // A heading link (M7-1): in this page, the caret goes to the heading;
+        // another page opens there (a page without that heading opens at its top).
+        let openHeading = { [weak screen, weak textView] (id: String, heading: String) in
+            guard let screen, let textView else { return }
+            if id == pageId() {
+                if !textView.revealHeading(heading) { textView.scrollToTop() }
+            } else if App.store.page(id) != nil {
+                let vc = PageRouter.controller(for: id)
+                (vc as? EditorViewController)?.startHeading = heading
+                screen.navigationController?.pushViewController(vc, animated: true)
+            }
+        }
         // A pasted or dropped `.md` file becomes a page (M6-7): a subpage of a
         // note, a row of a collection, top level from a daily note; its link goes in the text.
-        textView.importMarkdownFile = { provider in
+        textView.callbacks.importMarkdownFiles = { urls in
             let id = pageId()
             let kind = id.flatMap { App.store.summary($0)?.kind }
             let parent = kind == .note || kind == .collection ? id : nil
-            guard let page = await MarkdownImportPicker.importProviders([provider], parentId: parent).first else { return nil }
-            return PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title) + "\n"
+            return await MarkdownImportPicker.importFiles(urls, parentId: parent).map { page in
+                PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title)
+            }
         }
         textView.callbacks.openPage = openPage
-        textView.callbacks.openDate = openDate
+        // Touch and hold a link (M7-2): the page's start (at the heading for a
+        // heading link), read-only; Open, Copy Link.
+        textView.callbacks.openHeading = { id, heading in openHeading(id, heading) }
+        textView.linkMenu = { id, heading in
+            guard let s = App.store.summary(id) else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: {
+                PagePreviewController(pageId: id, start: true, heading: heading)
+            }, actionProvider: { _ in
+                UIMenu(children: [
+                    UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in
+                        if let heading { openHeading(id, heading) } else { openPage(id) }
+                    },
+                    UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+                        let title = s.displayTitle
+                        // A link inside this page keeps its short form (just the heading).
+                        let here = id == pageId()
+                        UIPasteboard.general.string = heading.map { PageLink.markdown(id: id, title: here ? nil : title, heading: $0) }
+                            ?? PageLink.markdown(id: id, title: title)
+                    },
+                ])
+            })
+        }
         // An inline #tag: the Library's search for it (M6-6).
         textView.callbacks.openTag = { [weak screen] tag in
             guard let nav = screen?.navigationController, let library = nav.viewControllers.first as? LibraryViewController else { return }
@@ -219,7 +253,12 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         self.textView = textView
         self.trigger = trigger
         // The create row lives in its own pinned button at the end of the row.
-        let (suggestions, create) = trigger.map { Completion.strip(for: $0, excluding: context(textView).pageId) } ?? ([], nil)
+        // `[[#` / `[[Page#` (M7-1): this page's headings as typed, not as last saved.
+        var headings: [PageHeading]?
+        if case .link(_, let query)? = trigger, Completion.headingQuery(query) != nil { headings = textView.headings }
+        let (suggestions, create) = trigger.map {
+            Completion.strip(for: $0, excluding: context(textView).pageId, currentHeadings: headings)
+        } ?? ([], nil)
         items = suggestions + (create.map { [$0] } ?? [])
         if isMade { bar.show(suggestions: suggestions, create: create) }
     }

@@ -436,7 +436,8 @@ final class CollectionViewController: UICollectionViewController {
         views += CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIMenu(title: view.title, options: .displayInline, children: views),
-            CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker), title: "Add Property"),
+            UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                                    children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
             UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
                 CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
             } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in

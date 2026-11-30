@@ -89,8 +89,13 @@ enum PageActions {
 /// The context menu preview: the real page, small and read-only (design 05).
 final class PagePreviewController: UIViewController {
     private let pageId: String
-    init(pageId: String) {
+    /// A link's preview (M7-2): the page's start (`PageStart`), from the heading for a heading link.
+    private let start: Bool
+    private let heading: String?
+    init(pageId: String, start: Bool = false, heading: String? = nil) {
         self.pageId = pageId
+        self.start = start || heading != nil
+        self.heading = heading
         super.init(nibName: nil, bundle: nil)
         preferredContentSize = CGSize(width: 360, height: 420)
     }
@@ -103,9 +108,14 @@ final class PagePreviewController: UIViewController {
         tv.automaticFullLayout = false
         tv.isEditable = false
         tv.isSelectable = false
-        tv.load(App.store.page(pageId)?.body ?? "")
+        let body = App.store.page(pageId)?.body ?? ""
+        tv.load(start ? PageStart(body: body, heading: heading, maxLines: 16).markdown : body)
         if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) { tv.setPage(font: font) }
+        tv.textContainerInset.bottom = 16
         view = tv
+        // A short page gets a short preview (up to the usual 420 pt), not a card of blank space.
+        let fit = tv.sizeThatFits(CGSize(width: preferredContentSize.width, height: .greatestFiniteMagnitude)).height
+        preferredContentSize.height = min(420, max(120, ceil(fit)))
     }
 }
 
@@ -130,6 +140,8 @@ extension UIViewController {
     /// and takes touches, so a change (the Aa sheet's font and width) shows
     /// on the page as you make it (B3).
     func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false) {
+        // An undimmed sheet leaves the page's keyboard up, over the sheet: put it away first.
+        if keepsPageLive { view.endEditing(true) }
         let nav = UINavigationController(rootViewController: root)
         if let sheet = nav.sheetPresentationController {
             let fit = UISheetPresentationController.Detent.Identifier("fit")

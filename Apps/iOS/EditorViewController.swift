@@ -20,6 +20,8 @@ final class EditorViewController: UIViewController {
     var startLine: Int?
     /// Tasks ▸ New Task: a new task line at the end, ready to type.
     var startNewTask = false
+    /// Opened from a heading link (M7-1): the caret at that heading's start.
+    var startHeading: String?
     private let properties = PropertiesGridView()
     /// Subpages under the text (M5-11): the drill-in is the page itself.
     private lazy var subpages = PageChildrenListView(pageId: pageId)
@@ -109,6 +111,10 @@ final class EditorViewController: UIViewController {
             startNewTask = false
             textView.startTaskAtEnd()
         }
+        if let heading = startHeading {
+            startHeading = nil
+            textView.revealHeading(heading)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -195,17 +201,25 @@ final class EditorViewController: UIViewController {
         textView.titleAccessoryHeight = properties.fittingHeight
     }
 
-    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9).
+    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9). Picking
+    /// one shows what restoring it changes, with Cancel and Restore (M7-6).
     private func revertMenu(_ pageId: String) -> UIMenu {
         let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
         let children: [UIMenuElement] = revisions.isEmpty
             ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
             : revisions.map { r in
                 UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
-                    Task { await self?.session?.revert(to: r.id) }
+                    self?.showRevision(r)
                 }
             }
         return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
+    }
+
+    func showRevision(_ r: Revision) {
+        session?.save()
+        RevisionSheet.present(r, current: textView.text, from: self) { [weak self] in
+            Task { await self?.session?.revert(to: r.id) }
+        }
     }
 
     private func configureItems(_ page: Page) {
@@ -223,7 +237,8 @@ final class EditorViewController: UIViewController {
                    content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                                  self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
                              },
-                             CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
+                             UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                                    children: CollectionSupport.uiMenu(self.properties.addMenu()).children),
                              UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection",
                                       image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.turnIntoCollection(page) }],
                    output: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in

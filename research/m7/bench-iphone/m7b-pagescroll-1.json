@@ -1,0 +1,17 @@
+{
+  "font" : "sfPro",
+  "pageScroll" : {
+    "contentHeight" : 6606,
+    "droppedFrames" : 194,
+    "droppedPct" : 11.699999999999999,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1458,
+    "maxMs" : 24.219999999999999,
+    "p50Ms" : 7.3399999999999999,
+    "p95Ms" : 15.5,
+    "p99Ms" : 19.050000000000001
+  },
+  "platform" : "iOS 27.3 iPhone",
+  "textKit1Fallbacks" : 0,
+  "textKit2" : true
+}

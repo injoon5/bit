@@ -106,7 +106,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         }
     }
 
-    private func run(_ q: String) {
+    func run(_ q: String) {
         // Tags (M6-6): `#` alone lists them all; `#ta` the ones starting so, above the pages.
         let tagQuery = q.hasPrefix("#") && !q.contains(" ") ? String(q.dropFirst()).lowercased() : nil
         tags = tagQuery.map { prefix in App.store.allTags().filter { prefix.isEmpty || $0.tag.lowercased().hasPrefix(prefix) && $0.tag.lowercased() != prefix } } ?? []

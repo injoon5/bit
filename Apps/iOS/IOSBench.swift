@@ -55,21 +55,35 @@ final class IOSBench {
     /// step's main-thread work (scroll, layout, and the drawing Core Animation
     /// commits), the way a frame pays for it. For pages with photos.
     private func pageScroll() async {
-        try? await Task.sleep(for: .seconds(2))          // images decoded and laid out first
+        // Images decoded and laid out first (`-BitBenchFirstScroll YES`: the first sweep starts
+        // right after the page opens, as a reader's first scroll does, audit).
+        let firstScroll = UserDefaults.standard.bool(forKey: "BitBenchFirstScroll")
+        try? await Task.sleep(for: firstScroll ? .milliseconds(300) : .seconds(2))
         var stats = FrameStats()
         stats.expected = 1.0 / 120
         let maxY = max(0, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom)
         let top = -tv.adjustedContentInset.top
-        for _ in 0..<3 {
+        var firstSweep = SweepTrack()
+        var firstSweepStats = FrameStats()
+        firstSweepStats.expected = 1.0 / 120
+        for pass in 0..<3 {
             for down in [true, false] {
-                stats.intervals += await sweepSteps(from: down ? top : maxY, to: { down ? maxY : top }, by: down ? 24 : -24) { y in
+                let steps = await sweepSteps(from: down ? top : maxY, to: { down ? maxY : top }, by: down ? 24 : -24) { y in
                     tv.contentOffset = CGPoint(x: 0, y: y)
                     tv.layoutIfNeeded()
                     CATransaction.flush()
+                    if pass == 0, down { firstSweep.record(height: tv.contentSize.height, y: y, maxY: maxY) }
                 }
+                stats.intervals += steps
+                if pass == 0, down { firstSweepStats.intervals = steps }
             }
         }
-        report.set("pageScroll", stats.summary.merging(["contentHeight": Int(tv.contentSize.height)]) { a, _ in a })
+        var summary = stats.summary
+        summary["contentHeight"] = Int(tv.contentSize.height)
+        summary["over8msSteps"] = stats.intervals.filter { $0 > 1.0 / 120 }.count
+        report.set("pageScroll", summary)
+        report.set("firstSweepDown", firstSweepStats.summary.merging(firstSweep.summary) { a, _ in a }
+            .merging(["afterOpenMs": firstScroll ? 300 : 2000]) { a, _ in a })
     }
 
     private func scrollSweep(key: String = "scrollSweep") async {
@@ -242,12 +256,20 @@ final class CollectionBench {
             let kind = LaunchOptions.current.collectionKind ?? .table
             let key = LaunchOptions.current.collectionGroup.flatMap { name in page.schema?.first { $0.name.lowercased() == name.lowercased() }?.key }
             var views = CollectionView.complete(page.views)
-            if let i = views.firstIndex(where: { $0.kind == kind }), views[i].group != key {
+            // `-BitBenchFiltered YES` (audit): two filters matched by Any, as the Mac's grouped bench.
+            let filters: [CollectionView.Filter] = !UserDefaults.standard.bool(forKey: "BitBenchFiltered") ? [] : [
+                page.schema?.first { $0.name == "Status" }.map { .init(key: $0.key, op: .isNot, value: "Gone") },
+                page.schema?.first { $0.name == "Pages" }.map { .init(key: $0.key, op: .greaterThan, value: "0") },
+            ].compactMap { $0 }
+            if let i = views.firstIndex(where: { $0.kind == kind }), views[i].group != key || views[i].filters != filters {
                 views[i].group = key
+                views[i].filters = filters
+                views[i].match = .any
                 try? await App.store.setViews(id, views)
             }
         }
         let grouped = LaunchOptions.current.collectionGroup
+        let filtered = UserDefaults.standard.bool(forKey: "BitBenchFiltered")
         let t0 = CACurrentMediaTime()
         let vc = CollectionViewController(collectionId: id)
         library.navigationController?.pushViewController(vc, animated: false)
@@ -268,8 +290,49 @@ final class CollectionBench {
         benchLog("collection text height change, \(rows) rows, \(view): relayout \(String(format: "%.1f", relayoutMs)) ms")
         tv.selectedRange = NSRange(location: end, length: (line as NSString).length)
         tv.deleteBackward()
-        report.set("collection", ["rows": rows, "view": view, "groupedBy": grouped ?? "none",
-                                  "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs)])
+        tv.resignFirstResponder()
+        try? await Task.sleep(for: .milliseconds(500))
+
+        // Audit: the main-thread work per 40 pt step down the whole view (rows made, laid out, drawn).
+        let cv: UICollectionView = vc.collectionView
+        cv.contentOffset.y = -cv.adjustedContentInset.top
+        cv.layoutIfNeeded()
+        var work = FrameStats()
+        work.expected = 1.0 / 120
+        let bottom = { max(-cv.adjustedContentInset.top, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom) }
+        work.intervals = await sweepSteps(from: cv.contentOffset.y, to: { bottom() }, by: 40, yieldEvery: 8) { y in
+            cv.contentOffset = CGPoint(x: cv.contentOffset.x, y: y)
+            cv.layoutIfNeeded()
+            CATransaction.flush()
+        }
+        var sweep = work.summary
+        sweep["over8msSteps"] = work.intervals.filter { $0 > 1.0 / 120 }.count
+        sweep["contentHeight"] = Int(cv.contentSize.height)
+        cv.contentOffset.y = -cv.adjustedContentInset.top
+        try? await Task.sleep(for: .milliseconds(500))
+
+        // Audit: a cell edit's round trip, a row's Author written to the store until the screen has
+        // applied the refresh and drawn it (three edits).
+        var edits: [[String: Any]] = []
+        if let rowId = App.store.collectionRows(id).first?.id,
+           let author = App.store.page(id)?.schema?.first(where: { $0.name == "Author" })?.key {
+            for n in 0..<3 {
+                var applied: CFTimeInterval?
+                vc.onApply = { applied = CACurrentMediaTime() }
+                let e0 = CACurrentMediaTime()
+                try? await App.store.setProp(rowId, key: author, .text("Edited author \(n)"))
+                let storeMs = (CACurrentMediaTime() - e0) * 1000
+                while applied == nil, CACurrentMediaTime() - e0 < 3 { await frames(1) }
+                let appliedMs = ((applied ?? CACurrentMediaTime()) - e0) * 1000
+                await frames(1)
+                edits.append(["storeMs": round1(storeMs), "toAppliedMs": round1(appliedMs), "toFrameMs": round1((CACurrentMediaTime() - e0) * 1000)])
+                vc.onApply = nil
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+        report.set("collection", ["rows": rows, "view": view, "groupedBy": grouped ?? "none", "filtered": filtered,
+                                  "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs),
+                                  "sweepStepWork": sweep, "cellEdit": edits])
         report.emit()
     }
 }

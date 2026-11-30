@@ -36,10 +36,19 @@ enum LaunchHooks {
             await ScreenBench.searchDismiss(library: library)
             return true
         }
+        // `search` and `memory` (the optimization audit) on 5,000 pages; `launch` runs after the first screen.
+        if o.bench.contains("search") {
+            await AuditBench.search(library: library)
+            return true
+        }
+        if o.bench.contains("memory") {
+            await AuditBench.memory(library: library)
+            return true
+        }
         // `pagescroll` measures the page `-BitPage` names (after the usual
         // launch, see `afterLaunch`); the other benchmarks and the export use the
         // sample text, detached from today's page as on the Mac.
-        guard (!o.bench.isEmpty && !o.bench.contains("pagescroll")) || o.exportPDF != nil,
+        guard (!o.bench.isEmpty && !o.bench.contains("pagescroll") && !o.bench.contains("launch")) || o.exportPDF != nil,
               let today = try? await App.store.dailyPage(DailyNotes.today()) else { return false }
         let editor = EditorViewController(pageId: today.id)
         library.navigationController?.pushViewController(editor, animated: false)
@@ -63,6 +72,7 @@ enum LaunchHooks {
         guard !shown else { return }
         shown = true
         let o = options
+        if o.bench.contains("launch") { return await AuditBench.launch(library: library) }
         if !o.bench.isEmpty, let editor = library.navigationController?.topViewController as? EditorViewController {
             runBench(on: editor)
         }

@@ -1,0 +1,8 @@
+{
+  "launch" : {
+    "footprintMB" : 92,
+    "processStartToFirstFrameMs" : 6935.1999999999998,
+    "screen" : "EditorViewController (161 chars)"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

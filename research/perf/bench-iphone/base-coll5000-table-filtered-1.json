@@ -1,0 +1,40 @@
+{
+  "collection" : {
+    "cellEdit" : [
+      {
+        "storeMs" : 264,
+        "toAppliedMs" : 274.19999999999999,
+        "toFrameMs" : 402.60000000000002
+      },
+      {
+        "storeMs" : 274.19999999999999,
+        "toAppliedMs" : 278.19999999999999,
+        "toFrameMs" : 412.89999999999998
+      },
+      {
+        "storeMs" : 286.30000000000001,
+        "toAppliedMs" : 290.10000000000002,
+        "toFrameMs" : 418.60000000000002
+      }
+    ],
+    "filtered" : true,
+    "groupedBy" : "none",
+    "openToAppearedMs" : 455.30000000000001,
+    "rows" : 2889,
+    "sweepStepWork" : {
+      "contentHeight" : 127370,
+      "droppedFrames" : 34,
+      "droppedPct" : 1.1000000000000001,
+      "expectedMs" : 8.3300000000000001,
+      "frames" : 3168,
+      "maxMs" : 30.280000000000001,
+      "over8msSteps" : 2415,
+      "p50Ms" : 8.9600000000000009,
+      "p95Ms" : 10.48,
+      "p99Ms" : 12.02
+    },
+    "textHeightRelayoutMs" : 3.3999999999999999,
+    "view" : "table"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

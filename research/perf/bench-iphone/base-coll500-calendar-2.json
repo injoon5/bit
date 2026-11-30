@@ -1,0 +1,40 @@
+{
+  "collection" : {
+    "cellEdit" : [
+      {
+        "storeMs" : 84.900000000000006,
+        "toAppliedMs" : 64.5,
+        "toFrameMs" : 85.700000000000003
+      },
+      {
+        "storeMs" : 71.099999999999994,
+        "toAppliedMs" : 71.099999999999994,
+        "toFrameMs" : 88.700000000000003
+      },
+      {
+        "storeMs" : 79.200000000000003,
+        "toAppliedMs" : 79.200000000000003,
+        "toFrameMs" : 99
+      }
+    ],
+    "filtered" : false,
+    "groupedBy" : "none",
+    "openToAppearedMs" : 205.09999999999999,
+    "rows" : 500,
+    "sweepStepWork" : {
+      "contentHeight" : 772,
+      "droppedFrames" : 1,
+      "droppedPct" : 25,
+      "expectedMs" : 8.3300000000000001,
+      "frames" : 3,
+      "maxMs" : 17.239999999999998,
+      "over8msSteps" : 1,
+      "p50Ms" : 1.9299999999999999,
+      "p95Ms" : 17.239999999999998,
+      "p99Ms" : 17.239999999999998
+    },
+    "textHeightRelayoutMs" : 2.5,
+    "view" : "calendar"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

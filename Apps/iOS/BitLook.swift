@@ -17,11 +17,22 @@ enum BitLook {
     /// The square box the editor draws for `- [ ]` / `- [x]`: rounded,
     /// a hairline in the tertiary color, or filled with the tint and checked.
     /// Light and dark variants in one asset, so it follows the appearance.
+    /// Drawn once per look and size (a footer or Tasks list of 200 tasks drew 400 images).
     static func taskBox(checked: Bool, size: CGFloat = bodySize) -> UIImage {
+        let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
+        let key = TaskBoxKey(checked: checked, size: size, scale: scale)
+        let asset = taskBoxes[key] ?? makeTaskBox(checked: checked, size: size, scale: scale)
+        taskBoxes[key] = asset
+        return asset.image(with: UITraitCollection.current).withRenderingMode(.alwaysOriginal)
+    }
+
+    private struct TaskBoxKey: Hashable { let checked: Bool; let size: CGFloat; let scale: CGFloat }
+    private static var taskBoxes: [TaskBoxKey: UIImageAsset] = [:]
+
+    private static func makeTaskBox(checked: Bool, size: CGFloat, scale: CGFloat) -> UIImageAsset {
         let side = EditorMetrics.taskBoxSide(size: size)
         let canvas = CGSize(width: side + 2, height: side + 2)
         let asset = UIImageAsset()
-        let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
         for style in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection { $0.userInterfaceStyle = style; $0.displayScale = scale }
             let format = UIGraphicsImageRendererFormat(for: traits)
@@ -32,7 +43,7 @@ enum BitLook {
             }
             asset.register(image, with: traits)
         }
-        return asset.image(with: UITraitCollection.current).withRenderingMode(.alwaysOriginal)
+        return asset
     }
 }
 

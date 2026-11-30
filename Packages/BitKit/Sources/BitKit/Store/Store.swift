@@ -855,10 +855,12 @@ private final class DailyObservation: Sendable {
 extension Store {
 
     /// `fetch` now and after every change to what it read, on the main actor.
+    /// With `immediately` false, the first fetch runs off the main thread and
+    /// arrives a moment later (a screen draws first, perf audit).
     @MainActor
-    func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
+    func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T, immediately: Bool = true,
                                           onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
-        let c = start(fetch, onChange: onChange)
+        let c = start(fetch, immediately: immediately, onChange: onChange)
         return StoreObservation { c.cancel() }
     }
 
@@ -867,12 +869,13 @@ extension Store {
     /// no screen has to subscribe again at midnight.
     @MainActor
     func observeDaily<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database, _ today: String) throws -> T,
+                                               immediately: Bool = true,
                                                onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
         let daily = DailyObservation()
         let begin: @MainActor @Sendable (DailyObservation) -> Void = { [self] daily in
             let today = DailyNotes.today()
             daily.running.withLock { $0 = nil }
-            let c = start({ db in try fetch(db, today) }, onChange: onChange)
+            let c = start({ db in try fetch(db, today) }, immediately: immediately, onChange: onChange)
             daily.running.withLock { $0 = c }
         }
         begin(daily)
@@ -884,11 +887,12 @@ extension Store {
     }
 
     @MainActor
-    private func start<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T,
+    private func start<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T, immediately: Bool,
                                                 onChange: @escaping @MainActor (T) -> Void) -> AnyDatabaseCancellable {
-        ValueObservation.tracking(fetch).removeDuplicates().start(in: pool, scheduling: .immediate, onError: { error in
-            print("bit: observation failed: \(error)")
-        }, onChange: onChange)
+        let observation = ValueObservation.tracking(fetch).removeDuplicates()
+        let failed: @Sendable (Error) -> Void = { error in print("bit: observation failed: \(error)") }
+        if immediately { return observation.start(in: pool, scheduling: .immediate, onError: failed, onChange: onChange) }
+        return observation.start(in: pool, scheduling: .mainActor, onError: failed, onChange: onChange)
     }
 
     /// `PageSummary.columns` of a table aliased `alias` (`p.id, p.parentId, …`).

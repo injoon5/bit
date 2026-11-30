@@ -103,10 +103,13 @@ extension Store {
 
     /// The agenda for a day: tasks due that day anywhere, plus the tasks
     /// written in that day's own note (the Today ring, the "Due today" mirror).
-    /// Kept current, also across midnight.
+    /// Kept current, also across midnight. With `immediately` false the first
+    /// agenda arrives a moment later, fetched off the main thread (a page's
+    /// footer: the page draws first).
     @MainActor
-    public func observeAgenda(_ iso: String, _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, onChange: onChange)
+    public func observeAgenda(_ iso: String, immediately: Bool = true,
+                              _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
+        observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, immediately: immediately, onChange: onChange)
     }
 
     /// Today's agenda (the Today ring and count), the new day's after midnight.

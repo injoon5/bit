@@ -2,9 +2,9 @@ import Foundation
 
 // MARK: - Properties (M4, D5, Q-E)
 
-/// The seven property types (PLAN §2).
+/// The property types (PLAN §2; `page` is M6-5's page link).
 public enum PropType: String, Codable, Sendable, CaseIterable {
-    case text, number, date, select, multiSelect = "multi", checkbox, url
+    case text, number, date, select, multiSelect = "multi", checkbox, url, page
 
     public var title: String {
         switch self {
@@ -15,6 +15,7 @@ public enum PropType: String, Codable, Sendable, CaseIterable {
         case .multiSelect: "Multi-select"
         case .checkbox: "Checkbox"
         case .url: "URL"
+        case .page: "Page Link"
         }
     }
 
@@ -27,6 +28,7 @@ public enum PropType: String, Codable, Sendable, CaseIterable {
         case .multiSelect: "list.bullet"
         case .checkbox: "checkmark.square"
         case .url: "link"
+        case .page: "arrow.up.forward.square"
         }
     }
 
@@ -55,6 +57,11 @@ public struct PropValue: Codable, Sendable, Hashable {
     public static func multi(_ a: [String]) -> PropValue { .init(type: .multiSelect, value: .array(a.map(JSONValue.string))) }
     public static func checkbox(_ b: Bool) -> PropValue { .init(type: .checkbox, value: .bool(b)) }
     public static func url(_ s: String) -> PropValue { .init(type: .url, value: .string(s)) }
+    /// A page link (M6-5): one `[[Title|p:id]]` string per page.
+    public static func pages(_ refs: [PageRef]) -> PropValue { .init(type: .page, value: .array(refs.map { .string($0.markdown) })) }
+
+    /// A page link's pages, in order (strings that aren't links are skipped).
+    public var pageRefs: [PageRef] { strings.compactMap(PageRef.init(markdown:)) }
 
     public var string: String? { if case .string(let s) = value { return s }; return nil }
     public var number: Double? {
@@ -97,7 +104,13 @@ public struct PropValue: Codable, Sendable, Hashable {
             case .number(let n): return .checkbox(n != 0)
             default: return .checkbox(false)
             }
-        case .multiSelect: return .multi(strings.isEmpty ? display.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : strings)
+        case .multiSelect:
+            if self.type == .page { return .multi(pageRefs.map(\.title)) }
+            return .multi(strings.isEmpty ? display.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : strings)
+        case .page:
+            // Only what is already a link reads as one (titles resolve at import, M6-7).
+            let refs = strings.flatMap(PageRef.all(in:))
+            return refs.isEmpty ? .init(type: .page, value: .null) : .pages(refs)
         case .select, .text, .url, .date:
             if type == .select, strings.count > 1 { return .select(strings[0]) }
             return .init(type: type, value: .string(display))
@@ -106,6 +119,7 @@ public struct PropValue: Codable, Sendable, Hashable {
 
     /// Plain text, as in lists, front matter and share pages.
     public var display: String {
+        if type == .page { return pageRefs.map(\.title).joined(separator: ", ") }
         switch value {
         case .null: return ""
         case .string(let s): return s
@@ -155,6 +169,10 @@ public struct PropValue: Codable, Sendable, Hashable {
         case .multiSelect:
             let options = t.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             return options.isEmpty ? .empty : .value(.multi(options))
+        case .page:
+            guard !t.isEmpty else { return .empty }
+            let refs = PageRef.all(in: t)
+            return refs.isEmpty ? .invalid : .value(.pages(refs))
         default:
             return t.isEmpty ? .empty : .value(PropValue(type: type, value: .string(t)))
         }
@@ -227,105 +245,6 @@ public struct PropDef: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// One view of a collection (table, list, gallery or calendar), with its sort and filter.
-public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Codable, Sendable, CaseIterable {
-        case table, list, gallery, calendar
-        public var title: String { rawValue.capitalized }
-        public var symbol: String {
-            switch self {
-            case .table: "tablecells"
-            case .list: "list.bullet"
-            case .gallery: "square.grid.2x2"
-            case .calendar: "calendar"
-            }
-        }
-    }
-
-    public struct Sort: Codable, Sendable, Hashable {
-        /// A property key, or `title` / `created` / `updated`.
-        public var key: String
-        public var descending: Bool
-        public init(key: String, descending: Bool) { self.key = key; self.descending = descending }
-    }
-
-    /// A filter on one property: `is` (equals / contains for multi-select),
-    /// `isNot`, `isEmpty`, `isNotEmpty`, `checked`, `unchecked`.
-    public struct Filter: Codable, Sendable, Hashable {
-        public enum Op: String, Codable, Sendable { case `is`, isNot, isEmpty, isNotEmpty, checked, unchecked }
-        public var key: String
-        public var op: Op
-        public var value: String?
-        public init(key: String, op: Op, value: String? = nil) { self.key = key; self.op = op; self.value = value }
-    }
-
-    public var id: String
-    public var kind: Kind
-    public var sort: Sort?
-    public var filters: [Filter]
-    /// Property keys shown (in order); nil = all.
-    public var visible: [String]?
-    /// A calendar view's date column (2-3); nil = the first date column.
-    public var dateKey: String?
-
-    public init(id: String = PropDef.newKey(), kind: Kind, sort: Sort? = nil, filters: [Filter] = [], visible: [String]? = nil,
-                dateKey: String? = nil) {
-        self.id = id
-        self.kind = kind
-        self.sort = sort
-        self.filters = filters
-        self.visible = visible
-        self.dateKey = dateKey
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        kind = (try? c.decode(Kind.self, forKey: .kind)) ?? .table
-        sort = try? c.decodeIfPresent(Sort.self, forKey: .sort)
-        filters = (try? c.decodeIfPresent([Filter].self, forKey: .filters)) ?? []
-        visible = try? c.decodeIfPresent([String].self, forKey: .visible)
-        dateKey = try? c.decodeIfPresent(String.self, forKey: .dateKey)
-    }
-
-    /// The default views of a new collection, one of each kind. A default
-    /// view's id is its kind's name, so a collection without stored views
-    /// (`views` nil, or a kind added later) shows the same ids every time.
-    public static var defaults: [CollectionView] {
-        Kind.allCases.map { .init(id: $0.rawValue, kind: $0) }
-    }
-
-    /// A collection's views with one of every kind: collections made before
-    /// a kind existed (the calendar, M5) get a default one, not stored until changed.
-    public static func complete(_ views: [CollectionView]?) -> [CollectionView] {
-        guard var views, !views.isEmpty else { return defaults }
-        for kind in Kind.allCases where !views.contains(where: { $0.kind == kind }) {
-            views.append(.init(id: kind.rawValue, kind: kind))
-        }
-        return views
-    }
-
-    /// The view a `bit-view` block names (`view=`): by id or by its kind's
-    /// name. No name, or one no view has, reads as `table`: the collection's
-    /// table view.
-    public static func resolve(_ name: String?, in views: [CollectionView]) -> CollectionView {
-        let name = name ?? Kind.table.rawValue
-        return views.first { $0.id == name || $0.kind.rawValue == name } ?? views.first { $0.kind == .table }
-            ?? .init(id: Kind.table.rawValue, kind: .table)
-    }
-
-    /// The columns this view shows, in schema order (the share page and the apps alike).
-    public func columns(_ schema: [PropDef]) -> [PropDef] {
-        guard let visible else { return schema }
-        return schema.filter { visible.contains($0.key) }
-    }
-
-    /// Sorts by `key`; the key it already sorts by again flips the direction.
-    public mutating func toggleSort(_ key: String) {
-        sort = .init(key: key, descending: sort.map { $0.key == key && !$0.descending } ?? false)
-    }
-}
-
 /// A row of a collection: one child page, with what the views show.
 public struct CollectionRow: Sendable, Hashable, Identifiable {
     public var id: String
@@ -353,85 +272,6 @@ public struct CollectionRow: Sendable, Hashable, Identifiable {
 
     /// The value under `def`, read as the schema's type.
     public func value(_ def: PropDef) -> PropValue? { props[def.key]?.coerced(to: def.type) }
-}
-
-/// Sorting and filtering rows for a view (pure; tested).
-public enum CollectionQuery {
-    /// A new row's starting values (M4-6): the active filters' values, so it
-    /// stays visible (an `is` filter's value, a checked box); from a calendar
-    /// day (`dated`), that date in the calendar's date column.
-    public static func newRowProps(_ view: CollectionView, schema: [PropDef], dated iso: String?) -> [String: PropValue] {
-        var props: [String: PropValue] = [:]
-        if let iso, let def = calendarDate(view, schema: schema) { props[def.key] = .date(iso) }
-        for f in view.filters where f.op == .is {
-            guard let def = schema.first(where: { $0.key == f.key }), let v = f.value else { continue }
-            props[def.key] = def.type == .multiSelect ? .multi([v]) : PropValue(type: def.type, value: .string(v))
-        }
-        for f in view.filters where f.op == .checked { props[f.key] = .checkbox(true) }
-        return props
-    }
-
-    public static func apply(_ view: CollectionView, schema: [PropDef], rows: [CollectionRow]) -> [CollectionRow] {
-        let defs = Dictionary(schema.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let filtered = rows.filter { row in
-            view.filters.allSatisfy { f in
-                guard let def = defs[f.key] else { return true }
-                let v = row.value(def)
-                switch f.op {
-                case .isEmpty: return v?.isEmpty ?? true
-                case .isNotEmpty: return !(v?.isEmpty ?? true)
-                case .checked: return v?.bool ?? false
-                case .unchecked: return !(v?.bool ?? false)
-                case .is, .isNot:
-                    let want = (f.value ?? "").lowercased()
-                    let hit = def.type == .multiSelect ? (v?.strings.contains { $0.lowercased() == want } ?? false)
-                                                       : (v?.display.lowercased() ?? "") == want
-                    return f.op == .is ? hit : !hit
-                }
-            }
-        }
-        guard let sort = view.sort else { return filtered.sorted { ($0.sortKey, $0.id) < ($1.sortKey, $1.id) } }
-        return filtered.sorted { a, b in
-            let order = compare(a, b, key: sort.key, def: defs[sort.key])
-            if order == .orderedSame { return (a.sortKey, a.id) < (b.sortKey, b.id) }
-            // Empty values last, both ways.
-            if let ea = emptyFirst(a, b, key: sort.key, def: defs[sort.key]) { return ea }
-            return sort.descending ? order == .orderedDescending : order == .orderedAscending
-        }
-    }
-
-    private static func emptyFirst(_ a: CollectionRow, _ b: CollectionRow, key: String, def: PropDef?) -> Bool? {
-        guard let def else { return nil }
-        let ea = a.value(def)?.isEmpty ?? true, eb = b.value(def)?.isEmpty ?? true
-        guard ea != eb, def.type != .checkbox else { return nil }
-        return !ea
-    }
-
-    static func compare(_ a: CollectionRow, _ b: CollectionRow, key: String, def: PropDef?) -> ComparisonResult {
-        switch key {
-        case "title": return a.displayTitle.localizedStandardCompare(b.displayTitle)
-        case "created": return a.createdAt == b.createdAt ? .orderedSame : a.createdAt < b.createdAt ? .orderedAscending : .orderedDescending
-        case "updated": return a.updatedAt == b.updatedAt ? .orderedSame : a.updatedAt < b.updatedAt ? .orderedAscending : .orderedDescending
-        default: break
-        }
-        guard let def else { return .orderedSame }
-        let x = a.value(def), y = b.value(def)
-        switch def.type {
-        case .number:
-            let p = x?.number ?? -.infinity, q = y?.number ?? -.infinity
-            return p == q ? .orderedSame : p < q ? .orderedAscending : .orderedDescending
-        case .checkbox:
-            let p = x?.bool ?? false, q = y?.bool ?? false
-            return p == q ? .orderedSame : !p ? .orderedAscending : .orderedDescending
-        case .select:
-            // Option order, like Notion; unknown values after the options.
-            let i = def.options.firstIndex(of: x?.display ?? "") ?? Int.max, j = def.options.firstIndex(of: y?.display ?? "") ?? Int.max
-            if i != j { return i < j ? .orderedAscending : .orderedDescending }
-            return (x?.display ?? "").localizedStandardCompare(y?.display ?? "")
-        default:
-            return (x?.display ?? "").localizedStandardCompare(y?.display ?? "")
-        }
-    }
 }
 
 // MARK: - Share links (M4, D12)

@@ -13,7 +13,7 @@ public enum MarkdownExporter {
 
     /// Files for `pages`. Pass `rootId` to export one page and its subtree.
     public static func files(for pages: [Page], rootId: String? = nil) -> [File] {
-        let live = pages.filter { $0.trashedAt == nil && $0.kind != .template }
+        let live = pages.filter { $0.trashedAt == nil && $0.kind != .template && $0.kind != .search }
         let byId = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var children: [String?: [Page]] = [:]
         for p in live where p.kind != .daily {
@@ -50,7 +50,7 @@ public enum MarkdownExporter {
             guard let page = byId[id], let path = paths[id] else { return nil }
             let body = rewriteLinks(page.body, from: path, paths: paths)
             let schema = page.parentId.flatMap { byId[$0] }.flatMap { $0.kind == .collection ? ($0.schema ?? []) : nil }
-            return File(path: path, contents: frontMatter(page, schema: schema) + body)
+            return File(path: path, contents: frontMatter(page, schema: schema, titles: { byId[$0]?.title }) + body)
         }
     }
 
@@ -91,7 +91,7 @@ public enum MarkdownExporter {
         return String(s.prefix(120))
     }
 
-    static func frontMatter(_ p: Page, schema: [PropDef]? = nil) -> String {
+    static func frontMatter(_ p: Page, schema: [PropDef]? = nil, titles: (String) -> String? = { _ in nil }) -> String {
         let iso = ISO8601DateFormatter()
         var lines = ["---", "id: \(p.id)", "title: \(quotedString(p.displayTitle))"]
         if p.kind != .note { lines.append("kind: \(p.kind.rawValue)") }
@@ -106,7 +106,7 @@ public enum MarkdownExporter {
         // Properties (M4): by name, in the collection's column order.
         for (def, value) in p.propertyRows(schema: schema) {
             guard let value, !value.isEmpty || value.type == .checkbox else { continue }
-            lines.append("\(yamlKey(def.name)): \(yamlValue(value))")
+            lines.append("\(yamlKey(def.name)): \(yamlValue(value, titles: titles))")
         }
         lines.append("---")
         return lines.joined(separator: "\n") + "\n"
@@ -118,8 +118,10 @@ public enum MarkdownExporter {
         return plain ? s : quotedString(s)
     }
 
-    static func yamlValue(_ v: PropValue) -> String {
+    static func yamlValue(_ v: PropValue, titles: (String) -> String? = { _ in nil }) -> String {
         switch v.type {
+        // A page link (M6-5): `"[[Title]]"` per page, by its current title; import reads it back.
+        case .page: return "[" + v.pageRefs.map { quotedString("[[" + (titles($0.id) ?? $0.title) + "]]") }.joined(separator: ", ") + "]"
         case .number: return v.number.map(PropValue.format) ?? "null"
         case .checkbox: return v.bool ? "true" : "false"
         case .date: return v.string.map(LineParser.isISODate) == true ? v.string! : quotedString(v.display)

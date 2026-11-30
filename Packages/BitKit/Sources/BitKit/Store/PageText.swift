@@ -267,7 +267,8 @@ public enum PageText {
     // MARK: - Index
 
     public struct LinkRef: Sendable, Hashable {
-        public enum Kind: String, Sendable { case page, date }
+        /// `tag` (M6-6): target is the tag in lowercase, context the tag as written.
+        public enum Kind: String, Sendable { case page, date, tag }
         public var target: String
         public var kind: Kind
         public var line: Int
@@ -283,7 +284,7 @@ public enum PageText {
         public var repeats: String? = nil
     }
 
-    /// Page links (`p:id` → id), date mentions and task lines.
+    /// Page links (`p:id` → id), date mentions, `#tags` and task lines.
     public static func index(_ body: String) -> (links: [LinkRef], tasks: [TaskRef]) {
         let units = Array(body.utf16)
         let doc = MarkdownDocument(text: units)
@@ -307,6 +308,10 @@ public enum PageText {
                     let target = String(payload.dropFirst(2))
                     if seen.insert("p" + target).inserted {
                         links.append(LinkRef(target: target, kind: .page, line: n, context: context()))
+                    }
+                } else if run.style.contains(.tag) {
+                    if seen.insert("t" + payload.lowercased()).inserted {
+                        links.append(LinkRef(target: payload.lowercased(), kind: .tag, line: n, context: payload))
                     }
                 } else if run.style.contains(.date) {
                     if due == nil { due = payload }

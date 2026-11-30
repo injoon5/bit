@@ -175,6 +175,16 @@ enum Schema {
                 }
             }
         }
+        m.registerMigration("v8-m6") { db in
+            // M6: a saved search's query (8-3). The link index gains tags
+            // (kind `tag`, M6-6) and links from properties (M6-5): pages
+            // with a `#` after the title marker, or with properties, are
+            // indexed again.
+            try db.execute(sql: "ALTER TABLE page ADD COLUMN query TEXT")
+            for page in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE instr(substr(body, 3), '#') > 0 OR props != '{}'") {
+                try Store.reindexLinks(page, db: db)
+            }
+        }
         return m
     }
 }

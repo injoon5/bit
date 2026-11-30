@@ -41,6 +41,34 @@ extension Store {
         (try? pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") }) ?? 0
     }
 
+    /// Moves `keys` of an unsent row into a new unsent row of their own
+    /// (same entity and clock) and returns what is left to send: fields the
+    /// server would reject wait there, the rest goes now (M6).
+    func holdBack(_ opId: String, keys: Set<String>) async throws -> OutboxRow? {
+        try await pool.write { db -> OutboxRow? in
+            guard var row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [opId]), row.sentAt == nil else { return nil }
+            var held: [String: JSONValue] = [:]
+            for k in keys { held[k] = row.fields.removeValue(forKey: k) }
+            guard !held.isEmpty, !row.fields.isEmpty else { return nil }
+            try row.update(db)
+            try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: row.entity, entityId: row.entityId, fields: held,
+                          hlc: row.hlc, device: row.device, createdAt: row.createdAt, sentAt: nil).insert(db)
+            return row
+        }
+    }
+
+    /// How many outbox rows wait for a server feature (the Mac's App Nap
+    /// hold doesn't count them: they may wait until the Worker is deployed).
+    static let heldKey = "heldOps"
+
+    /// Outbox rows not held for a server feature: what "idle" waits for.
+    nonisolated var unheldOutboxCount: Int { max(0, outboxCount - (meta(Self.heldKey).flatMap(Int.init) ?? 0)) }
+
+    nonisolated func setHeldCount(_ n: Int) {
+        guard meta(Self.heldKey) != (n == 0 ? nil : String(n)) else { return }
+        setMeta(Self.heldKey, n == 0 ? nil : String(n))
+    }
+
     /// Marks rows as in flight; they are never coalesced into again (M1-2).
     func markSent(_ opIds: [String]) async throws {
         guard !opIds.isEmpty else { return }
@@ -236,7 +264,7 @@ extension Store {
         } else {
             try page.insert(db)
         }
-        if local?.body != page.body { try Self.reindex(page, db: db) }
+        try Self.reindexAfterChange(page, old: local, db: db)
         try Self.strip(stripped, from: op.id, db: db)
 
         if let mergedBody {
@@ -286,7 +314,7 @@ extension Store {
             guard let iso = page.dailyDate else { return "" }
             return try Self.dailyBody(iso, db: db)
         case .template:
-            return DailyNotes.defaultTemplate
+            return page.id == PageID.dailyTemplate ? DailyNotes.defaultTemplate : Self.rowTemplateBody
         default:
             return ""
         }

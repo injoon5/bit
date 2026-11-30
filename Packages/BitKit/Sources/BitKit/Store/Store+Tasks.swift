@@ -159,7 +159,8 @@ extension Store {
             let dates = schema.filter { $0.type == .date }
             guard !dates.isEmpty else { continue }
             let canBeDone = Self.canMarkDone(schema)
-            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL", arguments: [c.id]) {
+            for row in try Page.fetchAll(db, sql: "SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')",
+                                         arguments: [c.id]) {
                 guard let d = dates.lazy.compactMap({ row.props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
                 out.append((TaskItem(page: PageSummary(row), line: -1, text: row.displayTitle, due: d, checked: isDone(row, schema: schema),
                                      collection: c.displayTitle), canBeDone))
@@ -186,9 +187,12 @@ extension Store {
     }
 
     /// A row is done if a checkbox of it is checked, or a select says Done.
-    static func isDone(_ row: Page, schema: [PropDef]) -> Bool {
+    static func isDone(_ row: Page, schema: [PropDef]) -> Bool { isDone(row.props, schema: schema) }
+
+    /// The same, for a row's values (a view's Overdue filter, M6-3).
+    static func isDone(_ props: [String: PropValue], schema: [PropDef]) -> Bool {
         for def in schema {
-            guard let v = row.props[def.key]?.coerced(to: def.type) else { continue }
+            guard let v = props[def.key]?.coerced(to: def.type) else { continue }
             if def.type == .checkbox, v.bool { return true }
             if def.type == .select, isDoneWord(v.display) { return true }
         }

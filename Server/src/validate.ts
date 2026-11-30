@@ -40,6 +40,8 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   propOrder: (v) => v === null || (Array.isArray(v) && v.length <= 200 && v.every((k) => typeof k === "string" && k.length <= 80)),
   // M6: a saved search's query (feature `searches`).
   query: (v) => v === null || (typeof v === "string" && v.length <= 2_000),
+  // M9: the clock of the body an edit started from (feature `bodyBase`), so other devices merge from it.
+  bodyBase: (v) => typeof v === "string" && HLC.test(v),
 };
 
 /** `snapshot:<slug>` / `live:<slug>`: a random 22-character slug, or one you set (3–64 of letters, digits, `-`). */
@@ -58,7 +60,7 @@ function validProp(v: unknown): boolean {
 }
 
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons", "agents"];
+export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons", "agents", "peers", "bodyBase"];
 
 /**
  * A conflict's losing version (M3): its own entity, written once, so every

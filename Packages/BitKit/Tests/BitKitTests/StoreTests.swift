@@ -26,7 +26,8 @@ import Testing
 
     /// PLAN §4, M1-2: every change writes its op; body saves while typing
     /// coalesce into the one unsent op, and the page's clock for `body`
-    /// matches the op that carries it.
+    /// matches the op that carries it. (M9: the create stays an op of its
+    /// own, with the clock of when the page was made.)
     @Test func typingCoalescesIntoOneUnsentOp() async throws {
         let store = try makeStore()
         let page = try await store.createPage(title: "Draft")
@@ -34,9 +35,10 @@ import Testing
         try await store.updateBody(page.id, body: "# Draft\nOne")
         try await store.updateBody(page.id, body: "Draft\nOne two")
         let rows = store.outbox()
-        #expect(rows.count == 1)
-        #expect(rows[0].fields["body"] == .string("# Draft\nOne two"))
-        #expect(store.page(page.id)?.clocks["body"] == rows[0].hlc)
+        #expect(rows.count == 2)
+        #expect(rows[0].fields["kind"] != nil && rows[1].fields["kind"] == nil)
+        #expect(rows[1].fields["body"] == .string("# Draft\nOne two"))
+        #expect(store.page(page.id)?.clocks["body"] == rows[1].hlc)
         #expect(store.page(page.id)?.title == "Draft")
     }
 

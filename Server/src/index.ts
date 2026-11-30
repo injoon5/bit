@@ -20,7 +20,8 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
  *   GET    /api/ops?since=<seq>      catch-up (Bearer token)
  *   GET    /api/snapshot             bootstrap: every entity's latest fields + clocks, and the seq it covers
  *   GET    /api/devices              list
- *   DELETE /api/devices/<id>         revoke (closes its sockets)
+ *   DELETE /api/devices/<id>         revoke (closes its sockets; rotates the peer key)
+ *   GET    /api/peer-key             M9, feature `peers`: {key, vault} for nearby devices (TLS-PSK between them)
  *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked (M3)
  *   GET    /api/blobs/<sha256>       download it; HEAD: whether it exists
  *   PUT    /api/share/<slug>         a share page (M4): {pageId, html, blobs: [sha]}; images are copied under the share
@@ -202,10 +203,35 @@ export class Vault extends DurableObject<Env> {
 
   revokeDevice(id: string): boolean {
     const changed = this.sql.exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten;
+    // A revoked device must not keep talking to the others nearby (M9-2): a new key; devices fetch it on their next connect.
+    if (changed > 0) this.sql.exec("DELETE FROM meta WHERE key = 'peerKey'");
     for (const ws of this.ctx.getWebSockets(id)) {
       try { ws.close(4001, "revoked"); } catch { /* already closing */ }
     }
     return changed > 0;
+  }
+
+  // MARK: - Nearby (M9-2; RPC from the Worker)
+
+  /**
+   * The vault's peer key: 32 random bytes that nearby devices use as the TLS
+   * pre-shared key between them, so only this vault's signed-in devices can
+   * connect or read. Minted on first use and again after a device is revoked.
+   * `vault` is a random id that never changes: devices advertise only a hash
+   * of it, to skip other vaults' devices without connecting.
+   */
+  peerKey(): { key: string; vault: string } {
+    const get = (k: string) => this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", k).toArray()[0]?.value;
+    const set = (k: string, v: string) =>
+      this.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", k, v);
+    let vault = get("vaultId");
+    if (!vault) { vault = crypto.randomUUID().toLowerCase(); set("vaultId", vault); }
+    let key = get("peerKey");
+    if (!key) {
+      key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+      set("peerKey", key);
+    }
+    return { key, vault };
   }
 
   // MARK: - Agent tokens (M8-3; RPC from the Worker)
@@ -553,6 +579,9 @@ export class Vault extends DurableObject<Env> {
       deleted = 0;
     }
     if (op.fields.deleted === true) {
+      // A delete older than the page's create (today's note made again after it) is ignored,
+      // so the newer of the two wins whichever arrives first (M9).
+      if (!deleted && rows.length && clocks.createdAt && op.hlc < clocks.createdAt) return;
       deleted = 1;
       for (const k of Object.keys(fields)) delete fields[k];
       clocks.deleted = op.hlc;
@@ -954,6 +983,9 @@ export default {
     const revoke = url.pathname.match(/^\/api\/devices\/([0-9a-f-]{36})$/);
     if (revoke && request.method === "DELETE") {
       return (await stub.revokeDevice(revoke[1])) ? new Response(null, { status: 204 }) : new Response("not found", { status: 404 });
+    }
+    if (url.pathname === "/api/peer-key" && request.method === "GET") {
+      return Response.json(await stub.peerKey(), { headers: { "Cache-Control": "no-store" } });
     }
     const blob = url.pathname.match(/^\/api\/blobs\/([0-9a-f]{64})$/);
     if (blob) return blobs(request, env, blob[1]);

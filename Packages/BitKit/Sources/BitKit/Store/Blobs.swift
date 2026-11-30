@@ -105,16 +105,18 @@ extension Store {
         try await pool.write { db in try db.execute(sql: "UPDATE blob SET uploaded = 1 WHERE sha = ?", arguments: [sha]) }
     }
 
-    /// A blob downloaded from the server (it is uploaded, by definition).
-    func saveDownloadedBlob(_ sha: String, data: Data, mime: String) async throws {
+    /// A blob downloaded from the server (it is uploaded, by definition), or
+    /// from a nearby device (`uploaded: false`: the server may not have it
+    /// yet, so this device uploads it too; the server keeps one copy, M9-3).
+    func saveDownloadedBlob(_ sha: String, data: Data, mime: String, uploaded: Bool = true) async throws {
         guard Self.sha256(data) == sha else { return }
         try FileManager.default.createDirectory(at: blobFolder, withIntermediateDirectories: true)
         try data.write(to: blobFile(sha), options: .atomic)
         try await pool.write { db in
             try db.execute(sql: """
-                INSERT INTO blob(sha, mime, size, name, uploaded, createdAt) VALUES (?, ?, ?, NULL, 1, ?)
-                ON CONFLICT(sha) DO UPDATE SET uploaded = 1
-                """, arguments: [sha, mime, data.count, Date()])
+                INSERT INTO blob(sha, mime, size, name, uploaded, createdAt) VALUES (?, ?, ?, NULL, ?, ?)
+                ON CONFLICT(sha) DO UPDATE SET uploaded = max(uploaded, excluded.uploaded)
+                """, arguments: [sha, mime, data.count, uploaded, Date()])
         }
     }
 }

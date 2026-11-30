@@ -89,6 +89,10 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     public var propOrder: [String]? = nil
     /// A saved search's query (M6-8), in the search's own syntax (words, `#tags`).
     public var query: String? = nil
+    /// The clock of `syncedBody` (M9): it only moves forward, so it is the
+    /// body the server's snapshot has (per-field LWW), whatever order acks
+    /// and remote ops come in.
+    public var syncedClock: String? = nil
 
     public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
     public var symbol: String { icon ?? kind.defaultSymbol }

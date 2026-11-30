@@ -2,6 +2,11 @@ import SwiftUI
 import AuthenticationServices
 import BitKit
 import BitTextKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Settings: the journal (week start, daily note titles, the template), Sync
 /// (sign in or out) and this account's devices (list, revoke), plus on the
@@ -11,6 +16,8 @@ import BitTextKit
 ///
 /// The Mac shows one pane at a time in its Settings window
 /// (`SettingsPaneView`); the iPhone shows every section in one form (`SettingsView`).
+/// Agents (M8-3): tokens for the agent API, only when signed in to a server
+/// that lists the feature (a Mac pane; on the iPhone a row that opens the list).
 @MainActor @Observable
 final class SettingsModel {
     var signedIn = SyncController.shared.isSignedIn
@@ -18,6 +25,10 @@ final class SettingsModel {
     var current: String?
     var busy = false
     var error: String?
+    /// Signed in, and the server has the agent API (`agents`).
+    var agentsAvailable = false
+    var agents: [HTTPSyncTransport.AgentToken] = []
+    var agentsError: String?
 
     @ObservationIgnored private var accountObserver: NSObjectProtocol?
 
@@ -40,6 +51,8 @@ final class SettingsModel {
     func load() async {
         guard let transport = SyncController.shared.transport() else {
             devices = []
+            agents = []
+            agentsAvailable = false
             return
         }
         do {
@@ -50,7 +63,47 @@ final class SettingsModel {
         } catch {
             self.error = "Couldn't load devices."
         }
+        await loadAgents()
     }
+
+    func loadAgents() async {
+        guard let transport = SyncController.shared.transport() else { return }
+        if let features = try? await transport.features() { agentsAvailable = features.contains(HTTPSyncTransport.agentsFeature) }
+        guard agentsAvailable else { return }
+        do {
+            agents = try await transport.agentTokens()
+            agentsError = nil
+        } catch {
+            agentsError = "Couldn't load agent tokens."
+        }
+    }
+
+    /// A new token; the secret is shown once (the server keeps only its hash).
+    func mintAgent(name: String, scope: HTTPSyncTransport.AgentToken.Scope) async -> HTTPSyncTransport.MintedAgentToken? {
+        guard let transport = SyncController.shared.transport() else { return nil }
+        do {
+            let minted = try await transport.mintAgentToken(name: name, scope: scope)
+            agentsError = nil
+            await loadAgents()
+            return minted
+        } catch {
+            agentsError = "Couldn't make a token."
+            return nil
+        }
+    }
+
+    func revokeAgent(_ agent: HTTPSyncTransport.AgentToken) async {
+        guard let transport = SyncController.shared.transport() else { return }
+        do {
+            try await transport.revokeAgentToken(agent.id)
+        } catch {
+            agentsError = "Couldn't revoke “\(agent.name)”."
+        }
+        await loadAgents()
+    }
+
+    /// The remote MCP endpoint for this server.
+    var mcpURL: String { SyncController.serverURL.appendingPathComponent("mcp").absoluteString }
 
     func signIn() async {
         busy = true
@@ -83,8 +136,9 @@ final class SettingsModel {
 }
 
 /// The Mac's Settings panes, in toolbar order.
+/// Agents is listed only when signed in to a server with the agent API (`SettingsWindowController`).
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, journal, sync
+    case general, journal, sync, agents
     var id: String { rawValue }
 
     var title: String {
@@ -92,6 +146,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "General"
         case .journal: "Journal"
         case .sync: "Sync"
+        case .agents: "Agents"
         }
     }
 
@@ -100,6 +155,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .journal: "calendar"
         case .sync: "arrow.triangle.2.circlepath"
+        case .agents: "key"
         }
     }
 }
@@ -114,6 +170,18 @@ struct SettingsView: View {
         Form {
             JournalSettingsSection(onEditTemplate: onEditTemplate)
             SyncSettingsSections(model: model)
+            if model.signedIn && model.agentsAvailable {
+                Section {
+                    NavigationLink("Agents") {
+                        Form { AgentsSettingsSection(model: model) }
+                            .formStyle(.grouped)
+                            .navigationTitle("Agents")
+                            .task { await model.loadAgents() }
+                    }
+                } footer: {
+                    Text("Tokens that let agents like Claude Code read and change your notes.")
+                }
+            }
         }
         .formStyle(.grouped)
         .task { await model.load() }
@@ -132,6 +200,7 @@ struct SettingsPaneView: View {
             case .general: PageDefaultsSection()
             case .journal: JournalSettingsSection(onEditTemplate: onEditTemplate)
             case .sync: SyncSettingsSections(model: model)
+            case .agents: AgentsSettingsSection(model: model)
             }
         }
         .formStyle(.grouped)
@@ -141,7 +210,7 @@ struct SettingsPaneView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
-        .task { if pane == .sync { await model.load() } }
+        .task { if pane == .sync || pane == .agents { await model.load() } }
     }
 }
 
@@ -251,5 +320,149 @@ struct SyncSettingsSections: View {
                 }
             }
         }
+    }
+}
+
+/// Agents (M8-3): this account's agent tokens (name, access, last used), a
+/// new one (shown once, with how to connect), revoke. An agent's edits sync
+/// and merge like yours, and each keeps the text before it in the page's
+/// history (Revert To).
+struct AgentsSettingsSection: View {
+    let model: SettingsModel
+    @State private var confirmRevoke: HTTPSyncTransport.AgentToken?
+    @State private var creating = false
+
+    var body: some View {
+        Section {
+            ForEach(model.agents) { agent in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(agent.name)
+                        Text(detail(agent))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Revoke", role: .destructive) { confirmRevoke = agent }
+                        .buttonStyle(.borderless)
+                }
+            }
+            LabeledContent(model.agents.isEmpty ? "No agent tokens" : "") {
+                Button("New Agent Token…") { creating = true }
+            }
+            if let error = model.agentsError {
+                Text(error).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Agents")
+        } footer: {
+            Text("An agent such as Claude Code uses a token to search, read and change your notes through bit’s MCP server. A revoked token stops working right away.")
+        }
+        .confirmationDialog(confirmRevoke.map { "Revoke “\($0.name)”?" } ?? "", isPresented: Binding(
+            get: { confirmRevoke != nil }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
+            Button("Revoke", role: .destructive) {
+                if let a = confirmRevoke { Task { await model.revokeAgent(a) } }
+            }
+        } message: {
+            Text("Agents using this token can no longer reach your notes.")
+        }
+        .sheet(isPresented: $creating) {
+            NewAgentTokenSheet(model: model)
+        }
+    }
+
+    private func detail(_ agent: HTTPSyncTransport.AgentToken) -> String {
+        let access = agent.scope == .write ? "Read and write" : "Read only"
+        guard let used = agent.lastUsed else { return access + ", never used" }
+        return access + ", used " + Date(timeIntervalSince1970: used / 1000).formatted(.relative(presentation: .named))
+    }
+}
+
+/// New Agent Token…: a name and the access, then the token, once.
+struct NewAgentTokenSheet: View {
+    let model: SettingsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var scope = HTTPSyncTransport.AgentToken.Scope.write
+    @State private var minted: HTTPSyncTransport.MintedAgentToken?
+    @State private var working = false
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let minted {
+                    Section {
+                        Text(minted.token)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                        Button(copied ? "Copied" : "Copy Token") {
+                            copy(minted.token)
+                            copied = true
+                        }
+                    } header: {
+                        Text(minted.name)
+                    } footer: {
+                        Text("This is the only time the token is shown. Copy it now; if you lose it, make a new one.")
+                    }
+                    Section {
+                        LabeledContent("MCP Server", value: model.mcpURL)
+                        LabeledContent("Header", value: "Authorization: Bearer <token>")
+                    } header: {
+                        Text("Connect an Agent")
+                    } footer: {
+                        Text("Add bit to your agent as a remote MCP server (HTTP) with this address, and send the token in the Authorization header.")
+                    }
+                } else {
+                    Section {
+                        TextField("Name", text: $name, prompt: Text("Claude Code"))
+                        Picker("Access", selection: $scope) {
+                            Text("Read Only").tag(HTTPSyncTransport.AgentToken.Scope.read)
+                            Text("Read and Write").tag(HTTPSyncTransport.AgentToken.Scope.write)
+                        }
+                    } footer: {
+                        Text("Read and write lets the agent make and change pages. Every change it makes to a page keeps the earlier text in the page’s history.")
+                    }
+                    if let error = model.agentsError {
+                        Text(error).foregroundStyle(.red)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(minted == nil ? "New Agent Token" : "Agent Token")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                if minted == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Create") {
+                            working = true
+                            Task {
+                                minted = await model.mintAgent(name: name.trimmingCharacters(in: .whitespacesAndNewlines), scope: scope)
+                                working = false
+                            }
+                        }
+                        .disabled(working || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        #endif
+    }
+
+    private func copy(_ s: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+        #else
+        UIPasteboard.general.string = s
+        #endif
     }
 }

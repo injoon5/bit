@@ -9,12 +9,85 @@ where that matters, the proof is the logged geometry instead.
 
 ## Status
 
-| Step | State |
+| Step | State | Commit |
+|---|---|---|
+| Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Done | `5a6380e` |
+| B, embed height | **Done, proven on the Mac.** Built for iPhone, not run there (the Simulator was perf-b's all night) | `907e6c6` |
+| A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
+| C, D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
+
+## B: an embed reserves the height of the view it shows
+
+**Fix** (`BitTextView+Mac.swift`, `+iOS.swift`, `+Shared.swift`). The height a pane reports is kept for the block the
+text names *at that moment* (read from the text when it measures, never a key remembered from the last pass), at
+the column's width at that moment. It measures on every pass, not only for a key it has never seen. And it runs
+right after a restyle (`syncEmbeds`, which sets no frames, so it is safe there) instead of a run-loop turn later, so
+the frame that shows a switched view already has its height. The iPhone gets the same two changes; its views were
+already recreated per view, so it only had the width problem.
+
+**Proof.** `-BitShow embedswitch`, two embeds of the Bookshelf, the first one switching:
+
+| Step | Before: reserved / needed | After: reserved / needed |
+|---|---|---|
+| start (gallery) | 420 / 420 | 420 / 420 |
+| list | 288 / 288 | 288 / 288 |
+| gallery | **288** / 420 | 420 / 420 |
+| table | 253 / 253 | 253 / 253 |
+| gallery | **253** / 420 | 420 / 420 |
+| list | **420** / 288 | 288 / 288 |
+| calendar | 554 / 554 | 554 / 554 |
+| gallery | **288** / 420 | 420 / 420 |
+| undo, redo | wrong, wrong | 420 / 420, 288 / 288 |
+| window at 760 pt (gallery) | **288** / 610 | 610 / 610 |
+| window back | **288** / 420 | 420 / 420 |
+
+Before: 8 of 12 steps wrong, and the second embed's line corrupted through the shared key. After: 14 of 14 right
+(two steps were added so undo and redo land on different views), and the text under each pane starts below it at
+every step. Captures: `captures/embed-before-gallery.png` (the gallery's second row over "Between the two.") and
+`captures/embed-after-gallery.png`, both in-app snapshots under downtime.
+
+**Not done here.** The cache keyed by collection and view is still there; two blocks with the same collection and
+view still share one entry (harmless while they measure the same). That goes with step E.
+
+## A: what is under a block that grew shows again
+
+**Cause.** In "Baseline" below: AppKit's clipping content view is sized before the text view is, so it keeps the old
+height when the text grows.
+
+**What was tried, in order.** The probe is worth keeping, because three reasonable fixes did nothing:
+
+| Attempt | Result |
 |---|---|
-| Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Written; first baseline runs done |
-| B, embed height | Written for both platforms; reproduced on the unfixed build; proof run pending a free build slot |
-| A, image reveal | **Reproduced; cause found** (not the audit's); the fix is written; proof run pending a free build slot |
-| C, D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) |
+| `needsLayout = true` in `setFrameSize` when the height changes | Never ran: AppKit doesn't resize the text view through the subclass's `setFrameSize` |
+| One more `layoutViewport()` after the view grew | Ran (logged), changed nothing: a viewport layout doesn't size the content view |
+| Eight single actions after the bug, one per launch | `needsLayout` + `layoutSubtreeIfNeeded` fixed it at once. A frame nudge and invalidating one paragraph fixed it a turn later. Marking for display, displaying, `resizeSubviews`, laying out the content view or the superview did nothing |
+
+**Fix** (`BitTextView+Mac.swift`, 12 lines). `layout()` notes the height, calls `super`, and if the view grew in
+that pass calls `super.layout()` once more: the second pass sizes the content view to the final height. Growth
+from a viewport layout outside a pass (the idle layout finishing, a jump) sets `needsLayout`. No private names in
+the fix; the check reads AppKit's private view classes by name to see the bug, the app doesn't.
+
+**Proof.** `-BitShow reveal` and its variants, and `-BitShow blockheights`. "Clipped" is the number of fragment
+views that are below the content view's bottom or have no drawing:
+
+| Check | Before: content view / clipped | After |
+|---|---|---|
+| Stock page, click the image, click away | 576 under 966 / **5** | 966 / 0 |
+| The same, caret by the keyboard path | 576 / **5** | 966 / 0 |
+| Image at 360 pt (the page fits the window in both states) | 576 under 790 / **4** | 790 / 0 |
+| 60 more lines (page taller than the window) | 2029 under 2419 / 0 | 2419 / 0 |
+| A 420 pt window | 572 under 962 / 0 | 966 / 0 |
+| Block heights: caret out of a 240 pt image, out of a formula, a first property | ok (an embed below moved, which caused a layout) | ok |
+| Block heights: 30 lines pasted, and its redo | 814 under 1480 / **5** | 1480 / 0 |
+
+So the bug was wider than the report: any growth of the text on a page that fits the window, where nothing else
+happened to cause a layout. A paste of 30 lines was blank below the old end of the page.
+
+**Cost.** One extra layout pass in a pass where the view grows (a Return at the end of the page, a wrap onto a new
+line). The typing and scroll benches are below.
+
+**Mac only.** A `UITextView` is its own scroll view and isn't sized to its text. The journal's day editors are the
+same class and get the same fix.
 
 ## Baseline: what the unfixed build does
 

@@ -122,8 +122,8 @@ public enum ParagraphMerge {
 }
 
 /// What changed between two texts, by paragraph (lines are paragraphs,
-/// M0-1), for Revert To (M7-6): runs of unchanged, removed and added lines,
-/// from the merge's own line diff.
+/// M0-1): runs of unchanged, removed and added lines, from the merge's own
+/// line diff. `UnifiedDiff` makes Revert To's rows from them.
 public enum ParagraphDiff {
 
     public enum Kind: Sendable, Equatable { case same, removed, added }
@@ -153,29 +153,6 @@ public enum ParagraphDiff {
             if j < b.count, inserted.contains(j) { add(.added, b[j]); j += 1; continue }
             guard i < a.count, j < b.count else { break }   // defensive: the sets cover every unmatched line
             add(.same, a[i]); i += 1; j += 1
-        }
-        return out
-    }
-
-    /// One row of a diff as shown: lines, or a fold of unchanged lines ("12 unchanged lines").
-    public enum Item: Sendable, Equatable {
-        case lines(Run)
-        case folded(count: Int)
-    }
-
-    /// Long unchanged runs folded, keeping `context` lines next to each
-    /// change; a run is folded only when that hides more than `minimum` lines.
-    public static func folded(_ runs: [Run], context: Int = 2, minimum: Int = 3) -> [Item] {
-        var out: [Item] = []
-        for (n, run) in runs.enumerated() {
-            guard run.kind == .same else { out.append(.lines(run)); continue }
-            let head = n == 0 ? 0 : context              // lines kept after the change above
-            let tail = n == runs.count - 1 ? 0 : context // lines kept before the change below
-            let hidden = run.lines.count - head - tail
-            guard hidden > minimum else { out.append(.lines(run)); continue }
-            if head > 0 { out.append(.lines(Run(kind: .same, lines: Array(run.lines.prefix(head))))) }
-            out.append(.folded(count: hidden))
-            if tail > 0 { out.append(.lines(Run(kind: .same, lines: Array(run.lines.suffix(tail))))) }
         }
         return out
     }

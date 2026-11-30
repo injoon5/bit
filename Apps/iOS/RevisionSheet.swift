@@ -2,26 +2,23 @@ import UIKit
 import BitKit
 
 /// ⋯ ▸ Revert To ▸ a version (M7-6): what restoring it would change, before
-/// it happens. A read-only paragraph diff from the current text to the
-/// version (lines Restore takes out struck through in red, lines it brings
-/// back in green, long unchanged runs folded into a "12 unchanged lines" row
-/// that a tap opens), with Cancel and Restore. Restore goes through the
-/// existing path (M2-9: the current text is kept as "Before reverting").
-final class RevisionSheet: UIViewController, UITextViewDelegate {
+/// it happens, as a unified diff in GitHub's look (owner feedback, M8):
+/// `UnifiedDiff` rows in a stock table, line numbers for now and for the
+/// version, lines Restore takes out tinted red, lines it brings back green,
+/// the changed words marked; unchanged stretches folded into rows a tap
+/// opens. Cancel and Restore; Restore goes through the existing path (M2-9:
+/// the current text is kept as "Before reverting"). Now → version (M7-14).
+final class RevisionSheet: UITableViewController {
 
     private let revision: Revision
-    /// From the current text to the version: what Restore changes.
-    private let runs: [ParagraphDiff.Run]
     private let restore: () -> Void
-    private let textView = UITextView()
-    /// Folded runs a tap has opened (by their index in `runs`).
-    private var opened: Set<Int> = []
+    private let model: DiffRowModel
 
     init(revision: Revision, current: String, restore: @escaping () -> Void) {
         self.revision = revision
-        self.runs = ParagraphDiff.runs(from: current, to: revision.body)
         self.restore = restore
-        super.init(nibName: nil, bundle: nil)
+        model = DiffRowModel(UnifiedDiff.make(from: current, to: revision.body), fontSize: 13)
+        super.init(style: .plain)
     }
 
     @available(*, unavailable)
@@ -39,9 +36,15 @@ final class RevisionSheet: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        let diff = model.diff
         navigationItem.title = RevisionLabels.title(revision)
-        navigationItem.subtitle = RevisionLabels.detail(revision)
+        var subtitle = AttributedString(RevisionLabels.detail(revision) + "  ")
+        var plus = AttributedString("+\(diff.added)")
+        plus.foregroundColor = .systemGreen
+        var minus = AttributedString("  \u{2212}\(diff.removed)")
+        minus.foregroundColor = .systemRed
+        subtitle += plus + minus
+        navigationItem.attributedSubtitle = subtitle
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
@@ -54,30 +57,14 @@ final class RevisionSheet: UIViewController, UITextViewDelegate {
         restoreItem.style = .prominent
         navigationItem.rightBarButtonItem = restoreItem
 
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.delegate = self
-        textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
-        textView.textContainer.lineFragmentPadding = 0
-        textView.alwaysBounceVertical = true
-        textView.linkTextAttributes = [:]
-        textView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(textView)
-        NSLayoutConstraint.activate([
-            textView.topAnchor.constraint(equalTo: view.topAnchor),
-            textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        render()
-    }
+        tableView.separatorStyle = .none
+        tableView.allowsSelection = true
+        tableView.backgroundColor = .systemBackground
+        tableView.contentInset.top = 4
+        tableView.register(LineCell.self, forCellReuseIdentifier: LineCell.id)
+        tableView.register(GapCell.self, forCellReuseIdentifier: GapCell.id)
 
-    private var hasChanges: Bool { runs.contains { $0.kind != .same } }
-
-    private func render() {
-        guard hasChanges else {
-            textView.isHidden = true
+        guard diff.hasChanges else {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.image = UIImage(systemName: "equal.circle")
             empty.text = "No Changes"
@@ -85,79 +72,139 @@ final class RevisionSheet: UIViewController, UITextViewDelegate {
             contentUnavailableConfiguration = empty
             return
         }
-        textView.attributedText = Self.attributed(runs, opened: opened)
     }
 
-    /// The diff as text, one paragraph per line: removed lines struck through
-    /// in red, added ones green, folds (the model's `ParagraphDiff.folded`) as
-    /// a quiet row a tap opens.
-    static func attributed(_ runs: [ParagraphDiff.Run], opened: Set<Int>) -> NSAttributedString {
-        let body = UIFont.preferredFont(forTextStyle: .body)
-        let para = NSMutableParagraphStyle()
-        para.paragraphSpacing = 6
-        let plain: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: UIColor.label, .paragraphStyle: para]
-        let removed = plain.merging([.foregroundColor: UIColor.systemRed, .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                                     .strikethroughColor: UIColor.systemRed]) { $1 }
-        let added = plain.merging([.foregroundColor: UIColor.systemGreen]) { $1 }
-        let out = NSMutableAttributedString()
-        func append(_ s: String, _ attrs: [NSAttributedString.Key: Any]) {
-            if out.length > 0 { out.append(NSAttributedString(string: "\n", attributes: plain)) }
-            out.append(NSAttributedString(string: s.isEmpty ? " " : s, attributes: attrs))
+    /// Row heights follow the width (lines wrap in the text column).
+    private var laidOutWidth: CGFloat = 0
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let w = tableView.bounds.width
+        guard w > 0, w != laidOutWidth else { return }
+        let first = laidOutWidth == 0
+        laidOutWidth = w
+        if !first { tableView.reloadData() }
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { model.rows.count }
+
+    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        switch model.rows[indexPath.row] {
+        case .line(let layout): layout.height(width: max(200, tableView.bounds.width), metrics: model.metrics)
+        case .gap: 44
         }
-        func appendRun(_ run: ParagraphDiff.Run) {
-            let attrs = switch run.kind { case .same: plain; case .removed: removed; case .added: added }
-            for line in run.lines { append(readable(line), attrs) }
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        switch model.rows[indexPath.row] {
+        case .line(let layout):
+            let cell = tableView.dequeueReusableCell(withIdentifier: LineCell.id, for: indexPath) as! LineCell
+            cell.show(layout, metrics: model.metrics)
+            return cell
+        case .gap(let gap):
+            let cell = tableView.dequeueReusableCell(withIdentifier: GapCell.id, for: indexPath) as! GapCell
+            cell.show(gap.count, gutter: 2 * model.metrics.gutter, textX: model.metrics.textX)
+            return cell
         }
-        // The model's folds, walked with the runs they come from (a folded run
-        // gives its head lines, the fold, then its tail lines).
-        let items = ParagraphDiff.folded(runs)
-        var k = 0
-        for (n, run) in runs.enumerated() {
-            guard k < items.count else { break }
-            if case .lines(let r) = items[k], r == run { appendRun(run); k += 1; continue }
-            let parts = (n == 0 ? 0 : 1) + 1 + (n == runs.count - 1 ? 0 : 1)
-            if opened.contains(n) {
-                appendRun(run)
-            } else {
-                for item in items[k..<min(items.count, k + parts)] {
-                    switch item {
-                    case .lines(let r): appendRun(r)
-                    case .folded(let count):
-                        append(count == 1 ? "1 unchanged line" : "\(count.formatted()) unchanged lines",
-                               [.font: UIFont.preferredFont(forTextStyle: .subheadline), .foregroundColor: UIColor.secondaryLabel,
-                                .paragraphStyle: para, .link: URL(string: "bit-fold:\(n)")!])
-                    }
-                }
+    }
+
+    override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        if case .gap = model.rows[indexPath.row] { return indexPath }
+        return nil
+    }
+
+    /// A tap on a gap opens it in place (only its rows are added).
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let row = indexPath.row
+        let count = model.open(row)
+        guard count > 0 else { return }
+        tableView.performBatchUpdates {
+            tableView.deleteRows(at: [indexPath], with: .fade)
+            tableView.insertRows(at: (row..<(row + count)).map { IndexPath(row: $0, section: 0) }, with: .fade)
+        }
+    }
+
+    /// A line of the diff, drawn by `DiffLineLayout`.
+    final class LineCell: UITableViewCell {
+        static let id = "diff-line"
+        private let canvas = Canvas()
+
+        override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+            super.init(style: style, reuseIdentifier: reuseIdentifier)
+            backgroundColor = .clear
+            canvas.frame = contentView.bounds
+            canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            contentView.addSubview(canvas)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        func show(_ layout: DiffLineLayout, metrics: DiffMetrics) {
+            canvas.layout = layout
+            canvas.metrics = metrics
+            canvas.setNeedsDisplay()
+        }
+
+        final class Canvas: UIView {
+            var layout: DiffLineLayout?
+            var metrics: DiffMetrics?
+
+            override init(frame: CGRect) {
+                super.init(frame: frame)
+                isOpaque = false
+                backgroundColor = .clear
+                contentMode = .redraw
+                registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: Canvas, _: UITraitCollection) in v.setNeedsDisplay() }
             }
-            k += parts
-        }
-        return out
-    }
 
-    /// The line as written, less what only the app reads: a link's `|p:<id>`
-    /// and an image's `(blob:<sha>)` (`[[Title]]`, `![name]` stay).
-    static func readable(_ line: String) -> String {
-        guard line.contains("|p:") || line.contains("](blob:") else { return line }
-        return line
-            .replacingOccurrences(of: #"\|p:[^\]|]+\]\]"#, with: "]]", options: .regularExpression)
-            .replacingOccurrences(of: #"\]\(blob:[^)]*\)"#, with: "]", options: .regularExpression)
-    }
+            @available(*, unavailable)
+            required init?(coder: NSCoder) { fatalError("not used") }
 
-    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
-        guard case .link(let url) = textItem.content, url.scheme == "bit-fold", let start = Int(url.absoluteString.dropFirst(9)) else {
-            return defaultAction
-        }
-        return UIAction { [weak self] _ in
-            guard let self else { return }
-            self.opened.insert(start)
-            let offset = self.textView.contentOffset
-            self.render()
-            self.textView.setContentOffset(offset, animated: false)
+            override func draw(_ rect: CGRect) {
+                guard let layout, let metrics, let ctx = UIGraphicsGetCurrentContext() else { return }
+                layout.draw(in: ctx, bounds: bounds, metrics: metrics, colors: .current(self))
+            }
         }
     }
 
-    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-        if case .link(let url) = textItem.content, url.scheme == "bit-fold" { return nil }
-        return UITextItem.MenuConfiguration(menu: defaultMenu)
+    /// A folded stretch: a quiet band with an expand symbol over the gutters
+    /// and "12 unchanged lines" in the text column.
+    final class GapCell: UITableViewCell {
+        static let id = "diff-gap"
+        private let symbol = UIImageView(image: UIImage(systemName: "arrow.up.and.down",
+                                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)))
+        private let label = UILabel()
+        private var symbolCenter: NSLayoutConstraint!
+        private var labelLeading: NSLayoutConstraint!
+
+        override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+            super.init(style: style, reuseIdentifier: reuseIdentifier)
+            backgroundColor = .systemBlue.withAlphaComponent(0.08)
+            selectedBackgroundView = UIView()
+            selectedBackgroundView?.backgroundColor = .systemBlue.withAlphaComponent(0.16)
+            symbol.tintColor = .secondaryLabel
+            label.font = .preferredFont(forTextStyle: .footnote)
+            label.textColor = .secondaryLabel
+            for v in [symbol, label] {
+                v.translatesAutoresizingMaskIntoConstraints = false
+                contentView.addSubview(v)
+            }
+            symbolCenter = symbol.centerXAnchor.constraint(equalTo: contentView.leadingAnchor)
+            labelLeading = label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
+            NSLayoutConstraint.activate([
+                symbolCenter, labelLeading,
+                symbol.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+                label.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        func show(_ count: Int, gutter: CGFloat, textX: CGFloat) {
+            label.text = DiffRowModel.gapTitle(count)
+            symbolCenter.constant = gutter / 2
+            labelLeading.constant = textX
+        }
     }
 }

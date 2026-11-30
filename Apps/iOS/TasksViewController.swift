@@ -185,7 +185,7 @@ final class TasksViewController: UICollectionViewController {
     /// Leading: Tomorrow (a full swipe) and Next Week.
     private func leadingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
         guard let task = task(at: ip), !task.checked else { return nil }
-        let actions = TaskReschedule.choices().dropFirst().filter { $0.iso != task.due }.map { c in
+        let actions = Reschedule.choices().dropFirst().filter { $0.iso != task.due }.map { c in
             let a = UIContextualAction(style: .normal, title: c.title) { _, _, done in
                 Task { await TaskReschedule.reschedule(task, to: c.iso) }
                 done(true)

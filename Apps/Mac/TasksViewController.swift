@@ -253,26 +253,15 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         menu.addItem(.separator())
         if !item.checked { add("Mark as Done", #selector(menuCheck(_:))) }
         let reschedule = NSMenu(title: "Reschedule")
-        let today = DailyNotes.today()
-        for (n, (title, iso)) in Self.rescheduleDays(today: today).enumerated() {
-            add(title, #selector(menuReschedule(_:)), n, to: reschedule)
-            reschedule.items.last?.state = item.due == iso ? .on : .off
-            reschedule.items.last?.isEnabled = item.due != iso
+        for (n, choice) in Reschedule.choices().enumerated() {
+            add(choice.title, #selector(menuReschedule(_:)), n, to: reschedule)
+            reschedule.items.last?.state = item.due == choice.iso ? .on : .off
+            reschedule.items.last?.isEnabled = item.due != choice.iso
         }
         reschedule.addItem(.separator())
         add("Pick Date…", #selector(menuPickDate(_:)), to: reschedule)
         let r = menu.addItem(withTitle: "Reschedule", action: nil, keyEquivalent: "")
         r.submenu = reschedule
-    }
-
-    /// Today, Tomorrow, and the first day of next week (Settings ▸ Journal's week start).
-    static func rescheduleDays(today: String) -> [(String, String)] {
-        let calendar = JournalSettings.calendar
-        var nextWeek = DailyNotes.adding(days: 7, to: today)
-        if let d = DailyNotes.date(fromISO: today), let start = calendar.dateInterval(of: .weekOfYear, for: d)?.start {
-            nextWeek = DailyNotes.adding(days: 7, to: DailyNotes.isoDate(start))
-        }
-        return [(Place.todayTitle, today), ("Tomorrow", DailyNotes.adding(days: 1, to: today)), ("Next Week", nextWeek)]
     }
 
     @objc private func menuOpen(_ sender: Any?) { if let id = menuItem?.page.id { onOpenPage?(id) } }
@@ -281,9 +270,9 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     @objc private func menuReschedule(_ sender: NSMenuItem) {
         guard let item = menuItem else { return }
-        let days = Self.rescheduleDays(today: DailyNotes.today())
-        guard days.indices.contains(sender.tag) else { return }
-        reschedule(item, to: days[sender.tag].1)
+        let choices = Reschedule.choices()
+        guard choices.indices.contains(sender.tag) else { return }
+        reschedule(item, to: choices[sender.tag].iso)
     }
 
     private func reschedule(_ item: TaskItem, to iso: String) {

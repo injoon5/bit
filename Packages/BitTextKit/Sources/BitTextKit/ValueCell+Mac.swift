@@ -99,6 +99,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             if type == .page { f.placeholderString = "" }
             f.cell?.wraps = false
             f.cell?.isScrollable = true
+            // Tokens that don't fit stop at the column's edge (M6 follow-up: two long tags ran past the
+            // table's right edge; views don't clip to their bounds by default since macOS 14).
+            f.clipsToBounds = true
             f.delegate = self
             return f
         default:
@@ -118,6 +121,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
 
     override func layout() {
         super.layout()
+        if !clipsToBounds { clipsToBounds = true }   // nothing in a cell draws into the next column
         guard let control else { return }
         let h = min(bounds.height, (control as? NSControl)?.intrinsicContentSize.height ?? 20)
         var x = padding - 2, w = bounds.width - 2 * padding + 4

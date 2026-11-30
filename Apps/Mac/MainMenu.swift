@@ -70,6 +70,7 @@ enum MainMenu {
         file.addItem(withTitle: "Open Quickly…", action: #selector(AppDelegate.openQuickly(_:)), keyEquivalent: "o")
         file.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Open in New Window", action: #selector(MainWindowController.openInNewWindow(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Open in Split View", action: #selector(MainWindowController.openInSplitView(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(.separator())
@@ -223,6 +224,8 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: "")
         view.addItem(.separator())
+        // Retitled Close Split View while the window is split (M7-5).
+        view.addItem(withTitle: "Split View", action: #selector(MainWindowController.toggleSplitView(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Focus Mode", action: #selector(MainWindowController.toggleFocusMode(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Word Count", action: #selector(EditorViewController.toggleWordCount(_:)), keyEquivalent: "")
         view.addItem(.separator())

@@ -51,6 +51,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitSeedCollection N` | A "Big collection" with N rows (the M4 `collection` benchmark), and "Big embeds", a page with two `bit-view` blocks of it (table and gallery; the iPhone `pagescroll` / `editoropen` benches of M6-9) |
 | `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
 | `-BitSeedM6 YES` | M6's samples on the `-BitSeed` Bookshelf: author pages linked from an "Author page" column, a row template, named views (grouped by Status, a filtered list matching Any, a gallery grouped by Tags, a dated table, the calendar), tagged pages, three saved searches (Travel, Novels, Sync notes) |
+| `-BitSeedM7 YES` | M7's samples: "Kyoto in November" (headings, a link to its own heading and to "Packing list › Shoes", an image at 340 pt with a caption, a captioned gallery of three drawn photos, two earlier versions) and "Packing list". Mac `-BitShow split\|headinglink\|linkpreview\|imageresize\|imagedrag\|imagemenu\|revisiondiff` with `-BitPage "Kyoto in November"`; a sheet also goes to `<png>-sheet.png` with `-BitSnapshot` |
 | `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
 
 **What shows**

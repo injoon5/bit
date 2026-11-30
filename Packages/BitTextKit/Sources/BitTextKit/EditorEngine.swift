@@ -433,7 +433,8 @@ import UIKit
 
     private func restyleAttachments() {
         var lines = IndexSet()
-        for b in blocks.attachments { lines.insert(integersIn: b.lines) }
+        // Captions too: they center under their image, which sizes to the column.
+        for (n, _) in blocks.attachments.enumerated() { lines.insert(integersIn: blocks.lines(of: .attachments(n))) }
         for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
     }
 
@@ -601,7 +602,7 @@ import UIKit
 
     private func refresh(source src: String) {
         guard !isComposing() else { arrivedSources.insert(src); return }
-        for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
+        for (n, b) in blocks.attachments.enumerated() where b.sources.contains(src) { restyle(lines: blocks.lines(of: .attachments(n)), selection: styledSelection) }
     }
 
     private func lines(showing latex: String) -> IndexSet {

@@ -1,0 +1,408 @@
+#if os(macOS)
+import AppKit
+import BitKit
+
+/// What the pointer is over on a page link (M7-2): the page, the heading a
+/// heading link names, and the link's rect in the text view.
+public struct HoveredLink: Equatable {
+    public var pageId: String
+    public var heading: String?
+    public var rect: NSRect
+
+    public init(pageId: String, heading: String?, rect: NSRect) {
+        self.pageId = pageId
+        self.heading = heading
+        self.rect = rect
+    }
+}
+
+/// The Mac's gestures for images (M7-3, M7-4) and link hovering (M7-2):
+/// a corner handle on a hovered image resizes it (snapping to 25, 50, 75,
+/// 100 % of the column and its own width; double-click resets); dragging an
+/// image moves its line (inside a gallery, to another one, or between lines)
+/// with a drop indicator; the image's right-click menu has Caption and Size.
+/// Each change is one undoable edit of the text.
+extension BitTextView {
+
+    // MARK: - Hover
+
+    /// Called from `mouseMoved`: shows the resize handle over a hovered image and reports page links under the pointer.
+    func updateHover(_ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        updateImageHandle(at: p)
+        guard let onHoverLink else { return }
+        let link = hoveredLink(at: p)
+        if link != lastHoveredLink {
+            lastHoveredLink = link
+            onHoverLink(link)
+        }
+    }
+
+    /// The pointer left the text: no handle, no link.
+    func endHover() {
+        if !(imageHandle?.isDragging ?? false) { imageHandle?.isHidden = true }
+        if lastHoveredLink != nil {
+            lastHoveredLink = nil
+            onHoverLink?(nil)
+        }
+    }
+
+    private func hoveredLink(at p: NSPoint) -> HoveredLink? {
+        let length = engine.storage.length
+        guard length > 0 else { return nil }
+        let index = characterIndexForInsertion(at: p)
+        guard index != NSNotFound else { return nil }
+        for i in [index, index - 1] where i >= 0 && i < length {
+            var range = NSRange()
+            guard let payload = engine.storage.attribute(.bitLink, at: i, longestEffectiveRange: &range,
+                                                         in: NSRange(location: 0, length: length)) as? String,
+                  let target = PageLink.target(payload), let rect = rect(for: range), rect.insetBy(dx: -1, dy: -2).contains(p) else { continue }
+            return HoveredLink(pageId: target.id, heading: target.heading, rect: rect)
+        }
+        return nil
+    }
+
+    // MARK: - Resize handle (M7-3)
+
+    private func updateImageHandle(at p: NSPoint) {
+        if imageHandle?.isDragging == true { return }
+        guard isEditable, let hit = imageHit(at: p) ?? imageHandle?.hit.flatMap({ h in h.rect.insetBy(dx: -12, dy: -12).contains(p) ? currentHit(line: h.line) : nil }),
+              !hit.inGallery else {
+            imageHandle?.isHidden = true
+            return
+        }
+        let handle = imageHandle ?? makeImageHandle()
+        handle.hit = hit
+        handle.place()
+        handle.isHidden = false
+    }
+
+    /// The image on `line` as it's drawn now (its rect moves when the text above it changes).
+    func currentHit(line: Int) -> ImageHit? { allImageHits().first { $0.line == line } }
+
+    func makeImageHandle() -> ImageResizeHandle {
+        let handle = ImageResizeHandle()
+        handle.textView = self
+        addSubview(handle)
+        imageHandle = handle
+        return handle
+    }
+
+    // MARK: - Moving an image (M7-4)
+
+    func installImageDrag() {
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(imagePanned(_:)))
+        pan.delegate = self
+        // Only a press on an image is held back from the text (see `shouldAttemptToRecognizeWith`).
+        pan.delaysPrimaryMouseButtonEvents = true
+        addGestureRecognizer(pan)
+        imagePan = pan
+    }
+
+    /// Whether a pan should begin here: only on an image (not its resize handle), while editable.
+    func imagePanShouldBegin(_ g: NSGestureRecognizer) -> Bool {
+        guard isEditable else { return false }
+        return imageHit(at: g.location(in: self)) != nil
+    }
+
+    @objc private func imagePanned(_ g: NSPanGestureRecognizer) {
+        let p = g.location(in: self)
+        switch g.state {
+        case .began:
+            guard let hit = imageHit(at: p) else { g.state = .cancelled; return }
+            imageDrag = ImageDrag(hit: hit, start: p)
+            imageHandle?.isHidden = true
+            showDragImage(hit, at: p)
+        case .changed:
+            guard let drag = imageDrag else { return }
+            moveDragImage(drag, to: p)
+            let target = imageDropTarget(at: p, moving: drag.hit.line)
+            imageDrag?.target = target?.before
+            showDropIndicator(target?.indicator)
+        case .ended:
+            let drag = imageDrag
+            endImageDrag()
+            if let drag, let before = drag.target { moveImage(line: drag.hit.line, before: before) }
+        default:
+            endImageDrag()
+        }
+    }
+
+    private func showDragImage(_ hit: ImageHit, at p: NSPoint) {
+        let view = OverlayShape(kind: .image(Attachments.prepared(hit.source, size: hit.rect.size, scale: window?.backingScaleFactor ?? 2, radius: 6)))
+        view.frame = hit.rect
+        view.alphaValue = 0.75
+        addSubview(view)
+        imageDrag?.view = view
+    }
+
+    private func moveDragImage(_ drag: ImageDrag, to p: NSPoint) {
+        drag.view?.frame = drag.hit.rect.offsetBy(dx: p.x - drag.start.x, dy: p.y - drag.start.y)
+    }
+
+    func showDropIndicator(_ rect: CGRect?) {
+        guard let rect else { dropIndicator?.isHidden = true; return }
+        let view = dropIndicator ?? {
+            let v = OverlayShape(kind: .bar)
+            addSubview(v)
+            dropIndicator = v
+            return v
+        }()
+        view.frame = rect
+        view.isHidden = false
+    }
+
+    private func endImageDrag() {
+        imageDrag?.view?.removeFromSuperview()
+        dropIndicator?.removeFromSuperview()
+        dropIndicator = nil
+        imageDrag = nil
+    }
+
+    /// For screenshots (`-BitShow imagedrag`): the image on `line` lifted and dragged to before line `target`.
+    @_spi(Checks) public func showImageDrag(line: Int, before target: Int) {
+        guard let hit = currentHit(line: line) else { return }
+        imageDrag = ImageDrag(hit: hit, start: CGPoint(x: hit.rect.midX, y: hit.rect.midY))
+        showDragImage(hit, at: imageDrag!.start)
+        let goal = currentHit(line: target - 1) ?? currentHit(line: target)
+        let p = goal.map { CGPoint(x: $0.rect.maxX - 4, y: $0.rect.midY) } ?? CGPoint(x: hit.rect.midX, y: hit.rect.maxY + 40)
+        moveDragImage(imageDrag!, to: CGPoint(x: p.x - 20, y: p.y + 10))
+        showDropIndicator(imageDropTarget(at: p, moving: line)?.indicator)
+    }
+
+    /// For screenshots (`-BitShow imageresize`): the handle on the image on `line`, mid-drag at `fraction` of the column.
+    @_spi(Checks) public func showImageResize(line: Int, fraction: CGFloat) {
+        guard let hit = currentHit(line: line) else { return }
+        let handle = imageHandle ?? makeImageHandle()
+        handle.hit = hit
+        handle.place()
+        handle.isHidden = false
+        handle.showDrag(to: hit.columnWidth * fraction)
+    }
+
+    // MARK: - The image's menu
+
+    /// For checks (`-BitShow imagemenu`): the titles of the image menu of the image on `line`.
+    @_spi(Checks) public func imageMenuTitles(line: Int) -> [String] {
+        guard let hit = currentHit(line: line), let menu = imageMenu(at: CGPoint(x: hit.rect.midX, y: hit.rect.midY)) else { return [] }
+        return menu.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.submenu.map { " ▸ " + $0.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.state == .on ? "✓" : "") }.joined(separator: ", ") } ?? "") }
+    }
+
+    /// Right-click on an image: Quick Look, Caption, Size (M7-3). Nil elsewhere.
+    func imageMenu(at p: NSPoint) -> NSMenu? {
+        guard let hit = imageHit(at: p) else { return nil }
+        let menu = NSMenu(title: "Image")
+        let line = hit.line
+        menu.addItem(MenuAction.item("Quick Look") { [weak self] in self?.open(.attachment(hit.source)) })
+        guard isEditable else { return menu }
+        menu.addItem(.separator())
+        let hasCaption = EditCommands.imageRun(document: engine.document, line: line)?.caption != nil
+        menu.addItem(MenuAction.item(hasCaption ? "Edit Caption" : "Add Caption") { [weak self] in self?.addCaption(toImageAt: line) })
+        if !hit.inGallery {
+            let size = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: "Size")
+            let column = hit.columnWidth
+            for (title, fraction) in [("Small", 0.25), ("Medium", 0.5), ("Large", 0.75), ("Full Width", 1.0)] {
+                let w = Int((column * fraction).rounded())
+                let item = MenuAction.item(title) { [weak self] in self?.setImageWidth(line: line, width: w) }
+                item.state = hit.width.map { Int($0) == w } == true ? .on : .off
+                sub.addItem(item)
+            }
+            sub.addItem(.separator())
+            let own = MenuAction.item("Actual Size") { [weak self] in self?.setImageWidth(line: line, width: nil) }
+            own.state = hit.width == nil ? .on : .off
+            sub.addItem(own)
+            size.submenu = sub
+            menu.addItem(size)
+        }
+        return menu
+    }
+}
+
+/// What an image drag carries.
+struct ImageDrag {
+    var hit: BitTextView.ImageHit
+    var start: NSPoint
+    var target: Int?
+    var view: NSView?
+}
+
+/// What image editing lays over the text while a gesture runs: the lifted
+/// image, the drop indicator, the outline of a new size. Plain views drawn
+/// in `draw(_:)` (snapshots draw views, not layers).
+final class OverlayShape: NSView {
+    enum Kind {
+        case image(CGImage?)
+        case bar
+        case outline
+    }
+    var kind: Kind { didSet { needsDisplay = true } }
+
+    init(kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        switch kind {
+        case .image(let image):
+            let path = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
+            if let image, let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: bounds.height)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(image, in: bounds)
+                ctx.restoreGState()
+            } else {
+                NSColor.quaternaryLabelColor.setFill()
+                path.fill()
+            }
+            NSColor.controlAccentColor.setStroke()
+            path.lineWidth = 2
+            path.stroke()
+        case .bar:
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 1.5, yRadius: 1.5).fill()
+        case .outline:
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+            NSColor.controlAccentColor.setStroke()
+            path.lineWidth = 2
+            path.stroke()
+        }
+    }
+}
+
+/// A menu item that runs a closure (BitTextKit's own; the apps have `MenuClosure`).
+@MainActor
+enum MenuAction {
+    private final class Box: NSObject {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+        @objc func fire(_ sender: Any?) { run() }
+    }
+
+    static func item(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        let box = Box(run)
+        let item = NSMenuItem(title: title, action: #selector(Box.fire(_:)), keyEquivalent: "")
+        item.target = box
+        item.representedObject = box   // the item keeps its target alive
+        return item
+    }
+}
+
+/// The corner handle over a hovered image: drag to resize (an outline shows
+/// the new size and its snap), double-click for the image's own size again.
+final class ImageResizeHandle: NSView {
+    weak var textView: BitTextView?
+    var hit: BitTextView.ImageHit?
+    private(set) var isDragging = false
+    private var startPoint: NSPoint = .zero
+    private var startWidth: CGFloat = 0
+    private var proposed: CGFloat?
+    private let outline = OverlayShape(kind: .outline)
+    private let label = NSTextField(labelWithString: "")
+
+    static let side: CGFloat = 14
+
+    override init(frame: NSRect) {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        wantsLayer = true
+        toolTip = "Drag to resize, double-click for the actual size"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    /// Over the image's bottom-right corner.
+    func place() {
+        guard let hit else { return }
+        frame = NSRect(x: hit.rect.maxX - Self.side - 4, y: hit.rect.maxY - Self.side - 4, width: Self.side, height: Self.side)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // A white disc with a hairline, the stock look of a resize knob over content.
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let disc = NSBezierPath(ovalIn: r)
+        NSColor.white.setFill()
+        disc.fill()
+        NSColor.black.withAlphaComponent(0.25).setStroke()
+        disc.lineWidth = 1
+        disc.stroke()
+        let dot = NSBezierPath(ovalIn: r.insetBy(dx: 3.5, dy: 3.5))
+        NSColor.controlAccentColor.setFill()
+        dot.fill()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+    }
+
+    /// For screenshots: the outline and label of a drag to `width`, without a drag.
+    func showDrag(to width: CGFloat) {
+        guard let textView else { return }
+        textView.addSubview(outline, positioned: .below, relativeTo: self)
+        label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        textView.addSubview(label)
+        update(to: width)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let hit, let textView else { return }
+        if event.clickCount == 2 {
+            textView.setImageWidth(line: hit.line, width: nil)
+            isHidden = true
+            return
+        }
+        isDragging = true
+        startPoint = textView.convert(event.locationInWindow, from: nil)
+        startWidth = hit.rect.width
+        textView.addSubview(outline, positioned: .below, relativeTo: self)
+        label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        textView.addSubview(label)
+        update(to: startWidth)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging, let hit, let textView else { return }
+        let p = textView.convert(event.locationInWindow, from: nil)
+        let width = ImageWidth.snap(startWidth + (p.x - startPoint.x), column: hit.columnWidth, original: hit.naturalWidth)
+        update(to: width)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging, let hit, let textView else { return }
+        isDragging = false
+        outline.removeFromSuperview()
+        label.removeFromSuperview()
+        guard let w = proposed, abs(w - hit.rect.width) >= 1 else { return }
+        textView.setImageWidth(line: hit.line, width: ImageWidth.stored(w, original: hit.naturalWidth, column: hit.columnWidth))
+        // The image moved under the handle: find it again.
+        self.hit = textView.currentHit(line: hit.line)
+        place()
+    }
+
+    /// The outline of the new size (the image keeps its aspect), and its width in points.
+    private func update(to width: CGFloat) {
+        guard let hit else { return }
+        proposed = width
+        let h = hit.rect.height * width / max(1, hit.rect.width)
+        let r = CGRect(x: hit.rect.minX, y: hit.rect.minY, width: width, height: h)
+        outline.frame = r
+        let percent = Int((width / hit.columnWidth * 100).rounded())
+        label.stringValue = abs(width - hit.naturalWidth) < 1 ? "Actual Size" : "\(percent)%"
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: r.maxX - label.frame.width, y: r.maxY + 4)
+        frame.origin = NSPoint(x: r.maxX - Self.side - 4, y: r.maxY - Self.side - 4)
+    }
+}
+#endif

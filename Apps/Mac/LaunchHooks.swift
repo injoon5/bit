@@ -107,6 +107,8 @@ enum LaunchHooks {
                 // `-BitShow settings:<pane>` draws the Settings window instead.
                 let target = what?.hasPrefix("settings:") == true ? AppDelegate.shared.settingsWindowController?.window : wc.window
                 if let window = target { snapshot(window, to: path) }
+                // A sheet over it (Revert To's diff) goes to `<png>-sheet.png`.
+                if let sheet = target?.attachedSheet { snapshot(sheet, to: path.replacingOccurrences(of: ".png", with: "-sheet.png")) }
                 // A popover or panel over it (the filter editor, Open Quickly) goes to `<png>-popover.png`.
                 for w in NSApp.windows where w.isVisible && w !== target && w !== AppDelegate.shared.settingsWindowController?.window
                     && (w is NSPanel || String(describing: type(of: w)).contains("Popover")) {
@@ -303,7 +305,7 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: break
+        default: _ = showM7(what, in: wc)
         }
     }
 

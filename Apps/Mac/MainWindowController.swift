@@ -4,19 +4,36 @@ import BitTextKit
 
 /// One main window: stock split view with a `.sidebar` item and the editor.
 /// Each window has its own page, history and focus mode; windows restore with
-/// their page (M1, WWDC26 289).
+/// their page (M1, WWDC26 289). View ▸ Split View (M7-5) puts two panes side
+/// by side, each with its own page, history and Aa; the focused one drives
+/// the toolbar, the title and the sidebar's selection.
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation,
                                   NSToolbarItemValidation, NSSharingServicePickerToolbarItemDelegate {
 
     static let pageKey = "page"
+    /// Window restoration with a split (M7-5): the second pane's place and which pane had the focus.
+    static let splitPageKey = "splitPage"
+    static let activePaneKey = "activePane"
 
     let splitViewController = NSSplitViewController()
     let sidebar = SidebarViewController()
-    let editor = EditorViewController()
-    private(set) lazy var content = ContentController(editor: editor)
+    /// The panes, left to right: one, or two in a split (M7-5).
+    private var panes: [ContentPane] = [ContentPane()]
+    private var active = 0
+    private let paneSplit = PaneSplitController()
+    /// The focused pane's editor and content: what menus, the toolbar and the title act on.
+    var editor: EditorViewController { panes[active].editor }
+    var content: ContentController { panes[active].content }
+    var isSplit: Bool { panes.count > 1 }
     private var sidebarItem: NSSplitViewItem!
-    private var back: [Place] = []
-    private var forward: [Place] = []
+    private var back: [Place] {
+        get { panes[active].back }
+        set { panes[active].back = newValue }
+    }
+    private var forward: [Place] {
+        get { panes[active].forward }
+        set { panes[active].forward = newValue }
+    }
     private var focusMode = false
     private weak var dayItem: NSToolbarItem?
     private weak var dateItem: NSToolbarItem?
@@ -54,7 +71,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let footer = SidebarFooterController(target: self)
         sidebarItem.addBottomAlignedAccessoryViewController(footer)
         sidebar.onCellGeometry = { [weak footer] icon, title in footer?.align(iconCenter: icon, titleLeft: title) }
-        let editorItem = NSSplitViewItem(viewController: content)
+        paneSplit.setPanes(panes.map(\.content))
+        let editorItem = NSSplitViewItem(viewController: paneSplit)
         editorItem.minimumThickness = 420
         // The editor never slides under the sidebar (research §2, option A).
         editorItem.automaticallyAdjustsSafeAreaInsets = false
@@ -77,25 +95,40 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
 
-        sidebar.onOpen = { [weak self] place in self?.open(place) }
-        content.journal.onOpenPage = { [weak self] id in self?.open(id) }
+        // ⌥-click a sidebar row: the other pane (M7-5).
+        sidebar.onOpen = { [weak self] place in self?.openFromClick(place) }
+        sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        sidebar.onTrash = { [weak self] id in self?.trash(id) }
+        wire(panes[0])
+        // The focused pane follows the first responder (a click, Tab, a new page's title).
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followFocus() }
+        }
+    }
+
+    /// A pane's callbacks: what it opens goes to it (it has the focus when it asks), ⌥ to the other pane.
+    private func wire(_ pane: ContentPane) {
+        let content = pane.content
+        content.journal.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
-        content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
+        content.tasks.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.tasks.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         content.tasks.onOpenToday = { [weak self] in self?.goToday(nil) }
-        content.search.onOpenPage = { [weak self] id in self?.open(id) }
+        content.search.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.search.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
-        content.search.onChange = { [weak self] name, query in
-            guard let self, let id = self.content.search.searchId, self.pageId == id else { return }
+        content.search.onChange = { [weak self, weak pane] name, query in
+            guard let self, let pane, pane === self.panes[self.active], let id = pane.content.search.searchId, self.pageId == id else { return }
             self.window?.title = name
             self.window?.subtitle = query.isEmpty ? "Saved Search" : "Saved Search: \(query)"
         }
         content.journal.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
-        sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
-        sidebar.onTrash = { [weak self] id in self?.trash(id) }
-        editor.onOpenPage = { [weak self] id in self?.open(id) }
-        editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
-        editor.onPageChanged = { [weak self] page in self?.pageChanged(page) }
+        pane.editor.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
+        pane.editor.onOpenHeading = { [weak self] id, heading in self?.openFromClick(.page(id), heading: heading) }
+        pane.editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        pane.editor.onPageChanged = { [weak self, weak pane] page in
+            guard let self, let pane, pane === self.panes[self.active] else { return }
+            self.pageChanged(page)
+        }
     }
 
     @available(*, unavailable)
@@ -108,6 +141,121 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     var pageId: String? { location?.pageId }
 
     func open(_ id: String) { open(.page(id)) }
+
+    /// A link, a row or a list item was clicked: with ⌥ held it opens in the
+    /// other pane (a split opens for it), else here. A heading link (M7-1)
+    /// then puts the caret at its heading.
+    func openFromClick(_ place: Place, heading: String? = nil) {
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            openInOtherPane(place)
+        } else {
+            open(place)
+        }
+        if let heading { revealHeading(heading, of: place.pageId) }
+    }
+
+    /// The caret at a heading of the open page, once its text is in (a page opened this turn loads first).
+    private func revealHeading(_ heading: String, of id: String?) {
+        let editor = self.editor
+        DispatchQueue.main.async {
+            guard editor.session?.pageId == id else { return }
+            editor.textView.revealHeading(heading)
+        }
+    }
+
+    // MARK: - Split view (M7-5)
+
+    /// View ▸ Split View / Close Split View.
+    @objc func toggleSplitView(_ sender: Any?) {
+        if isSplit { closeSplitView() } else { openSplit(location) }
+    }
+
+    /// Open in Split View (page menus): the page in the other pane.
+    @objc func openInSplitView(_ sender: Any?) {
+        guard let id = targetPageId else { return }
+        openInOtherPane(.page(id))
+    }
+
+    /// Opens `place` in the pane that isn't focused (a split opens for it) and focuses that pane.
+    func openInOtherPane(_ place: Place) {
+        if !isSplit { openSplit(place); return }
+        setActive(1 - active)
+        open(place)
+        focusActivePane()
+    }
+
+    /// A second pane on the right, showing `place` (the focused pane's place by default), focused.
+    func openSplit(_ place: Place?, focus: Bool = true) {
+        guard !isSplit else { return }
+        content.saveNow()
+        let pane = ContentPane()
+        wire(pane)
+        if focusMode { pane.editor.setFocusMode(true) }
+        panes.append(pane)
+        paneSplit.setPanes(panes.map(\.content))
+        setActive(1)
+        if let place { open(place, recordHistory: false) }
+        if focus { focusActivePane() }
+        window?.invalidateRestorableState()
+    }
+
+    /// Close Split View: the focused pane stays.
+    func closeSplitView() {
+        guard isSplit else { return }
+        let gone = panes[1 - active]
+        gone.content.close()
+        panes = [panes[active]]
+        active = 0
+        paneSplit.setPanes(panes.map(\.content))
+        focusActivePane()
+        refreshChrome()
+        window?.invalidateRestorableState()
+    }
+
+    private func setActive(_ index: Int) {
+        guard index != active, panes.indices.contains(index) else { return }
+        panes[active].content.saveNow()
+        active = index
+        refreshChrome()
+    }
+
+    /// The focused pane follows the first responder.
+    private func followFocus() {
+        guard isSplit, let view = window?.firstResponder as? NSView, view !== lastResponder else { return }
+        lastResponder = view
+        if let i = panes.firstIndex(where: { view.isDescendant(of: $0.content.view) }), i != active { setActive(i) }
+    }
+    private weak var lastResponder: NSView?
+
+    private func focusActivePane() {
+        guard let window else { return }
+        switch location {
+        case .tasks?: content.tasks.focus()
+        case .journal?: window.makeFirstResponder(content.journal.view)
+        default: window.makeFirstResponder(editor.textView)
+        }
+        lastResponder = window.firstResponder as? NSView
+    }
+
+    /// The title, the toolbar and the sidebar's selection for the focused pane.
+    private func refreshChrome() {
+        if let place = location {
+            sidebar.reveal(place)
+            if let title = place.title {
+                window?.title = title
+                window?.subtitle = ""
+            } else if let id = place.pageId, let s = App.store.summary(id), s.kind == .search {
+                window?.title = s.displayTitle
+                window?.subtitle = "Saved Search"
+            } else {
+                pageChanged(editor.session?.page)
+            }
+        } else {
+            pageChanged(nil)
+        }
+        updateToolbar()
+        window?.invalidateRestorableState()
+    }
 
     func open(_ place: Place, recordHistory: Bool = true) {
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
@@ -285,12 +433,22 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if let w = wc.window { window?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil) }
     }
 
-    /// File ▸ Revert To ▸ <version>. The open text is saved first, so it is
-    /// kept as a version too, and the restored text arrives through the
-    /// normal merge path (M1-8), undoable in the editor.
+    /// File ▸ Revert To ▸ <version>: first a sheet with what reverting would
+    /// change (M7-6). Revert saves the open text first, so it is kept as a
+    /// version too, and the restored text arrives through the normal merge
+    /// path (M1-8), undoable in the editor.
     @objc func revertToRevision(_ sender: NSMenuItem) {
         guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
-        Task { await editor.revert(to: id) }
+        showRevisionDiff(id)
+    }
+
+    func showRevisionDiff(_ id: Int64) {
+        guard let pageId, let revision = App.store.revisions(pageId).first(where: { $0.id == id }) else { return }
+        let editor = self.editor
+        let sheet = RevisionDiffController(revision: revision, current: editor.textView.markdown) {
+            Task { await editor.revert(to: id) }
+        }
+        splitViewController.presentAsSheet(sheet)
     }
 
     @objc func trashPage(_ sender: Any?) {
@@ -435,7 +593,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         // Focus mode is per window (PLAN §1): the sidebar and toolbar step back.
         if focusMode != sidebarItem.isCollapsed { splitViewController.toggleSidebar(nil) }
         window?.toolbar?.isVisible = !focusMode
-        editor.setFocusMode(focusMode)
+        for pane in panes { pane.editor.setFocusMode(focusMode) }
     }
 
     var isFocusMode: Bool { focusMode }
@@ -452,6 +610,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(goBack(_:)): return !back.isEmpty
         case #selector(goForward(_:)): return !forward.isEmpty
         case #selector(toggleFocusMode(_:)): item.state = focusMode ? .on : .off; return true
+        case #selector(toggleSplitView(_:)):
+            item.title = isSplit ? "Close Split View" : "Split View"
+            return true
+        case #selector(openInSplitView(_:)): return isPage
         case #selector(previousDay(_:)), #selector(nextDay(_:)): return true
         case #selector(trashPage(_:)):
             // Stays enabled while text has the focus, so ⌘⌫ reaches `trashPage` and goes back to the text.
@@ -485,16 +647,27 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: - Window delegate
 
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
-        if let location { state.encode(location.id as NSString, forKey: Self.pageKey) }
+        // The left pane's place first (what a window without a split restores), then the split's.
+        if let place = panes[0].content.place { state.encode(place.id as NSString, forKey: Self.pageKey) }
+        if isSplit, let place = panes[1].content.place {
+            state.encode(place.id as NSString, forKey: Self.splitPageKey)
+            state.encode(active, forKey: Self.activePaneKey)
+        }
+    }
+
+    /// Restores a split (M7-5): the second pane's place, and the focused pane.
+    func restoreSplit(_ place: Place, active index: Int) {
+        openSplit(place, focus: false)
+        setActive(min(max(0, index), panes.count - 1))
     }
 
     func windowWillClose(_ notification: Notification) {
-        content.close()
+        for pane in panes { pane.content.close() }
         AppDelegate.shared.windowClosed(self)
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        content.saveNow()
+        for pane in panes { pane.content.saveNow() }
     }
 
     // MARK: - Toolbar

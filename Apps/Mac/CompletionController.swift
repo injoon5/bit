@@ -34,7 +34,9 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         guard !accepting else { return }
         self.trigger = trigger
         guard let trigger else { close(); return }
-        items = Completion.items(for: trigger, excluding: context().pageId)
+        // `[[Page#` / `[[#` (M7-1): this page's headings come from the text as it is now.
+        let headings: [PageHeading]? = if case .link(_, let q) = trigger, q.contains("#") { textView.headings } else { nil }
+        items = Completion.items(for: trigger, excluding: context().pageId, currentHeadings: headings)
         guard !items.isEmpty else { close(); return }
         table.reloadData()
         show(in: textView)

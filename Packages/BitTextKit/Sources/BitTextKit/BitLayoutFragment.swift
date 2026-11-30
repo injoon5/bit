@@ -38,6 +38,16 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
 
     static let overdraw: CGFloat = 14
 
+    /// How many times fragments drew, and how many of those drew attachments (checks).
+    nonisolated(unsafe) static var drawCount = 0
+    nonisolated(unsafe) static var attachmentDrawCount = 0
+    /// The images whose last drawing anywhere was the skeleton (checks: none may stay so once it has arrived).
+    nonisolated(unsafe) static var skeletonLast: Set<String> = []
+    private static let countLock = NSLock()
+    private static func note(_ src: String, skeleton: Bool) {
+        countLock.withLock { if skeleton { _ = skeletonLast.insert(src) } else { _ = skeletonLast.remove(src) } }
+    }
+
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
     }
@@ -64,6 +74,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
         }
         let text = paragraph.attributedString
         let length = text.length
+        Self.drawCount += 1
 
         context.saveGState()
         if length > 0, let block = text.attribute(.bitBlock, at: 0, effectiveRange: nil) as? String {
@@ -184,6 +195,7 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         guard text.length > 0, let drawing = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing,
               let metrics = layoutDelegate else { return }
+        Self.attachmentDrawCount += 1
         let sources = drawing.sources
         let infos = sources.map { Attachments.describe($0) }
         let rects = AttachmentLayout.layout(infos, widths: drawing.widths, width: metrics.attachmentWidth, maxHeight: metrics.attachmentMaxHeight).rects
@@ -208,10 +220,12 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
                     context.scaleBy(x: 1, y: -1)
                     context.interpolationQuality = .none
                     context.draw(image, in: r)
+                    Self.note(src, skeleton: false)
                 } else {
                     // Not downloaded or not decoded yet: the skeleton, at the image's final size.
                     Skeleton.draw(in: r, radius: 6, fill: resolve(.bitFill), glyph: resolve(.bitTertiary).copy(alpha: 0.35) ?? resolve(.bitTertiary), in: context)
                     Attachments.noteSkeleton(src)
+                    if info.kind == .image { Self.note(src, skeleton: true) }
                 }
             default:
                 context.addPath(path)

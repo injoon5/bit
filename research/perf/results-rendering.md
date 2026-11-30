@@ -14,7 +14,8 @@ where that matters, the proof is the logged geometry instead.
 | Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Done | `5a6380e` |
 | B, embed height | **Done, proven on the Mac.** Built for iPhone, not run there (the Simulator was perf-b's all night) | `907e6c6` |
 | A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
-| C, D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
+| C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | this commit |
+| D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -101,6 +102,100 @@ numbers; the journal's open is the one to win back in step D, where the day edit
 
 **Mac only.** A `UITextView` is its own scroll view and isn't sized to its text. The journal's day editors are the
 same class and get the same fix.
+
+## C: an image that arrives is drawn again, not restyled
+
+**What was restyling.** A decode that arrived restyled its lines (attributes rewritten to the same values) to make
+TextKit draw them again, and so did each of the 12 frames of its fade; a caret move restyled the lines it left and
+entered whether or not anything on them showed or hid. Each restyle throws the paragraph's layout away. Off screen,
+that left estimates behind: the "58 height changes" of an image page's first scroll.
+
+**Finding a redraw that isn't a layout (Mac).** Seven ways of asking, one fragment, counting draws and layouts:
+
+| Asked with | Fragment drew | Viewport laid out |
+|---|---|---|
+| `setNeedsDisplay(rect)` on the text view | no | no |
+| `invalidateRenderingAttributes(for:)` | no | no |
+| `addRenderingAttribute(.foregroundColor…)` | no | no |
+| `invalidateLayout(for:)` | **no** | yes |
+| a restyle (what bit did) | yes | yes |
+| `needsDisplay` on AppKit's own view for the fragment | **yes** | **no** |
+| `setNeedsDisplay` on that view's layers | yes | no |
+
+So on macOS 27 there is no public call that draws a fragment again without laying it out, and rendering
+attributes (the route Paper's write-up suggested, and bit's own notes called flaky) don't redraw at all. Even
+`invalidateLayout` keeps the old drawing. The only thing that works is the fragment's own view.
+
+**The change.**
+- `EditorEngine.refresh(source:)` asks the view to draw the run again (`onRedraw`) when its size didn't change, and
+  restyles only when it did (a file that landed has its real shape now) or the view can't redraw.
+- Mac (`redrawFragments(in:)`): the views AppKit added are found by where they are (the one centered on the
+  fragment's frame) and marked for display. If none is found (AppKit shows fragments some other way one day), it
+  returns false and the engine restyles, as before. A run outside the viewport is left alone and remembered; it
+  draws again when a viewport layout brings it in.
+- iPhone: `redrawFragments` returns false, so it restyles as before. UIKit keeps fragments in views too, but the
+  call that redraws one has to be verified in the Simulator first.
+- The fade's progress is the clock's (`Attachments.fadeFraction` computes it from when the fade began). It can't
+  stay below 1 when the editor that started it goes away, any editor showing the image draws its own frames, and
+  the fade's timer is invalidated with its owner (it used to fire at 60 Hz forever after an editor closed mid-fade).
+- A caret move restyles only if it shows or hides something: a marker, a block's source, or a line whose look
+  follows the caret without a marker (a `---` rule, a footnote mark). And a flush restyles all its lines in one
+  editing transaction instead of one per run of lines.
+
+**Proof.** `-BitShow decode -BitDelayImages 1.5` ("Photos and files", images arriving 1.5 s late):
+
+| While the four images arrived and faded in | Before (by reading: 13 restyles per image) | After |
+|---|---|---|
+| Restyles | about 52 | **0** |
+| Viewport layouts | about 52 | **0** |
+| Image fragments drawn | once per restyle | 33 (the fades' frames) |
+| Still fading a second later | possible (the bug of M9) | 0 |
+| 200 caret moves through plain text: restyles | 200 | **0** |
+| Caret onto the title (its `#` shows): restyles | 1 | 1 |
+
+Benches (Release, background), against the build with B and A:
+
+| | With B and A | With C |
+|---|---|---|
+| Image page, first scroll: height changes, largest jump, p99 | 58, 27 pt, 1.33 ms | **0, 0, 0.79–0.86 ms** |
+| Image page, warm scroll: height changes, p99 | 1, 0.99 ms | 0, 1.05–1.12 ms |
+| Long note scroll: p99, dropped, height changes | 0.82 ms, 0, 0 | 0.83 ms, 0, 0 |
+| Typing p50, Latin / Korean / structural | 2.6 / 2.2 / 3.0–3.1 ms | 2.5–2.6 / 2.2 / 3.1–3.2 ms |
+
+`-BitShow decode:scroll -BitDelayImages 3` covers the case that could have gone wrong: a photo drawn as a
+skeleton, scrolled away, arriving while it is off screen (where nothing is redrawn or restyled), scrolled back.
+Five photos all drew their skeleton, all arrived at 3.03 s with the page back at its top; restyles +0, the page's
+height 2551 before and after; stepping down the page, no photo on screen was still its skeleton.
+
+The earlier checks still pass (`reveal`, `reveal:small`, `reveal:keys`, `embedswitch`, `blockheights`).
+
+A note for whoever writes the next check with `-BitDelayImages`: each late image holds a thread of Swift's
+concurrency pool while it waits (`Thread.sleep` in the load). With ten of them, a task's 0.9 s wait came back after
+4.03 s, although the main thread never stalled (its longest gap between turns was 0.11 s, and all ten decodes ran
+off it). That made this check pass vacuously three times before I looked at the clock. Checks with the flag keep to
+a handful of images. Real decodes don't sleep, so this is the flag's artifact, not the app's.
+
+**Left as it was.** The marker fade still edits the storage for its eight frames: with rendering attributes not
+drawing, the only other way is to draw revealed markers in the fragment, which is more than the fade is worth
+today. Formulas still restyle when they arrive, because their size changes (an estimate until the render lands).
+
+## A fragment can reserve room itself (a correction to the audit)
+
+The audit's §5.2 said a fragment can't make room: that height has to come from the paragraph style or an
+attachment. That is wrong. `NSTextLayoutFragment` has `topMargin`, `bottomMargin`, `leadingPadding` and
+`trailingPadding`, and a subclass can override them. A spike gave every fragment a `bottomMargin` of 40: each
+line's frame grew by 40 (the gallery's text line 25 to 65, the gallery 182 to 222) and everything below moved.
+
+What that changes for E and F: a block's height can be the fragment's own margin, read from the block's record,
+instead of a paragraph style with a forced line height on hidden text. Then
+
+- changing a block's height is `invalidateLayout` for that one fragment, not a restyle;
+- "reveal keeps the block" (F) is the source line at its normal height with the block in the margin under it,
+  which also gives the caret its normal height on that line;
+- the reserved height and the drawing come from one record by construction.
+
+It needs its own proof before E leans on it (a margin that changes after layout, selection and caret rects on a
+line with a margin, the iPhone), so E starts with that spike.
 
 ## Baseline: what the unfixed build does
 

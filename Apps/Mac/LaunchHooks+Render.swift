@@ -22,6 +22,15 @@ import BitKit
 /// - `-BitShow blockheights` on a `-BitSeed YES` store: a page shorter than the window with the
 ///   blocks whose height changes late (an image, math, an embed), then a first property, a
 ///   30-line paste, its undo and redo; after each the text must all be there (`BITCHECK blockheights:`).
+/// - `-BitShow decode -BitDelayImages 1.5`: "Photos and files" opened with its images arriving
+///   1.5 s late (skeletons first). While they arrive and fade in: how often the editor restyled,
+///   how often the viewport was laid out, and how often the image fragments drew
+///   (`BITCHECK decode:`). An arrival must draw and must not restyle or lay out; then 200 caret
+///   moves through plain text must restyle nothing.
+/// - `-BitShow decode:scroll -BitDelayImages 3`: a page of five photos; it scrolls to the end and
+///   back while they are still skeletons, lets them arrive (most of them off screen, where
+///   nothing is redrawn or restyled), then steps down the page: no photo on screen may still be
+///   its skeleton, and the page's height must not have changed.
 extension LaunchHooks {
     static func showRender(_ what: String, in wc: MainWindowController) -> Bool {
         switch what {
@@ -31,6 +40,10 @@ extension LaunchHooks {
             Task { @MainActor in await EmbedSwitchCheck.run(wc) }
         case "blockheights":
             Task { @MainActor in await BlockHeightsCheck.run(wc) }
+        case "decode":
+            Task { @MainActor in await DecodeCheck.run(wc) }
+        case "decode:scroll":
+            Task { @MainActor in await DecodeCheck.runScroll(wc) }
         default: return false
         }
         return true
@@ -39,12 +52,19 @@ extension LaunchHooks {
 
 @MainActor
 enum RenderChecks {
-    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights"]
+    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll"]
 
     /// Lets layout and display run for a while, as the run loop would.
-    static func settle(_ wc: MainWindowController, _ ms: Int = 400) async {
-        for _ in 0..<max(1, ms / 25) {
-            try? await Task.sleep(for: .milliseconds(25))
+    static func settle(_ wc: MainWindowController, _ ms: Int = 400) async { await pause(ms) }
+
+    /// Waits on the main queue's clock. A caution for checks with `-BitDelayImages`: every late
+    /// image holds a thread of the concurrency pool while it waits, and with as many of them
+    /// as the pool has threads no task comes back from any wait until they are done (measured
+    /// with ten: a 0.9 s wait returned after 4.03 s, while the main thread itself never
+    /// stalled). So such a check keeps to a handful of images.
+    static func pause(_ ms: Int) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { c.resume() }
         }
     }
 
@@ -73,7 +93,7 @@ enum RenderChecks {
         tv.checkActsAsMouse = true
         tv.mouseDown(with: down)
         tv.checkActsAsMouse = false
-        try? await Task.sleep(for: .milliseconds(80))
+        await pause(80)
     }
 
     /// The views AppKit shows the text in (macOS 27: a content view holding one view per
@@ -382,6 +402,122 @@ enum BlockHeightsCheck {
         check("redo")
         if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
         benchLog("BITCHECK blockheights: \(failures == 0 ? "PASS" : "FAIL \(failures)")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum DecodeCheck {
+    static func runScroll(_ wc: MainWindowController) async {
+        let title = "Five photos"
+        var page = App.store.summaries().first { $0.title == title }?.id
+        if page == nil {
+            var body = "# \(title)\n"
+            let photos = SamplePhotos.make()
+            for k in 0..<5 where !photos.isEmpty {
+                // Five different files from four pictures: a byte after the JPEG's end changes the hash, not the image.
+                let p = photos[k % photos.count]
+                guard let line = try? await App.store.addBlob(p.data + Data([UInt8(k)]), mime: p.mime, name: "Photo \(k + 1).jpg") else { continue }
+                body += "Photo \(k + 1):\n\(line)\nText after photo \(k + 1).\n"
+            }
+            page = try? await App.store.createPage(body: body).id
+        }
+        guard let page else { return RenderChecks.finish(wc) }
+        let delay = LaunchOptions.current.delayImages
+        let opened = CACurrentMediaTime()
+        func elapsed() -> String { String(format: "%.2f s", CACurrentMediaTime() - opened) }
+        var arrivals: [Double] = []
+        let observer = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { arrivals.append(CACurrentMediaTime() - opened) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        wc.open(page)
+        let tv = wc.editor.textView
+        let scroll = wc.editor.scrollView
+        func scrollTo(_ y: CGFloat) {
+            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxY, max(0, y))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        // Opened and laid out (the idle layout too): the page has its real height.
+        await RenderChecks.settle(wc, 900)
+        benchLog("BITCHECK decode:scroll: \(elapsed()) opened: page \(Int(scroll.documentView?.frame.height ?? 0)) pt, attachment draws \(BitTextView.drawCounts.attachments), skeletons \(BitTextView.skeletonLast.count), first photo is \(tv.attachmentSources().first.map { "\(Attachments.describe($0).kind)" } ?? "none")")
+        // Down and back while everything is a skeleton, so every photo has drawn one.
+        let height = scroll.documentView?.frame.height ?? 0
+        for step in stride(from: CGFloat(0), through: height, by: 400) { scrollTo(step); await RenderChecks.settle(wc, 60) }
+        scrollTo(0)
+        await RenderChecks.settle(wc, 100)
+        benchLog("BITCHECK decode:scroll: \(elapsed()) scrolled down and back: arrivals so far \(arrivals.count), attachment draws \(BitTextView.drawCounts.attachments), skeletons \(BitTextView.skeletonLast.count)")
+        let start = (restyles: tv.stats.restyles, height: tv.frame.height, skeletons: BitTextView.skeletonLast.count)
+        await RenderChecks.settle(wc, Int(delay * 1000) + 1500)
+        let arrived = (restyles: tv.stats.restyles, height: tv.frame.height)
+        benchLog("BITCHECK decode:scroll: \(elapsed()) arrivals at \(arrivals.map { String(format: "%.2f", $0) }.joined(separator: " "))")
+        benchLog("BITCHECK decode:scroll: \(start.skeletons) photos drew a skeleton; after they arrived: restyles +\(arrived.restyles - start.restyles), page height \(Int(start.height)) to \(Int(arrived.height))")
+        // Step down the page: what is on screen must be the photo.
+        var stale = 0
+        let sources = tv.attachmentSources()
+        for step in stride(from: CGFloat(0), through: height, by: 300) {
+            scrollTo(step)
+            await RenderChecks.settle(wc, 150)
+            let visible = tv.visibleRect
+            let onScreen = sources.filter { tv.attachmentRect($0).map { $0.intersects(visible) } ?? false }
+            let still = onScreen.filter { BitTextView.skeletonLast.contains($0) }
+            stale += still.count
+            if !still.isEmpty { benchLog("BITCHECK decode:scroll: at \(Int(step)): \(still.count) of \(onScreen.count) on screen still a skeleton") }
+        }
+        let ok = stale == 0 && arrived.restyles == start.restyles && abs(tv.frame.height - start.height) < 0.5 && RenderChecks.reaches(tv)
+        benchLog("BITCHECK decode:scroll: stepping down: \(stale) stale, restyles +\(tv.stats.restyles - start.restyles), page height \(Int(tv.frame.height)), \(RenderChecks.surfaces(of: tv)) \(ok ? "PASS" : "FAIL")")
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
+        RenderChecks.finish(wc)
+    }
+
+    static func run(_ wc: MainWindowController) async {
+        var found = App.store.summaries().first(where: { $0.title == "Photos and files" })?.id
+        if found == nil {
+            var images: [String] = []
+            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
+            if images.count == 4 {
+                found = try? await App.store.createPage(body: "# Photos and files\nOne image shows at its own shape:\n\(images[0])\nA gallery:\n\(images[1])\n\(images[2])\n\(images[3])\nAnd a line of plain text after them, long enough to move the caret through.\n").id
+            }
+        }
+        guard let page = found else { benchLog("BITCHECK decode: couldn’t make the page"); return RenderChecks.finish(wc) }
+        let delay = LaunchOptions.current.delayImages
+        wc.open(page)
+        let tv = wc.editor.textView
+        // Opened: the skeletons are up, nothing has arrived.
+        await RenderChecks.settle(wc, 500)
+        let start = (restyles: tv.stats.restyles, layouts: tv.viewportLayouts, draws: BitTextView.drawCounts.attachments)
+        benchLog("BITCHECK decode: opened (images \(delay) s late): restyles \(start.restyles), viewport layouts \(start.layouts), attachment draws \(start.draws)")
+        // The arrivals and their fades.
+        await RenderChecks.settle(wc, Int(delay * 1000) + 1200)
+        let after = (restyles: tv.stats.restyles, layouts: tv.viewportLayouts, draws: BitTextView.drawCounts.attachments)
+        let fading = tv.attachmentSources().filter { Attachments.fadeFraction($0) < 1 }.count
+        let arrivalsOK = after.restyles == start.restyles && after.layouts == start.layouts && after.draws > start.draws && fading == 0
+        benchLog("BITCHECK decode: after the images arrived: restyles +\(after.restyles - start.restyles), viewport layouts +\(after.layouts - start.layouts), "
+                 + "attachment draws +\(after.draws - start.draws), still fading \(fading) \(arrivalsOK ? "ok" : "WRONG")")
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path) }
+        // The caret through plain text: nothing shows or hides, so nothing restyles.
+        let text = tv.string as NSString
+        let plain = text.range(of: "One image shows")
+        var movesOK = true
+        if plain.location != NSNotFound {
+            tv.window?.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: plain.location + 2, length: 0))
+            await RenderChecks.settle(wc, 300)
+            let before = (restyles: tv.stats.restyles, layouts: tv.viewportLayouts)
+            for k in 0..<200 { tv.setSelectedRange(NSRange(location: plain.location + 2 + (k % 20), length: 0)) }
+            await RenderChecks.settle(wc, 300)
+            movesOK = tv.stats.restyles == before.restyles
+            benchLog("BITCHECK decode: 200 caret moves in plain text: restyles +\(tv.stats.restyles - before.restyles), viewport layouts +\(tv.viewportLayouts - before.layouts) \(movesOK ? "ok" : "WRONG")")
+            // Onto the title (its `#` shows) and back: that one must restyle.
+            let r0 = tv.stats.restyles
+            tv.setSelectedRange(NSRange(location: 3, length: 0))
+            await RenderChecks.settle(wc, 300)
+            let revealed = tv.stats.restyles > r0
+            if !revealed { movesOK = false }
+            benchLog("BITCHECK decode: caret onto the title: restyles +\(tv.stats.restyles - r0) \(revealed ? "ok" : "WRONG")")
+        }
+        benchLog("BITCHECK decode: \(arrivalsOK && movesOK ? "PASS" : "FAIL")")
         RenderChecks.finish(wc)
     }
 }

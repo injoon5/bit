@@ -170,6 +170,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return r
     }
 
+    /// How often fragments drew (all, and those that drew attachments) and how often the viewport was laid out.
+    @_spi(Checks) public static var drawCounts: (all: Int, attachments: Int) { (BitLayoutFragment.drawCount, BitLayoutFragment.attachmentDrawCount) }
+    @_spi(Checks) public private(set) var viewportLayouts = 0
+    /// The images whose last drawing was the skeleton (once they have all arrived, none on screen may be among them).
+    @_spi(Checks) public static var skeletonLast: Set<String> { BitLayoutFragment.skeletonLast }
+
     /// The layout frame of the line that starts at `location` (container coordinates), as it is now.
     @_spi(Checks) public func lineFrame(at location: Int) -> CGRect? { fragmentFrame(at: location) }
 
@@ -200,6 +206,67 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     private var heightAtLastViewportLayout: CGFloat = 0
+
+    // MARK: - Drawing a fragment again without laying it out
+
+    /// Images that arrived while their lines were outside the viewport: their fragments
+    /// draw again when they come into it (AppKit may still hold what they drew before).
+    private var staleSources: Set<String> = []
+
+    /// Draws the fragment of the block that starts at `range` again, with its layout left
+    /// alone: for a decode that arrived or a step of a fade, where nothing changed size.
+    ///
+    /// There is no public call for this on macOS 27. The text view shows each fragment in a
+    /// view of its own (inside a content view AppKit adds), and `setNeedsDisplay` on the text
+    /// view, `invalidateRenderingAttributes` and even `invalidateLayout` leave that view's
+    /// drawing as it was; only marking the fragment's own view draws it again. Those views
+    /// are found by where they are, among the subviews AppKit added. If AppKit ever shows
+    /// fragments another way, none is found, this returns false and the engine restyles the
+    /// lines instead, which is what it did before.
+    func redrawFragments(in range: Range<Int>) -> Bool {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange,
+              let location = cm.location(cm.documentRange.location, offsetBy: range.lowerBound) else { return false }
+        guard viewport.contains(location) else {
+            // Nothing of it is on screen. It draws when it comes into the viewport.
+            if range.lowerBound < engine.storage.length,
+               let drawing = engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil) as? AttachmentDrawing {
+                staleSources.formUnion(drawing.sources)
+            }
+            return true
+        }
+        guard let frame = fragmentFrame(at: range.lowerBound) else { return false }
+        let views = fragmentViews(showing: frame)
+        views.forEach { $0.needsDisplay = true }
+        return !views.isEmpty
+    }
+
+    /// AppKit's views for the fragment with this layout frame (container coordinates): the
+    /// ones centered on it (a fragment's view is its frame plus the room it may draw over,
+    /// so the neighbors' views overlap it too).
+    private func fragmentViews(showing frame: CGRect) -> [NSView] {
+        let rect = frame.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        var out: [NSView] = []
+        for holder in subviews where String(describing: type(of: holder)).hasPrefix("_NS") {
+            for view in holder.subviews {
+                let f = view.convert(view.bounds, to: self)
+                if f.minY <= rect.minY + 0.5, f.maxY >= rect.maxY - 0.5, abs(f.midY - rect.midY) < 1 { out.append(view) }
+            }
+        }
+        return out
+    }
+
+    /// After a viewport layout: the blocks in it whose image arrived while they were outside draw again.
+    private func redrawStaleFragments() {
+        guard !staleSources.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange else { return }
+        for run in engine.attachmentRuns where !staleSources.isDisjoint(with: run.sources) {
+            guard let location = cm.location(cm.documentRange.location, offsetBy: run.range.lowerBound), viewport.contains(location),
+                  let frame = fragmentFrame(at: run.range.lowerBound) else { continue }
+            fragmentViews(showing: frame).forEach { $0.needsDisplay = true }
+            staleSources.subtract(run.sources)
+        }
+    }
 
     /// The same when the viewport was laid out outside a layout pass (the idle layout
     /// finishing, a jump): the next pass sizes the views.
@@ -285,7 +352,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        viewportLayouts += 1
         noteHeightAfterViewportLayout()
+        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 

@@ -12,7 +12,8 @@ import UIKit
 /// at the same moments. The few platform calls this needs are the shims at
 /// the end of each platform file: `textSelection`, `textOrigin`,
 /// `columnWidth`, `isEditingText`, `hasComposition`, `focusText()`,
-/// `apply(_:)`, `replaceBlock(_:with:actionName:)` and `matchEmptyCaret(_:)`.
+/// `apply(_:)`, `replaceBlock(_:with:actionName:)`, `matchEmptyCaret(_:)` and
+/// `redrawFragments(in:)`.
 extension BitTextView {
 
     // MARK: - Setup
@@ -42,6 +43,7 @@ extension BitTextView {
             syncEmbeds()
             setNeedsOverlayLayout()
         }
+        engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
         engine.embedHeight = { [unowned self] block in embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.

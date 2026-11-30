@@ -1213,6 +1213,11 @@ public final class BitTextView: UITextView {
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
 
+    /// Draws these lines' fragments again without laying them out. Not yet on iPhone: UIKit
+    /// keeps each fragment in a view of its own too, but which call makes one draw again
+    /// hasn't been verified there, so the engine restyles instead (as it always did).
+    func redrawFragments(in range: Range<Int>) -> Bool { false }
+
     /// With no text, the caret takes the view's own font: give it the title's.
     func matchEmptyCaret(_ attributes: [NSAttributedString.Key: Any]) {
         if engine.storage.length == 0, let font = attributes[.font] as? UIFont, self.font != font { self.font = font }

@@ -17,3 +17,6 @@ Config/Local.xcconfig
 
 # Agent coordination (locks.txt), local only
 .agents/
+
+# Personal Typst documents (local only)
+/typst/

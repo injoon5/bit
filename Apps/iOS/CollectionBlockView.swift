@@ -107,7 +107,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
         current = v
         kind = v.kind
         columns = v.columns(s.schema)
-        let all = CollectionQuery.apply(v, schema: s.schema, rows: s.rows)
+        let all = CollectionSupport.rows(s, view: v)
         rows = Array(all.prefix(Self.maxRows))
         more = all.count - rows.count
         // A calendar block (2-3, M5-17): the coming dated rows (today on), as a short list, date first.
@@ -283,6 +283,11 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
 
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void) {
         host?.presentFitting(DateSheet(iso: iso, done: done))
+    }
+
+    func pickPages(_ title: String, chosen: [PageRef], done: @escaping ([PageRef]) -> Void) {
+        guard let host else { return }
+        PageLinkSheet.present(from: host, title: title, chosen: chosen, multiple: true, done: done)
     }
 
     func fieldResigning(_ on: Bool) { onFieldResigning?(on) }

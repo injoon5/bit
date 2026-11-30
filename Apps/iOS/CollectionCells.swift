@@ -14,6 +14,8 @@ import BitTextKit
     func open(_ id: String)
     func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void)
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void)
+    /// Edit Links… on a page-link value (M6-5): the page search sheet.
+    func pickPages(_ title: String, chosen: [PageRef], done: @escaping ([PageRef]) -> Void)
     /// Around a value field's resign (a block in a page refuses the text view's focus then, M4-1).
     func fieldResigning(_ on: Bool)
     /// A value field started editing (a block scrolls it into view over the keyboard).
@@ -26,6 +28,23 @@ extension CollectionCellOwner {
 }
 
 enum CollectionCells {
+    /// A page-link value (M6-5): its pages by their current titles (a tap
+    /// opens one), then Edit Links….
+    static func pageLinkMenu(_ value: PropValue?, name: String, open: @escaping (String) -> Void, edit: @escaping () -> Void) -> UIMenu {
+        let pages = (value?.pageRefs ?? []).map { ref in
+            let s = App.store.summary(ref.id)
+            let title = s.map(\.displayTitle) ?? ref.title
+            return UIAction(title: title, image: UIImage(systemName: s?.symbol ?? "doc")) { _ in open(ref.id) }
+        }
+        return UIMenu(title: name, children: [
+            UIMenu(options: .displayInline, children: pages),
+            UIAction(title: "Edit Links…", image: UIImage(systemName: "link")) { _ in edit() },
+        ])
+    }
+
+    /// The value a page-link edit stores: the pages, or none.
+    static func pageValue(_ refs: [PageRef]) -> PropValue? { refs.isEmpty ? nil : .pages(refs) }
+
     /// A list row (the list view, a calendar day's rows, list blocks): title, icon, the first values.
     static func listContent(_ r: CollectionRow, columns: [PropDef], max: Int) -> UIListContentConfiguration {
         var c = UIListContentConfiguration.subtitleCell()
@@ -219,6 +238,12 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             b.contentHorizontalAlignment = .leading
             b.addAction(UIAction { [weak self] _ in self?.pickDate(column: i - 1) }, for: .primaryActionTriggered)
             return b
+        case .page:
+            // Empty: a tap edits; with pages: the menu (open one, Edit Links…).
+            let b = UIButton(type: .system)
+            b.contentHorizontalAlignment = .leading
+            b.addAction(UIAction { [weak self] _ in self?.pickPages(column: i - 1) }, for: .primaryActionTriggered)
+            return b
         case let type?:
             let f = UITextField()
             f.font = .systemFont(ofSize: 16)
@@ -253,6 +278,20 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
                 }
             }
             b.accessibilityLabel = "\(def.name), \(text.isEmpty ? "empty" : text)"
+        case .page:
+            let b = v as! UIButton
+            let text = CollectionSupport.text(value)
+            var c = UIButton.Configuration.plain()
+            c.title = text.isEmpty ? "—" : text
+            c.baseForegroundColor = text.isEmpty ? .tertiaryLabel : .link
+            c.contentInsets = .zero
+            c.titleLineBreakMode = .byTruncatingTail
+            b.configuration = c
+            b.showsMenuAsPrimaryAction = !text.isEmpty
+            let column = columns.firstIndex(of: def) ?? 0
+            b.menu = text.isEmpty ? nil : CollectionCells.pageLinkMenu(value, name: def.name, open: { [weak self] id in self?.owner?.open(id) },
+                                                                        edit: { [weak self] in self?.pickPages(column: column) })
+            b.accessibilityLabel = "\(def.name), \(text.isEmpty ? "empty" : text)"
         case .date:
             var c = UIButton.Configuration.plain()
             c.title = value?.display.isEmpty == false ? value!.display : "—"
@@ -275,6 +314,14 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
         guard let r = row, c < columns.count else { return }
         let def = columns[c]
         CollectionSupport.set(r.value(def)?.bool == true ? nil : .checkbox(true), type: def.type, onLoosePage: false, row: r.id, key: def.key)
+    }
+
+    private func pickPages(column c: Int) {
+        guard let r = row, c < columns.count else { return }
+        let def = columns[c]
+        owner?.pickPages(def.name, chosen: r.value(def)?.pageRefs ?? []) { refs in
+            CollectionSupport.set(CollectionCells.pageValue(refs), type: def.type, onLoosePage: false, row: r.id, key: def.key)
+        }
     }
 
     private func pickDate(column c: Int) {
@@ -442,5 +489,62 @@ final class SkeletonGlyphView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         Skeleton.draw(in: bounds, radius: 0, fill: UIColor.tertiarySystemFill.cgColor,
                       glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).cgColor, in: ctx)
+    }
+}
+
+/// A group's header in a grouped view (M6-2): a fold chevron, the group's
+/// name and row count (a tap folds or unfolds it, remembered per device),
+/// and New, which starts a row in the group.
+final class GroupHeaderView: UICollectionReusableView {
+    static let id = "groupHeader"
+    private let toggle = UIButton(type: .system)
+    private let add = UIButton(type: .system)
+    private var onToggle: (() -> Void)?
+    private var onAdd: (() -> Void)?
+    /// The leading inset of the title (the table's and gallery's margin; the list's inset).
+    var inset: CGFloat = 16 { didSet { setNeedsLayout() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        toggle.contentHorizontalAlignment = .leading
+        toggle.addAction(UIAction { [weak self] _ in self?.onToggle?() }, for: .primaryActionTriggered)
+        addSubview(toggle)
+        var c = UIButton.Configuration.plain()
+        c.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium))
+        c.contentInsets = .zero
+        add.configuration = c
+        add.addAction(UIAction { [weak self] _ in self?.onAdd?() }, for: .primaryActionTriggered)
+        addSubview(add)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ group: CollectionGroup, folded: Bool, onToggle: @escaping () -> Void, onAdd: @escaping () -> Void) {
+        self.onToggle = onToggle
+        self.onAdd = onAdd
+        var c = UIButton.Configuration.plain()
+        var title = AttributedString(group.title, attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold), .foregroundColor: UIColor.label]))
+        title += AttributedString("  \(group.rows.count)", attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .subheadline), .foregroundColor: UIColor.secondaryLabel]))
+        c.attributedTitle = title
+        c.image = UIImage(systemName: folded ? "chevron.forward" : "chevron.down",
+                          withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small).applying(UIImage.SymbolConfiguration(weight: .semibold)))
+        c.imagePadding = 6
+        c.baseForegroundColor = .secondaryLabel
+        c.contentInsets = .zero
+        c.titleLineBreakMode = .byTruncatingTail
+        toggle.configuration = c
+        toggle.accessibilityLabel = "\(group.title), \(group.rows.count == 1 ? "1 page" : "\(group.rows.count) pages")"
+        toggle.accessibilityValue = folded ? "Collapsed" : "Expanded"
+        add.accessibilityLabel = "New Page in \(group.title)"
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = bounds.height
+        add.frame = CGRect(x: bounds.width - inset - 44 + 12, y: (h - 44) / 2, width: 44, height: 44)
+        toggle.frame = CGRect(x: inset, y: 0, width: max(0, add.frame.minX - inset - 8), height: h)
     }
 }

@@ -19,6 +19,8 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     private let add = UIButton(type: .system)
     weak var host: UIViewController?
     var onHeightChange: (() -> Void)?
+    /// A page-link value's page was tapped (M6-5).
+    var onOpenPage: ((String) -> Void)?
     static let rowHeight: CGFloat = 34
     static let labelWidth: CGFloat = 112
 
@@ -70,7 +72,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
 
     /// Reorder… : a stock list in edit mode (3-2).
     func presentReorder() {
-        let sheet = ReorderPropertiesSheet(items: items.map { ($0.def.key, $0.def.name, $0.def.type) }) { [weak self] keys in
+        let sheet = ReorderSheet(title: "Reorder Properties", items: items.map { ($0.def.key, $0.def.name, $0.def.type.symbol) }) { [weak self] keys in
             self?.grid.reorder(keys)
             self?.rebuild()
         }
@@ -162,6 +164,25 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             }
             b.showsMenuAsPrimaryAction = true
             b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.grid.set($0, def) }
+            return b
+        case .page:
+            // Page links (M6-5): their current titles; a tap opens one, or Edit Links….
+            let text = CollectionSupport.text(value)
+            let b = button(text, empty: text.isEmpty)
+            if !text.isEmpty { b.configuration?.baseForegroundColor = .link }
+            let edit = { [weak self] in
+                guard let self, let host = self.host else { return }
+                PageLinkSheet.present(from: host, title: def.name, chosen: value?.pageRefs ?? [], multiple: true,
+                                      excluding: self.grid.page?.id) { [weak self] refs in
+                    self?.grid.set(CollectionCells.pageValue(refs), def)
+                }
+            }
+            if text.isEmpty {
+                b.addAction(UIAction { _ in edit() }, for: .primaryActionTriggered)
+            } else {
+                b.showsMenuAsPrimaryAction = true
+                b.menu = CollectionCells.pageLinkMenu(value, name: def.name, open: { [weak self] id in self?.onOpenPage?(id) }, edit: edit)
+            }
             return b
         case .date:
             let text = value?.string ?? ""
@@ -433,16 +454,18 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
     }
 }
 
-/// Reorder… (3-2): a loose page's properties in a stock list in edit mode,
-/// grabbers on the right, like Reminders' lists. Each move writes the order.
-final class ReorderPropertiesSheet: UITableViewController {
-    private var items: [(key: String, name: String, type: PropType)]
+/// Reorder… (3-2, M6-1): a loose page's properties or a collection's views
+/// in a stock list in edit mode, grabbers on the right, like Reminders'
+/// lists. Each move writes the whole order (keys).
+final class ReorderSheet: UITableViewController {
+    private var items: [(key: String, name: String, symbol: String)]
     private let onMove: ([String]) -> Void
 
-    init(items: [(key: String, name: String, type: PropType)], onMove: @escaping ([String]) -> Void) {
+    init(title: String, items: [(key: String, name: String, symbol: String)], onMove: @escaping ([String]) -> Void) {
         self.items = items
         self.onMove = onMove
         super.init(style: .insetGrouped)
+        self.title = title
     }
 
     @available(*, unavailable)
@@ -450,7 +473,6 @@ final class ReorderPropertiesSheet: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Reorder Properties"
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         navigationItem.rightBarButtonItem?.style = .prominent
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
@@ -463,7 +485,7 @@ final class ReorderPropertiesSheet: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
         var c = UIListContentConfiguration.cell()
         c.text = items[indexPath.row].name
-        c.image = UIImage(systemName: items[indexPath.row].type.symbol)
+        c.image = UIImage(systemName: items[indexPath.row].symbol)
         c.imageProperties.tintColor = .secondaryLabel
         cell.contentConfiguration = c
         return cell

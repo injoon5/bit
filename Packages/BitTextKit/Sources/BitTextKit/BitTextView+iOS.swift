@@ -1029,7 +1029,7 @@ public final class BitTextView: UITextView {
 
     @_spi(Checks) public func drawnGalleries() -> [Int] {
         engine.attachmentRuns.map { run in
-            (engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? [String])?.count ?? -1
+            (engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? AttachmentDrawing)?.sources.count ?? -1
         }
     }
 

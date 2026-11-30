@@ -44,7 +44,11 @@ enum App {
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = options.seedCollection
         if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {
-            _ = try? await store.seedCollection(title: SampleDocuments.Titles.bigCollection, rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count))
+            if let shelf = try? await store.seedCollection(title: SampleDocuments.Titles.bigCollection, rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count)) {
+                // A page that embeds it twice (the iPhone `pagescroll` / `editoropen` benches of M6-9).
+                _ = try? await store.createPage(body: "# Big embeds\nThe table:\n\(CollectionEmbed.markdown(collection: shelf.id, view: "table"))\n"
+                    + "And the gallery:\n\(CollectionEmbed.markdown(collection: shelf.id, view: "gallery"))\nThe end.\n")
+            }
         }
         // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
         let journal = options.seedJournal

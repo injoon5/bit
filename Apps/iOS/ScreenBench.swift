@@ -16,7 +16,8 @@ enum ScreenBench {
     static func editorOpen(library: LibraryViewController) async {
         let report = BenchReport()
         try? await Task.sleep(for: .seconds(1))
-        guard let id = App.page(matching: SampleDocuments.Titles.sample)?.id,
+        // The sample page, or the one `-BitPage` names (M6-9: a page with two big embeds).
+        guard let id = App.page(matching: LaunchOptions.current.page ?? SampleDocuments.Titles.sample)?.id,
               let nav = library.navigationController else { benchLog("no sample page"); return }
         var runs: [[String: Any]] = []
         for run in 0..<2 {

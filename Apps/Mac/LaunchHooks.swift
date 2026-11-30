@@ -90,7 +90,7 @@ enum LaunchHooks {
                     snapshot(sheet, to: path.replacingOccurrences(of: ".png", with: "-sheet.png"))
                 }
                 snapshot(window, to: path)
-                if options.quitAfterSnapshot { NSApp.terminate(nil) }
+                if options.quitAfterSnapshot { quitAfterSnapshot() }
 
             case .snapshot(let path, let what):
                 try? await Task.sleep(for: .milliseconds(900))
@@ -117,7 +117,7 @@ enum LaunchHooks {
                 if let w = AppDelegate.shared.settingsWindowController?.window, target === w {
                     benchLog("settings window \(w.frame) content \(w.contentLayoutRect) preferred \(w.contentViewController?.preferredContentSize ?? .zero)")
                 }
-                if options.quitAfterSnapshot { NSApp.terminate(nil) }
+                if options.quitAfterSnapshot { quitAfterSnapshot() }
 
             case .show(let what):
                 try? await Task.sleep(for: .milliseconds(900))
@@ -362,5 +362,22 @@ enum LaunchHooks {
         NSGraphicsContext.restoreGraphicsState()
         try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         print("BITSNAPSHOT \(path)")
+    }
+}
+
+extension LaunchHooks {
+    /// `-BitQuitAfterSnapshot` (M9-7): quits even with a sheet or a modal panel
+    /// up, which would otherwise hold `terminate` (a scratch instance left
+    /// running). Sheets end, a modal session stops, then quit; if anything
+    /// still holds on, the process exits two seconds later (nothing to save
+    /// on a scratch store that isn't already saved).
+    @MainActor static func quitAfterSnapshot() {
+        PageSession.saveAll()
+        for window in NSApp.windows {
+            while let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
+        DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 }

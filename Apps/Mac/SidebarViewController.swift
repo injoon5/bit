@@ -512,6 +512,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open in Split View", action: #selector(MainWindowController.openInSplitView(_:)), keyEquivalent: "")
+        // Open on <Device>, while one is near (M9-4).
+        for item in Nearby.items(pageId: id, line: nil) { menu.addItem(item) }
         if summary.kind == .note || summary.kind == .collection {
             menu.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "")
         }

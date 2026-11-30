@@ -80,6 +80,16 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    # Nearby (M9): Handoff's activity type, and Bonjour on the local network
+    # (asked only once the vault has another device, PeerPolicy).
+    info:
+      path: Apps/Mac/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSUserActivityTypes: [dev.ij5.bit.page]
+        NSLocalNetworkUsageDescription: bit looks for your iPhone and other Macs on this network, so what you write shows up on them right away, even without internet.
+        NSBonjourServices: [_bit-peer._tcp, _bit-peer-test._tcp]
     settings:
       groups: [app, macSigning]
       base:

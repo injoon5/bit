@@ -78,20 +78,10 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             Task {
                 // Revoked from another device: forget the token. Notes stay; unsent ops stay in the outbox.
                 await engine.setOnUnauthorized { Task { @MainActor in SyncController.shared.clear() } }
-                if LaunchOptions.current.syncLog {
-                    // stderr, and a file next to a scratch store (the Simulator's stderr isn't kept).
-                    let file = LaunchOptions.current.syncLogURL
-                    if let file { FileManager.default.createFile(atPath: file.path, contents: nil) }
-                    let handle = file.flatMap { try? FileHandle(forWritingTo: $0) }
-                    await engine.setLog { line in
-                        let data = Data("sync \(String(format: "%.3f", Date().timeIntervalSince1970)) \(line)\n".utf8)
-                        FileHandle.standardError.write(data)
-                        handle?.seekToEndOfFile()
-                        handle?.write(data)
-                    }
-                }
+                if let log = self.logHandler { await engine.setLog(log) }
                 await engine.start()
             }
+            PeerController.shared.refresh()
         } else if let engine {
             Task { await engine.start() }
         }
@@ -101,7 +91,26 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     func reconnect() {
         guard let engine else { return }
         Task { await engine.reconnectNow() }
+        PeerController.shared.refresh()
     }
+
+    /// `-BitSyncLog YES`: sync's (and Nearby's) log on stderr, and in a file next to a scratch
+    /// store (the Simulator's stderr isn't kept). Never shown in the UI.
+    private(set) lazy var logHandler: (@Sendable (String) -> Void)? = {
+        guard LaunchOptions.current.syncLog else { return nil }
+        let file = LaunchOptions.current.syncLogURL
+        if let file { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        let handle = file.flatMap { try? FileHandle(forWritingTo: $0) }
+        let lock = NSLock()
+        return { line in
+            let data = Data("sync \(String(format: "%.3f", Date().timeIntervalSince1970)) \(line)\n".utf8)
+            lock.withLock {
+                FileHandle.standardError.write(data)
+                handle?.seekToEndOfFile()
+                handle?.write(data)
+            }
+        }
+    }()
 
     #if os(iOS)
     private var inBackground = false

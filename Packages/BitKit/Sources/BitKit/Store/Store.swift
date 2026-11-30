@@ -19,7 +19,7 @@ public actor Store {
 
     nonisolated let pool: DatabasePool
     /// This device's node id in HLCs and ops.
-    nonisolated let deviceId: String
+    public nonisolated let deviceId: String
     nonisolated let clock: Mutex<HybridClock>
     /// Milliseconds since 1970 for HLCs (a test can make the clock deterministic).
     nonisolated let nowMs: @Sendable () -> UInt64

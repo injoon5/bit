@@ -247,8 +247,12 @@ import Testing
     @Test func nothingIsOfferedBack() async throws {
         let w = try World()
         try await w.online()
+        // A page B made, which both have from an earlier connection (A's watermark covers it).
         await w.peer.connect()
-        let page = try await w.a.createPage(body: "# Echo\none")
+        let page = try await w.b.createPage(body: "# Echo\none")
+        try await w.drain()
+        await w.peer.cut()
+        await w.peer.connect()
         try await w.drain()
         func sent(_ q: FrameQueue) -> Int { q.sentOps.reduce(0) { $0 + $1.count } }
 

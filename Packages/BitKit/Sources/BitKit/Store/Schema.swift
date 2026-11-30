@@ -225,9 +225,13 @@ enum Schema {
                 ALTER TABLE page ADD COLUMN bodyVV TEXT;
                 ALTER TABLE body_history ADD COLUMN vv TEXT;
                 ALTER TABLE tombstone ADD COLUMN hidden TEXT;
-                -- The server seq whose op made an entity's last change (nil: a change made here or by
-                -- a peer), so a peer that has applied that seq isn't offered it again.
+                -- What made an entity's last change, when it was one remote op and nothing of ours:
+                -- the server seq it came with, the device that wrote it, and the entity's change
+                -- number before it. A peer that has applied that seq, or that wrote the change to a
+                -- state it already had, isn't offered it again.
                 ALTER TABLE peer_change ADD COLUMN serverSeq INTEGER;
+                ALTER TABLE peer_change ADD COLUMN origin TEXT;
+                ALTER TABLE peer_change ADD COLUMN prevSeq INTEGER;
                 -- A page made again under its tombstone (its create not acked yet, M2-15): the
                 -- delete is now its floor, and the tombstone goes.
                 UPDATE page SET clocks = json_set(clocks, '$.deleted', (SELECT hlc FROM tombstone t WHERE t.id = page.id))

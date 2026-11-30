@@ -183,7 +183,7 @@ extension Store {
                     continue
                 }
                 let entity = op.entity == "revision" ? "revision" : "page"
-                let before = source == .server ? try Self.changeNumber(entity, op.id, db: db) : nil
+                let before = try Self.changeNumber(entity, op.id, db: db)
                 let merges = result.merged.count + result.recovered.count
                 if op.entity == "revision" {
                     try Self.applyRevisionOp(op, db: db)
@@ -191,11 +191,14 @@ extension Store {
                     try self.applyPageOp(op, hlc: hlc, source: source, db: db, result: &result)
                 }
                 result.applied += 1
-                // The server's op made this change (nothing of ours in it): a peer that has applied
-                // this seq has it (M9-c).
-                if source == .server, let seq = op.seq, result.merged.count + result.recovered.count == merges,
+                // This op alone made the change (nothing of ours in it): who wrote it and from which
+                // state, so peers aren't offered what they have (M9-c).
+                if result.merged.count + result.recovered.count == merges,
                    let after = try Self.changeNumber(entity, op.id, db: db), after != before {
-                    try db.execute(sql: "UPDATE peer_change SET serverSeq = ? WHERE entity = ? AND id = ?", arguments: [seq, entity, op.id])
+                    let origin: String
+                    switch source { case .server: origin = op.device; case .peer(let p): origin = p }
+                    try db.execute(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?",
+                                   arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
                 }
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }

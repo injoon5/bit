@@ -35,18 +35,20 @@ extension Store {
     typealias PeerKnown = [String: [String: String]]
 
     /// What changed after `after` for the device `peer`, at most about `maxBytes` of ops. Left
-    /// out (M9-c): the device's own values (it has them, or newer), and what last came from the
-    /// server at a seq the device has applied too (`serverSeq`, its `lastSeq`).
+    /// out (M9-c): the device's own values (it has them, or newer); a change the device wrote
+    /// itself to a state it had been sent already; and what last came from the server at a seq
+    /// the device has applied too (`serverSeq`: its `lastSeq`).
     nonisolated func peerChanges(after: Int64, for peer: String = "", known: PeerKnown = [:], serverSeq: Int = 0, maxBytes: Int = 400_000) -> PeerBatch {
         (try? pool.read { db -> PeerBatch in
             var ops: [SyncOp] = []
             var bytes = 0
             var upTo = after
-            let rows = try Row.fetchAll(db, sql: "SELECT entity, id, seq, serverSeq FROM peer_change WHERE seq > ? ORDER BY seq LIMIT 1000",
+            let rows = try Row.fetchAll(db, sql: "SELECT entity, id, seq, serverSeq, origin, prevSeq FROM peer_change WHERE seq > ? ORDER BY seq LIMIT 1000",
                                         arguments: [after])
             for row in rows {
                 let entity: String = row["entity"], id: String = row["id"], seq: Int64 = row["seq"]
-                if let s: Int = row["serverSeq"], s <= serverSeq { upTo = seq; continue }
+                let theirs = (row["origin"] as String?) == peer && ((row["prevSeq"] as Int64?) ?? 0) <= after
+                if theirs || (row["serverSeq"] as Int?).map({ $0 <= serverSeq }) == true { upTo = seq; continue }
                 let made = try Self.peerOps(entity: entity, id: id, known: known[id] ?? [:], device: deviceId, peer: peer, db: db)
                 let size = made.reduce(0) { $0 + ($1.fields["body"].map { if case .string(let b) = $0 { b.utf8.count } else { 0 } } ?? 0) + 200 }
                 if !ops.isEmpty, bytes + size > maxBytes { return PeerBatch(ops: ops, upTo: upTo, more: true) }
@@ -106,30 +108,6 @@ extension Store {
                 try Self.rememberBody(op.id, hlc: op.hlc, body: body, vv: BodyLineage.decode(op.fields[BodyLineage.field]), db: db)
             }
         }
-    }
-
-    /// The local change numbers of these pages (and tombstones), where they have one.
-    nonisolated func peerSeqs(_ ids: Set<String>) -> [String: Int64] {
-        guard !ids.isEmpty else { return [:] }
-        return (try? pool.read { db in
-            var out: [String: Int64] = [:]
-            for id in ids {
-                if let seq = try Int64.fetchOne(db, sql: "SELECT seq FROM peer_change WHERE entity = 'page' AND id = ?", arguments: [id]) { out[id] = seq }
-            }
-            return out
-        }) ?? [:]
-    }
-
-    /// A page's field clocks (or its tombstone's), as `peerOps` sends them.
-    nonisolated func peerClocks(_ id: String) -> [String: String] {
-        (try? pool.read { db -> [String: String] in
-            if let page = try Page.fetchOne(db, key: id) { return page.clocks }
-            guard let tomb = try Self.tombstone(id, db: db) else { return [:] }
-            var clocks = tomb.hidden.mapValues(\.clock)
-            clocks.removeValue(forKey: Self.serverBodyKey)
-            clocks["deleted"] = tomb.hlc
-            return clocks
-        }) ?? [:]
     }
 
     /// Applies a nearby device's ops (M9-3). `peer` is its device id.

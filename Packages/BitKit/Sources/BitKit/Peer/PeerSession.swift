@@ -83,16 +83,7 @@ public actor PeerSession {
                     for key in op.fields.keys { known[op.id, default: [:]][key] = op.hlc }
                 }
             }
-            // A page whose last state the device was sent already has everything here now but
-            // what a merge here made: nothing of it goes back (M9-c; before, every field the
-            // device hadn't sent on this connection echoed back after each edit).
-            let pages = Set(ops.filter { $0.entity == "page" }.map(\.id))
-            let before = store.peerSeqs(pages)
             let r = try await store.applyPeer(ops, from: peer.device)
-            let madeHere = Set(r.merged + r.rehomed)
-            for id in pages where (before[id].map { $0 <= sentUpTo } ?? true) && !madeHere.contains(id) {
-                for (key, clock) in store.peerClocks(id) { known[id, default: [:]][key] = clock }
-            }
             log?("peer \(peer.device): applied \(ops.count) ops up to \(upTo) merged=\(r.merged.count) conflicts=\(r.conflicts)")
             guard await send(.ack(upTo: upTo, seq: store.lastSeq)) else { close(); return }
             // A merge made something new for the device.

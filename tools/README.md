@@ -7,8 +7,8 @@ your notes.
 
 | Tool | What it does |
 |---|---|
-| `macshot.sh <show> <out.png> [light\|dark]` | Launches the Release app on a fresh seeded store, opens `-BitShow settings\|icon\|quickopen\|completion\|trash`, screenshots it, quits |
-| `shot.sh <out.png> [title] [pad]` | Screenshots bit's windows only (ScreenCaptureKit filtered to bit), including popovers and child panels over the window; other apps never appear |
+| `macshot.sh <show> <out.png> [light\|dark]` | Launches the Release app in the background on a fresh seeded store, opens `-BitShow settings\|icon\|completion\|trash`, screenshots that process, quits it (by its pid; another bit keeps running) |
+| `shot.sh <pid> <out.png> [title] [pad]` | Screenshots the windows of process `<pid>` only (ScreenCaptureKit filtered to that process), including popovers and child panels over the window; other apps, and any other bit (your notes), never appear |
 | `realinput.swift ime\|clicks <pid>` | Real 2-Set Korean typing next to hidden markers, and real clicks deep in the long note (HID `CGEvent`s + AX to place and read the caret). Run the app with `-BitInputSource com.apple.inputmethod.Korean.2SetKorean` |
 | `jumps.swift <pid>` | ⌘↓ / ⌘↑ with real key events; checks the caret stays visible |
 | `axdump.swift <pid>` | Dumps the AX tree (to find elements) |
@@ -19,8 +19,9 @@ Run a Swift script with `swift tools/<name>.swift …` or compile it with
 `swiftc -O`. HID events go to the frontmost app: the scripts bring bit to the
 front first and stop if they can't.
 
-Note: the iOS Simulator's app is also a host process named `bit`; target the
-Mac app with `pgrep -f "Release/bit.app/Contents/MacOS/bit"`.
+Note: the iOS Simulator's app is also a host process named `bit`, and your own
+bit may be running: never `pkill -x bit`. Launch the binary yourself
+(`…/bit.app/Contents/MacOS/bit -BitDatabase … -BitBackground YES &`) and use `$!`.
 
 Screen Time can shield bit's window from `shot.sh`; `-BitSnapshot <png> -BitQuitAfterSnapshot YES`
 draws the window from inside the app instead (stock checkboxes may be missing in it).
@@ -62,6 +63,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitFont ny\|sf` | The editor font (Mac: for pages without their own; iPhone: every editor until its page's settings change); also the `-BitExportPDF` face |
 | `-BitAppearance dark\|light` | Dark or light, whatever the system uses |
 | `-BitBackground YES` | Mac: launches without activating, so checks run while you use the Mac (the typing benchmark uses it) |
+| `-BitNoWindow YES` | Mac: no window at launch (what the `bit` tool passes when it starts the app for a write); clicking the Dock icon opens today's note |
 | `-BitCollectionKind table\|list\|gallery\|calendar` | The view every collection shows |
 | `-BitCollectionGroup <property>` | iPhone `collection` bench: the view is grouped by that column (left out: not grouped) |
 | `-BitDelayImages N` | Images decode N seconds late, to see the loading skeletons |
@@ -98,3 +100,22 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
 | `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
 | `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |
+
+## The `bit` command (M8, the agent API)
+
+`bit.app/Contents/Helpers/bit` (Settings ▸ General ▸ Install Command Line Tool… links it into
+`~/.local/bin`). It talks to the app's socket for its store (`agent.sock` next to your notes,
+`<database>.sock` next to a scratch store, or `$TMPDIR/bit-agent-<hash>.sock` when that path is too
+long for a socket); with the app not running, reads open the database read-only and writes start the
+app in the background (`-BitBackground YES -BitNoWindow YES`; a scratch store as its own process).
+
+**Testing: always pass `--database <scratch.sqlite>`** (or `--socket`), never the default store.
+
+```sh
+B=build/dd/Build/Products/Release/bit.app/Contents/Helpers/bit
+$B --database /tmp/x/bit.sqlite create_page "Hello" --agent test     # starts a scratch app
+$B --database /tmp/x/bit.sqlite import Packages/BitKit/Tests/Fixtures/agent/obsidian --dry-run --text
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | $B --database /tmp/x/bit.sqlite mcp
+BIT_APP_LOG=/tmp/x/app.log …   # the started app's output
+```
+The started app quits on `kill <pid>` like ⌘Q (the socket goes with it).

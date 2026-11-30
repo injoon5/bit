@@ -88,6 +88,11 @@ extension Store {
         }
     }
 
+    /// An op this device sent (an agent's op carries the agent's device id, M8-2).
+    private static func isInOutbox(_ opId: String, db: Database) -> Bool {
+        ((try? Int.fetchOne(db, sql: "SELECT 1 FROM outbox WHERE opId = ?", arguments: [opId])) ?? nil) != nil
+    }
+
     /// Drops an outbox row. If the server has it, a page body it carried is
     /// now the page's `syncedBody`.
     private static func removeFromOutbox(_ opId: String, onServer: Bool, db: Database) throws {
@@ -147,7 +152,7 @@ extension Store {
             for op in ops {
                 guard op.entity == "page" || op.entity == "revision", let hlc = HLC(op.hlc) else { continue }
                 self.clock.withLock { $0.receive(hlc) }
-                if op.device == self.deviceId {
+                if op.device == self.deviceId || (op.device.hasPrefix(Agent.devicePrefix) && Self.isInOutbox(op.opId, db: db)) {
                     // Our own op, seen again (we reconnected before its ack): it is on the server.
                     try Self.removeFromOutbox(op.opId, onServer: true, db: db)
                     continue

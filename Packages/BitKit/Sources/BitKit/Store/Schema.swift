@@ -224,6 +224,11 @@ public struct Revision: Sendable, Hashable, Identifiable {
     public var body: String
     public var at: Date
     public var reason: Reason
+    /// The device that kept it; an agent's (`agent-<name>`, M8-2) names the agent.
+    public var device: String = ""
+
+    /// The agent that made the change this version was kept before (M8-2), if one did.
+    public var agentName: String? { Agent.name(fromDevice: device) }
 
     /// Why a version was kept, as stored and synced (another device may send one this one doesn't know).
     public struct Reason: RawRepresentable, Sendable, Hashable {
@@ -238,9 +243,12 @@ public struct Revision: Sendable, Hashable, Identifiable {
         public static let sync = Reason(rawValue: "sync")
         /// Before reverting to an earlier version.
         public static let restore = Reason(rawValue: "restore")
+        /// Before an agent changed the body (M8-2, M8-5).
+        public static let agent = Reason(rawValue: "agent")
 
-        /// A conflict's loser also goes to the other devices (M3).
-        var syncs: Bool { self == .conflict || self == .sync }
+        /// A conflict's loser also goes to the other devices (M3), and the body
+        /// before an agent's edit (M8-5), so every device can undo it.
+        var syncs: Bool { self == .conflict || self == .sync || self == .agent }
     }
 }
 

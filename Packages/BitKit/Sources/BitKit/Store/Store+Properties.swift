@@ -50,7 +50,7 @@ extension Store {
                 }
                 continue
             }
-            for (name, v) in props {
+            for (name, v) in props where !Page.isHidden(name) {
                 note(name, v.type, options: v.type.hasOptions ? v.strings : [])
             }
         }
@@ -109,8 +109,17 @@ extension Store {
 extension Page {
     /// A loose page's keys: `propOrder` first, then the rest by name.
     public func orderedPropKeys() -> [String] {
-        let order = (propOrder ?? []).filter { props[$0] != nil }
-        let rest = props.keys.filter { !order.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let order = (propOrder ?? []).filter { props[$0] != nil && !Self.isHidden($0) }
+        let rest = props.keys.filter { !order.contains($0) && !Self.isHidden($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return order + rest
     }
+}
+
+extension Page {
+    /// The hidden property an import keeps the source path in (M8-6), so a
+    /// re-import skips what is done. Never shown, exported or in the registry.
+    public static let sourceKey = "_source"
+
+    /// Properties the grids, export and the registry leave out.
+    public static func isHidden(_ key: String) -> Bool { key == sourceKey }
 }

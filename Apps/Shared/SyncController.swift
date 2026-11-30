@@ -253,12 +253,25 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
 }
 
 /// Where the device token is kept: the Keychain, or a scratch store's own `meta`.
+/// Read from the Keychain once per launch, then cached: each read of a Mac
+/// keychain item can ask for your password when its access list doesn't
+/// trust this build (stable signing, project.yml `macSigning`, keeps it trusted).
+@MainActor
 enum TokenStore {
     private static let service = "dev.ij5.bit.sync"
     private static var scratch: Bool { LaunchOptions.current.isScratch }
     private static func metaKey(_ server: URL) -> String { "syncCredentials:\(server.host() ?? "")" }
+    /// What this launch has read or written, by server host.
+    private static var cache: [String: SyncController.Credentials?] = [:]
 
     static func load(server: URL) -> SyncController.Credentials? {
+        if let hit = cache[server.host() ?? ""] { return hit }
+        let c = read(server: server)
+        cache[server.host() ?? ""] = .some(c)
+        return c
+    }
+
+    private static func read(server: URL) -> SyncController.Credentials? {
         let data: Data?
         if scratch {
             data = App.store.meta(metaKey(server)).map { Data($0.utf8) }
@@ -272,6 +285,7 @@ enum TokenStore {
     }
 
     static func save(_ c: SyncController.Credentials, server: URL) {
+        cache[server.host() ?? ""] = .some(c)
         guard let data = try? JSONEncoder().encode(c) else { return }
         if scratch {
             App.store.setMeta(metaKey(server), String(decoding: data, as: UTF8.self))
@@ -285,6 +299,7 @@ enum TokenStore {
     }
 
     static func delete(server: URL) {
+        cache[server.host() ?? ""] = .some(nil)
         if scratch {
             App.store.setMeta(metaKey(server), nil)
             return

@@ -122,6 +122,8 @@ final class SimServerLink {
     private var caughtUp = false
     private var resendInFlight = true
     private var awaiting = Set<String>()
+    /// An older build (before M9): its body ops carry no base and no lineage.
+    var legacy = false
 
     init(store: Store, server: SimServer) {
         self.store = store
@@ -161,7 +163,11 @@ final class SimServerLink {
         guard !rows.isEmpty else { return }
         try await store.markSent(rows.map(\.opId))
         awaiting.formUnion(rows.map(\.opId))
-        outbound.append(rows.map(\.op))
+        outbound.append(rows.map { row in
+            var op = row.op
+            if legacy { op.fields.removeValue(forKey: Page.bodyBaseField); op.fields.removeValue(forKey: BodyLineage.field) }
+            return op
+        })
     }
 
     /// Delivers the next frame device → server.

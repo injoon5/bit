@@ -43,8 +43,8 @@ struct Fuzz {
     let seed: UInt64
     let clock = SimClock()
     let server = SimServer()
-    let stores: [Store]
-    let links: [SimServerLink]
+    var stores: [Store]
+    var links: [SimServerLink]
     let peer: SimPeerLink
     /// Tokens typed, by page id (and the device that typed them).
     var typed: [(page: String, token: String)] = []
@@ -117,7 +117,7 @@ struct Fuzz {
             // Each store's body, clocks and outbox rows for one page, when they change.
             func short(_ s: String?) -> String { (s ?? "nil").replacingOccurrences(of: "\n", with: "⏎") }
             var out = ""
-            for (n, st) in zip(["A", "B", "C"], stores) {
+            for (n, st) in zip(["A", "B", "C", "D"], stores) {
                 let p = st.allPages().first { $0.id.hasSuffix(w) }
                 out += "  \(n) body@\(p?.clocks["body"] ?? "-") synced@\(p?.syncedClock ?? "-"): \(short(p?.body))\n"
                 for r in st.pendingOps(includeInFlight: true) where r.entityId.hasSuffix(w) {
@@ -134,7 +134,7 @@ struct Fuzz {
             }
         }
         if let h = ProcessInfo.processInfo.environment["BIT_FUZZ_WATCHHLC"] {
-            for (n, st) in zip(["A", "B", "C"], stores) {
+            for (n, st) in zip(["A", "B", "C", "D"], stores) {
                 let have = ((try? st.pool.read { db in try String.fetchAll(db, sql: "SELECT hlc FROM body_history WHERE hlc = ?", arguments: [h]) }) ?? []).count
                 let out = st.pendingOps(includeInFlight: true).filter { $0.hlc == h }.map { "\($0.entityId.suffix(6)) sent=\($0.sentAt != nil)" }
                 if have > 0 || !out.isEmpty { print("WATCHH \(what) | \(n) history=\(have) outbox=\(out)") }
@@ -164,9 +164,55 @@ struct Fuzz {
         let si = Int(rng.next() % 3)
         let s = stores[si]
         let pages = alive(s)
-        let r = rng.next() % 100
+        let r = rng.next() % 112
         do {
             switch r {
+            case 100..<102:
+                // Revert To (M1-9): the body goes back to a kept version. What this device had
+                // and the version lacks is deleted on purpose (it stays in a local version).
+                guard let p = rng.pick(pages), let rev = rng.pick(s.revisions(p.id)) else { return }
+                let gone = Set(p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }).subtracting(rev.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) })
+                exempt.formUnion(gone)
+                try await s.restoreRevision(p.id, revision: rev.id)
+                trace.append("\(si) revert \(p.id.suffix(6))")
+            case 102..<104:
+                agentWrite(stale: true)
+            case 104..<106:
+                // Typing into a page that is in the Trash (it can be open in a window).
+                guard let p = rng.pick(pages.filter { $0.trashedAt != nil }) else { return }
+                let t = token()
+                _ = try await s.updateBody(p.id, body: p.body + "\nin the trash \(t)")
+                typed.append((p.id, t))
+                trace.append("\(si) edit trashed \(p.id.suffix(6)) \(t)")
+            case 106..<109:
+                // A collection's rows: added, and the same row's cell set on two devices.
+                guard let c = pages.first(where: { $0.kind == .collection && $0.trashedAt == nil }) else { return }
+                let rows = pages.filter { $0.parentId == c.id && $0.kind == .note }
+                if rows.isEmpty || rng.chance(0.3) {
+                    let t = token()
+                    let row = try await s.addRow(to: c.id, title: "Row \(t)")
+                    typed.append((row.id, t))
+                    trace.append("\(si) row \(row.id.suffix(6))")
+                } else if let row = rng.pick(rows) {
+                    let key = "k\(rng.next() % 3)"
+                    for other in [s, rng.pick(stores.filter { $0 !== s }) ?? s] where other.page(row.id) != nil {
+                        try await other.setProp(row.id, key: key, .text("v\(rng.next() % 9)"))
+                    }
+                    trace.append("\(si) cell \(row.id.suffix(6))")
+                }
+            case 109:
+                // A device signs in fresh: an empty store, the server's snapshot, then everything.
+                guard stores.count == 3 else { return }
+                let d = try Store.sim("dddd0004", clock: clock)
+                stores.append(d)
+                let l = SimServerLink(store: d, server: server)
+                links.append(l)
+                try await l.connect()
+                trace.append("3 signs in")
+            case 110..<112:
+                // C runs an older build for a while: its body ops carry no base and no lineage.
+                links[2].legacy.toggle()
+                trace.append("2 legacy \(links[2].legacy)")
             case 0..<10:
                 let parent = rng.chance(0.3) ? rng.pick(pages.filter { $0.kind == .note })?.id : nil
                 let t = token()
@@ -251,11 +297,36 @@ struct Fuzz {
 
     /// The agent API writing through the server (M8-4): a body change with a
     /// revision of the body before, its clock past every clock of the page (M8-19).
-    mutating func agentWrite() {
+    /// `stale`: the agent read the page earlier (`baseUpdated`); the Worker merges its body from
+    /// that version with the server's, the server's winning a conflict, the agent's losing text
+    /// kept as a revision (M8-2).
+    mutating func agentWrite(stale: Bool = false) {
         let alive = server.entities.filter { !$0.value.deleted && $0.value.entity == "page" && $0.value.fields["body"] != nil }
         guard let (id, e) = alive.sorted(by: { $0.key < $1.key }).randomElement(using: &rng),
               case .string(let body)? = e.fields["body"] else { return }
         let t = token()
+        if stale {
+            let older = server.log.filter { $0.id == id && $0.fields["body"] != nil && $0.fields["deleted"] == nil }.compactMap { op -> String? in
+                if case .string(let b)? = op.fields["body"] { b } else { nil } }
+            guard let base = rng.pick(Array(older.suffix(6))) else { return }
+            let mine = base + "\nagent \(t)"
+            let m = ParagraphMerge.merge(base: base, local: body, remote: mine, winner: .local)
+            let latest = e.clocks.values.compactMap(HLC.init).max()?.wallMs ?? 0
+            let hlc = HLC(wallMs: max(clock.now, latest + 1), counter: 0, node: "agent-fuzz")
+            var ops: [SyncOp] = []
+            if m.conflicts > 0 {
+                ops.append(SyncOp(opId: "op-c-\(t)", entity: "revision", id: "rev-c-\(t)", fields: ["pageId": .string(id), "body": .string(mine),
+                    "at": .number(Double(clock.now)), "reason": .string("conflict"), "device": .string("agent-fuzz")], hlc: hlc, device: "agent-fuzz"))
+            }
+            ops.append(SyncOp(opId: "op-r-\(t)", entity: "revision", id: "rev-\(t)", fields: ["pageId": .string(id), "body": .string(body),
+                "at": .number(Double(clock.now)), "reason": .string("agent"), "device": .string("agent-fuzz")], hlc: hlc, device: "agent-fuzz"))
+            ops.append(SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(m.text), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null,
+                                                                         BodyLineage.field: BodyLineage.encode(Self.serverLineage(e))], hlc: hlc, device: "agent-fuzz"))
+            server.inject(ops)
+            typed.append((id, t))
+            trace.append("agent stale \(id.suffix(6)) \(t)")
+            return
+        }
         let latest = e.clocks.values.compactMap(HLC.init).max()?.wallMs ?? 0
         let hlc = HLC(wallMs: max(clock.now, latest + 1), counter: 0, node: "agent-fuzz")
         let rev = "rev-\(t)"

@@ -992,7 +992,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: GalleryCard.id, for: indexPath)
         if let card = item as? GalleryCard, let r = galleryRow(indexPath) {
-            card.configure(r, meta: CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false))
+            let width = (gallery.collectionViewLayout as? NSCollectionViewFlowLayout)?.itemSize.width ?? Self.card.width
+            card.configure(r, meta: CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false), width: width)
         }
         return item
     }
@@ -1240,14 +1241,32 @@ final class GalleryCard: NSCollectionViewItem {
         view = box
     }
 
-    func configure(_ r: CollectionRow, meta text: String) {
+    /// The image box's height, at the top of the card.
+    static let imageHeight: CGFloat = 112
+
+    /// The decode size (long side, pixels) that fills a card `width` wide: the
+    /// cards fill their row, so they are wider than `MacCollectionPane.card`,
+    /// and the image is cropped to fill the box, so a tall or wide image needs
+    /// its long side larger than the box's.
+    static func maxPixel(_ src: String, width: CGFloat) -> CGFloat {
+        let box = CGSize(width: width, height: imageHeight)
+        var points = max(box.width, box.height)
+        if let p = Attachments.describe(src).pixels, p.width > 0, p.height > 0 {
+            let fill = max(box.width / p.width, box.height / p.height)
+            points = min(max(p.width, p.height) * fill, 3 * points)
+        }
+        return Attachments.pixels(forPoints: points)
+    }
+
+    func configure(_ r: CollectionRow, meta text: String, width: CGFloat) {
         titleField.stringValue = r.displayTitle
         meta.stringValue = text
         src = r.firstImage
         preview.stringValue = r.preview
         skeleton.isHidden = true
         if let src = r.firstImage {
-            let max = MacCollectionPane.card.width * 2
+            // `maxPixel` reads the header (describe), which also starts a download of a blob another device added.
+            let max = Self.maxPixel(src, width: width)
             if let cg = Attachments.cachedImage(src, maxPixel: max) {
                 image.layer?.contents = cg
                 if waitingFor == src, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -1267,7 +1286,6 @@ final class GalleryCard: NSCollectionViewItem {
                 image.layer?.contents = nil
                 skeleton.isHidden = false
                 waitingFor = src
-                _ = Attachments.describe(src)          // a blob another device added starts downloading
                 Attachments.request(src, maxPixel: max)
             }
         } else {
@@ -1281,7 +1299,7 @@ final class GalleryCard: NSCollectionViewItem {
 
     private func layoutCard(_ b: NSView) {
         let w = b.bounds.width
-        let top: CGFloat = 112
+        let top = Self.imageHeight
         image.frame = CGRect(x: 0, y: b.bounds.height - top, width: w, height: top)
         skeleton.frame = image.frame
         preview.frame = CGRect(x: 12, y: b.bounds.height - top + 4, width: w - 24, height: top - 12)

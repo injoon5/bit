@@ -27,6 +27,7 @@ public actor PeerSession {
     private var peerLastSeq: Int
     private var blobWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     private var onOpen: (@Sendable (String, Int?) -> Void)?
+    private var onServerAhead: (@Sendable () -> Void)?
     private var log: (@Sendable (String) -> Void)?
 
     public init(store: Store, peer: PeerHello, send: @escaping @Sendable (PeerFrame) async -> Bool) {
@@ -39,12 +40,16 @@ public actor PeerSession {
     /// An `open` signal from the device (M9-4): the page id and the caret's line.
     public func setOnOpen(_ handler: @escaping @Sendable (String, Int?) -> Void) { onOpen = handler }
     public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
+    /// The device has applied more of the server's log than this one: it reaches the server, so
+    /// this one should try now rather than wait out its backoff (M9-c).
+    public func setOnServerAhead(_ handler: @escaping @Sendable () -> Void) { onServerAhead = handler }
 
     /// Begins: everything after the device's watermark goes out.
     public func start() async {
         guard !started else { return }
         started = true
         sentUpTo = store.peerWatermark(peer.device)
+        if peerLastSeq > store.lastSeq { onServerAhead?() }
         await push()
     }
 
@@ -90,7 +95,10 @@ public actor PeerSession {
             if !r.merged.isEmpty || !r.recovered.isEmpty || !r.rehomed.isEmpty { await push() }
         case .ack(let upTo, let seq):
             inFlight = false
-            if let seq { peerLastSeq = max(peerLastSeq, seq) }
+            if let seq {
+                peerLastSeq = max(peerLastSeq, seq)
+                if seq > store.lastSeq { onServerAhead?() }
+            }
             if upTo > store.peerWatermark(peer.device) { try await store.setPeerWatermark(peer.device, upTo) }
             await push()
         case .blobGet(let sha):

@@ -125,6 +125,8 @@ final class PeerController {
             if let log { await sync.setLog(log) }
             await sync.setOnPeersChanged { peers in Task { @MainActor in PeerController.shared.setPeers(peers) } }
             await sync.setOnOpen { _, page, line in Task { @MainActor in PeerController.shared.onOpen?(page, line) } }
+            // A nearby device connected, or it reaches the server: try the server now (M9-c).
+            await sync.setOnServerHint { Task { @MainActor in SyncController.shared.retryNow() } }
             await sync.start()
         }
     }

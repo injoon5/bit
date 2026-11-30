@@ -301,6 +301,8 @@ struct Fuzz {
                 guard let p = rng.pick(pages.filter { $0.trashedAt != nil }) else { return }
                 let subtree = Set(s.allPages().filter { $0.id == p.id || $0.parentId == p.id }.map(\.id))
                 for (page, t) in typed where subtree.contains(page) { exempt.insert(t) }
+                // And what is in those pages now (a page recovered from another's delete carries text typed elsewhere).
+                for p in s.allPages() where subtree.contains(p.id) { exempt.formUnion(p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }) }
                 try await s.deleteForever(p.id)
                 trace.append("\(si) delete \(p.id.suffix(6))")
             case 73..<80:

@@ -182,6 +182,33 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if widthChanged { widthDidChange() }
     }
 
+    // MARK: - Layout: the views AppKit shows the text in keep up with its height
+
+    /// On macOS 27 a text view shows its text in views of its own: one per fragment, inside a
+    /// content view that clips. `layout()` sizes those to the text view first, then lays the
+    /// viewport out, and at the end of that AppKit makes the text view as tall as its text. So
+    /// when the text grew in this pass (the caret left an image, an embed measured itself, a
+    /// paste), the content view kept the old height and everything below it was clipped away:
+    /// laid out, in place, not shown, until something else caused a layout. Laying out once
+    /// more sizes them to the text. (A scroll view's document is never shorter than the
+    /// window, so stock text views don't show this; this view is exactly as tall as its text,
+    /// with the page's footer under it.)
+    override public func layout() {
+        let before = frame.height
+        super.layout()
+        if frame.height > before + 0.5 { super.layout() }
+    }
+
+    private var heightAtLastViewportLayout: CGFloat = 0
+
+    /// The same when the viewport was laid out outside a layout pass (the idle layout
+    /// finishing, a jump): the next pass sizes the views.
+    private func noteHeightAfterViewportLayout() {
+        let height = frame.height
+        if height > heightAtLastViewportLayout + 0.5 { needsLayout = true }
+        heightAtLastViewportLayout = height
+    }
+
     /// The container is exactly the column, centered. The inset leaves room
     /// on the left for heading markers, which hang outside it.
     func updateColumnInsets() {
@@ -258,6 +285,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        noteHeightAfterViewportLayout()
         setNeedsOverlayLayout()
     }
 

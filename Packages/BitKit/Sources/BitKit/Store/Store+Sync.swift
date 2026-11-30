@@ -417,8 +417,8 @@ extension Store {
         try Self.setTombstone(op.id, hlc: op.hlc, hidden: hidden, db: db)
     }
 
-    /// What of `page` is newer than a delete at `d`, as the server will have it: our unsent
-    /// values never get there (they go with the page), our sent ones do.
+    /// What of `page` is newer than a delete at `d`, as the server will have it (our outbox rows
+    /// still go to it).
     static func hiddenFields(_ page: Page, after d: String, db: Database) throws -> [String: HiddenField] {
         var fields = page.syncFields()
         for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && fields[key] == nil { fields[key] = .null }
@@ -428,10 +428,7 @@ extension Store {
         // The body the server has, if it outlives the delete (it brings it back with the page).
         if let clock = page.syncedClock, clock > d, let body = page.syncedBody { hidden[serverBodyKey] = HiddenField(value: .string(body), clock: clock) }
         let rows = try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox WHERE entity = 'page' AND entityId = ? ORDER BY seq", arguments: [page.id])
-        for row in rows where row.sentAt == nil {
-            for key in row.fields.keys where hidden[key]?.clock == row.hlc { hidden.removeValue(forKey: key) }
-        }
-        for row in rows where row.sentAt != nil && row.hlc > d && row.fields["deleted"] == nil {
+        for row in rows where row.hlc > d && row.fields["deleted"] == nil {
             for (key, value) in row.fields where key != Page.bodyBaseField {
                 if let have = hidden[key], have.clock >= row.hlc { continue }
                 hidden[key] = HiddenField(value: value, clock: row.hlc)
@@ -663,11 +660,11 @@ extension Store {
         }
     }
 
+    /// The page's rows go; its outbox rows stay and are sent (M9-c): what is newer than the
+    /// delete is kept out of sight by the server and every device alike (a nearby device may
+    /// have it already), and comes back with a newer create.
     private static func purge(_ id: String, db: Database) throws {
         try deletePageRows(id, db: db)
-        // Sent rows stay until acked: if the page comes back (a newer create), the server
-        // applies them after it, and so does `applyPageOp`.
-        try db.execute(sql: "DELETE FROM outbox WHERE entity = 'page' AND entityId = ? AND sentAt IS NULL", arguments: [id])
     }
 
     /// A page deleted elsewhere while we still had an unsent edit: keep it

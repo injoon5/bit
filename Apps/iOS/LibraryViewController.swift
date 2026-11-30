@@ -202,6 +202,22 @@ final class LibraryViewController: UICollectionViewController {
         ])
     }
 
+    /// Back to the Library with its search showing `text` (a tapped `#tag`, M6-6).
+    func search(_ text: String) {
+        guard let search = navigationItem.searchController else { return }
+        let show = {
+            search.isActive = true
+            search.searchBar.text = text
+        }
+        navigationController?.popToRootViewController(animated: true)
+        // After the pop: the search field lives in the Library's toolbar.
+        if let pop = navigationController?.transitionCoordinator {
+            pop.animate(alongsideTransition: nil) { _ in show() }
+        } else {
+            show()
+        }
+    }
+
     /// ⋯ ▸ Import Markdown… (M6-7): several `.md` files from Files become
     /// top-level pages; one file opens.
     private func importMarkdown() {

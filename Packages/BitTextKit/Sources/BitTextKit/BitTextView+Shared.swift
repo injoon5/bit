@@ -434,6 +434,9 @@ extension BitTextView {
         case .page(let id): callbacks.openPage?(id)
         case .date(let iso): callbacks.openDate?(iso)
         case .attachment(let src): callbacks.openAttachment?(src)
+        case .tag(let tag):
+            guard let openTag = callbacks.openTag else { return false }
+            openTag(tag)
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection

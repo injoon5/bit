@@ -46,6 +46,10 @@ public final class BitTextView: UITextView {
     var embedHeights: [String: CGFloat] = [:]
     private let proxy = DelegateProxy()
     private let tapHandler = TapHandler()
+    private let pasteHandler = PasteHandler()
+    /// A markdown file pasted or dropped (M6-7): the app makes it a page and
+    /// returns the text to put in its place (the page's link); nil inserts it as usual.
+    public var importMarkdownFile: (@MainActor (NSItemProvider) async -> String?)?
     private var isApplying = false
     private var lastCaret = 0
 
@@ -60,6 +64,8 @@ public final class BitTextView: UITextView {
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
+        pasteHandler.owner = self
+        pasteDelegate = pasteHandler
         configure()
         installSpelling()
     }
@@ -590,6 +596,8 @@ public final class BitTextView: UITextView {
     @objc private func keyForwardDeleteAtTable() {}
 
     override public func paste(_ sender: Any?) {
+        // `.md` files: through the paste delegate, which makes them pages (M6-7).
+        if importMarkdownFile != nil, UIPasteboard.general.itemProviders.contains(where: PasteHandler.isMarkdownFile) { return super.paste(sender) }
         if insertPastedAttachments() { return }
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         insertText(Self.cleanPastedText(s))
@@ -636,6 +644,7 @@ public final class BitTextView: UITextView {
         switch engine.target(at: index) {
         case .page(let id)?: return .page(id)
         case .date(let iso)?: return .date(iso)
+        case .tag(let tag)? where callbacks.openTag != nil: return .tag(tag)
         default: return nil   // a checkbox counts where it's drawn (above), not by its characters
         }
     }
@@ -732,6 +741,29 @@ public final class BitTextView: UITextView {
     /// A tap recognizer that only begins on a link, date chip, checkbox or
     /// attachment. The text view's own taps wait for it to fail, so those taps
     /// don't move the caret or bring up the keyboard.
+    /// Pastes and drops of `.md` files (M6-7); everything else as UIKit does it.
+    private final class PasteHandler: NSObject, UITextPasteDelegate {
+        weak var owner: BitTextView?
+
+        static func isMarkdownFile(_ p: NSItemProvider) -> Bool {
+            let name = (p.suggestedName ?? "").lowercased()
+            return name.hasSuffix(".md") || name.hasSuffix(".markdown")
+                || p.registeredContentTypes.contains { $0.preferredFilenameExtension == "md" || $0.identifier == "net.daringfireball.markdown" }
+        }
+
+        func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+                                              transform item: any UITextPasteItem) {
+            guard let owner, let importer = owner.importMarkdownFile, Self.isMarkdownFile(item.itemProvider) else { return item.setDefaultResult() }
+            let provider = item.itemProvider
+            // The link goes on a line of its own.
+            let at = owner.selectedRange.location
+            let midLine = at > 0 && (owner.text as NSString).character(at: at - 1) != 0x0A
+            Task { @MainActor in
+                if let text = await importer(provider) { item.setResult(string: (midLine ? "\n" : "") + text) } else { item.setDefaultResult() }
+            }
+        }
+    }
+
     private final class TapHandler: NSObject, UIGestureRecognizerDelegate {
         weak var view: BitTextView?
         let recognizer = UITapGestureRecognizer()

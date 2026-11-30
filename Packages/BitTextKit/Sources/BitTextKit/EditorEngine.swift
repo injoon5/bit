@@ -480,6 +480,8 @@ import UIKit
         /// A task's checkbox: toggle the task on this line.
         case task(line: Int)
         case attachment(String)
+        /// An inline `#tag` (its name, without `#`; M6-6).
+        case tag(String)
     }
 
     /// The target on the character at `index`: a page link, a date chip, or
@@ -496,6 +498,9 @@ import UIKit
         if let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
            marker.range.contains(index - line.start) {
             return .task(line: i)
+        }
+        if let run = line.style.runs.first(where: { $0.style.contains(.tag) && $0.range.contains(index - line.start) }), let tag = run.payload {
+            return .tag(tag)
         }
         return nil
     }

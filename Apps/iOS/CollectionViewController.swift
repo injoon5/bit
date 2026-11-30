@@ -151,7 +151,7 @@ final class CollectionViewController: UICollectionViewController {
             self?.session?.textChanged()
             self?.textHeightMayHaveChanged()
         }
-        PageHost.wire(textView, in: self, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
+        PageHost.wire(textView, in: self, pageId: { [collectionId] in collectionId }, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
             Task { @MainActor in
                 guard let page = try? await App.store.dailyPage(iso) else { return }
                 self?.open(page.id)

@@ -27,6 +27,8 @@ public struct BitTextViewCallbacks {
     public var openPage: ((String) -> Void)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
+    /// An inline `#tag` was clicked or tapped (its name, without `#`): search it (M6-6).
+    public var openTag: ((String) -> Void)?
     /// An attachment (image, PDF) was clicked or tapped: its source (`blob:<sha>`).
     public var openAttachment: ((String) -> Void)?
     /// Pasted or dropped file data: store it and return the markdown line (`![name](blob:<sha>)`).

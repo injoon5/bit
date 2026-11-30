@@ -13,10 +13,24 @@ enum PageHost {
     /// The text view's callbacks, the same on every screen: links and
     /// `bit-view` embeds open through `openPage`, dates through `openDate`,
     /// attachments in Quick Look, tables in the table editor sheet.
-    static func wire(_ textView: BitTextView, in screen: UIViewController,
+    static func wire(_ textView: BitTextView, in screen: UIViewController, pageId: @escaping () -> String? = { nil },
                      openPage: @escaping (String) -> Void, openDate: @escaping (String) -> Void) {
+        // A pasted or dropped `.md` file becomes a page (M6-7): a subpage of a
+        // note, a row of a collection, top level from a daily note; its link goes in the text.
+        textView.importMarkdownFile = { provider in
+            let id = pageId()
+            let kind = id.flatMap { App.store.summary($0)?.kind }
+            let parent = kind == .note || kind == .collection ? id : nil
+            guard let page = await MarkdownImport.importProviders([provider], parentId: parent).first else { return nil }
+            return PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title) + "\n"
+        }
         textView.callbacks.openPage = openPage
         textView.callbacks.openDate = openDate
+        // An inline #tag: the Library's search for it (M6-6).
+        textView.callbacks.openTag = { [weak screen] tag in
+            guard let nav = screen?.navigationController, let library = nav.viewControllers.first as? LibraryViewController else { return }
+            library.search("#" + tag)
+        }
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         textView.callbacks.openAttachment = { [weak screen, weak textView] src in
             guard let screen, let textView else { return }

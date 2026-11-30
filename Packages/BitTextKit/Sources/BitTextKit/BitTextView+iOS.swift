@@ -123,10 +123,20 @@ public final class BitTextView: UITextView {
     }
 
     override public func layoutSubviews() {
+        isInLayoutPass = true
         super.layoutSubviews()
+        isInLayoutPass = false
+        layoutPasses += 1
         let w = columnWidth
         if w > 0, abs(engine.containerWidth - w) > 0.5 { columnWidthDidChange(w) }
     }
+
+    private var isInLayoutPass = false
+    /// How often the view was laid out and how often its viewport was (checks).
+    @_spi(Checks) public private(set) var layoutPasses = 0
+    @_spi(Checks) public private(set) var viewportLayouts = 0
+    /// Called at the end of every viewport layout, with whether it ran inside this view's own layout pass (checks).
+    @_spi(Checks) public var onViewportLayout: ((Bool) -> Void)?
 
     // MARK: - Text
 
@@ -237,6 +247,9 @@ public final class BitTextView: UITextView {
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        viewportLayouts += 1
+        onViewportLayout?(isInLayoutPass)
+        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 
@@ -1270,10 +1283,40 @@ public final class BitTextView: UITextView {
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
 
-    /// Draws these lines' fragments again without laying them out. Not yet on iPhone: UIKit
-    /// keeps each fragment in a view of its own too, but which call makes one draw again
-    /// hasn't been verified there, so the engine restyles instead (as it always did).
-    func redrawFragments(in range: Range<Int>) -> Bool { false }
+    /// Images that arrived while their lines were outside the viewport: their fragments
+    /// draw again when they come into it.
+    var staleSources: Set<String> = []
+
+    /// UIKit's views for the fragment with this layout frame (container coordinates), for
+    /// `redrawFragments(in:)`. UIKit shows each fragment in a view of its own too, inside
+    /// views it adds to the text view; they are found by their class's name and by where
+    /// they are (centered on the fragment: its frame plus the room it may draw over). If
+    /// UIKit ever shows fragments another way, none is found and the engine restyles instead.
+    func fragmentViews(showing frame: CGRect) -> [UIView] {
+        let rect = frame.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+        var out: [UIView] = []
+        func search(_ parent: UIView, depth: Int) {
+            for view in parent.subviews {
+                let name = NSStringFromClass(type(of: view))
+                guard name.hasPrefix("_UIText") else { continue }
+                if name.contains("Fragment") {
+                    let f = view.convert(view.bounds, to: self)
+                    if f.minY <= rect.minY + 0.5, f.maxY >= rect.maxY - 0.5, abs(f.midY - rect.midY) < 1 { out.append(view) }
+                } else if depth < 3 {
+                    search(view, depth: depth + 1)
+                }
+            }
+        }
+        search(self, depth: 0)
+        return out
+    }
+
+    func markForRedraw(_ view: UIView) { view.setNeedsDisplay() }
+
+    /// UIKit's views for the fragment of the line that starts at `location` (checks).
+    @_spi(Checks) public func checkFragmentViews(at location: Int) -> [UIView] {
+        fragmentFrame(at: location).map { fragmentViews(showing: $0) } ?? []
+    }
 
     /// With no text, the caret takes the view's own font: give it the title's.
     func matchEmptyCaret(_ attributes: [NSAttributedString.Key: Any]) {

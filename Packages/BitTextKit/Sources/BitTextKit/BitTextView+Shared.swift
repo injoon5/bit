@@ -12,8 +12,8 @@ import UIKit
 /// at the same moments. The few platform calls this needs are the shims at
 /// the end of each platform file: `textSelection`, `textOrigin`,
 /// `columnWidth`, `isEditingText`, `hasComposition`, `focusText()`,
-/// `apply(_:)`, `replaceBlock(_:with:actionName:)`, `matchEmptyCaret(_:)` and
-/// `redrawFragments(in:)`.
+/// `apply(_:)`, `replaceBlock(_:with:actionName:)`, `matchEmptyCaret(_:)`,
+/// `fragmentViews(showing:)`, `markForRedraw(_:)` and the `staleSources` they fill.
 extension BitTextView {
 
     // MARK: - Setup
@@ -168,6 +168,57 @@ extension BitTextView {
     @_spi(Checks) public var stats: EditorEngine.Stats { engine.stats }
     @_spi(Checks) public var tables: [TableBlock] { engine.tables }
     @_spi(Checks) public func emptyLineCaretHeight(at caret: Int) -> CGFloat? { engine.emptyLineCaretHeight(at: caret) }
+    /// How often fragments drew (all, and those that drew attachments).
+    @_spi(Checks) public static var drawCounts: (all: Int, attachments: Int) { (BitLayoutFragment.drawCount, BitLayoutFragment.attachmentDrawCount) }
+    /// The images whose last drawing was the skeleton (once they have all arrived, none on screen may be among them).
+    @_spi(Checks) public static var skeletonLast: Set<String> { BitLayoutFragment.skeletonLast }
+    /// The layout frame of the line that starts at `location` (container coordinates), as it is now.
+    @_spi(Checks) public func lineFrame(at location: Int) -> CGRect? { fragmentFrame(at: location) }
+
+    /// On for a check's or a bench's baseline run (`-BitRenderBefore YES`): the rendering as it
+    /// was before steps C, D and F reached the iPhone. An arrival restyles its lines, the views
+    /// over the text are placed a turn after their lines move, and an image gives way to its
+    /// source while the caret is on its line.
+    @_spi(Checks) public static var rendersAsBefore = false
+
+    // MARK: - Drawing a fragment again without laying it out
+
+    /// Draws the fragment of the block that starts at `range` again, with its layout left
+    /// alone: for a decode that arrived or a step of a fade, where nothing changed size.
+    /// Each platform shows a fragment in a view of its own and finds it
+    /// (`fragmentViews(showing:)`); when none is found this returns false and the engine
+    /// restyles the lines instead, which lays them out again too.
+    func redrawFragments(in range: Range<Int>) -> Bool {
+        guard !Self.rendersAsBefore, let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange,
+              let location = cm.location(cm.documentRange.location, offsetBy: range.lowerBound) else { return false }
+        guard viewport.contains(location) else {
+            // Nothing of it is on screen. It draws when it comes into the viewport.
+            if range.lowerBound < engine.storage.length,
+               let drawing = (engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil)
+                              ?? engine.storage.attribute(.bitAttachmentsBelow, at: range.lowerBound, effectiveRange: nil)) as? AttachmentDrawing {
+                staleSources.formUnion(drawing.sources)
+            }
+            return true
+        }
+        guard let frame = fragmentFrame(at: range.lowerBound) else { return false }
+        let views = fragmentViews(showing: frame)
+        views.forEach { markForRedraw($0) }
+        return !views.isEmpty
+    }
+
+    /// After a viewport layout: the blocks in it whose image arrived while they were outside draw again.
+    func redrawStaleFragments() {
+        guard !staleSources.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange else { return }
+        for run in engine.attachmentRuns where !staleSources.isDisjoint(with: run.sources) {
+            guard let at = engine.drawn(run)?.location,
+                  let location = cm.location(cm.documentRange.location, offsetBy: at), viewport.contains(location),
+                  let frame = fragmentFrame(at: at) else { continue }
+            fragmentViews(showing: frame).forEach { markForRedraw($0) }
+            staleSources.subtract(run.sources)
+        }
+    }
 
     // MARK: - Layout stays exact
 

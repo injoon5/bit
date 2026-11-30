@@ -155,6 +155,25 @@ await new Promise((r) => setTimeout(r, 300));
 const twiceRead = (await tool(R, "read_page", { id: twice })).json;
 const twiceWrite = await tool(W, "update_page", { id: twice, body: twiceRead.body + "more\n", baseUpdated: twiceRead.updated });
 check(twiceWrite.status === 409 && twiceWrite.json.error.code === "conflict", "two versions in one millisecond: conflict, not an overwrite", twiceWrite.json);
+// The token that read it knows which one it was handed: its write applies.
+const ownRead = (await tool(W, "read_page", { id: twice })).json;
+const ownWrite = await tool(W, "update_page", { id: twice, body: ownRead.body + "more\n", baseUpdated: ownRead.updated });
+check(ownWrite.status === 200 && ownWrite.json.merged === false, "two versions in one millisecond, read by this token: the write applies", ownWrite.json);
+// A device version lands in that same millisecond after the read: merged from the version read, nothing lost.
+const race = (await tool(W, "create_page", { title: `Race ${stamp}` })).json.id;
+const ms17 = String(Date.now() + 800_000).padStart(16, "0");
+const racePush = (n, body) => ws.send(JSON.stringify({ type: "push", ops: [{ opId: crypto.randomUUID(), entity: "page", id: race,
+  fields: { body }, hlc: `${ms17}-000${n}-${signIn.json.device}`, device: signIn.json.device }] }));
+racePush(0, `# Race ${stamp}\nalpha\nbeta\ngamma\n`);
+racePush(1, `# Race ${stamp}\nALPHA\nbeta\ngamma\n`);
+await new Promise((r) => setTimeout(r, 300));
+const raceRead = (await tool(W, "read_page", { id: race })).json;
+racePush(2, `# Race ${stamp}\nALPHA\nbeta\nGAMMA\n`);
+await new Promise((r) => setTimeout(r, 300));
+const raceWrite = await tool(W, "update_page", { id: race, body: raceRead.body.replace("beta", "BETA"), baseUpdated: raceRead.updated });
+const raceBody = (await tool(R, "read_page", { id: race })).json.body;
+check(raceWrite.status === 200 && raceWrite.json.merged === true && raceBody === `# Race ${stamp}\nALPHA\nBETA\nGAMMA\n`,
+  "a version in the read's millisecond after the read: merged from the version read", { raceWrite: raceWrite.json, raceBody });
 
 // set_property
 const sp = await tool(W, "set_property", { id: child, name: "rating", value: "5" });

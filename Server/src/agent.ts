@@ -115,6 +115,12 @@ export interface AgentContext {
   bodyAt(pageId: string, ms: number): string | null;
   /** How many body versions of the page the op log has stamped in millisecond `ms`. */
   bodyVersionsAt(pageId: string, ms: number): number;
+  /** The body the op stamped `hlc` set, or null when the log no longer has it. */
+  bodyOf(pageId: string, hlc: string): string | null;
+  /** Notes the body version (its clock) this agent was handed for a page: the base of its next `baseUpdated`. */
+  handedOut(pageId: string, hlc: string): void;
+  /** The body clock this agent was last handed for the page, or null. */
+  lastHanded(pageId: string): string | null;
   /** Today's ISO date where the agent is (Cloudflare's guess from its IP), else UTC. */
   today: string;
 }
@@ -241,6 +247,15 @@ export class Vault {
   }
   /** `updated`: ISO 8601 UTC with milliseconds, the body clock's wall time (agents pass it back as `baseUpdated`). */
   updated(p: PageRec): string { return new Date(this.updatedMs(p)).toISOString(); }
+  /**
+   * `updated` for a page whose body this agent now has (read or written): the exact version is
+   * remembered, since a device clock running ahead stamps many versions in one millisecond
+   * (`AgentTools.remember`, the local layer's bases).
+   */
+  handOut(p: PageRec): string {
+    if (p.clocks.body) this.ctx.handedOut(p.id, p.clocks.body);
+    return this.updated(p);
+  }
 
   schema(p: PageRec): PropDef[] | null {
     if (this.kind(p) !== "collection") return null;
@@ -626,6 +641,7 @@ const viewTitle = (x: { name?: string; kind: string }) => x.name ?? x.kind[0].to
 
 function readPage(v: Vault, args: Record<string, unknown>) {
   const p = v.find(args);
+  v.handOut(p);
   return pageJSON(v, p, args.format !== "json");
 }
 
@@ -908,7 +924,7 @@ function createPage(v: Vault, args: Record<string, unknown>) {
     icon: extra.icon, iconColor: extra.iconColor, font: extra.font, width: extra.width,
   }));
   commit(v, w);
-  return { id, title: titleOf(text) || "Untitled", updated: v.updated(v.get(id)!) };
+  return { id, title: titleOf(text) || "Untitled", updated: v.handOut(v.get(id)!) };
 }
 
 function updatePage(v: Vault, args: Record<string, unknown>) {
@@ -929,12 +945,17 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
       if (base === null) throw new ToolError("invalid", "`baseUpdated` is the `updated` read_page returned");
       const now = v.updatedMs(p);
       const stale = () => new ToolError("conflict", `The page changed since ${args.baseUpdated} (now ${v.updated(p)}) and the server can't merge from that version; read it again.`);
-      // Two versions in one millisecond (rare: a device clock running ahead): which one the agent read is unknown.
-      if (now === base && v.ctx.bodyVersionsAt(p.id, base) > 1) throw stale();
-      if (now > base) {
+      // The version this agent was handed in that millisecond, exactly: a device clock running ahead
+      // stamps every version it makes in one millisecond until the wall clock catches up.
+      const handed = v.ctx.lastHanded(p.id);
+      const exact = handed !== null && Number(handed.slice(0, 16)) === base ? handed : null;
+      // Otherwise two versions in one millisecond: which one the agent read is unknown.
+      const ambiguous = exact === null && now >= base && v.ctx.bodyVersionsAt(p.id, base) > 1;
+      const changed = exact !== null ? exact !== p.clocks.body : now > base || ambiguous;
+      if (changed) {
         // Edited since the agent read it: merge per paragraph from the version it read (the op log
         // keeps it until compaction), yours winning a conflict (M1-8, M8-2); the agent's losing text is kept.
-        const baseBody = v.ctx.bodyVersionsAt(p.id, base) > 1 ? null : v.ctx.bodyAt(p.id, base);
+        const baseBody = exact !== null ? v.ctx.bodyOf(p.id, exact) : ambiguous ? null : v.ctx.bodyAt(p.id, base);
         if (baseBody === null) throw stale();
         const m = merge(baseBody, current, next, "local");
         if (m.conflicts > 0) losing = next;
@@ -958,7 +979,7 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
   if (losing !== null) w.revision(p.id, losing, "conflict");
   w.setBody(p, next);
   commit(v, w);
-  const out: Record<string, unknown> = { id: p.id, updated: v.updated(v.get(p.id)!), merged };
+  const out: Record<string, unknown> = { id: p.id, updated: v.handOut(v.get(p.id)!), merged };
   if (conflicts > 0) out.conflicts = conflicts;
   return out;
 }
@@ -1071,7 +1092,7 @@ async function appendDaily(v: Vault, args: Record<string, unknown>) {
     w.page(id, createFields({ parentId: null, sortKey: date, kind: "daily", body: normalizedBody(appending(text.normalize("NFC"), body)), createdAt: w.now, dailyDate: date }));
   }
   commit(v, w);
-  return { id, date, updated: v.updated(v.get(id)!) };
+  return { id, date, updated: v.handOut(v.get(id)!) };
 }
 
 export { importFiles, prepareImport, MAX_IMPORT_FILES, MAX_IMPORT_BYTES, type StoredAttachment } from "./import";

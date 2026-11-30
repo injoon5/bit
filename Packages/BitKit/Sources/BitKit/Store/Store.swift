@@ -49,6 +49,23 @@ public actor Store {
         (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
+    /// Opens an existing database for reading only (the `bit` command line
+    /// tool while the app isn't running, M8-1): no migration, no writes; WAL
+    /// lets it read while the app writes. Writing through it throws.
+    public init(readOnlyURL url: URL) throws {
+        var config = Configuration()
+        config.readonly = true
+        config.foreignKeysEnabled = false
+        pool = try DatabasePool(path: url.path, configuration: config)
+        let device = try pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'device'") } ?? "readonly"
+        deviceId = device
+        clock = Mutex(HybridClock(node: device))
+        (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+    }
+
+    /// The database file this store opened.
+    public nonisolated var url: URL { URL(fileURLWithPath: pool.path) }
+
     /// `~/Library/Application Support/bit/bit.sqlite` (the app's container on iOS).
     public static var defaultURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -64,20 +81,29 @@ public actor Store {
         let hlc: HLC
         let device: String
         let now: Date
+        /// Written by an agent (M8-2): its ops carry `agent-<name>`.
+        var isAgent: Bool { device.hasPrefix(Agent.devicePrefix) }
     }
 
+    /// The agent whose writes run in this task (M8-2): every store write
+    /// inside `Store.$agent.withValue("claude-code") { … }` is an op with the
+    /// device id `agent-claude-code`, and keeps a revision (reason `agent`)
+    /// before it changes a body.
+    @TaskLocal public static var agent: String?
+
     func write<T: Sendable>(_ body: @escaping @Sendable (Tx) throws -> T) async throws -> T {
-        let result = try await pool.write { [self] db in try body(self.tx(db)) }
+        let device = Self.agent.map(Agent.deviceId) ?? deviceId
+        let result = try await pool.write { [self] db in try body(self.tx(db, device: device)) }
         localChangesContinuation.yield()
         return result
     }
 
     /// A `Tx` inside an open write transaction: the HLC ticks here and is
     /// persisted with it (M1-1).
-    nonisolated func tx(_ db: Database) throws -> Tx {
+    nonisolated func tx(_ db: Database, device: String? = nil) throws -> Tx {
         let hlc = clock.withLock { $0.tick() }
         try Self.setMeta("hlc", hlc.description, db: db)
-        return Tx(db: db, hlc: hlc, device: deviceId, now: Date())
+        return Tx(db: db, hlc: hlc, device: device ?? deviceId, now: Date())
     }
 
     /// Saves `page` (new or changed from `old`), stamps the changed fields'
@@ -89,6 +115,10 @@ public actor Store {
         // A property removed: `props.<key>: null` (its clock stays, so an older set loses).
         for key in before.keys where after[key] == nil { changed[key] = .null }
         guard !changed.isEmpty else { return }
+        // An agent's change to a body keeps the body before it (M8-2), so Revert To undoes it.
+        if tx.isAgent, let old, old.body != page.body, !old.body.isEmpty {
+            try keepRevision(pageId: page.id, body: old.body, reason: .agent, device: tx.device, tx: tx)
+        }
         for key in changed.keys { page.clocks[key] = tx.hlc.description }
         if let old {
             try page.updateChanges(tx.db, from: old)
@@ -101,11 +131,12 @@ public actor Store {
 
     /// Appends an op, merging it into the newest unsent op for the same entity
     /// (body saves while typing would otherwise pile up). Merged fields take the
-    /// newer HLC, which only makes our own latest write a little later.
+    /// newer HLC, which only makes our own latest write a little later. An
+    /// agent's op never merges with yours (or yours with its): each says who wrote it.
     static func enqueue(entity: String, id: String, fields: [String: JSONValue], tx: Tx) throws {
         if var last = try OutboxRow.fetchOne(tx.db, sql: """
             SELECT * FROM outbox WHERE entity = ? AND entityId = ? ORDER BY seq DESC LIMIT 1
-            """, arguments: [entity, id]), last.sentAt == nil {
+            """, arguments: [entity, id]), last.sentAt == nil, last.device == tx.device {
             last.fields.merge(fields) { _, new in new }
             last.hlc = tx.hlc.description
             last.createdAt = tx.now
@@ -295,7 +326,7 @@ public actor Store {
     public func updateBody(_ id: String, body: String) async throws -> Page {
         try await modify(id) { page, tx in
             let previous = page.body
-            guard page.setBody(body, now: tx.now) else { return }
+            guard page.setBody(body, now: tx.now), !tx.isAgent else { return }
             let lastRevision = try Date.fetchOne(tx.db, sql: "SELECT max(at) FROM revision WHERE pageId = ?", arguments: [page.id])
             if !previous.isEmpty, lastRevision.map({ tx.now.timeIntervalSince($0) > 30 * 60 }) ?? true {
                 var r = RevisionRow(id: nil, pageId: page.id, body: previous, at: tx.now, device: tx.device, reason: Revision.Reason.edit.rawValue)
@@ -619,7 +650,7 @@ public actor Store {
     public nonisolated func revisions(_ id: String) -> [Revision] {
         (try? pool.read { db in
             try RevisionRow.fetchAll(db, sql: "SELECT * FROM revision WHERE pageId = ? ORDER BY at DESC LIMIT 50", arguments: [id])
-                .map { Revision(id: $0.id ?? 0, body: $0.body, at: $0.at, reason: .init(rawValue: $0.reason)) }
+                .map { Revision(id: $0.id ?? 0, body: $0.body, at: $0.at, reason: .init(rawValue: $0.reason), device: $0.device) }
         }) ?? []
     }
 
@@ -699,7 +730,7 @@ public actor Store {
             // The snippet names the matching property: "Author: 한강".
             let props = (try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8))) ?? [:]
             let schema = try schema(forRow: id, db: db)
-            let hit = props.first { _, v in terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
+            let hit = props.first { k, v in !Page.isHidden(k) && terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
             let name = hit.map { k, _ in schema?.first { $0.key == k }?.name ?? k }
             let snippet = hit.map { "\(name!): \($0.value.display)" } ?? ""
             results.append(SearchResult(summary: s, snippet: snippet, titleMatch: !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))

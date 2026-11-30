@@ -223,8 +223,9 @@ final class IOSBench {
 }
 
 /// A collection with many rows (M4): `-BitSeedCollection 500 -BitBench collection
-/// [-BitCollectionKind table|list|gallery|calendar]`. Open time (push to the
-/// screen on the window), then the relayout after the page's text grows a line.
+/// [-BitCollectionKind table|list|gallery|calendar] [-BitCollectionGroup Status]`.
+/// Open time (push to the screen on the window), then the relayout after the
+/// page's text grows a line. The view is grouped by the named column, or not grouped (M6-2).
 final class CollectionBench {
     private let library: LibraryViewController
     private let report = BenchReport()
@@ -236,6 +237,17 @@ final class CollectionBench {
         guard let id = App.page(matching: SampleDocuments.Titles.bigCollection)?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id).count
         let view = LaunchOptions.current.collectionKind?.rawValue ?? "table"
+        // Grouped or not, as asked (the store keeps the last run's views).
+        if let page = App.store.page(id) {
+            let kind = LaunchOptions.current.collectionKind ?? .table
+            let key = LaunchOptions.current.collectionGroup.flatMap { name in page.schema?.first { $0.name.lowercased() == name.lowercased() }?.key }
+            var views = CollectionView.complete(page.views)
+            if let i = views.firstIndex(where: { $0.kind == kind }), views[i].group != key {
+                views[i].group = key
+                try? await App.store.setViews(id, views)
+            }
+        }
+        let grouped = LaunchOptions.current.collectionGroup
         let t0 = CACurrentMediaTime()
         let vc = CollectionViewController(collectionId: id)
         library.navigationController?.pushViewController(vc, animated: false)
@@ -256,7 +268,8 @@ final class CollectionBench {
         benchLog("collection text height change, \(rows) rows, \(view): relayout \(String(format: "%.1f", relayoutMs)) ms")
         tv.selectedRange = NSRange(location: end, length: (line as NSString).length)
         tv.deleteBackward()
-        report.set("collection", ["rows": rows, "view": view, "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs)])
+        report.set("collection", ["rows": rows, "view": view, "groupedBy": grouped ?? "none",
+                                  "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs)])
         report.emit()
     }
 }

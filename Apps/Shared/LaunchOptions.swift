@@ -45,6 +45,8 @@ nonisolated struct LaunchOptions: Sendable {
     var background: Bool
     /// `-BitCollectionKind table|list|gallery|calendar`: the view every collection shows.
     var collectionKind: CollectionView.Kind?
+    /// `-BitCollectionGroup <property>`: the `collection` bench groups the view by this column (M6-2).
+    var collectionGroup: String?
     /// `-BitDelayImages N`: images decode N seconds late (to see the skeletons).
     var delayImages: Double
 
@@ -103,6 +105,7 @@ nonisolated struct LaunchOptions: Sendable {
         appearance = d.string(forKey: "BitAppearance")
         background = d.bool(forKey: "BitBackground")
         collectionKind = d.string(forKey: "BitCollectionKind").flatMap(CollectionView.Kind.init(rawValue:))
+        collectionGroup = d.string(forKey: "BitCollectionGroup")
         delayImages = d.double(forKey: "BitDelayImages")
         show = d.string(forKey: "BitShow")
         query = d.string(forKey: "BitQuery")

@@ -17,6 +17,10 @@ public protocol EmbedView: AnyObject {
     var onFieldResigning: ((Bool) -> Void)? { get set }
     /// Asks the text view to scroll a rect (in the view's coordinates) into view.
     var onReveal: ((CGRect) -> Void)? { get set }
+    /// Show another view: the block's `view=` is rewritten (one undo step, as on the Mac).
+    var onChangeView: ((String) -> Void)? { get set }
+    /// Remove the block from the page.
+    var onRemove: (() -> Void)? { get set }
 }
 
 /// The iPhone editor: a stock `UITextView` on TextKit 2 with live preview.
@@ -333,6 +337,8 @@ public final class BitTextView: UITextView {
                 self.embedMeasured(key, height: v.fittingHeight(width: width))
             }
             v.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
+            v.onChangeView = { [weak self] view in self?.rewriteEmbed(at: n, view: view) }
+            v.onRemove = { [weak self] in self?.removeEmbed(at: n) }
             v.onReveal = { [weak self, weak v] rect in
                 guard let self, let v else { return }
                 self.scrollRectToVisible(v.convert(rect, to: self), animated: true)
@@ -343,6 +349,21 @@ public final class BitTextView: UITextView {
             if v.frame != frame { v.frame = frame }
             v.sideMargins = (textContainerInset.left, textContainerInset.right)
         }
+    }
+
+    private func rewriteEmbed(at n: Int, view: String) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        let r = blocks[n].range
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count),
+                     with: CollectionEmbed.markdown(collection: blocks[n].collectionId, view: view), actionName: "Change View")
+    }
+
+    private func removeEmbed(at n: Int) {
+        let blocks = engine.embeds
+        guard n < blocks.count else { return }
+        let r = deletionRange(of: blocks[n].range)
+        replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Remove Collection View")
     }
 
     /// Edits the storage directly, with our own undo (M3-10). UIKit's

@@ -22,6 +22,8 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
     var onFieldResigning: ((Bool) -> Void)?
     var onReveal: ((CGRect) -> Void)?
     var onOpen: ((String) -> Void)?
+    var onChangeView: ((String) -> Void)?
+    var onRemove: (() -> Void)?
 
     static let maxRows = 6
     static let tileWidth: CGFloat = 148
@@ -121,8 +123,26 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
                 rows = []
             }
         }
-        title.configuration?.attributedTitle = AttributedString(s.page.displayTitle, attributes: AttributeContainer([
+        // The block's view after its name when the collection has several (M6-1).
+        var name = AttributedString(s.page.displayTitle, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)]))
+        if s.views.count > 1 {
+            name += AttributedString("  " + v.title, attributes: AttributeContainer([
+                .font: UIFont.preferredFont(forTextStyle: .subheadline), .foregroundColor: UIColor.secondaryLabel]))
+        }
+        title.configuration?.attributedTitle = name
+        // Touch and hold the title: which view the block shows, Open, Remove from Page.
+        title.menu = UIMenu(children: [
+            UIMenu(title: "Show View", image: UIImage(systemName: "rectangle.stack"), options: .singleSelection, children: s.views.map { view in
+                UIAction(title: view.title, image: UIImage(systemName: view.kind.symbol), state: view.id == v.id ? .on : .off) { [weak self] _ in
+                    if view.id != v.id { self?.onChangeView?(view.id) }
+                }
+            }),
+            UIAction(title: "Open \(s.page.displayTitle)", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openCollection() },
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Remove from Page", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.onRemove?() },
+            ]),
+        ])
         build()
         onHeightChange?()
     }

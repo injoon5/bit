@@ -14,8 +14,9 @@ where that matters, the proof is the logged geometry instead.
 | Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Done | `5a6380e` |
 | B, embed height | **Done, proven on the Mac.** Built for iPhone, not run there (the Simulator was perf-b's all night) | `907e6c6` |
 | A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
-| C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | this commit |
-| D, E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
+| C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | `7b39598` |
+| D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | this commit |
+| E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -98,7 +99,8 @@ perf-a's baseline of the same night ([baseline-mac.md](baseline-mac.md) on `perf
 
 Typing a plain character is unchanged. A structural edit (a new line grows the page) costs about 0.1 ms more, and
 opening the journal about 5 ms more (each day's editor grows once when it first lays out). Both stay inside M9's
-numbers; the journal's open is the one to win back in step D, where the day editors stop laying out twice.
+numbers. (Step D did not win the journal's open back, as this line first said it would: D moved the overlays, not
+the day editors' first layout. It is still open.)
 
 **Mac only.** A `UITextView` is its own scroll view and isn't sized to its text. The journal's day editors are the
 same class and get the same fix.
@@ -178,6 +180,38 @@ a handful of images. Real decodes don't sleep, so this is the flag's artifact, n
 **Left as it was.** The marker fade still edits the storage for its eight frames: with rendering attributes not
 drawing, the only other way is to draw revealed markers in the fragment, which is more than the fade is worth
 today. Formulas still restyle when they arrive, because their size changes (an estimate until the render lands).
+
+## D: the views over the text move in the frame their lines move in
+
+**Before.** A viewport layout asked for the overlays (tables, embeds, the properties grid) to be placed on the
+next run-loop turn, because placing views inside TextKit's viewport layout re-entered it. The next turn is the next
+frame. `-BitShow overlaylag` types a line above a table and an embed, runs the layout pass the display cycle would
+run, and measures how far each view is from its line:
+
+| Edit above the blocks | Before: table / embed, in the frame that shows the edit | After |
+|---|---|---|
+| A new line | 14 pt / 14 pt off | 0 / 0 |
+| A second one | 14 / 14 | 0 / 0 |
+| Both deleted | 28 / 28 | 0 / 0 |
+
+A turn later they were on their lines in every case, before and after: a one-frame tear on every edit that moved
+a line above a block.
+
+**The change** (`BitTextView+Mac.swift`, `+Shared.swift`). `layout()` places the overlays after `super` has run:
+TextKit's viewport layout is over by then, so nothing is re-entered, and it is the same pass that moved the lines.
+The next-turn placement stays as the fallback for a viewport layout no pass picks up (a scroll, where nothing over
+the text moves against it) and for the iPhone, where the same-pass path is the same idea in `layoutSubviews` but
+hasn't been run.
+
+**Cost.** The first version also asked for a layout pass on every viewport layout; typing p50 went up about
+0.1 ms (Latin 2.7–2.8), so that request is gone: the edit's own layout pass picks the overlays up. Typing p50 with
+D: 2.6 / 2.3 / 3.0–3.1 ms (four runs). Scroll (measured with the first version): long note 0.87 ms p99, 0 height
+changes, 0 dropped; image page first scroll 0 height changes; 500-row collection scroll p99 6.6 ms, 1 dropped
+(M9: 7–10 ms, 4). All earlier checks pass.
+
+**Not in this step.** The audit's D also meant views only for the blocks in the viewport. `layoutOverlays` still
+walks every table and embed of the page and every block still has its view. That is better done with E, where a
+block's record says whether it is on screen.
 
 ## A fragment can reserve room itself (a correction to the audit)
 

@@ -203,6 +203,13 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let before = frame.height
         super.layout()
         if frame.height > before + 0.5 { super.layout() }
+        // The views over the text (tables, embeds, the properties grid) go to their lines in
+        // the pass that moved the lines, so the frame that shows an edit shows both. (TextKit
+        // has finished its viewport layout by now; inside it, placing views re-entered it.)
+        if overlayLayoutPending {
+            overlayLayoutPending = false
+            layoutOverlays()
+        }
     }
 
     private var heightAtLastViewportLayout: CGFloat = 0

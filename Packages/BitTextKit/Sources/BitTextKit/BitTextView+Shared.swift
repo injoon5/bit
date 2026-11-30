@@ -181,14 +181,19 @@ extension BitTextView {
 
     // MARK: - Overlays: the title accessory, embeds and tables
 
-    /// Lays the overlays out on the next turn: laying views out inside
-    /// TextKit's viewport layout re-enters it (M1-13).
+    /// The overlays need placing: not here (inside TextKit's viewport layout, laying views
+    /// out re-enters it, M1-13), but as soon as it is over. On the Mac that is the end of the
+    /// layout pass that is running, or that the edit behind this has already asked for
+    /// (`layout()` places them, so they move in the same frame as their lines). The next turn
+    /// does it when no pass picked it up (a viewport layout from a scroll, where nothing over
+    /// the text moves against it), and on iPhone, where the same-pass path isn't verified yet.
     func setNeedsOverlayLayout() {
         guard !overlayLayoutPending else { return }
         overlayLayoutPending = true
         DispatchQueue.main.async { [weak self] in
-            self?.overlayLayoutPending = false
-            self?.layoutOverlays()
+            guard let self, self.overlayLayoutPending else { return }
+            self.overlayLayoutPending = false
+            self.layoutOverlays()
         }
     }
 

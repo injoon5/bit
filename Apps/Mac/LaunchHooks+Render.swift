@@ -31,6 +31,10 @@ import BitKit
 ///   back while they are still skeletons, lets them arrive (most of them off screen, where
 ///   nothing is redrawn or restyled), then steps down the page: no photo on screen may still be
 ///   its skeleton, and the page's height must not have changed.
+/// - `-BitShow overlaylag` on a `-BitSeed YES` store: a page with a table and an embed under a
+///   paragraph. A new line is typed above them and the pending layout pass is run, as the
+///   display cycle would: the table's and the embed's views must already be on their lines, not
+///   a run-loop turn later (`BITCHECK overlaylag:`, the distance of each view from its line).
 extension LaunchHooks {
     static func showRender(_ what: String, in wc: MainWindowController) -> Bool {
         switch what {
@@ -44,6 +48,8 @@ extension LaunchHooks {
             Task { @MainActor in await DecodeCheck.run(wc) }
         case "decode:scroll":
             Task { @MainActor in await DecodeCheck.runScroll(wc) }
+        case "overlaylag":
+            Task { @MainActor in await OverlayLagCheck.run(wc) }
         default: return false
         }
         return true
@@ -52,7 +58,7 @@ extension LaunchHooks {
 
 @MainActor
 enum RenderChecks {
-    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll"]
+    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll", "overlaylag"]
 
     /// Lets layout and display run for a while, as the run loop would.
     static func settle(_ wc: MainWindowController, _ ms: Int = 400) async { await pause(ms) }
@@ -518,6 +524,62 @@ enum DecodeCheck {
             benchLog("BITCHECK decode: caret onto the title: restyles +\(tv.stats.restyles - r0) \(revealed ? "ok" : "WRONG")")
         }
         benchLog("BITCHECK decode: \(arrivalsOK && movesOK ? "PASS" : "FAIL")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum OverlayLagCheck {
+    static func run(_ wc: MainWindowController) async {
+        let title = "Overlay lag"
+        var page = App.store.summaries().first { $0.title == title }?.id
+        if page == nil {
+            var body = "# \(title)\nA paragraph above the blocks.\n| A | B |\n| --- | --- |\n| 1 | 2 |\nBetween.\n"
+            if let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id {
+                body += CollectionEmbed.markdown(collection: shelf, view: "list") + "\n"
+            }
+            page = try? await App.store.createPage(body: body + "After.\n").id
+        }
+        guard let page else { return RenderChecks.finish(wc) }
+        wc.open(page)
+        await RenderChecks.settle(wc, 1500)
+        let tv = wc.editor.textView
+        tv.window?.makeFirstResponder(tv)
+        /// How far each overlay view's top is from where its line says it should be.
+        func lags() -> [(String, CGFloat)] {
+            let text = tv.string as NSString
+            var out: [(String, CGFloat)] = []
+            let table = text.range(of: "| A |")
+            if table.location != NSNotFound, let f = tv.lineFrame(at: table.location),
+               let view = OverlayChecks.all(NSView.self, in: tv).first(where: { $0 is any CheckableTable }) {
+                out.append(("table", view.frame.minY - (f.minY + tv.textContainerOrigin.y)))
+            }
+            let embed = text.range(of: "```bit-view")
+            if embed.location != NSNotFound, let f = tv.lineFrame(at: embed.location), let pane = OverlayChecks.all(MacCollectionPane.self, in: tv).first {
+                out.append(("embed", pane.frame.minY - (f.minY + tv.textContainerOrigin.y) - 6))
+            }
+            return out
+        }
+        func show(_ l: [(String, CGFloat)]) -> String { l.map { "\($0.0) \(Int($0.1.rounded())) pt" }.joined(separator: ", ") }
+        benchLog("BITCHECK overlaylag: at rest: \(show(lags()))")
+        var worst: CGFloat = 0
+        for step in ["a new line above", "a second one", "both deleted"] {
+            let at = (tv.string as NSString).range(of: "A paragraph above the blocks.")
+            tv.setSelectedRange(NSRange(location: NSMaxRange(at), length: 0))
+            if step == "both deleted" {
+                tv.setSelectedRange(NSRange(location: NSMaxRange(at), length: 2))
+                tv.insertText("", replacementRange: tv.selectedRange())
+            } else {
+                tv.insertText("\n", replacementRange: tv.selectedRange())
+            }
+            // The layout pass the display cycle runs before it draws this change.
+            wc.window?.layoutIfNeeded()
+            let now = lags()
+            worst = max(worst, now.map { abs($0.1) }.max() ?? 0)
+            await RenderChecks.settle(wc, 200)
+            benchLog("BITCHECK overlaylag: \(step): in the frame that shows it: \(show(now)); a turn later: \(show(lags()))")
+        }
+        benchLog("BITCHECK overlaylag: \(worst < 0.5 ? "PASS" : "FAIL: a view was \(Int(worst.rounded())) pt off its line in the frame that showed the change")")
         RenderChecks.finish(wc)
     }
 }

@@ -79,13 +79,19 @@ final class LibraryViewController: UICollectionViewController {
         navigationController?.setToolbarHidden(false, animated: animated)
     }
 
-    /// First responder while shown, so shake, the three-finger swipe and ⌘Z
-    /// reach the undo manager (Undo Move to Trash, Undo Move Page).
-    override var canBecomeFirstResponder: Bool { true }
+    /// First responder once something here can be undone, so shake, the
+    /// three-finger swipe and ⌘Z reach the undo manager (Undo Move to Trash,
+    /// Undo Move Page). Not before: closing the search makes the screen first
+    /// responder when it can be, which cost ~8 ms at the start of the dismiss
+    /// animation (-BitBench searchdismiss).
+    override var canBecomeFirstResponder: Bool { PageUndo.manager.canUndo || PageUndo.manager.canRedo }
 
+    override var undoManager: UndoManager? { PageUndo.manager }
+
+    /// Back from a page trashed with its ⋯ menu: Undo works here at once.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if navigationItem.searchController?.isActive != true { becomeFirstResponder() }
+        if canBecomeFirstResponder, navigationItem.searchController?.isActive != true { becomeFirstResponder() }
     }
 
     private func startAgenda() {
@@ -348,7 +354,8 @@ final class LibraryViewController: UICollectionViewController {
             var parentId: String?
             if case .page(let p)? = parent { parentId = p }
             // Undoable ("Undo Move Page"); a refused move plays the error haptic.
-            let move = PageUndo.move(id, toParent: parentId, index: index, undoManager: undoManager)
+            let move = PageUndo.move(id, toParent: parentId, index: index)
+            becomeFirstResponder()
             Task { @MainActor [weak self] in
                 if await move.value {
                     Haptics.tick()
@@ -519,7 +526,8 @@ final class LibraryViewController: UICollectionViewController {
         guard let id = pageId(at: ip), let s = tree.all[id] else { return nil }
         // Full swipe trashes; shake or a three-finger swipe undoes it (no sheet).
         let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
-            PageUndo.trash(id, undoManager: self?.undoManager)
+            PageUndo.trash(id)
+            self?.becomeFirstResponder()
             done(true)
         }
         trash.image = UIImage(systemName: "trash.fill")

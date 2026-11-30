@@ -50,14 +50,6 @@ final class TasksViewController: UICollectionViewController {
         }
     }
 
-    /// First responder while shown, so shake and ⌘Z reach the undo manager.
-    override var canBecomeFirstResponder: Bool { true }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        becomeFirstResponder()
-    }
-
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(true, animated: animated)

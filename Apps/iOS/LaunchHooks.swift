@@ -104,8 +104,10 @@ enum LaunchHooks {
         func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK undo: \(s)\n".utf8)) }
         guard let um = library.undoManager, let page = App.page(matching: SampleDocuments.Titles.typography),
               let other = App.page(matching: SampleDocuments.Titles.appKitNotes) else { return log("no pages") }
-        log("first responder \(library.isFirstResponder)")
+        log("first responder before \(library.isFirstResponder)")
         PageUndo.trash(page.id, undoManager: um)
+        library.becomeFirstResponder()   // as a swipe's Trash does
+        log("first responder after \(library.isFirstResponder)")
         try? await Task.sleep(for: .milliseconds(400))
         log("trashed \(App.store.page(page.id)?.trashedAt != nil), undo name “\(um.undoMenuItemTitle)”")
         um.undo()

@@ -128,6 +128,8 @@ final class CollectionViewController: UICollectionViewController {
 
     private func configureText() {
         textView.automaticFullLayout = false
+        // Its own undo: this screen's undo manager holds the rows' steps.
+        textView.ownsUndo = true
         textView.isScrollEnabled = false
         textView.backgroundColor = .clear
         barHost.textView = textView
@@ -211,9 +213,12 @@ final class CollectionViewController: UICollectionViewController {
         barHost.fade(show)
     }
 
-    /// First responder while shown and not typing, so shake and ⌘Z reach the
-    /// undo manager (Undo Move to Trash after a row's swipe).
-    override var canBecomeFirstResponder: Bool { true }
+    /// First responder after a row's Trash (as in the Library), so shake and
+    /// ⌘Z reach the undo manager; only while there is something to undo.
+    override var canBecomeFirstResponder: Bool { PageUndo.manager.canUndo || PageUndo.manager.canRedo }
+
+    /// The rows' steps; the page's text keeps its own undo (`ownsUndo`).
+    override var undoManager: UndoManager? { PageUndo.manager }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -222,8 +227,6 @@ final class CollectionViewController: UICollectionViewController {
             textView.becomeFirstResponder()
             let end = (textView.text as NSString).range(of: "\n").location
             textView.selectedRange = NSRange(location: end == NSNotFound ? (textView.text as NSString).length : end, length: 0)
-        } else if !textView.isFirstResponder {
-            becomeFirstResponder()
         }
     }
 
@@ -474,7 +477,8 @@ final class CollectionViewController: UICollectionViewController {
         guard let id = row(at: ip)?.id else { return nil }
         // As in the Library: Trash, and Undo (shake, three fingers) brings it back.
         let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
-            PageUndo.trash(id, undoManager: self?.undoManager)
+            PageUndo.trash(id)
+            if self?.textView.isFirstResponder != true { self?.becomeFirstResponder() }
             done(true)
         }
         trash.image = UIImage(systemName: "trash.fill")

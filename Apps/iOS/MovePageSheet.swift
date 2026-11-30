@@ -56,9 +56,7 @@ final class MovePageSheet: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let parent = rows[indexPath.row].summary?.id
-        // Undoable from the screen underneath (the window's undo manager).
-        let undo = presentingViewController?.undoManager
-        let move = PageUndo.move(pageId, toParent: parent, index: Int.max, undoManager: undo)
+        let move = PageUndo.move(pageId, toParent: parent, index: Int.max)
         Task { @MainActor in
             _ = await move.value
             dismiss(animated: true)

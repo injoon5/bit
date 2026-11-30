@@ -43,7 +43,9 @@ enum PageActions {
         ] + copyLink(s) + output)
         // Undo (shake, three fingers, ⌘Z) brings it back; no confirmation.
         let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
-            PageUndo.trash(s.id, undoManager: vc?.undoManager)
+            PageUndo.trash(s.id)
+            // The screen takes first responder (if it can), so shake reaches the step.
+            if vc?.canBecomeFirstResponder == true { vc?.becomeFirstResponder() }
             onDeleted()
         }
         var sections = [UIMenu(options: .displayInline, children: top)]

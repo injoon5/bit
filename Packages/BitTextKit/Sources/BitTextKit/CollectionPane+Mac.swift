@@ -545,7 +545,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         return h.rounded(.up)
     }
 
-    static let listHeaderHeight: CGFloat = 32
+    /// A group's header is a row's height: no per-row heights (that costs the 500-row open).
+    static let listHeaderHeight: CGFloat = listRowHeight
     static let galleryHeaderHeight: CGFloat = 32
 
     private var listHeight: CGFloat {
@@ -900,12 +901,6 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
         if row < items.count, case .header = items[row] { return true }
         return false
-    }
-
-    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard tableView === list else { return tableView.rowHeight }
-        if row < items.count, case .header = items[row] { return Self.listHeaderHeight }
-        return Self.listRowHeight
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {

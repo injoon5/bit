@@ -102,7 +102,8 @@ public enum Agent {
                              "body": string("The whole new body, its first line the title."),
                              "baseUpdated": string("The `updated` you read the page at; the body is merged with changes made since."),
                              "append": string("Lines to add at the end."),
-                             "replace": object(["find": string("Text to find (the first match)."), "with": string("What replaces it.")], required: ["find", "with"])],
+                             "replace": object(["find": string("Text to find (the first match)."), "with": string("What replaces it.")], required: ["find", "with"],
+                                               description: "{find, with}: replace the first match (an error when there's none).")],
                             required: ["id"]),
              writes: true),
         Tool(name: "set_property", description: "Set one property of a page (a collection row: its column, by name). The value is typed by the column or the vault's property of that name; null removes it.",
@@ -135,8 +136,9 @@ public enum Agent {
 
     public static func tool(_ name: String) -> Tool? { tools.first { $0.name == name } }
 
-    private static func object(_ properties: [String: JSONValue], required: [String] = []) -> JSONValue {
+    private static func object(_ properties: [String: JSONValue], required: [String] = [], description: String? = nil) -> JSONValue {
         var o: [String: JSONValue] = ["type": .string("object"), "properties": .object(properties)]
+        if let description { o["description"] = .string(description) }
         if !required.isEmpty { o["required"] = .array(required.map(JSONValue.string)) }
         return .object(o)
     }

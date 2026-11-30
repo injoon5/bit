@@ -129,7 +129,11 @@ struct SettingsPaneView: View {
     var body: some View {
         Form {
             switch pane {
-            case .general: PageDefaultsSection()
+            case .general:
+                PageDefaultsSection()
+                #if os(macOS)
+                CommandLineSection()
+                #endif
             case .journal: JournalSettingsSection(onEditTemplate: onEditTemplate)
             case .sync: SyncSettingsSections(model: model)
             }
@@ -193,6 +197,23 @@ struct PageDefaultsSection: View {
         }
     }
 }
+
+#if os(macOS)
+/// Mac ▸ General: the `bit` command for scripts and agents (M8-1).
+struct CommandLineSection: View {
+    var body: some View {
+        Section {
+            LabeledContent("Command line") {
+                Button("Install Command Line Tool…") {
+                    CommandLineInstall.run(window: NSApp.keyWindow)
+                }
+            }
+        } footer: {
+            Text("Scripts and agents read and write your notes with “bit” and “bit mcp”. Their changes sync like yours and can be reverted.")
+        }
+    }
+}
+#endif
 
 /// Sync: sign in or out, then this account's devices.
 struct SyncSettingsSections: View {

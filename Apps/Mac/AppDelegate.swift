@@ -39,12 +39,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// `kill` (SIGTERM) quits like ⌘Q: the last edit is saved and the agent socket removed.
+    private var terminateSignal: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if LaunchHooks.runTextKit1TripTest() { return }
+        signal(SIGTERM, SIG_IGN)
+        let quit = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        quit.setEventHandler { NSApp.terminate(nil) }
+        quit.resume()
+        terminateSignal = quit
         let options = LaunchOptions.current
         Task { @MainActor in
             await App.prepare()
             if options.startsSync { SyncController.shared.launch(); ShareService.shared.start() }
+            AgentServer.start()
+            // Started by the `bit` tool for an agent's write: no window until you open one.
+            if options.noWindow, windows.isEmpty { return }
             let launchPlace = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController
@@ -162,7 +173,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { _ = current.window?.makeKeyAndOrderFront(nil) }
+        guard !flag else { return true }
+        if windows.isEmpty {
+            // Started without a window (`-BitNoWindow`, by the `bit` tool): open as a normal launch would.
+            Task { @MainActor in
+                let place = (try? await App.store.dailyPage(DailyNotes.today()).id).map(Place.page)
+                self.newWindow(place).window?.makeKeyAndOrderFront(nil)
+            }
+        } else {
+            _ = current.window?.makeKeyAndOrderFront(nil)
+        }
         return true
     }
 
@@ -178,6 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AgentServer.stop()
     }
 
     func applicationWillResignActive(_ notification: Notification) {

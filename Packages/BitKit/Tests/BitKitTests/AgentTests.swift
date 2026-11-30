@@ -5,13 +5,18 @@ import Testing
 /// M8, the agent API: the tool layer on a scratch store (what the socket,
 /// the `bit` tool and `bit mcp` call) and bulk import against the shared
 /// fixtures (`Tests/Fixtures/agent`, M8-8).
-@Suite struct AgentTests {
+@Suite final class AgentTests {
+    /// Scratch stores this test made, removed after it.
+    private var folders: [URL] = []
+    deinit { for f in folders { try? FileManager.default.removeItem(at: f) } }
 
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/agent")
 
     func scratch() throws -> (Store, AgentTools) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)/bit.sqlite")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)")
+        folders.append(folder)
+        let url = folder.appendingPathComponent("bit.sqlite")
         let store = try Store(url: url)
         return (store, AgentTools(store: store))
     }

@@ -14,14 +14,24 @@ public enum AgentSocket {
     /// answers for your notes. A path too long for a socket (104 bytes) moves
     /// to the per-user temporary folder, named by the database's path.
     public static func url(forDatabase database: URL) -> URL {
-        let db = database.standardizedFileURL.resolvingSymlinksInPath()
-        if db.path == Store.defaultURL.standardizedFileURL.resolvingSymlinksInPath().path {
+        let db = canonical(database)
+        if db.path == canonical(Store.defaultURL).path {
             return db.deletingLastPathComponent().appendingPathComponent("agent.sock")
         }
         let next = URL(fileURLWithPath: db.path + ".sock")
         if next.path.utf8.count < maxPath { return next }
         let hash = SHA256.hash(data: Data(db.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("bit-agent-\(hash).sock")
+    }
+
+    /// The same path for the same file whoever asks (the app or the tool,
+    /// before or after the database exists): its folder's real path.
+    static func canonical(_ url: URL) -> URL {
+        let u = url.standardizedFileURL
+        let dir = u.deletingLastPathComponent().path
+        guard let real = realpath(dir, nil) else { return u }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real)).appendingPathComponent(u.lastPathComponent)
     }
 
     /// `sun_path` holds 104 bytes with its terminating zero.

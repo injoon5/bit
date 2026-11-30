@@ -62,6 +62,13 @@ targets:
       - package: BitKit
       - package: BitTextKit
       - package: TypstKit
+      # The `bit` command-line tool and `bit mcp` (M8-1), at bit.app/Contents/Helpers/bit.
+      - target: BitCLI
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       groups: [app]
       base:
@@ -75,6 +82,24 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         # `wrangler dev` on 127.0.0.1 (plain HTTP) for sync testing.
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
+
+  # `bit`: the agent API's command-line tool and MCP server (M8-1). Talks to
+  # the Mac app's socket; reads the database read-only when it isn't running.
+  BitCLI:
+    type: tool
+    platform: macOS
+    sources:
+      - Apps/CLI
+    dependencies:
+      - package: BitKit
+    settings:
+      base:
+        PRODUCT_NAME: bit
+        PRODUCT_MODULE_NAME: BitCLI
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        SKIP_INSTALL: YES
 
   BitiOS:
     type: application

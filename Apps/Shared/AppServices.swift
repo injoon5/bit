@@ -45,6 +45,8 @@ enum App {
         if options.seedM6 { try? await store.seedM6() }
         // M7's samples (`-BitSeedM7 YES`).
         if options.seedM7 { try? await store.seedM7(photos: SamplePhotos.make()) }
+        // The design review's "Markdown elements" (`-BitSeedElements YES`).
+        if options.seedElements { await DesignSamples.seed(store) }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = options.seedCollection
         if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {

@@ -35,6 +35,8 @@ nonisolated struct LaunchOptions: Sendable {
     var seedM6: Bool
     /// `-BitSeedM7 YES`: M7's samples (headings and heading links, images with a width and captions, a gallery, versions).
     var seedM7: Bool
+    /// `-BitSeedElements YES`: "Markdown elements", every element the editor draws on one page (the design review).
+    var seedElements: Bool
     /// `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`: the feature tour.
     var demo: Bool
     var demoPhotos: String?
@@ -108,6 +110,7 @@ nonisolated struct LaunchOptions: Sendable {
         seedPages = d.integer(forKey: "BitSeedPages")
         seedM6 = d.bool(forKey: "BitSeedM6")
         seedM7 = d.bool(forKey: "BitSeedM7")
+        seedElements = d.bool(forKey: "BitSeedElements")
         demo = d.bool(forKey: "BitDemo")
         demoPhotos = d.string(forKey: "BitDemoPhotos")
         demoPDF = d.string(forKey: "BitDemoPDF")

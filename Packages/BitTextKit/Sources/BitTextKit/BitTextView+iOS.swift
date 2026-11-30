@@ -603,22 +603,6 @@ public final class BitTextView: UITextView {
 
     // MARK: - Taps on links, dates, checkboxes and attachments
 
-    /// Where an attachment (`blob:` source) is drawn, in view coordinates:
-    /// Quick Look zooms out of it and back into it.
-    public func attachmentRect(_ src: String) -> CGRect? {
-        let origin = textOrigin
-        for run in engine.attachmentRuns {
-            guard let k = run.sources.firstIndex(of: src),
-                  engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let infos = run.sources.map { Attachments.describe($0) }
-            let rects = AttachmentLayout.layout(infos, width: engine.containerWidth, maxHeight: engine.attachmentMaxHeight).rects
-            guard k < rects.count else { return nil }
-            return rects[k].offsetBy(dx: origin.x, dy: origin.y + f.minY)
-        }
-        return nil
-    }
-
     fileprivate func tapTarget(at point: CGPoint) -> EditorEngine.Target? {
         if let src = attachment(at: point) { return .attachment(src) }
         guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }

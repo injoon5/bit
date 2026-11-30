@@ -121,7 +121,9 @@ extension BitTextView {
     /// Where an attachment is drawn, in view coordinates (Quick Look zooms from it).
     public func attachmentRect(_ src: String) -> CGRect? {
         for run in engine.attachmentRuns {
-            guard let i = run.sources.firstIndex(of: src), let f = fragmentFrame(at: run.range.lowerBound) else { continue }
+            guard let i = run.sources.firstIndex(of: src),
+                  engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
             let infos = run.sources.map { Attachments.describe($0) }
             let rects = AttachmentLayout.layout(infos, width: engine.containerWidth, maxHeight: engine.attachmentMaxHeight).rects
             guard rects.indices.contains(i) else { return nil }

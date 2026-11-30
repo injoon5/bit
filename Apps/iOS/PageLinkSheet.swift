@@ -69,7 +69,8 @@ final class PageLinkSheet: UITableViewController, UISearchResultsUpdating {
     }
 
     private func update(_ query: String) {
-        results = Completion.items(for: .link(range: 0..<0, query: query), excluding: excluding, listsCreate: false).compactMap { item in
+        // Pages only: a `#` here is part of a title, not a heading (M8-9; M7-13 made it one, and C# found nothing).
+        results = Completion.items(for: .link(range: 0..<0, query: query), excluding: excluding, listsCreate: false, headings: false).compactMap { item in
             guard case .page(let id, _) = item.action else { return nil }
             // A link names the page by its own title (an alias found it).
             let title = App.store.summary(id)?.displayTitle ?? item.title

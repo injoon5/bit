@@ -1,10 +1,12 @@
 import AppKit
+import BitKit
 import SwiftUI
 
 /// bit ▸ Settings… (⌘,): a Settings window like the system's own apps. Panes
 /// are toolbar items (General, Journal, Sync); the title is the pane's name;
 /// the window grows or shrinks to each pane's form and opens on the last one
-/// used. Changes apply at once; it has no Minimize or Zoom.
+/// used. Changes apply at once; it has no Minimize or Zoom. Agents (M8-3)
+/// is a pane only while signed in to a server with the agent API.
 final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     static let lastPaneKey = "BitSettingsPane"
 
@@ -12,10 +14,14 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private var hosts: [SettingsPane: NSHostingController<SettingsPaneView>] = [:]
     private(set) var pane: SettingsPane
     private var sizeObservation: NSKeyValueObservation?
+    private var agentsAvailable = false
+    private var observers: [NSObjectProtocol] = []
 
     init(onEditTemplate: @escaping () -> Void) {
         self.onEditTemplate = onEditTemplate
-        pane = UserDefaults.standard.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general
+        let last = UserDefaults.standard.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general
+        // Agents waits for the server's answer (`refreshAgents`); Sync meanwhile.
+        pane = last == .agents ? .sync : last
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
         window.toolbarStyle = .preference
@@ -29,6 +35,39 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         window.toolbar = toolbar
         show(pane, animate: false)
         window.center()
+        let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshAgents() }
+        }
+        observers = [
+            NotificationCenter.default.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main, using: refresh),
+            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: refresh),
+        ]
+        refreshAgents(reopen: last == .agents)
+    }
+
+    isolated deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+    }
+
+    /// Adds or removes the Agents pane: signed in, and the server lists `agents`.
+    private func refreshAgents(reopen: Bool = false) {
+        Task { [weak self] in
+            var available = false
+            if let transport = SyncController.shared.transport(), let features = try? await transport.features() {
+                available = features.contains(HTTPSyncTransport.agentsFeature)
+            }
+            guard let self, let toolbar = self.window?.toolbar else { return }
+            let id = NSToolbarItem.Identifier(SettingsPane.agents.rawValue)
+            let index = toolbar.items.firstIndex { $0.itemIdentifier == id }
+            self.agentsAvailable = available
+            if available, index == nil {
+                toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+                if reopen { self.show(.agents, animate: false) }
+            } else if !available, let index {
+                if self.pane == .agents { self.show(.sync) }
+                toolbar.removeItem(at: index)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -75,15 +114,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     // MARK: - Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        SettingsPane.allCases.map { NSToolbarItem.Identifier($0.rawValue) }
+        SettingsPane.allCases.filter { $0 != .agents || agentsAvailable }.map { NSToolbarItem.Identifier($0.rawValue) }
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        SettingsPane.allCases.map { NSToolbarItem.Identifier($0.rawValue) }
     }
 
     func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarAllowedItemIdentifiers(toolbar)
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,

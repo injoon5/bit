@@ -20,14 +20,20 @@ extension BitTextView {
 
     /// Puts the caret at the start of the heading a link names and scrolls it
     /// near the top. False (and nothing moves) when the page has no such heading:
-    /// the link then opens the page's top.
+    /// the link then opens the page's top. On iPhone the keyboard stays down
+    /// (M7-20): the heading only scrolls into view, with the caret there if
+    /// the text is already being edited.
     @discardableResult
     public func revealHeading(_ name: String) -> Bool {
         guard let h = PageHeadings.find(name, in: headings) else { return false }
         let caret = NSRange(location: h.location, length: 0)
         _ = finishLayout(before: caret)
+        #if os(macOS)
         focusText()
         textSelection = caret
+        #else
+        if isFirstResponder { textSelection = caret }
+        #endif
         let lineStart = engine.document.lines[h.line].start
         guard let r = rect(for: NSRange(location: lineStart, length: 0)) else { return true }
         #if os(macOS)

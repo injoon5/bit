@@ -50,6 +50,15 @@ final class PageFooterModel {
     private var observations: [StoreObservation] = []
     private var mentionsTask: Task<Void, Never>?
     private var mentionsTimer: Timer?
+    private var pages: [PageSummary]?
+
+    /// The vault's pages, for the subpages under the text (M5-11): from the
+    /// mentions scan's observation, so a page open fetches them once. Gets
+    /// the latest right away when set; nothing comes for daily notes and
+    /// templates (they list no subpages).
+    var onPages: (([PageSummary]) -> Void)? {
+        didSet { if let pages { onPages?(pages) } }
+    }
 
     /// Follows `page`'s footer; `onChange` gets every new content (the first
     /// right away).
@@ -65,8 +74,10 @@ final class PageFooterModel {
         // the other pages off the main thread, again a second after the
         // vault's pages change (a new page, a title).
         if page.kind != .daily, page.kind != .template {
-            observations.append(App.store.observeSummaries { [weak self] _ in
+            observations.append(App.store.observeSummaries { [weak self] summaries in
                 guard let self else { return }
+                pages = summaries
+                onPages?(summaries)
                 if mentionsTask == nil { scanMentions() } else { scheduleMentions() }
             })
         }

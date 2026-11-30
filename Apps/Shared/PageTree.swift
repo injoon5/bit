@@ -76,6 +76,43 @@ struct PageTree {
     func childCount(of id: String) -> Int {
         rowCounts[id] ?? nodes[id]?.children.count ?? 0
     }
+
+    /// One row of the subpages under a page's text (M5-11, both apps).
+    struct SubpageRow: Equatable {
+        var summary: PageSummary
+        var depth: Int
+        /// Its own subpages (a collection: its rows).
+        var count: Int
+        /// It opens in place: a page with subpages (a collection's rows stay in the collection).
+        var expandable: Bool
+    }
+
+    /// The subpages under a note's text, in sidebar order; an expanded row's
+    /// subpages follow it one level in. Other kinds (daily notes, templates,
+    /// collections, saved searches) list none. Read straight from the pages
+    /// (no tree is built), and a page without subpages costs one pass.
+    static func subpages(of id: String, in summaries: [PageSummary], expanded: Set<String>) -> [SubpageRow] {
+        guard summaries.contains(where: { $0.parentId == id }) else { return [] }
+        var kids: [String: [PageSummary]] = [:]
+        var kind: PageKind?
+        for s in summaries {
+            if s.id == id { kind = s.kind }
+            if let p = s.parentId, s.kind == .note || s.kind == .collection { kids[p, default: []].append(s) }
+        }
+        guard kind == .note else { return [] }
+        var rows: [SubpageRow] = []
+        func add(_ parent: String, depth: Int) {
+            guard depth < 64 else { return }
+            for s in kids[parent] ?? [] {
+                let n = kids[s.id]?.count ?? 0
+                let expandable = s.kind == .note && n > 0
+                rows.append(SubpageRow(summary: s, depth: depth, count: n, expandable: expandable))
+                if expandable, expanded.contains(s.id) { add(s.id, depth: depth + 1) }
+            }
+        }
+        add(id, depth: 0)
+        return rows
+    }
 }
 
 /// Open Quickly (Mac) and the Library's search (iPhone): fuzzy title matches

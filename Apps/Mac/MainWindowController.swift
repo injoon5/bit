@@ -125,6 +125,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pane.editor.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         pane.editor.onOpenHeading = { [weak self] id, heading in self?.openFromClick(.page(id), heading: heading) }
         pane.editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        pane.editor.onNewSubpage = { [weak self] parent in self?.newSubpage(of: parent) }
+        pane.editor.pageMenu = { [weak self] id in self?.sidebar.pageMenu(for: id) }
         pane.editor.onPageChanged = { [weak self, weak pane] page in
             guard let self, let pane, pane === self.panes[self.active] else { return }
             self.pageChanged(page)
@@ -436,7 +438,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func newSubpage(_ sender: Any?) {
-        let parent = targetSummary.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
+        newSubpage(of: targetSummary.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil })
+    }
+
+    /// A new page under `parent` (nil: the top level), opened with the caret in its title.
+    func newSubpage(of parent: String?) {
         Task { @MainActor in
             guard let page = try? await App.store.createPage(parentId: parent) else { return }
             if let parent { sidebar.expand(parent) }

@@ -13,7 +13,6 @@ final class EditorViewController: UIViewController {
     private lazy var barHost = FormattingBarHost(screen: self, showsAttach: true) { [weak self] _ in .page(self?.session?.pageId) }
     private let footer = PageFooterView()
     private var footerModel: PageFooterModel?
-    private var subpagesObservation: StoreObservation?
     private var contentObservation: NSKeyValueObservation?
     var startEditingTitle = false
     /// Opened from Tasks: the caret goes to the end of this line (0-based).
@@ -183,8 +182,7 @@ final class EditorViewController: UIViewController {
         session?.close()
         session = nil
         footerModel = nil
-        subpagesObservation = nil
-        subpages.update(PageTree([]))
+        subpages.update([])
         toolbarItems = nil
         navigationController?.setToolbarHidden(true, animated: false)
         footer.show(PageFooterModel.Content())
@@ -321,10 +319,8 @@ final class EditorViewController: UIViewController {
             self?.footer.show(content)
             self?.layoutFooter()
         }
-        // Subpages (M5-11): daily notes and templates list none.
-        if page.kind != .daily, page.kind != .template {
-            subpagesObservation = App.store.observeSummaries { [weak self] s in self?.subpages.update(PageTree(s)) }
-        }
+        // Subpages (M5-11), from the footer's own look at the pages (daily notes and templates list none).
+        footerModel?.onPages = { [weak self] pages in self?.subpages.update(pages) }
     }
 
     /// The footer sits right under the text, inside the text view's bottom inset.

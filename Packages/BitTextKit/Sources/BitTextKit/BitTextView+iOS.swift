@@ -782,7 +782,12 @@ public final class BitTextView: UITextView {
 
     private func setUpImageSelection() {
         imageOutline.isUserInteractionEnabled = false
-        imageOutline.layer.borderColor = tintColor.cgColor
+        // A layer's color is fixed: resolve it again when light and dark switch.
+        imageOutline.layer.borderColor = tintColor.resolvedColor(with: traitCollection).cgColor
+        imageOutline.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (outline: UIView, _: UITraitCollection) in
+            guard let self else { return }
+            outline.layer.borderColor = self.tintColor.resolvedColor(with: outline.traitCollection).cgColor
+        }
         imageOutline.layer.borderWidth = 2.5
         imageOutline.layer.cornerRadius = 10
         imageOutline.layer.cornerCurve = .continuous

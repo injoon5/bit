@@ -1,0 +1,109 @@
+import Foundation
+import GRDB
+
+/// The store's side of Nearby (M9-3): state, not log.
+///
+/// - Every change to a page, a tombstone or a synced revision gets a local
+///   change number (`peer_change`, kept by triggers). A nearby device is sent
+///   what changed after the number it acknowledged last (its **watermark**,
+///   kept per device id in `meta`), so a reconnect resumes where it stopped.
+/// - What is sent is each changed page's synced fields with their clocks, as
+///   ordinary `SyncOp`s grouped by clock (as the snapshot is applied), a
+///   tombstone, or a revision. The other side applies them through the same
+///   `applyRemote` path as the server's ops (`RemoteSource.peer`): per-field
+///   LWW, tombstones final, bodies merged, nothing that touches `syncedBody`
+///   or the outbox (except what a merge makes, as with the server).
+/// - Our own outbox still goes to the server, unchanged.
+extension Store {
+
+    /// The newest local change number (0 for an empty store).
+    nonisolated var peerChangeHead: Int64 {
+        (try? pool.read { db in try Int64.fetchOne(db, sql: "SELECT coalesce(max(seq), 0) FROM peer_change") }) ?? 0
+    }
+
+    /// Changes for a nearby device, oldest first.
+    struct PeerBatch: Sendable {
+        var ops: [SyncOp]
+        /// The change number this batch covers; the device acks it, and it becomes its watermark.
+        var upTo: Int64
+        /// More changes wait after `upTo`.
+        var more: Bool
+    }
+
+    /// Field clocks the other device is known to have (it sent them on this
+    /// connection), by entity id: left out, so nothing echoes back.
+    typealias PeerKnown = [String: [String: String]]
+
+    /// What changed after `after`, at most about `maxBytes` of ops.
+    nonisolated func peerChanges(after: Int64, known: PeerKnown = [:], maxBytes: Int = 400_000) -> PeerBatch {
+        (try? pool.read { db -> PeerBatch in
+            var ops: [SyncOp] = []
+            var bytes = 0
+            var upTo = after
+            let rows = try Row.fetchAll(db, sql: "SELECT entity, id, seq FROM peer_change WHERE seq > ? ORDER BY seq LIMIT 1000",
+                                        arguments: [after])
+            for row in rows {
+                let entity: String = row["entity"], id: String = row["id"], seq: Int64 = row["seq"]
+                let made = try Self.peerOps(entity: entity, id: id, known: known[id] ?? [:], device: deviceId, db: db)
+                let size = made.reduce(0) { $0 + ($1.fields["body"].map { if case .string(let b) = $0 { b.utf8.count } else { 0 } } ?? 0) + 200 }
+                if !ops.isEmpty, bytes + size > maxBytes { return PeerBatch(ops: ops, upTo: upTo, more: true) }
+                ops += made
+                bytes += size
+                upTo = seq
+            }
+            return PeerBatch(ops: ops, upTo: upTo, more: rows.count == 1000)
+        }) ?? PeerBatch(ops: [], upTo: after, more: false)
+    }
+
+    /// One entity's state as ops: a page's fields grouped by clock (oldest
+    /// first, so its create comes first), its tombstone, or a synced revision.
+    private static func peerOps(entity: String, id: String, known: [String: String], device: String, db: Database) throws -> [SyncOp] {
+        func op(_ fields: [String: JSONValue], _ clock: String, _ entity: String = "page") -> SyncOp? {
+            guard let hlc = HLC(clock) else { return nil }
+            return SyncOp(opId: "peer-\(device)-\(id)-\(clock)", entity: entity, id: id, fields: fields, hlc: hlc, device: device)
+        }
+        if entity == "revision" {
+            guard known["revision"] == nil, let r = try RevisionRow.fetchOne(db, sql: "SELECT * FROM revision WHERE uid = ?", arguments: [id]) else { return [] }
+            let clock = HLC(wallMs: UInt64(max(0, r.at.timeIntervalSince1970 * 1000)), counter: 0, node: device).description
+            return op(RevisionFields.encode(r), clock, "revision").map { [$0] } ?? []
+        }
+        guard let page = try Page.fetchOne(db, key: id) else {
+            guard let tomb = try String.fetchOne(db, sql: "SELECT hlc FROM tombstone WHERE id = ?", arguments: [id]), known["deleted"] != tomb else { return [] }
+            return op(["deleted": .bool(true)], tomb).map { [$0] } ?? []
+        }
+        var fields = page.syncFields()
+        // A removed property travels as null (its clock stays).
+        for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && fields[key] == nil { fields[key] = .null }
+        var byClock: [String: [String: JSONValue]] = [:]
+        for (key, value) in fields {
+            guard let clock = page.clocks[key], known[key] != clock else { continue }
+            byClock[clock, default: [:]][key] = value
+        }
+        return byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
+    }
+
+    /// Applies a nearby device's ops (M9-3). `peer` is its device id.
+    @discardableResult
+    func applyPeer(_ ops: [SyncOp], from peer: String) async throws -> RemoteResult {
+        var ops = ops
+        for i in ops.indices { ops[i].device = peer }
+        return try await applyRemote(ops, lastSeq: nil, from: .peer(peer))
+    }
+
+    // MARK: - Watermarks
+
+    private static func watermarkKey(_ peer: String) -> String { "peer.wm.\(peer)" }
+
+    /// The change number `peer` acknowledged last (0: never met).
+    nonisolated func peerWatermark(_ peer: String) -> Int64 {
+        meta(Self.watermarkKey(peer)).flatMap(Int64.init) ?? 0
+    }
+
+    func setPeerWatermark(_ peer: String, _ seq: Int64) async throws {
+        try await pool.write { db in
+            try Self.setMeta(Self.watermarkKey(peer), String(seq), db: db)
+            // Bodies peers gave us whose server copy never came (coalesced away there): forget them after a month.
+            try db.execute(sql: "DELETE FROM peer_body WHERE at < ?", arguments: [Date().addingTimeInterval(-30 * 86_400)])
+        }
+    }
+}

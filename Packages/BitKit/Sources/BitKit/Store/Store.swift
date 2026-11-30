@@ -21,11 +21,19 @@ public actor Store {
     /// This device's node id in HLCs and ops.
     nonisolated let deviceId: String
     nonisolated let clock: Mutex<HybridClock>
+    /// Milliseconds since 1970 for HLCs (a test can make the clock deterministic).
+    nonisolated let nowMs: @Sendable () -> UInt64
     /// Yields after every local write (the sync engine sends the outbox).
     nonisolated let localChanges: AsyncStream<Void>
     nonisolated let localChangesContinuation: AsyncStream<Void>.Continuation
 
     public init(url: URL) throws {
+        try self.init(url: url, device: nil, nowMs: nil)
+    }
+
+    /// `device` and `nowMs` are for tests: a fixed node id and a simulated
+    /// clock make a seeded run reproducible.
+    init(url: URL, device fixedDevice: String?, nowMs: (@Sendable () -> UInt64)?) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var config = Configuration()
         config.foreignKeysEnabled = false
@@ -36,15 +44,17 @@ public actor Store {
             if let d = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'device'") {
                 device = d
             } else {
-                device = String(UUID().uuidString.prefix(8)).lowercased()
+                device = fixedDevice ?? String(UUID().uuidString.prefix(8)).lowercased()
                 try db.execute(sql: "INSERT INTO meta(key, value) VALUES ('device', ?)", arguments: [device])
             }
             return (device, try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'hlc'"))
         }
         deviceId = device
+        let now = nowMs ?? { UInt64(Date().timeIntervalSince1970 * 1000) }
+        self.nowMs = now
         var c = HybridClock(node: device)
         // A clock that went backwards (or a restore) must not reorder our own edits.
-        if let last, let hlc = HLC(last) { c.receive(hlc) }
+        if let last, let hlc = HLC(last) { c.receive(hlc, now: now()) }
         clock = Mutex(c)
         (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
@@ -59,6 +69,7 @@ public actor Store {
         pool = try DatabasePool(path: url.path, configuration: config)
         let device = try pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'device'") } ?? "readonly"
         deviceId = device
+        nowMs = { UInt64(Date().timeIntervalSince1970 * 1000) }
         clock = Mutex(HybridClock(node: device))
         (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
@@ -101,9 +112,10 @@ public actor Store {
     /// A `Tx` inside an open write transaction: the HLC ticks here and is
     /// persisted with it (M1-1).
     nonisolated func tx(_ db: Database, device: String? = nil) throws -> Tx {
-        let hlc = clock.withLock { $0.tick() }
+        let now = nowMs()
+        let hlc = clock.withLock { $0.tick(now: now) }
         try Self.setMeta("hlc", hlc.description, db: db)
-        return Tx(db: db, hlc: hlc, device: device ?? deviceId, now: Date())
+        return Tx(db: db, hlc: hlc, device: device ?? deviceId, now: Date(timeIntervalSince1970: Double(now) / 1000))
     }
 
     /// Saves `page` (new or changed from `old`), stamps the changed fields'
@@ -120,6 +132,8 @@ public actor Store {
             try keepRevision(pageId: page.id, body: old.body, reason: .agent, device: tx.device, tx: tx)
         }
         for key in changed.keys { page.clocks[key] = tx.hlc.description }
+        // The body this edit started from (M9): other devices merge from exactly it.
+        if changed["body"] != nil, let base = old?.clocks["body"] { changed[Page.bodyBaseField] = .string(base) }
         if let old {
             try page.updateChanges(tx.db, from: old)
         } else {
@@ -136,14 +150,22 @@ public actor Store {
     static func enqueue(entity: String, id: String, fields: [String: JSONValue], tx: Tx) throws {
         if var last = try OutboxRow.fetchOne(tx.db, sql: """
             SELECT * FROM outbox WHERE entity = ? AND entityId = ? ORDER BY seq DESC LIMIT 1
-            """, arguments: [entity, id]), last.sentAt == nil, last.device == tx.device {
+            """, arguments: [entity, id]), last.sentAt == nil, last.device == tx.device, last.fields["deleted"] == nil,
+            !(last.fields["kind"] != nil && last.fields["createdAt"] != nil), !(fields["kind"] != nil && fields["createdAt"] != nil) {
+            // Never into a tombstone or a create, and a create never into another row: a create
+            // keeps the clock of when the page was made (a newer one brings a deleted id back,
+            // M2-15), and a page made again after a delete (today's note opened again) must reach
+            // the server as a create of its own, not inside the delete.
+            // A body's base stays the first edit's (the row's body grew from it).
+            let base = last.fields["body"] != nil ? last.fields[Page.bodyBaseField] : fields[Page.bodyBaseField]
             last.fields.merge(fields) { _, new in new }
+            last.fields[Page.bodyBaseField] = base
             last.hlc = tx.hlc.description
             last.createdAt = tx.now
             try last.update(tx.db)
             if entity == "page" {
                 // Keep the page's clocks equal to the op that will carry them.
-                try fixClocks(id: id, keys: Array(last.fields.keys), hlc: tx.hlc, db: tx.db)
+                try fixClocks(id: id, keys: last.fields.keys.filter { $0 != Page.bodyBaseField }, hlc: tx.hlc, db: tx.db)
             }
             return
         }
@@ -344,7 +366,10 @@ public actor Store {
     static func keepRevision(pageId: String, body: String, reason: Revision.Reason, device: String, tx: Tx) throws {
         var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason.rawValue)
         if reason.syncs {
-            let uid = UUID().uuidString.lowercased()
+            // A merge's loser is named by its text (M9): two devices that both merge the same
+            // two versions (a nearby device and the server) keep one revision, not two.
+            let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
+            if reason == .sync, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
             r.uid = uid
             try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,
                           fields: RevisionFields.encode(r),
@@ -533,7 +558,10 @@ public actor Store {
     /// A page and what is derived from it or kept for it (links, tasks, revisions).
     static func deletePageRows(_ id: String, db: Database) throws {
         for sql in ["DELETE FROM page WHERE id = ?", "DELETE FROM link WHERE sourceId = ?", "DELETE FROM task WHERE pageId = ?",
-                    "DELETE FROM revision WHERE pageId = ?"] {
+                    // Synced versions stay (hidden), as on the server: every device keeps the same set,
+                    // and today's note made again after a delete has them, as a new device would (M9).
+                    "DELETE FROM revision WHERE pageId = ? AND uid IS NULL", "DELETE FROM body_history WHERE pageId = ?",
+                    "DELETE FROM peer_body WHERE pageId = ?"] {
             try db.execute(sql: sql, arguments: [id])
         }
     }

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Synchronization
 
 /// Page ids (PLAN §2): UUIDv7 for normal pages, UUIDv5 for daily notes.
 public enum PageID {
@@ -9,11 +10,29 @@ public enum PageID {
         let ms = UInt64(now.timeIntervalSince1970 * 1000)
         var bytes = [UInt8](repeating: 0, count: 16)
         for i in 0..<6 { bytes[i] = UInt8((ms >> (8 * (5 - i))) & 0xFF) }
-        var rng = SystemRandomNumberGenerator()
-        for i in 6..<16 { bytes[i] = UInt8.random(in: 0...255, using: &rng) }
+        if let seeded = testBytes {
+            for i in 6..<16 { bytes[i] = seeded.next() }
+        } else {
+            var rng = SystemRandomNumberGenerator()
+            for i in 6..<16 { bytes[i] = UInt8.random(in: 0...255, using: &rng) }
+        }
         bytes[6] = (bytes[6] & 0x0F) | 0x70
         bytes[8] = (bytes[8] & 0x3F) | 0x80
         return format(bytes)
+    }
+
+    /// Tests: the random part of new ids from a seeded source, so a seeded run repeats exactly.
+    @TaskLocal static var testBytes: SeededBytes?
+
+    final class SeededBytes: Sendable {
+        private let state: Mutex<UInt64>
+        init(seed: UInt64) { state = Mutex(seed) }
+        func next() -> UInt8 {
+            state.withLock { s in
+                s = s &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return UInt8(truncatingIfNeeded: s >> 33)
+            }
+        }
     }
 
     /// The daily note's id for `date` (`2026-11-29`): the same on every
@@ -29,6 +48,11 @@ public enum PageID {
     /// so two devices that make it make the same page.
     public static func rowTemplate(_ collectionId: String) -> String {
         uuid5(namespace: dailyNamespace, name: "row-template-\(collectionId)")
+    }
+
+    /// The uid of a merge's losing version (M9): the same on every device that keeps it.
+    static func syncRevision(pageId: String, body: String) -> String {
+        uuid5(namespace: dailyNamespace, name: "sync-revision\n\(pageId)\n\(body)")
     }
 
     private static let dailyNamespace: [UInt8] = [

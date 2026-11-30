@@ -62,7 +62,10 @@ public enum ParagraphMerge {
                     // appending to today's note): keep both, the older side's
                     // first. Both devices agree which side is newer (HLC), so
                     // they produce the same text.
-                    out.append(contentsOf: winner == .local ? theirs + mine : mine + theirs)
+                    // Lines both added (the base was older than what they share, e.g. a
+                    // nearby device passed text along before the server had it, M9) are
+                    // kept once.
+                    out.append(contentsOf: winner == .local ? interleave(theirs, mine) : interleave(mine, theirs))
                 } else {
                     conflicts += 1
                     out.append(contentsOf: winner == .local ? mine : theirs)
@@ -72,7 +75,75 @@ public enum ParagraphMerge {
             i = j
         }
         out.append(contentsOf: b[pos...])
-        return Result(text: out.joined(separator: "\n"), conflicts: conflicts)
+        let merged = dropExtraCopies(out, local: l, remote: r)
+        // The same lines as one side, only in another order: that side, as it is (so two
+        // devices settle on one order instead of trading reorderings forever).
+        func multiset(_ a: [Substring]) -> [Substring: Int] { a.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
+        let m = multiset(merged)
+        let isRemote = m == multiset(r), isLocal = m == multiset(l)
+        // Only the order differs from both: the newer side's (both devices pick the same one).
+        if isRemote && isLocal { return Result(text: winner == .local ? local : remote, conflicts: conflicts) }
+        if isRemote { return Result(text: remote, conflicts: conflicts) }
+        if isLocal { return Result(text: local, conflicts: conflicts) }
+        return Result(text: merged.joined(separator: "\n"), conflicts: conflicts)
+    }
+
+    /// A line is never in the result more often than in the side that has it
+    /// most. Both sides adding the same line at different spots (a base older
+    /// than what they share: three devices, or a nearby one passing text
+    /// along, M9) would otherwise keep it twice. Later copies go.
+    static func dropExtraCopies(_ lines: [Substring], local: [Substring], remote: [Substring]) -> [Substring] {
+        var allowed: [Substring: Int] = [:]
+        for line in local { allowed[line, default: 0] += 1 }
+        var inRemote: [Substring: Int] = [:]
+        for line in remote { inRemote[line, default: 0] += 1 }
+        for (line, n) in inRemote { allowed[line] = max(allowed[line] ?? 0, n) }
+        var used: [Substring: Int] = [:]
+        var out: [Substring] = []
+        out.reserveCapacity(lines.count)
+        for line in lines {
+            used[line, default: 0] += 1
+            if used[line]! <= allowed[line] ?? 0 { out.append(line) }
+        }
+        // The same paragraph twice, once as it was and once extended on one side (the sides
+        // had it in different orders, so no base matched): the longer has all of the shorter.
+        let localSet = Set(local), remoteSet = Set(remote)
+        let candidates = out.filter { $0.count >= 3 && !$0.allSatisfy(\.isWhitespace) }
+        guard candidates.count > 1, candidates.count < 2_000 else { return out }
+        var drop = Set<Substring>()
+        for a in candidates where !drop.contains(a) {
+            for b in candidates where b.count > a.count && b.hasPrefix(a) && b[b.index(b.startIndex, offsetBy: a.count)].isWhitespace {
+                let oneSideHasBoth = (localSet.contains(a) && localSet.contains(b)) || (remoteSet.contains(a) && remoteSet.contains(b))
+                if !oneSideHasBoth { drop.insert(a); break }
+            }
+        }
+        return drop.isEmpty ? out : out.filter { !drop.contains($0) }
+    }
+
+    /// The lines `a` and `b` have in common, in order (their line LCS).
+    public static func commonLines(_ a: String, _ b: String) -> String {
+        let la = a.split(separator: "\n", omittingEmptySubsequences: false)
+        let removed = lineChanges(la, b.split(separator: "\n", omittingEmptySubsequences: false)).removed
+        return la.indices.filter { !removed.contains($0) }.map { la[$0] }.joined(separator: "\n")
+    }
+
+    /// Both sides' added lines, `first`'s before `second`'s; lines they have
+    /// in common (a line diff with at least one non-empty line in common) once,
+    /// in place. Without a non-empty common line, simply `first + second`.
+    static func interleave(_ first: [Substring], _ second: [Substring]) -> [Substring] {
+        let (removed, inserted) = lineChanges(first, second)
+        guard first.indices.contains(where: { !removed.contains($0) && !first[$0].trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return first + second
+        }
+        var out: [Substring] = []
+        var i = 0, j = 0
+        while i < first.count || j < second.count {
+            if i < first.count, removed.contains(i) { out.append(first[i]); i += 1; continue }
+            if j < second.count, inserted.contains(j) { out.append(second[j]); j += 1; continue }
+            guard i < first.count, j < second.count else { break }
+            out.append(first[i]); i += 1; j += 1
+        }
+        return out
     }
 
     /// One side's text for base lines `lo..<hi`, with its hunks applied.

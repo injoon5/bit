@@ -185,7 +185,47 @@ enum Schema {
                 try Store.reindexLinks(page, db: db)
             }
         }
+        m.registerMigration("v9-peers") { db in
+            // M9 (Nearby): every change to a page, tombstone or synced
+            // revision gets a local change number, so a nearby device is sent
+            // exactly what changed since the number it acknowledged (its
+            // watermark), whatever the change's clock (values from the server
+            // can carry old clocks). Kept by triggers, so no write path can
+            // forget it. `peer_body`: page bodies a peer gave us (page, clock),
+            // so the server's later copy of the same op changes nothing.
+            // `body_history`: merge bases (see Store.mergeBase).
+            try db.execute(sql: """
+                ALTER TABLE page ADD COLUMN syncedClock TEXT;
+                CREATE TABLE peer_change (entity TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (entity, id));
+                CREATE INDEX peer_change_seq ON peer_change(seq);
+                CREATE TABLE peer_body (pageId TEXT NOT NULL, hlc TEXT NOT NULL, at DATETIME NOT NULL, PRIMARY KEY (pageId, hlc));
+                -- The last few bodies another device is known to have had (from the server, an ack, a
+                -- peer), so a merge can start from the one the incoming body was most likely made from.
+                CREATE TABLE body_history (pageId TEXT NOT NULL, hlc TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (pageId, hlc));
+                \(Self.peerTrigger("peer_page_ai", "AFTER INSERT ON page", "'page'", "new.id"))
+                \(Self.peerTrigger("peer_page_au", "AFTER UPDATE OF clocks ON page WHEN old.clocks IS NOT new.clocks", "'page'", "new.id"))
+                \(Self.peerTrigger("peer_tomb_ai", "AFTER INSERT ON tombstone", "'page'", "new.id"))
+                \(Self.peerTrigger("peer_tomb_au", "AFTER UPDATE ON tombstone", "'page'", "new.id"))
+                \(Self.peerTrigger("peer_rev_ai", "AFTER INSERT ON revision WHEN new.uid IS NOT NULL", "'revision'", "new.uid"))
+                INSERT INTO peer_change(entity, id, seq) SELECT 'page', id, row_number() OVER (ORDER BY updatedAt) FROM page;
+                INSERT OR REPLACE INTO peer_change(entity, id, seq)
+                    SELECT 'page', id, (SELECT coalesce(max(seq), 0) FROM peer_change) + row_number() OVER (ORDER BY id) FROM tombstone;
+                INSERT INTO peer_change(entity, id, seq)
+                    SELECT 'revision', uid, (SELECT coalesce(max(seq), 0) FROM peer_change) + row_number() OVER (ORDER BY id)
+                    FROM revision WHERE uid IS NOT NULL;
+                """)
+        }
         return m
+    }
+
+    /// A trigger that gives `id` of `entity` the next local change number (v9-peers).
+    private static func peerTrigger(_ name: String, _ on: String, _ entity: String, _ id: String) -> String {
+        """
+        CREATE TRIGGER \(name) \(on) BEGIN
+            INSERT OR REPLACE INTO peer_change(entity, id, seq)
+            VALUES (\(entity), \(id), (SELECT coalesce(max(seq), 0) + 1 FROM peer_change));
+        END;
+        """
     }
 }
 

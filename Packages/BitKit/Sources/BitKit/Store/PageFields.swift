@@ -45,6 +45,11 @@ extension Page {
 
     private static let syncedFieldsByName = Dictionary(uniqueKeysWithValues: syncedFields.map { ($0.name, $0) })
 
+    /// Not a page field: a body op's base, the clock of the body the edit
+    /// started from (M9, feature `bodyBase`). The receiver merges from that
+    /// body when it has it.
+    static let bodyBaseField = "bodyBase"
+
     /// Properties travel one field per key, `props.<key>`, each with its own clock (M4).
     static let propsPrefix = "props."
     static let propsFeature = "props"

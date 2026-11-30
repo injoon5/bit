@@ -50,6 +50,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitSeedExtra N` | N extra empty pages |
 | `-BitSeedCollection N` | A "Big collection" with N rows (the M4 `collection` benchmark) |
 | `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
+| `-BitSeedM6 YES` | M6's samples on the `-BitSeed` Bookshelf: author pages linked from an "Author page" column, a row template, named views (grouped by Status, a filtered list matching Any, a gallery grouped by Tags, a dated table, the calendar), tagged pages, three saved searches (Travel, Novels, Sync notes) |
 | `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
 
 **What shows**
@@ -74,11 +75,12 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow hits` | Sends in-process clicks (never system events) to those parts and logs what opened |
 | `-BitShow propreorder\|addproperty` | The properties grid mid-drag, or the Add Property sheet completing "Ta" (with `-BitSnapshot <png>`, the sheet also goes to `<png>-sheet.png`). iPhone: the Reorder and Add Property sheets |
 | `-BitShow settings\|icon\|quickopen\|completion\|trash\|print\|export` | Opens that panel for a screenshot (`trash` first trashes two sample pages) |
+| `-BitShow view:<name>\|filters[:<view>]\|collectionbar\|template` | M6 on the open collection: show the view with that name; open the filter editor (logs its rows and what it reads back as `filters:`); log the bar's items and switcher segments (`collectionbar:`; segmented controls and push buttons don't draw in `-BitSnapshot`); open its row template |
 | `-BitShow newpage\|emptycaret\|spelling\|tabletest\|images` | M2/M3 checks that log what they find (`images` inserts the files in `-BitImages <dir>`) |
 | `-BitShow search\|journal\|tasks\|undo` | iPhone: the Library's search, the journal, Tasks; `undo` checks page and text undo without gestures (logs `BITCHECK undo:`) |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
 | `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
-| `-BitQuitAfterSnapshot YES` | Quits after the snapshot |
+| `-BitQuitAfterSnapshot YES` | Quits after the snapshot (a visible popover or panel, e.g. Open Quickly, also goes to `<png>-popover.png`) |
 | `-BitCaretAfter <text> [-BitSelectThrough <text>]` | The caret after a text, or a selection through another (snapshots, `emptycaret`) |
 | `-BitScrollFraction 0…1` | How far down the page the snapshot is taken |
 | `-BitInputSource <id>` | This editor's input source, e.g. `com.apple.inputmethod.Korean.2SetKorean` (real-input tests; the system's isn't touched) |
@@ -88,7 +90,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 
 | Flag | What it does |
 |---|---|
-| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal,collection,editoropen,searchdismiss` (`pagescroll` sweeps the `-BitPage` page; `journal`, `collection`, `editoropen` (the first editor of the process, then a second) and `searchdismiss` (closing the Library search) each run alone). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing` |
+| `-BitBench <list>` | Mac: `open,scroll,vsync,caret,typing,menus,ime,collection,journal`; iPhone: `open,scroll,caret,ime,pagescroll,journal,collection,editoropen,searchdismiss` (`pagescroll` sweeps the `-BitPage` page; `journal`, `collection`, `editoropen` (the first editor of the process, then a second) and `searchdismiss` (closing the Library search) each run alone). Prints a JSON block between `BITBENCH-BEGIN` and `BITBENCH-END` on stderr and writes `tmp/bit-bench.json`. Debug ▸ Run Editor Benchmarks runs `open,scroll,caret,ime,typing`. `-BitBenchGrouped YES` (Mac `collection`): every view of the big collection grouped by Status with two Any filters |
 | `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
 | `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
 | `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |

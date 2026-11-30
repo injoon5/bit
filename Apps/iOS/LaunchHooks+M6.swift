@@ -55,7 +55,7 @@ enum M6Show {
 
     static func run(_ what: String, library: LibraryViewController) async {
         if what == "import" {
-            let pages = await MarkdownImport.importFiles(sampleFiles())
+            let pages = await MarkdownImportPicker.importFiles(sampleFiles())
             if let first = pages.first { library.open(first.id, animated: false) }
             return
         }

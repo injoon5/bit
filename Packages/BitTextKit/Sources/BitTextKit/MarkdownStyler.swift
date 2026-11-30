@@ -315,7 +315,13 @@ final class MarkdownStyler {
             a[.foregroundColor] = PlatformColor.bitAccent
             a[.bitChip] = ChipKind.date.rawValue
         }
-        if style.contains(.tag) { a[.foregroundColor] = PlatformColor.bitAccent }
+        if style.contains(.tag) {
+            a[.foregroundColor] = PlatformColor.bitAccent
+            #if os(macOS)
+            // A click opens the tag's search (M6-6).
+            if let payload { a[.link] = EditorLinkURL.tag(payload) }
+            #endif
+        }
         if style.contains(.link) {
             a[.underlineStyle] = NSUnderlineStyle.single.rawValue
             a[.underlineColor] = PlatformColor.bitTertiary

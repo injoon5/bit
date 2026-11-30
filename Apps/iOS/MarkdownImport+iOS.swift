@@ -3,18 +3,15 @@ import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
-/// Markdown files coming in (M6-7): the Library's Import Markdown… (the
-/// Files picker, several files) and `.md` files pasted or dropped into a
-/// page. Each file becomes a page; its front matter becomes properties
-/// (`Store.importMarkdown`).
+/// Markdown files coming in on iPhone (M6-7): the Library's Import
+/// Markdown… (the Files picker, several files) and `.md` files pasted or
+/// dropped into a page. Each file becomes a page through the shared
+/// `MarkdownImport.run` (front matter as properties).
 @MainActor
-final class MarkdownImport: NSObject, UIDocumentPickerDelegate {
-    static let types: [UTType] = [UTType(filenameExtension: "md", conformingTo: .plainText), UTType("net.daringfireball.markdown"), .plainText]
-        .compactMap { $0 }
-
+final class MarkdownImportPicker: NSObject, UIDocumentPickerDelegate {
     private let parentId: String?
     private let done: ([Page]) -> Void
-    private static var current: MarkdownImport?
+    private static var current: MarkdownImportPicker?
 
     private init(parentId: String?, done: @escaping ([Page]) -> Void) {
         self.parentId = parentId
@@ -23,9 +20,9 @@ final class MarkdownImport: NSObject, UIDocumentPickerDelegate {
 
     /// Import Markdown…: the Files picker; the pages go under `parentId` (nil: the top level).
     static func pick(from host: UIViewController, parentId: String? = nil, done: @escaping ([Page]) -> Void) {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: MarkdownImport.types, asCopy: true)
         picker.allowsMultipleSelection = true
-        let session = MarkdownImport(parentId: parentId, done: done)
+        let session = MarkdownImportPicker(parentId: parentId, done: done)
         current = session
         picker.delegate = session
         host.present(picker, animated: true)
@@ -41,13 +38,7 @@ final class MarkdownImport: NSObject, UIDocumentPickerDelegate {
 
     /// Pages from files, in order (a file that can't be read as text is skipped).
     static func importFiles(_ urls: [URL], parentId: String? = nil) async -> [Page] {
-        var pages: [Page] = []
-        for url in urls {
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
-            if let page = try? await App.store.importMarkdown(text, fileName: url.lastPathComponent, parentId: parentId) { pages.append(page) }
-        }
+        let pages = await MarkdownImport.run(urls, parent: parentId).compactMap { App.store.page($0) }
         if !pages.isEmpty { Haptics.success() }
         return pages
     }

@@ -27,12 +27,15 @@ public struct BitTextViewCallbacks {
     public var openPage: ((String) -> Void)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
-    /// An inline `#tag` was clicked or tapped (its name, without `#`): search it (M6-6).
+    /// An inline `#tag` was clicked or tapped (the tag, without `#`): its search (M6-6).
     public var openTag: ((String) -> Void)?
     /// An attachment (image, PDF) was clicked or tapped: its source (`blob:<sha>`).
     public var openAttachment: ((String) -> Void)?
     /// Pasted or dropped file data: store it and return the markdown line (`![name](blob:<sha>)`).
     public var storeAttachment: ((_ data: Data, _ mime: String, _ name: String?) async -> String?)?
+    /// Markdown files dropped or pasted (M6-7): make them pages and return a
+    /// link to each (`[[Title|p:id]]`), which goes in where they landed.
+    public var importMarkdownFiles: ((_ files: [URL]) async -> [String])?
     /// iPhone: a table was tapped. Show an editor; call `save` with the result.
     public var editTable: ((_ table: PipeTable, _ save: @escaping (PipeTable) -> Void) -> Void)?
     /// Mac: Insert ▸ Image or PDF… / Collection View…: the owner's picker for that slash command.

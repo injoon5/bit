@@ -21,7 +21,7 @@ enum PageHost {
             let id = pageId()
             let kind = id.flatMap { App.store.summary($0)?.kind }
             let parent = kind == .note || kind == .collection ? id : nil
-            guard let page = await MarkdownImport.importProviders([provider], parentId: parent).first else { return nil }
+            guard let page = await MarkdownImportPicker.importProviders([provider], parentId: parent).first else { return nil }
             return PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title) + "\n"
         }
         textView.callbacks.openPage = openPage

@@ -83,6 +83,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.tasks.onOpenPage = { [weak self] id in self?.open(id) }
         content.tasks.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         content.tasks.onOpenToday = { [weak self] in self?.goToday(nil) }
+        content.search.onOpenPage = { [weak self] id in self?.open(id) }
+        content.search.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        content.search.onChange = { [weak self] name, query in
+            guard let self, let id = self.content.search.searchId, self.pageId == id else { return }
+            self.window?.title = name
+            self.window?.subtitle = query.isEmpty ? "Saved Search" : "Saved Search: \(query)"
+        }
         content.journal.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         sidebar.onTrash = { [weak self] id in self?.trash(id) }
@@ -113,6 +120,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.show(place)
         sidebar.reveal(place)
         if place == .tasks { content.tasks.focus() }
+        if let id = place.pageId, let s = App.store.summary(id), s.kind == .search {
+            window?.title = s.displayTitle
+            window?.subtitle = "Saved Search"
+            content.search.focus()
+        }
         if let title = place.title {
             window?.title = title
             window?.subtitle = ""
@@ -179,7 +191,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.subtitle = ""
             return
         }
-        window.title = page.kind == .template ? "Daily Template" : page.displayTitle
+        window.title = page.id == PageID.dailyTemplate ? "Daily Template" : page.kind == .template ? "Row Template" : page.displayTitle
         window.subtitle = PageTree.locationLabel(kind: page.kind, ancestors: App.store.ancestors(of: page.id))
         if page.trashedAt != nil { window.subtitle = "In the Trash" }
         updateToolbar()
@@ -189,8 +201,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let page = pageId.flatMap { App.store.summary($0) }
         dayItem?.isHidden = page?.kind != .daily
         dateItem?.isHidden = location != .journal
-        settingsItem?.isHidden = location == .journal || location == .tasks
-        shareItem?.isEnabled = page != nil && page?.kind != .template
+        settingsItem?.isHidden = location == .journal || location == .tasks || page?.kind == .search
+        shareItem?.isEnabled = page != nil && page?.kind != .template && page?.kind != .search
         historyItem?.subitems.first?.isEnabled = !back.isEmpty
         historyItem?.subitems.last?.isEnabled = !forward.isEmpty
         // Only there when there's somewhere to go.
@@ -370,6 +382,49 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         picker.show(relativeTo: NSRect(x: content.bounds.maxX - 40, y: top, width: 1, height: 1), of: content, preferredEdge: .minY)
     }
 
+    // MARK: - Saved searches and import (M6-8, M6-7)
+
+    /// File ▸ Edit Query… (a saved search): its query in a sheet.
+    @objc func editSearchQuery(_ sender: Any?) {
+        guard let id = targetPageId, let page = App.store.page(id), page.kind == .search else { return }
+        CollectionSupport.ask(.init("Edit Query", value: page.query ?? ""), in: window) { query in
+            Task { try? await App.store.setQuery(id, query) }
+        }
+    }
+
+    /// Save Search (Open Quickly): a saved search named after its query, renamed in place in the sidebar.
+    func saveSearch(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        Task { @MainActor in
+            guard let page = try? await App.store.createSearch(name: q, query: q) else { return }
+            open(page.id)
+            try? await Task.sleep(for: .milliseconds(150))
+            if !sidebarItem.isCollapsed { sidebar.beginRename(page.id) }
+        }
+    }
+
+    /// File ▸ Import Markdown…: `.md` files become pages with their front
+    /// matter as properties (M6-7); into the open collection as rows, else at the top level.
+    @objc func importMarkdown(_ sender: Any?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = MarkdownImport.types
+        panel.prompt = "Import"
+        let into = pageId.flatMap { App.store.summary($0) }.flatMap { $0.kind == .collection ? $0.id : nil }
+        panel.message = into.map { "Markdown files become rows of “\(App.store.summary($0)?.displayTitle ?? "")”." } ?? "Markdown files become pages."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK else { return }
+            let urls = panel.urls
+            Task { @MainActor in
+                let ids = await MarkdownImport.run(urls, parent: into)
+                if let last = ids.last, into == nil { self?.open(last) }
+            }
+        }
+    }
+
     @objc func exportMarkdown(_ sender: Any?) {
         guard let id = targetPageId, let s = App.store.summary(id) else { return }
         MarkdownExportFlow.run(rootId: id, name: s.displayTitle, window: window)
@@ -401,8 +456,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(trashPage(_:)):
             // Stays enabled while text has the focus, so ⌘⌫ reaches `trashPage` and goes back to the text.
             return isPage || NSApp.keyWindow?.firstResponder is NSTextView
-        case #selector(exportMarkdown(_:)), #selector(sharePage(_:)), #selector(copyPageLink(_:)), #selector(openInNewTab(_:)):
+        case #selector(exportMarkdown(_:)), #selector(sharePage(_:)), #selector(copyPageLink(_:)):
+            return isPage && target?.kind != .search
+        case #selector(openInNewTab(_:)):
             return isPage
+        case #selector(editSearchQuery(_:)): return target?.kind == .search
+        case #selector(importMarkdown(_:)): return true
         case #selector(openInNewWindow(_:)): return isPage || location != nil
         case #selector(renamePage(_:)): return isPage && target?.kind != .daily
         case #selector(duplicatePage(_:)): return target?.kind == .note || target?.kind == .collection

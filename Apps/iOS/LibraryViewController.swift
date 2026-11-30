@@ -221,7 +221,7 @@ final class LibraryViewController: UICollectionViewController {
     /// ⋯ ▸ Import Markdown… (M6-7): several `.md` files from Files become
     /// top-level pages; one file opens.
     private func importMarkdown() {
-        MarkdownImport.pick(from: self) { [weak self] pages in
+        MarkdownImportPicker.pick(from: self) { [weak self] pages in
             if pages.count == 1 { self?.open(pages[0].id, animated: true) }
         }
     }

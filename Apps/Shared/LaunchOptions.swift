@@ -29,6 +29,8 @@ nonisolated struct LaunchOptions: Sendable {
     var seedCollection: Int
     /// `-BitSeedJournal N`: N daily notes before today (the M5 benchmark).
     var seedJournal: Int
+    /// `-BitSeedM6 YES`: M6's samples on the seeded Bookshelf (page links, a row template, named views, tags, saved searches).
+    var seedM6: Bool
     /// `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`: the feature tour.
     var demo: Bool
     var demoPhotos: String?
@@ -97,6 +99,7 @@ nonisolated struct LaunchOptions: Sendable {
         seedExtra = d.integer(forKey: "BitSeedExtra")
         seedCollection = d.integer(forKey: "BitSeedCollection")
         seedJournal = d.integer(forKey: "BitSeedJournal")
+        seedM6 = d.bool(forKey: "BitSeedM6")
         demo = d.bool(forKey: "BitDemo")
         demoPhotos = d.string(forKey: "BitDemoPhotos")
         demoPDF = d.string(forKey: "BitDemoPDF")

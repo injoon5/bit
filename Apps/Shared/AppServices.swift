@@ -41,6 +41,8 @@ enum App {
             let made = (try? await store.seedDemo(photos: photos, pdf: pdf)) ?? false
             print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
         }
+        // M6's samples (`-BitSeedM6 YES`, on a `-BitSeed` store).
+        if options.seedM6 { try? await store.seedM6() }
         // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
         let big = options.seedCollection
         if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {

@@ -71,6 +71,17 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
+        textView.callbacks.importMarkdownFiles = { [weak self] urls in
+            // Subpages of this page (rows of a collection); a daily note's go to the top level.
+            let page = self?.session?.page
+            let parent = page.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
+            let ids = await MarkdownImport.run(urls, parent: parent)
+            return ids.compactMap { id in App.store.summary(id).map { PageLink.markdown(id: id, title: $0.displayTitle) } }
+        }
+        textView.callbacks.openTag = { [weak self] tag in
+            guard let wc = self?.view.window?.windowController as? MainWindowController else { return }
+            QuickOpenController.shared.show(for: wc, query: "#" + tag)
+        }
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
         textView.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
@@ -226,6 +237,26 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         let caret = textView.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
         let point = view.window.map { view.convert($0.convertPoint(fromScreen: caret.origin), from: nil) } ?? .zero
         menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    /// The open collection's pane (View ▸ Collection View, Group By), when the editor shows a collection.
+    var collectionPaneForMenus: MacCollectionPane? { view.isHidden ? nil : collectionPane }
+
+    /// View ▸ Filter Rows… (M6-3).
+    @objc func showCollectionFilters(_ sender: Any?) { collectionPane?.showFilters() }
+
+    /// Format ▸ Edit Row Template… (M6-4): made on first use, opened like a page.
+    @objc func editRowTemplate(_ sender: Any?) {
+        guard let page = session?.page, page.kind == .collection else { return }
+        Task { @MainActor in
+            guard let template = try? await App.store.makeRowTemplate(for: page.id) else { return }
+            onOpenPage?(template.id)
+        }
+    }
+
+    @objc func removeRowTemplate(_ sender: Any?) {
+        guard let page = session?.page, page.kind == .collection else { return }
+        Task { try? await App.store.removeRowTemplate(of: page.id) }
     }
 
     /// File ▸ Export Collection as CSV… (13-2): the current view's rows.
@@ -416,7 +447,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             item.title = kind == .collection ? "Turn into Page" : "Turn into Collection"
             return kind == .note || kind == .collection
         case #selector(addProperty(_:)): return session?.page != nil
-        case #selector(exportCSV(_:)): return session?.page?.kind == .collection
+        case #selector(exportCSV(_:)), #selector(showCollectionFilters(_:)), #selector(editRowTemplate(_:)):
+            return session?.page?.kind == .collection
+        case #selector(removeRowTemplate(_:)):
+            return session?.page.map { $0.kind == .collection && App.store.rowTemplate(of: $0.id) != nil } ?? false
         case #selector(toggleWordCount(_:)): item.state = Self.showsWordCount ? .on : .off
         default: break
         }

@@ -252,7 +252,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 self.embedMeasured(key, height: pane.fittingHeight(width: width))
             }
             if embedHeights[key] == nil { pane.onHeightChange?() }
-            pane.onChangeView = { [weak self] kind in self?.rewriteEmbed(at: n, view: kind.rawValue) }
+            pane.onChangeView = { [weak self] id in self?.rewriteEmbed(at: n, view: id) }
             pane.onRemove = { [weak self] in self?.removeEmbed(at: n) }
             guard let frame = embedFrame(block, x: textOrigin.x, width: width) else { continue }
             if pane.frame != frame { pane.frame = frame }
@@ -431,6 +431,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func paste(_ sender: Any?) {
         if insertAttachments(from: NSPasteboard.general) { return }
+        if importMarkdownFiles(from: NSPasteboard.general, at: selectedRange().location) { return }
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
         insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
     }
@@ -469,8 +470,29 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let point = convert(sender.draggingLocation, from: nil)
         let index = characterIndexForInsertion(at: point)
         if insertAttachments(from: sender.draggingPasteboard, at: index == NSNotFound ? nil : index) { return true }
+        if importMarkdownFiles(from: sender.draggingPasteboard, at: index == NSNotFound ? selectedRange().location : index) { return true }
         if insertTextFiles(from: sender.draggingPasteboard, at: index == NSNotFound ? selectedRange().location : index) { return true }
         return super.performDragOperation(sender)
+    }
+
+    /// Markdown files dropped or pasted from Finder (M6-7): each becomes a page
+    /// (its front matter its properties) and a link to it goes in where they
+    /// landed, as one undoable edit. Other text files: their text (M5-26).
+    private func importMarkdownFiles(from pb: NSPasteboard, at index: Int) -> Bool {
+        guard let importer = callbacks.importMarkdownFiles else { return false }
+        let urls = ((pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? [])
+            .filter { ["md", "markdown"].contains($0.pathExtension.lowercased()) }
+        guard !urls.isEmpty else { return false }
+        window?.makeFirstResponder(self)
+        Task { @MainActor [weak self] in
+            let links = await importer(urls)
+            guard let self, !links.isEmpty else { return }
+            let text = links.joined(separator: "\n")
+            let at = min(index, (self.string as NSString).length)
+            self.apply(TextEdit(range: at..<at, replacement: text, selection: (at + (text as NSString).length)..<(at + (text as NSString).length)))
+            self.undoManager?.setActionName("Import Markdown")
+        }
+        return true
     }
 
     /// Markdown and plain-text files dropped from Finder: their text goes in

@@ -27,8 +27,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var isLoading = false
     var isSnapping = false
     var overlayLayoutPending = false
-    /// Measured heights of `bit-view` embeds (plus padding), by `EmbedBlock.key`.
-    var embedHeights: [String: CGFloat] = [:]
+    /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
+    var embedHeights: [Int: CGFloat] = [:]
     private var isApplyingExternal = false
     /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
@@ -206,10 +206,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // The views over the text (tables, embeds, the properties grid) go to their lines in
         // the pass that moved the lines, so the frame that shows an edit shows both. (TextKit
         // has finished its viewport layout by now; inside it, placing views re-entered it.)
-        if overlayLayoutPending {
-            overlayLayoutPending = false
-            layoutOverlays()
-        }
+        // Frames only: nothing here may measure a pane or restyle a line. A storage edit inside
+        // a layout pass asks for a layout that the pass then forgets, and the lines it changed
+        // stay without layout (seen: every line under an embed at 0 after an undo). The full pass
+        // (panes made, measured, tables updated) still runs on the next turn, outside any layout.
+        if overlayLayoutPending { placeOverlays() }
     }
 
     private var heightAtLastViewportLayout: CGFloat = 0
@@ -381,40 +382,64 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         layoutTables()
     }
 
+    /// Moves the views that exist to their lines, as the lines are now. No view is made,
+    /// measured or updated here (see `layout()`); a view whose block isn't the one it was
+    /// paired with is left for the full pass.
+    private func placeOverlays() {
+        layoutTitleAccessory(titleAccessory)
+        placeEmbeds()
+        placeTables()
+    }
+
     // MARK: - Collection views in the text (M4)
 
+    /// The panes over the page's `bit-view` blocks, in block order, and each one's block number.
     private var embedPanes: [MacCollectionPane] = []
+    private var embedPaneIDs: [Int?] = []
     private var isSyncingEmbeds = false
 
     /// A pane for every `bit-view` block, showing the block's view, each measured at the
-    /// column's width as it is now. Runs right after a restyle (so a block that changed its
-    /// view reserves the new view's height before the next frame) and before the panes are
-    /// placed. It sets no frames, so it is safe outside a layout pass.
+    /// column's width as it is now. A pane stays with its block (by the block's number), so a
+    /// block added or removed above doesn't hand every pane below to another block. Runs
+    /// right after a restyle (so a block that changed its view reserves the new view's height
+    /// before the next frame) and before the panes are placed. It sets no frames, so it is
+    /// safe outside a layout pass.
     func syncEmbeds() {
         guard !isSyncingEmbeds else { return }
         isSyncingEmbeds = true
         defer { isSyncingEmbeds = false }
         let blocks = engine.embeds
-        while embedPanes.count > blocks.count { embedPanes.removeLast().removeFromSuperview() }
-        guard !blocks.isEmpty, textLayoutManager != nil else { return }
+        guard textLayoutManager != nil else { return }
+        let ids = blocks.map { engine.blockID(at: $0.range.lowerBound) }
+        let kept = pair(ids, with: zip(embedPaneIDs, embedPanes).map { (id: $0, view: $1) }) { n, pane in pane.collectionId == blocks[n].collectionId }
+        var panes: [MacCollectionPane] = []
         for (n, block) in blocks.enumerated() {
-            let pane: MacCollectionPane
-            if n < embedPanes.count, embedPanes[n].collectionId == block.collectionId {
-                pane = embedPanes[n]
-            } else {
-                pane = MacCollectionPane(collectionId: block.collectionId, theme: engine.theme)
-                pane.maxRows = 8
-                if n < embedPanes.count { embedPanes[n].removeFromSuperview(); embedPanes[n] = pane } else { embedPanes.append(pane) }
-                addSubview(pane)
-            }
+            if let pane = kept[n] { panes.append(pane); continue }
+            let pane = MacCollectionPane(collectionId: block.collectionId, theme: engine.theme)
+            pane.maxRows = 8
+            addSubview(pane)
+            panes.append(pane)
+        }
+        for old in embedPanes where !panes.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        embedPanes = panes
+        embedPaneIDs = ids
+        embedHeights = embedHeights.filter { ids.contains($0.key) }
+        for (n, block) in blocks.enumerated() {
+            let pane = panes[n]
             // Before anything that reloads the pane: a reload reports its height through this.
             pane.onHeightChange = { [weak self, weak pane] in
                 guard let self, let pane else { return }
                 self.measureEmbed(pane)
             }
             pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
-            pane.onChangeView = { [weak self] id in self?.rewriteEmbed(at: n, view: id) }
-            pane.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            pane.onChangeView = { [weak self, weak pane] id in
+                guard let self, let pane, let n = self.embedPanes.firstIndex(where: { $0 === pane }) else { return }
+                self.rewriteEmbed(at: n, view: id)
+            }
+            pane.onRemove = { [weak self, weak pane] in
+                guard let self, let pane, let n = self.embedPanes.firstIndex(where: { $0 === pane }) else { return }
+                self.removeEmbed(at: n)
+            }
             pane.theme = engine.theme
             if pane.fixedViewId != (block.view ?? "table") { pane.fixedViewId = block.view ?? "table" }
             measureEmbed(pane)
@@ -422,20 +447,25 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     /// The height `pane` needs at the column's width, kept for the block it shows right now
-    /// (read from the text at this moment: never a key or a width remembered from earlier).
+    /// (found from the text at this moment: never a key or a width remembered from earlier).
     private func measureEmbed(_ pane: MacCollectionPane) {
         let blocks = engine.embeds
         guard let n = embedPanes.firstIndex(where: { $0 === pane }), n < blocks.count,
-              blocks[n].collectionId == pane.collectionId, (blocks[n].view ?? "table") == pane.fixedViewId else { return }
-        embedMeasured(blocks[n].key, height: pane.fittingHeight(width: columnWidth))
+              blocks[n].collectionId == pane.collectionId, (blocks[n].view ?? "table") == pane.fixedViewId,
+              let id = engine.blockID(at: blocks[n].range.lowerBound) else { return }
+        embedMeasured(id, height: pane.fittingHeight(width: columnWidth))
     }
 
     private func layoutEmbeds() {
         syncEmbeds()
+        placeEmbeds()
+    }
+
+    private func placeEmbeds() {
         let blocks = engine.embeds
-        guard !blocks.isEmpty, textLayoutManager != nil else { return }
+        guard !blocks.isEmpty, textLayoutManager != nil, embedPanes.count == blocks.count else { return }
         let width = columnWidth
-        for (n, block) in blocks.enumerated() where n < embedPanes.count {
+        for (n, block) in blocks.enumerated() where embedPaneIDs[n] != nil && embedPaneIDs[n] == engine.blockID(at: block.range.lowerBound) {
             guard let frame = embedFrame(block, x: textOrigin.x, width: width) else { continue }
             if embedPanes[n].frame != frame { embedPanes[n].frame = frame }
         }
@@ -459,32 +489,57 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Tables (D8)
 
     private(set) var tableViews: [BitTableView] = []
+    private var tableViewIDs: [Int?] = []
 
-    /// Puts a stock table view over each table's reserved space (its first
-    /// line, made as tall as the table by the styler).
+    /// Puts a stock table view over each table's reserved space (its first line, made as
+    /// tall as the table by the styler). A view stays with its table (by the block's number):
+    /// a table added above one that is being edited doesn't hand its view another table.
     private func layoutTables() {
         let tables = engine.tables
-        while tableViews.count > tables.count { tableViews.removeLast().removeFromSuperview() }
-        guard !tables.isEmpty, textLayoutManager != nil else { return }
-        let origin = textOrigin
-        let width = columnWidth
+        guard textLayoutManager != nil else { return }
+        let ids = tables.map { engine.blockID(at: $0.range.lowerBound) }
+        let kept = pair(ids, with: zip(tableViewIDs, tableViews).map { (id: $0, view: $1) }) { _, _ in true }
+        var views: [BitTableView] = []
         for (n, block) in tables.enumerated() {
-            let view: BitTableView
-            if n < tableViews.count {
-                view = tableViews[n]
+            if let view = kept[n] {
                 view.update(table: block.table, theme: engine.theme)
+                views.append(view)
             } else {
-                view = BitTableView(table: block.table, theme: engine.theme)
+                let view = BitTableView(table: block.table, theme: engine.theme)
                 addSubview(view)
-                tableViews.append(view)
+                views.append(view)
             }
-            view.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
-            view.onDelete = { [weak self] in self?.deleteTable(at: n) }
-            guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
-            let frame = CGRect(x: origin.x, y: origin.y + f.minY, width: width, height: engine.theme.tableHeight(rows: block.table.rows.count))
-            if view.frame != frame { view.frame = frame }
+        }
+        for old in tableViews where !views.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        tableViews = views
+        tableViewIDs = ids
+        for (n, block) in tables.enumerated() {
+            let view = views[n]
+            view.onChange = { [weak self, weak view] t in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.replaceTable(at: n, with: t)
+            }
+            view.onDelete = { [weak self, weak view] in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.deleteTable(at: n)
+            }
             // Marks the checker left on the pipes while they showed would peek out as dots.
             setSpellingState(0, range: NSRange(location: block.range.lowerBound, length: block.range.count))
+        }
+        placeTables()
+    }
+
+    private func placeTables() {
+        let tables = engine.tables
+        guard !tables.isEmpty, textLayoutManager != nil, tableViews.count == tables.count else { return }
+        let origin = textOrigin
+        let width = columnWidth
+        for (n, block) in tables.enumerated() where tableViewIDs[n] != nil && tableViewIDs[n] == engine.blockID(at: block.range.lowerBound) {
+            // As tall as the line it sits on, read from the line.
+            guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
+            let height = engine.reservedHeight(at: block.range.lowerBound) ?? engine.theme.tableHeight(rows: block.table.rows.count)
+            let frame = CGRect(x: origin.x, y: origin.y + f.minY, width: width, height: height)
+            if tableViews[n].frame != frame { tableViews[n].frame = frame }
         }
     }
 

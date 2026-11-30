@@ -86,8 +86,8 @@ final class MarkdownStyler {
     /// hidden, and the block's first line reserves the block's height.
     enum BlockLineMode {
         /// The first line of a table (D8) or a `bit-view` embed (M4): a view
-        /// lies over the `height` it reserves.
-        case overlay(height: CGFloat)
+        /// lies over the `height` it reserves. `id`: the block's number (`.bitBlockID`).
+        case overlay(height: CGFloat, id: Int)
         /// Every other line of a table or an embed: collapsed to nothing.
         case overlayRest
         /// The first line of display math (M3) while the caret is outside it:
@@ -112,9 +112,10 @@ final class MarkdownStyler {
             var a: [NSAttributedString.Key: Any] = [.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear]
             let height: CGFloat
             switch mode {
-            case .overlay(let h):
+            case .overlay(let h, let id):
                 height = h
                 a[.bitTable] = "t"
+                a[.bitBlockID] = id
             case .overlayRest:
                 height = 0.01
                 a[.bitTable] = "c"

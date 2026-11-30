@@ -13,15 +13,6 @@ import UIKit
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
     nonisolated(unsafe) var showsSpelling = false
-    /// Where attachment blocks lay out: the engine's numbers (it reserved their
-    /// height and asked for their decodes with them), copied for drawing.
-    nonisolated(unsafe) var attachmentWidth: CGFloat
-    nonisolated(unsafe) var attachmentMaxHeight: CGFloat
-
-    init(attachmentWidth: CGFloat, attachmentMaxHeight: CGFloat) {
-        self.attachmentWidth = attachmentWidth
-        self.attachmentMaxHeight = attachmentMaxHeight
-    }
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,
@@ -193,14 +184,14 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     // MARK: - Attachments (M3)
 
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
-        guard text.length > 0, let drawing = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing,
-              let metrics = layoutDelegate else { return }
+        guard text.length > 0, let drawing = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing else { return }
         Self.attachmentDrawCount += 1
         let sources = drawing.sources
         let infos = sources.map { Attachments.describe($0) }
-        let rects = AttachmentLayout.layout(infos, widths: drawing.widths, width: metrics.attachmentWidth, maxHeight: metrics.attachmentMaxHeight).rects
+        // Where the line's styling put them: the same rects its height was reserved for.
+        let rects = drawing.rects
         let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: point.y)
-        for (i, src) in sources.enumerated() {
+        for (i, src) in sources.enumerated() where i < rects.count {
             let r = rects[i].offsetBy(dx: origin.x, dy: origin.y)
             let info = infos[i]
             context.saveGState()

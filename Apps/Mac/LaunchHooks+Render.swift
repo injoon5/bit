@@ -35,6 +35,10 @@ import BitKit
 ///   paragraph. A new line is typed above them and the pending layout pass is run, as the
 ///   display cycle would: the table's and the embed's views must already be on their lines, not
 ///   a run-loop turn later (`BITCHECK overlaylag:`, the distance of each view from its line).
+/// - `-BitShow blockviews` on a `-BitSeed YES` store: a page with an embed, a table and a second
+///   embed. A new table and a new embed are typed above them, then removed again (undo): every
+///   block that was there must keep the very view it had, showing what it showed, as tall as
+///   the line it sits on (`BITCHECK blockviews:`).
 extension LaunchHooks {
     static func showRender(_ what: String, in wc: MainWindowController) -> Bool {
         switch what {
@@ -50,6 +54,8 @@ extension LaunchHooks {
             Task { @MainActor in await DecodeCheck.runScroll(wc) }
         case "overlaylag":
             Task { @MainActor in await OverlayLagCheck.run(wc) }
+        case "blockviews":
+            Task { @MainActor in await BlockViewsCheck.run(wc) }
         default: return false
         }
         return true
@@ -58,7 +64,7 @@ extension LaunchHooks {
 
 @MainActor
 enum RenderChecks {
-    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll", "overlaylag"]
+    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll", "overlaylag", "blockviews"]
 
     /// Lets layout and display run for a while, as the run loop would.
     static func settle(_ wc: MainWindowController, _ ms: Int = 400) async { await pause(ms) }
@@ -580,6 +586,72 @@ enum OverlayLagCheck {
             benchLog("BITCHECK overlaylag: \(step): in the frame that shows it: \(show(now)); a turn later: \(show(lags()))")
         }
         benchLog("BITCHECK overlaylag: \(worst < 0.5 ? "PASS" : "FAIL: a view was \(Int(worst.rounded())) pt off its line in the frame that showed the change")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum BlockViewsCheck {
+    static func run(_ wc: MainWindowController) async {
+        let title = "Block views"
+        var page = App.store.summaries().first { $0.title == title }?.id
+        guard let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id else {
+            benchLog("BITCHECK blockviews: no collection (-BitSeed YES)")
+            return RenderChecks.finish(wc)
+        }
+        if page == nil {
+            let body = "# \(title)\nIntro.\n\(CollectionEmbed.markdown(collection: shelf, view: "gallery"))\nBetween.\n"
+                + "| A | B |\n| --- | --- |\n| first | 2 |\nMore.\n\(CollectionEmbed.markdown(collection: shelf, view: "list"))\nAfter.\n"
+            page = try? await App.store.createPage(body: body).id
+        }
+        guard let page else { return RenderChecks.finish(wc) }
+        wc.open(page)
+        await RenderChecks.settle(wc, 1800)
+        let tv = wc.editor.textView
+        tv.window?.makeFirstResponder(tv)
+        /// Each overlay view, top to bottom: which object it is, what it shows, and how far its height is from its line's.
+        func views() -> [(kind: String, object: ObjectIdentifier, shows: String, off: CGFloat)] {
+            var out: [(String, ObjectIdentifier, String, CGFloat, CGFloat)] = []
+            for pane in OverlayChecks.all(MacCollectionPane.self, in: tv) {
+                out.append(("embed", ObjectIdentifier(pane), pane.fixedViewId ?? "?", pane.frame.height - pane.fittingHeight(width: pane.frame.width), pane.frame.minY))
+            }
+            for view in OverlayChecks.all(NSView.self, in: tv) {
+                guard let table = view as? any CheckableTable else { continue }
+                let first = (table.tableView.numberOfRows > 0 ? (table.tableView.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue : nil) ?? "?"
+                out.append(("table", ObjectIdentifier(view), first, 0, view.frame.minY))
+            }
+            return out.sorted { $0.4 < $1.4 }.map { ($0.0, $0.1, $0.2, $0.3) }
+        }
+        func show(_ v: [(kind: String, object: ObjectIdentifier, shows: String, off: CGFloat)]) -> String {
+            v.map { "\($0.kind) \($0.shows)\(abs($0.off) > 0.5 ? " (\(Int($0.off)) pt off)" : "")" }.joined(separator: ", ")
+        }
+        let before = views()
+        benchLog("BITCHECK blockviews: at rest: \(show(before))")
+        // A table and an embed typed in above them all.
+        let at = (tv.string as NSString).range(of: "Intro.\n")
+        let added = "| New | T |\n| --- | --- |\n| added | 9 |\nThen:\n\(CollectionEmbed.markdown(collection: shelf, view: "table"))\n"
+        // (At that place by range: a caret set there is moved past the embed, as carets never rest in a block's hidden text.)
+        tv.insertText(added, replacementRange: NSRange(location: NSMaxRange(at), length: 0))
+        await RenderChecks.settle(wc, 900)
+        let after = views()
+        // The three that were there are the last three now: same objects, same contents.
+        let kept = after.count == before.count + 2 && zip(after.suffix(before.count), before).allSatisfy { $0.object == $1.object && $0.shows == $1.shows && abs($0.off) < 0.5 }
+        benchLog("BITCHECK blockviews: a table and an embed added above: \(show(after)); the earlier three kept their views \(kept ? "ok" : "WRONG")")
+        // And taken out again.
+        let r = (tv.string as NSString).range(of: added)
+        if r.location != NSNotFound { tv.insertText("", replacementRange: r) }
+        await RenderChecks.settle(wc, 900)
+        let back = views()
+        let restored = back.count == before.count && zip(back, before).allSatisfy { $0.object == $1.object && $0.shows == $1.shows && abs($0.off) < 0.5 }
+        benchLog("BITCHECK blockviews: removed again: \(show(back)); the same views as at rest \(restored ? "ok" : "WRONG")")
+        // A view switch keeps the pane too (the block's text is rewritten, not the block).
+        let first = OverlayChecks.all(MacCollectionPane.self, in: tv).sorted { $0.frame.minY < $1.frame.minY }.first
+        first?.showView(titled: "Table")
+        await RenderChecks.settle(wc, 700)
+        let switched = views()
+        let same = switched.first.map { $0.object == before.first?.object && $0.shows == "table" && abs($0.off) < 0.5 } ?? false
+        benchLog("BITCHECK blockviews: the first embed switched to its table: \(show(switched)); still its own pane \(same ? "ok" : "WRONG")")
+        benchLog("BITCHECK blockviews: \(kept && restored && same && RenderChecks.reaches(tv) ? "PASS" : "FAIL")")
         RenderChecks.finish(wc)
     }
 }

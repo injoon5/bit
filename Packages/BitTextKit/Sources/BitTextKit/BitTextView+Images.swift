@@ -88,9 +88,8 @@ extension BitTextView {
         let origin = textOrigin
         var out: [ImageHit] = []
         for run in engine.attachmentRuns {
-            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+            guard let rects = engine.drawing(of: run)?.rects, rects.count == run.sources.count,
                   let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let rects = engine.layout(of: run).rects
             let images = run.sources.indices.filter { Attachments.describe(run.sources[$0]).kind != .pdf && Attachments.describe(run.sources[$0]).kind != .file }
             for k in images {
                 let info = Attachments.describe(run.sources[k])

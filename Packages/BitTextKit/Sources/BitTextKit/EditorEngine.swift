@@ -61,8 +61,7 @@ import UIKit
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
-        layoutDelegate = BitTextLayoutDelegate(attachmentWidth: PageWidth.standard.columnWidth,
-                                               attachmentMaxHeight: EditorMetrics.attachmentMaxHeight(bodySize: theme.bodySize))
+        layoutDelegate = BitTextLayoutDelegate()
         self.document = MarkdownDocument(text: storage.string as NSString)
         super.init()
         storage.delegate = self
@@ -75,7 +74,6 @@ import UIKit
         set {
             guard newValue != styler.theme else { return }
             styler.theme = newValue
-            layoutDelegate.attachmentMaxHeight = attachmentMaxHeight
             restyleAll(selection: styledSelection)
         }
     }
@@ -358,8 +356,48 @@ import UIKit
     var tables: [TableBlock] { blocks.tables }
     var embeds: [EmbedBlock] { blocks.embeds }
 
-    /// The view's height for a block (set by the text view, which owns the views).
-    var embedHeight: ((EmbedBlock) -> CGFloat)?
+    /// The height of the view over an embed, by the block's number (set by the text view,
+    /// which owns the views).
+    var embedHeight: ((Int) -> CGFloat)?
+
+    // MARK: - A block's own geometry, read back from its styled line
+
+    private var nextBlockID = 1
+
+    /// The number of the table or embed whose first line starts at `location`, once it is
+    /// styled. It is an attribute on that line, so it moves with the text: edits above the
+    /// block don't change it, and a rewrite of the block's own text keeps it (new text takes
+    /// the attributes of the first character it replaces).
+    func blockID(at location: Int) -> Int? {
+        guard location < storage.length else { return nil }
+        return storage.attribute(.bitBlockID, at: location, effectiveRange: nil) as? Int
+    }
+
+    /// The block's number for styling: the one its line has, or a new one. A number another
+    /// block styled earlier in the page already has is not taken twice (text put back by an
+    /// undo can come with a neighbor's attributes).
+    private func blockIDForStyling(at location: Int, taken: (Int) -> Bool) -> Int {
+        if let id = blockID(at: location), !taken(id) { return id }
+        nextBlockID += 1
+        return nextBlockID
+    }
+
+    /// The height the line that starts at `location` reserves, as it is styled now (a table's,
+    /// an embed's, an attachment run's, a formula's). The view over a block is as tall as its
+    /// line by reading this: one number, not two that should agree.
+    func reservedHeight(at location: Int) -> CGFloat? {
+        guard location < storage.length,
+              let style = storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle,
+              style.minimumLineHeight > 0, style.minimumLineHeight == style.maximumLineHeight else { return nil }
+        return style.minimumLineHeight
+    }
+
+    /// An attachment run as it is drawn now (nil while it shows as its source): where each
+    /// attachment is, in its line's coordinates.
+    func drawing(of run: AttachmentRun) -> AttachmentDrawing? {
+        guard run.range.lowerBound < storage.length else { return nil }
+        return storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? AttachmentDrawing
+    }
 
     private var lastShown: [Range<Int>] = []
     private var lastTableCount = 0
@@ -441,7 +479,6 @@ import UIKit
     /// The text column's width (set by the view); attachment blocks size to it.
     var containerWidth: CGFloat = PageWidth.standard.columnWidth {
         didSet {
-            layoutDelegate.attachmentWidth = containerWidth
             if abs(containerWidth - oldValue) > 0.5, !blocks.attachments.isEmpty { restyleAttachments() }
         }
     }
@@ -465,8 +502,10 @@ import UIKit
         restyle(lines, selection: styledSelection)
     }
 
-    /// Where each attachment of a run goes (its first line fragment's coordinates), and the run's height.
-    func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
+    /// Lays a run out for the column as it is now: where each attachment goes (its first
+    /// line fragment's coordinates), and the run's height. Only styling calls this; what is
+    /// on screen is read back with `drawing(of:)`.
+    private func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
         AttachmentLayout.layout(run.sources.map { Attachments.describe($0) }, widths: run.widths, width: containerWidth, maxHeight: attachmentMaxHeight)
     }
 
@@ -479,7 +518,8 @@ import UIKit
 
     /// The attachment under a point in the run's first line fragment coordinates, if any.
     func attachment(in run: AttachmentRun, at point: CGPoint) -> String? {
-        layout(of: run).rects.firstIndex { $0.contains(point) }.map { run.sources[$0] }
+        guard let drawing = drawing(of: run) else { return nil }
+        return drawing.rects.firstIndex { $0.contains(point) }.flatMap { $0 < drawing.sources.count ? drawing.sources[$0] : nil }
     }
 
     /// How far a caption line's image ends short of the column's right edge
@@ -499,11 +539,13 @@ import UIKit
         switch index.block(ofLine: i) {
         case .table(let n)?:
             let block = index.tables[n]
-            return i == block.lines.lowerBound ? .overlay(height: theme.tableHeight(rows: block.table.rows.count)) : .overlayRest
+            guard i == block.lines.lowerBound else { return .overlayRest }
+            return .overlay(height: theme.tableHeight(rows: block.table.rows.count), id: idForStyling(block.range.lowerBound, index))
         case .embed(let n)?:
             let block = index.embeds[n]
-            return i == block.lines.lowerBound
-                ? .overlay(height: max(EditorMetrics.embedMinHeight, embedHeight?(block) ?? EditorMetrics.embedDefaultHeight)) : .overlayRest
+            guard i == block.lines.lowerBound else { return .overlayRest }
+            let id = idForStyling(block.range.lowerBound, index)
+            return .overlay(height: max(EditorMetrics.embedMinHeight, embedHeight?(id) ?? EditorMetrics.embedDefaultHeight), id: id)
         case .math(let n)?:
             guard revealedMath(selection) != .math(n) else { return nil }
             let b = index.math[n]
@@ -516,9 +558,18 @@ import UIKit
             guard i == run.lines.lowerBound else { return .collapsed }
             let layout = layout(of: run)
             requestDecodes(for: run, rects: layout.rects)
-            return .attachments(AttachmentDrawing(sources: run.sources, widths: run.widths), height: layout.height)
+            return .attachments(AttachmentDrawing(sources: run.sources, widths: run.widths, rects: layout.rects, height: layout.height),
+                                height: layout.height)
         case nil:
             return nil
+        }
+    }
+
+    /// The number for the block at `location` while styling it: its own, unless a block
+    /// before it in the page carries the same one.
+    private func idForStyling(_ location: Int, _ index: BlockIndex) -> Int {
+        blockIDForStyling(at: location) { id in
+            (index.tables.map(\.range.lowerBound) + index.embeds.map(\.range.lowerBound)).contains { $0 < location && blockID(at: $0) == id }
         }
     }
 
@@ -644,12 +695,13 @@ import UIKit
                   storage.attribute(.bitAttachments, at: b.range.lowerBound, effectiveRange: nil) != nil else { continue }
             let layout = layout(of: b)
             requestDecodes(for: b, rects: layout.rects)
-            let reserved = (storage.attribute(.paragraphStyle, at: b.range.lowerBound, effectiveRange: nil) as? NSParagraphStyle)?.minimumLineHeight ?? 0
-            if abs(reserved - layout.height) < 0.5, onRedraw?(b.range) == true { continue }
+            // The same shape as it is drawn with: only the pixels changed.
+            let same = drawing(of: b).map { $0.rects == layout.rects && abs($0.height - layout.height) < 0.5 } ?? false
+            if same, onRedraw?(b.range) == true { continue }
             // A restyle waits for the commit while composing (a redraw doesn't need to).
             guard !isComposing() else { arrivedSources.insert(src); continue }
-            // The caption under it stays as styled unless the size changed (it centers under the image).
-            let lines = abs(reserved - layout.height) < 0.5 ? b.lines : blocks.lines(of: .attachments(blocks.attachments.firstIndex(of: b) ?? 0))
+            // The caption under it stays as styled unless the shape changed (it centers under the image).
+            let lines = same ? b.lines : blocks.lines(of: .attachments(blocks.attachments.firstIndex(of: b) ?? 0))
             restyle(lines: lines, selection: styledSelection)
         }
     }

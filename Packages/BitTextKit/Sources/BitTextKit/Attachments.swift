@@ -268,9 +268,14 @@ nonisolated public enum AttachmentLayout {
     }
 }
 
-/// What an attachment run's first line carries for drawing (`.bitAttachments`):
-/// its sources and the width set on each line (M7-3).
-nonisolated struct AttachmentDrawing: Equatable, @unchecked Sendable {
+/// What an attachment run's first line carries (`.bitAttachments`): its sources, the width
+/// set on each line (M7-3), and where each one goes. The run is laid out once, when its line
+/// is styled, for the column's width then; the reserved height, the drawing, clicks, the
+/// resize handle and Quick Look's zoom all read this one record, so they can't disagree.
+nonisolated struct AttachmentDrawing: Hashable, @unchecked Sendable {
     var sources: [String]
     var widths: [CGFloat?]
+    /// Each attachment's rect in the line's coordinates, and the height the line reserves.
+    var rects: [CGRect]
+    var height: CGFloat
 }

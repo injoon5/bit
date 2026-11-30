@@ -15,8 +15,9 @@ where that matters, the proof is the logged geometry instead.
 | B, embed height | **Done, proven on the Mac.** Built for iPhone, not run there (the Simulator was perf-b's all night) | `907e6c6` |
 | A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
 | C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | `7b39598` |
-| D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | this commit |
-| E, G, F, H | Not started (H's measurement script is written: existing cuts only) | |
+| D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
+| E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | this commit |
+| G, F, H | Not started (H's measurement script is written: existing cuts only; perf-a's commit is on the branch as `65de258`) | |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -212,6 +213,49 @@ changes, 0 dropped; image page first scroll 0 height changes; 500-row collection
 **Not in this step.** The audit's D also meant views only for the blocks in the viewport. `layoutOverlays` still
 walks every table and embed of the page and every block still has its view. That is better done with E, where a
 block's record says whether it is on screen.
+
+## E: a block's geometry has one owner
+
+**Before.** An image run was laid out four times with numbers that had to agree: by the engine for the reserved
+height, by the fragment for drawing (from a copy of the column width kept on the layout delegate), and by the view
+for clicks and for Quick Look's zoom. An embed's reserved line and its pane's frame both came from a cache keyed
+by collection and view. Panes, table views and the iPhone's grids were matched to blocks by position.
+
+**Now.**
+- **Images and file chips.** The run is laid out once, when its line is styled, and the result (each rect and the
+  height) is the value of the line's `.bitAttachments` attribute. The styler reserves `height`; the fragment draws
+  into `rects`; clicks, the resize handle, the drop target and Quick Look read the same record
+  (`EditorEngine.drawing(of:)`). The layout delegate's copy of the width is gone. A run is drawn again without a
+  restyle only if a fresh layout gives the same rects.
+- **Tables and embeds.** The block's first line carries a number (`.bitBlockID`). It is an attribute, so it moves
+  with the text: an edit above doesn't change it, and a rewrite of the block's own text keeps it (new text takes
+  the attributes of the first character it replaces). Views are paired with blocks by that number
+  (`BitTextView.pair`), on both platforms; measured heights are kept by it; a number an earlier block already has
+  is never used twice (text an undo puts back can carry a neighbor's attributes).
+- **A view is as tall as its line** because its frame reads the line's reserved height back from the storage
+  (`reservedHeight(at:)`), for embeds and tables alike. There is no second number.
+
+**A regression found and fixed on the way.** With E, undo of a view switch left every line under the embed with
+a zero frame, for good. Step D's in-pass placement ran the whole overlay pass inside `layout()`, and that pass can
+measure a pane and restyle its line. A storage edit inside a layout pass asks for a layout the pass then forgets.
+Now the in-pass step only moves views that exist and are paired with their block; making, measuring and updating
+them happens on the next turn, outside any layout. D's lag check still reads 0.
+
+**Proof.**
+- `-BitShow blockviews`: a table and an embed typed in above an embed, a table and another embed. The three
+  earlier blocks kept the very view objects they had, showing what they showed, each as tall as its line; the same
+  after the new blocks were removed; and the first embed kept its pane through a view switch. (I have no run of
+  this check on the code before E. That positional matching hands views to other blocks is from reading it:
+  `layoutEmbeds` reused pane `n` for block `n` whenever the collection matched.)
+- `embedswitch` (14 steps, undo and redo included), `reveal` (four variants), `blockheights`, `overlaylag`,
+  `decode` and `decode:scroll` all pass.
+- Typing p50 2.6 / 2.3 / 3.1–3.2 ms; long note scroll p99 0.9 ms, 0 height changes; image page first scroll 0 height
+  changes. Both apps build.
+
+**Not in this step.** Views still exist for every block of the page (the audit's "only in the viewport"), and
+`layoutOverlays` still walks them all. Two things make that the next thing to do here rather than part of this:
+it wants the iPhone verified, and a pane that is destroyed when it scrolls away loses its scroll position and any
+open cell editor, so it needs a reuse pool, not just a check against the viewport.
 
 ## A fragment can reserve room itself (a correction to the audit)
 

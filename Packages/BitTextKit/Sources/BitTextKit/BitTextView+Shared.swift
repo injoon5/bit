@@ -44,7 +44,7 @@ extension BitTextView {
             setNeedsOverlayLayout()
         }
         engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
-        engine.embedHeight = { [unowned self] block in embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight }
+        engine.embedHeight = { [unowned self] id in embedHeights[id] ?? EditorMetrics.embedDefaultHeight }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -127,10 +127,8 @@ extension BitTextView {
     /// Where an attachment is drawn, in view coordinates (Quick Look zooms from it).
     public func attachmentRect(_ src: String) -> CGRect? {
         for run in engine.attachmentRuns {
-            guard let i = run.sources.firstIndex(of: src),
-                  engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+            guard let i = run.sources.firstIndex(of: src), let rects = engine.drawing(of: run)?.rects,
                   let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let rects = engine.layout(of: run).rects
             guard rects.indices.contains(i) else { return nil }
             let origin = textOrigin
             return rects[i].offsetBy(dx: origin.x, dy: origin.y + f.minY)
@@ -182,11 +180,11 @@ extension BitTextView {
     // MARK: - Overlays: the title accessory, embeds and tables
 
     /// The overlays need placing: not here (inside TextKit's viewport layout, laying views
-    /// out re-enters it, M1-13), but as soon as it is over. On the Mac that is the end of the
-    /// layout pass that is running, or that the edit behind this has already asked for
-    /// (`layout()` places them, so they move in the same frame as their lines). The next turn
-    /// does it when no pass picked it up (a viewport layout from a scroll, where nothing over
-    /// the text moves against it), and on iPhone, where the same-pass path isn't verified yet.
+    /// out re-enters it, M1-13), but as soon as it is over. On the Mac the layout pass that is
+    /// running, or that the edit behind this has already asked for, moves the views that
+    /// exist to their lines when it ends (`layout()`), so they move in the same frame as the
+    /// lines. The full pass (views made, measured, updated) runs on the next turn, outside
+    /// any layout, on both platforms.
     func setNeedsOverlayLayout() {
         guard !overlayLayoutPending else { return }
         overlayLayoutPending = true
@@ -217,21 +215,41 @@ extension BitTextView {
         if accessory.frame != frame { accessory.frame = frame }
     }
 
-    /// An embed's view measured `height`: its block reserves that plus the
+    /// The view over block `id` measured `height`: its block reserves that plus the
     /// padding, restyled when it changed.
-    func embedMeasured(_ key: String, height: CGFloat) {
+    func embedMeasured(_ id: Int, height: CGFloat) {
         let h = height + 2 * EditorMetrics.embedPadding
-        if abs((embedHeights[key] ?? 0) - h) > 0.5 {
-            embedHeights[key] = h
+        if abs((embedHeights[id] ?? 0) - h) > 0.5 {
+            embedHeights[id] = h
             engine.invalidateEmbeds()
         }
+    }
+
+    /// Pairs the blocks of the page, in order, with the views that already show them: a view
+    /// stays with its block's number (so a block added or removed above doesn't hand every
+    /// view below to a different block); a block without a view of its own takes an unused one
+    /// that `fits` it, or none (the caller makes one). Views left over are not returned.
+    func pair<V: AnyObject>(_ ids: [Int?], with views: [(id: Int?, view: V)], fits: (Int, V) -> Bool) -> [V?] {
+        var unused = views
+        var out = [V?](repeating: nil, count: ids.count)
+        for (n, id) in ids.enumerated() {
+            guard let id, let k = unused.firstIndex(where: { $0.id == id && fits(n, $0.view) }) else { continue }
+            out[n] = unused.remove(at: k).view
+        }
+        for n in ids.indices where out[n] == nil {
+            // An earlier block's own view is never taken: only views whose block is gone or was never numbered.
+            guard let k = unused.firstIndex(where: { v in !ids.contains(where: { $0 != nil && $0 == v.id }) && fits(n, v.view) }) else { continue }
+            out[n] = unused.remove(at: k).view
+        }
+        return out
     }
 
     /// Where an embed's view goes: inside its block's reserved line, between
     /// the padding. The platform picks `x` and `width`.
     func embedFrame(_ block: EditorEngine.EmbedBlock, x: CGFloat, width: CGFloat) -> CGRect? {
+        // As tall as the line it sits on, read from the line: never a second number.
         guard let f = fragmentFrame(at: block.range.lowerBound) else { return nil }
-        let reserved = embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight
+        let reserved = engine.reservedHeight(at: block.range.lowerBound) ?? EditorMetrics.embedDefaultHeight
         return CGRect(x: x, y: textOrigin.y + f.minY + EditorMetrics.embedPadding, width: width,
                       height: max(EditorMetrics.embedMinHeight, reserved - 2 * EditorMetrics.embedPadding))
     }

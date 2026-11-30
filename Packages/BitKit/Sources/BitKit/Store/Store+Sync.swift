@@ -117,6 +117,12 @@ extension Store {
         if onServer, row.entity == "page", case .string(let body)? = row.fields["body"] {
             try db.execute(sql: "UPDATE page SET syncedBody = ?, syncedClock = ? WHERE id = ? AND (syncedClock IS NULL OR syncedClock < ?)",
                            arguments: [body, row.hlc, row.entityId, row.hlc])
+            // Deleted since, but newer than the delete: the server keeps it out of sight with the page.
+            if let tomb = try tombstone(row.entityId, db: db), row.hlc > tomb.hlc {
+                var hidden = tomb.hidden
+                noteServerBody(&hidden, .string(body), row.hlc)
+                if hidden != tomb.hidden { try setTombstone(row.entityId, hlc: tomb.hlc, hidden: hidden, db: db) }
+            }
             try rememberBody(row.entityId, hlc: row.hlc, body: body, vv: BodyLineage.decode(row.fields[BodyLineage.field]), db: db)
         }
     }
@@ -244,15 +250,20 @@ extension Store {
                     if let have = hidden[key], have.clock >= op.hlc { continue }
                     hidden[key] = HiddenField(value: value, clock: op.hlc)
                 }
+                if source == .server, let body = op.fields["body"] { Self.noteServerBody(&hidden, body, op.hlc) }
                 if hidden != tomb.hidden { try Self.setTombstone(op.id, hlc: tomb.hlc, hidden: hidden, db: db) }
                 return
             }
             try db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [op.id])
             var page = Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
             page.clocks["deleted"] = tomb.hlc
-            for (key, f) in tomb.hidden where key != BodyLineage.field {
+            for (key, f) in tomb.hidden where key != BodyLineage.field && key != Self.serverBodyKey {
                 page.set(key, f.value)
                 page.clocks[key] = f.clock
+            }
+            if let synced = tomb.hidden[Self.serverBodyKey], case .string(let b) = synced.value {
+                page.syncedBody = b
+                page.syncedClock = synced.clock
             }
             if let body = tomb.hidden["body"], let vv = tomb.hidden[BodyLineage.field], vv.clock == body.clock {
                 page.bodyVV = BodyLineage.decode(vv.value)
@@ -401,6 +412,8 @@ extension Store {
         var hidden: [String: HiddenField] = [:]
         for (key, value) in fields { if let c = page.clocks[key], c > d { hidden[key] = HiddenField(value: value, clock: c) } }
         if let body = hidden["body"], let vv = page.bodyVV { hidden[BodyLineage.field] = HiddenField(value: BodyLineage.encode(vv), clock: body.clock) }
+        // The body the server has, if it outlives the delete (it brings it back with the page).
+        if let clock = page.syncedClock, clock > d, let body = page.syncedBody { hidden[serverBodyKey] = HiddenField(value: .string(body), clock: clock) }
         let rows = try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox WHERE entity = 'page' AND entityId = ? ORDER BY seq", arguments: [page.id])
         for row in rows where row.sentAt == nil {
             for key in row.fields.keys where hidden[key]?.clock == row.hlc { hidden.removeValue(forKey: key) }
@@ -412,6 +425,15 @@ extension Store {
             }
         }
         return hidden
+    }
+
+    /// Under a tombstone, not a field: the body the server has (`syncedBody`), kept with what
+    /// the page comes back with.
+    static let serverBodyKey = "_serverBody"
+
+    static func noteServerBody(_ hidden: inout [String: HiddenField], _ body: JSONValue, _ clock: String) {
+        guard hidden[serverBodyKey].map({ clock > $0.clock }) ?? true else { return }
+        hidden[serverBodyKey] = HiddenField(value: body, clock: clock)
     }
 
     /// A page whose parent no longer exists: one device moved it under a page

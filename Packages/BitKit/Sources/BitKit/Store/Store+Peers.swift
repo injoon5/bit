@@ -74,7 +74,7 @@ extension Store {
             guard let tomb = try tombstone(id, db: db) else { return [] }
             if known["deleted"] != tomb.hlc, let o = op(["deleted": .bool(true)], tomb.hlc) { ops.append(o) }
             var byClock: [String: [String: JSONValue]] = [:]
-            for (key, f) in tomb.hidden where known[key] != f.clock { byClock[f.clock, default: [:]][key] = f.value }
+            for (key, f) in tomb.hidden where known[key] != f.clock && key != serverBodyKey { byClock[f.clock, default: [:]][key] = f.value }
             return ops + byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
         }
         if let floor = page.clocks["deleted"], known["deleted"] != floor, let o = op(["deleted": .bool(true)], floor) { ops.append(o) }

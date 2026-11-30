@@ -73,16 +73,71 @@ enum BodyLineage {
     }
 
     /// The merge base for two bodies with full lineages `a` and `b`: the
-    /// newest of `versions` both include. If several are newest (each has
-    /// something the others lack), the lines they share; with none, `root`
-    /// (what both were made from when they were made apart: today's note
-    /// from the daily template).
+    /// newest of `versions` both include; with none, `root` (what both were
+    /// made from when they were made apart: today's note from the daily
+    /// template). Several newest (criss-cross: both sides merged the same two
+    /// edits): their own merge from *their* common base, as git's recursive
+    /// merge does, but only when the two lineages prove this device holds every
+    /// one of them (`frontier`), so every device that builds one builds the
+    /// same (otherwise devices would trade their different merges forever).
+    /// Else the lines they share, which keeps a paragraph they differ in as
+    /// both sides' additions (side by side, nothing lost).
     static func base(_ versions: [Version], _ a: VV, _ b: VV, root: String) -> String {
+        let (newest, exact) = frontier(versions, a, b)
+        guard let first = newest.first else { return root }
+        if newest.count == 1 { return first.body }
+        if exact, let v = virtual(newest, versions, depth: 0) { return v }
+        return newest.dropFirst().reduce(first.body) { ParagraphMerge.commonLines($0, $1.body) }
+    }
+
+    /// The newest common versions of every device both lineages share (at most
+    /// one per device: a device's versions form a line).
+    static func meet(_ a: VV, _ b: VV) -> VV {
+        var m: VV = [:]
+        for (n, x) in a {
+            guard let y = b[n] else { continue }
+            if n.hasPrefix(Agent.devicePrefix) { if x == y { m[n] = x } } else { m[n] = min(x, y) }
+        }
+        return m
+    }
+
+    /// The newest of `versions` both include, oldest first, and whether they are
+    /// provably all of them: each has a known lineage, and each device's newest
+    /// common version is in one of them. Exact, the set depends only on `a` and `b`.
+    static func frontier(_ versions: [Version], _ a: VV, _ b: VV) -> (newest: [Version], exact: Bool) {
         let common = versions.filter { includes(a, $0.clock) && includes(b, $0.clock) }
         let newest = common.filter { c in !common.contains { d in d.clock != c.clock && includes(d.full, c.clock) } }
             .sorted { $0.clock < $1.clock }
-        guard var text = newest.first?.body else { return root }
-        for v in newest.dropFirst() { text = ParagraphMerge.commonLines(text, v.body) }
-        return text
+        let exact = newest.allSatisfy { $0.vv != nil }
+            && meet(capped(a), capped(b)).allSatisfy { n, c in newest.contains { includes($0.full, c) } }
+        return (newest, exact)
+    }
+
+    /// The several newest common versions merged into one, oldest first, each step from the
+    /// two's own common base; nil when any step's base isn't provably the same everywhere.
+    private static func virtual(_ newest: [Version], _ versions: [Version], depth: Int) -> String? {
+        guard depth < 4, var body = newest.first?.body, var full = newest.first?.full else { return nil }
+        for v in newest.dropFirst() {
+            let (sub, exact) = frontier(versions, full, v.full)
+            guard exact else { return nil }
+            let under: String
+            if sub.isEmpty {
+                under = ParagraphMerge.commonLines(body, v.body)
+            } else if sub.count == 1 {
+                under = sub[0].body
+            } else {
+                guard let u = virtual(sub, versions, depth: depth + 1) else { return nil }
+                under = u
+            }
+            body = ParagraphMerge.merge(base: under, local: body, remote: v.body, winner: .remote).text
+            full = union(full, v.full)
+        }
+        return body
+    }
+
+    /// A lineage as it travels (`encode` keeps the newest `maxNodes`).
+    static func capped(_ vv: VV) -> VV {
+        guard vv.count > maxNodes else { return vv }
+        return Dictionary(uniqueKeysWithValues: vv.sorted { $0.value > $1.value }.prefix(maxNodes).map { ($0.key, $0.value) })
     }
 }

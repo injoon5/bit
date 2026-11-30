@@ -492,7 +492,14 @@ struct Fuzz {
                 let twice = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.keys
                     // Two different edits of one paragraph kept side by side (no base had the
                     // paragraph, so it couldn't be a conflict): reported, not a failure; nothing is lost.
-                    .filter { t in Set(p.body.components(separatedBy: "\n").filter { $0.contains(t) }).count < Fuzz.count(t, in: p.body) }
+                    .filter { t in
+                        let lines = p.body.components(separatedBy: "\n").filter { $0.contains(t) }
+                        // The same line once as the title heading and once not, kept side by side; typing above it
+                        // later makes the plain one the title too (`# `): side by side, not a duplicating merge.
+                        let headed = Set(lines.filter { $0.hasPrefix("# ") }.map { $0.dropFirst(2) })
+                        if lines.contains(where: { !$0.hasPrefix("# ") && headed.contains(Substring($0)) }) { return false }
+                        return Set(lines).count < Fuzz.count(t, in: p.body)
+                    }
                 #expect(twice.isEmpty, "\(s.deviceId) \(p.id.suffix(6)) duplicated \(twice.sorted()): \(p.body.components(separatedBy: "\n").filter { l in twice.contains { l.contains($0) } }); \(ctx())")
             }
         }

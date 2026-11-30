@@ -561,37 +561,40 @@ export class Vault extends DurableObject<Env> {
     return { acks, fresh };
   }
 
-  /** Per-field last-writer-wins into the entity snapshot. A tombstone is final. */
+  /**
+   * Per-field last-writer-wins into the entity snapshot. A delete is a floor (M9-c, the same rule
+   * as the apps'): every field older than the newest delete goes; the entity is deleted while no
+   * create newer than that delete survives; fields newer than it are kept (hidden while deleted),
+   * so a create newer than the delete (today's note opened again) brings them back. Any arrival
+   * order of the same ops gives the same entity.
+   */
   private fold(op: Op, seq: number) {
     const rows = this.sql
       .exec<{ fields: string; clocks: string; deleted: number }>("SELECT fields, clocks, deleted FROM entities WHERE entity = ? AND id = ?",
         op.entity, op.id)
       .toArray();
-    let fields: Record<string, unknown> = rows.length ? JSON.parse(rows[0].fields) : {};
-    let clocks: Record<string, string> = rows.length ? JSON.parse(rows[0].clocks) : {};
+    const fields: Record<string, unknown> = rows.length ? JSON.parse(rows[0].fields) : {};
+    const clocks: Record<string, string> = rows.length ? JSON.parse(rows[0].clocks) : {};
     let deleted = rows.length ? rows[0].deleted : 0;
-    if (deleted) {
-      // Final, except for a newer full create (a daily note opened again: same id).
-      const isCreate = "kind" in op.fields && "createdAt" in op.fields;
-      if (!isCreate || !(op.hlc > (clocks.deleted ?? ""))) return;
-      fields = {};
-      clocks = {};
-      deleted = 0;
-    }
     if (op.fields.deleted === true) {
-      // A delete older than the page's create (today's note made again after it) is ignored,
-      // so the newer of the two wins whichever arrives first (M9).
-      if (!deleted && rows.length && clocks.createdAt && op.hlc < clocks.createdAt) return;
-      deleted = 1;
-      for (const k of Object.keys(fields)) delete fields[k];
-      clocks.deleted = op.hlc;
+      const floor = clocks.deleted && clocks.deleted > op.hlc ? clocks.deleted : op.hlc;
+      clocks.deleted = floor;
+      for (const [k, c] of Object.entries(clocks)) {
+        if (k !== "deleted" && c < floor) {
+          delete clocks[k];
+          delete fields[k];
+        }
+      }
+      deleted = "createdAt" in fields ? 0 : 1;
     } else {
+      if (clocks.deleted && !(op.hlc > clocks.deleted)) return;
       for (const [k, v] of Object.entries(op.fields)) {
         if (!clocks[k] || op.hlc > clocks[k]) {
           fields[k] = v;
           clocks[k] = op.hlc;
         }
       }
+      if (deleted && "kind" in op.fields && "createdAt" in op.fields) deleted = 0;
     }
     this.sql.exec(
       `INSERT INTO entities (entity, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)

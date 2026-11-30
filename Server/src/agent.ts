@@ -359,6 +359,8 @@ export function createFields(f: {
     parentId: f.parentId, sortKey: f.sortKey, kind: f.kind, body: f.body, icon: f.icon ?? null, iconColor: f.iconColor ?? null,
     font: f.font ?? null, width: f.width ?? null, printTemplate: null, pinned: false, createdAt: f.createdAt, trashedAt: null,
     dailyDate: f.dailyDate ?? null, schema: f.schema ?? null, views: f.views ?? null, share: null, propOrder: f.propOrder ?? null, query: null,
+    // M9-c: a new page's body was made from nothing.
+    bodyVV: {},
   };
   for (const [k, v] of f.props ?? []) out["props." + k] = { type: v.type, value: v.value };
   return out;
@@ -396,9 +398,27 @@ export class Writer {
     const next = normalizedBody(body);
     if (next === old) return false;
     this.revision(p.id, old);
-    this.page(p.id, { body: next });
+    // The body it was made from and that body's lineage (M9-c), so devices merge from what both had.
+    const fields: Record<string, unknown> = { body: next, bodyVV: bodyLineage(p) };
+    if (p.clocks.body) fields.bodyBase = p.clocks.body;
+    this.page(p.id, fields);
     return true;
   }
+}
+
+/**
+ * The full lineage of a page's current body (M9-c, `BodyLineage` in BitKit): the lineage stored
+ * with it (when it came with that body), plus the body itself.
+ */
+export function bodyLineage(p: PageRec): Record<string, string> {
+  const stored = p.clocks.bodyVV && p.clocks.bodyVV === p.clocks.body && typeof p.f.bodyVV === "object" && p.f.bodyVV !== null
+    ? { ...(p.f.bodyVV as Record<string, string>) } : {};
+  const clock = p.clocks.body;
+  if (clock) {
+    const node = clock.split("-").slice(2).join("-");
+    if (!stored[node] || stored[node] < clock) stored[node] = clock;
+  }
+  return stored;
 }
 
 function clamp(n: unknown, lo: number, hi: number, dflt: number): number {

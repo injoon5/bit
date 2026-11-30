@@ -43,8 +43,10 @@ export interface AgentContext {
   hlc(after: Record<string, string>[]): string;
   /** Sequences ops (as this agent) and broadcasts them to every device. */
   write(ops: Op[]): void;
-  /** The body a page had at `ms` (from the op log), or null when the log no longer has it. */
+  /** The body a page had at `ms` (the newest body op at or before it in the op log), or null when the log no longer has it. */
   bodyAt(pageId: string, ms: number): string | null;
+  /** How many body versions of the page the op log has stamped in millisecond `ms`. */
+  bodyVersionsAt(pageId: string, ms: number): number;
   /** Today's ISO date where the agent is (Cloudflare's guess from its IP), else UTC. */
   today: string;
 }
@@ -169,6 +171,7 @@ export class Vault {
     const n = Number(c.slice(0, 16));
     return Number.isFinite(n) && n > 0 ? n : typeof p.f.createdAt === "number" ? p.f.createdAt : 0;
   }
+  /** `updated`: ISO 8601 UTC with milliseconds, the body clock's wall time (agents pass it back as `baseUpdated`). */
   updated(p: PageRec): string { return new Date(this.updatedMs(p)).toISOString(); }
 
   schema(p: PageRec): PropDef[] | null {
@@ -320,6 +323,12 @@ function pageId(raw: string): string {
   const m = PAGE_REF.exec(t);
   if (m) return m[2];
   return t.startsWith("p:") ? t.slice(2) : t;
+}
+
+/** `baseUpdated`: the ISO time `updated` gave (or ms since 1970). */
+function parseUpdated(raw: unknown): number | null {
+  const ms = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
+  return Number.isFinite(ms) ? Math.floor(ms) : null;
 }
 
 /** A value as plain JSON for agents (`PropValue.plain`). */
@@ -495,7 +504,7 @@ function frontMatter(v: Vault, p: PageRec): string {
   if (v.kind(p) !== "note") lines.push(`kind: ${v.kind(p)}`);
   if (s(p.f.dailyDate)) lines.push(`date: ${p.f.dailyDate}`);
   if (typeof p.f.createdAt === "number") lines.push(`created: ${new Date(p.f.createdAt).toISOString().replace(/\.\d{3}Z$/, "Z")}`);
-  lines.push(`updated: ${v.updated(p).replace(/\.\d{3}Z$/, "Z")}`);
+  lines.push(`updated: ${v.updated(p).replace(/\.\d+Z$/, "Z")}`);
   for (const k of ["icon", "iconColor", "font", "width"] as const) if (s(p.f[k])) lines.push(`${k === "iconColor" ? "color" : k}: ${p.f[k]}`);
   if (p.f.pinned === true) lines.push("pinned: true");
   for (const [name, x] of v.props(p)) {
@@ -828,13 +837,18 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
     if (typeof args.body !== "string") throw new ToolError("invalid", "`body` must be a string");
     next = normalizedBody(droppingOwnFrontMatter(args.body, p.id));
     if (args.baseUpdated !== undefined && args.baseUpdated !== null) {
-      const ms = typeof args.baseUpdated === "number" ? args.baseUpdated : Date.parse(String(args.baseUpdated));
-      if (!Number.isFinite(ms)) throw new ToolError("invalid", "`baseUpdated` is the `updated` read_page returned");
-      if (v.updatedMs(p) > ms) {
-        // Edited since the agent read it: merge per paragraph, yours winning a conflict (M1-8, M8-2); the agent's losing text is kept.
-        const base = v.ctx.bodyAt(p.id, ms);
-        if (base === null) throw new ToolError("conflict", `The page changed since ${args.baseUpdated} (now ${v.updated(p)}) and that version is gone from the server; read it again.`);
-        const m = merge(base, current, next, "local");
+      const base = parseUpdated(args.baseUpdated);
+      if (base === null) throw new ToolError("invalid", "`baseUpdated` is the `updated` read_page returned");
+      const now = v.updatedMs(p);
+      const stale = () => new ToolError("conflict", `The page changed since ${args.baseUpdated} (now ${v.updated(p)}) and the server can't merge from that version; read it again.`);
+      // Two versions in one millisecond (rare: a device clock running ahead): which one the agent read is unknown.
+      if (now === base && v.ctx.bodyVersionsAt(p.id, base) > 1) throw stale();
+      if (now > base) {
+        // Edited since the agent read it: merge per paragraph from the version it read (the op log
+        // keeps it until compaction), yours winning a conflict (M1-8, M8-2); the agent's losing text is kept.
+        const baseBody = v.ctx.bodyVersionsAt(p.id, base) > 1 ? null : v.ctx.bodyAt(p.id, base);
+        if (baseBody === null) throw stale();
+        const m = merge(baseBody, current, next, "local");
         if (m.conflicts > 0) losing = next;
         conflicts = m.conflicts;
         next = normalizedBody(m.text);

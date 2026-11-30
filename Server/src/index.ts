@@ -281,11 +281,14 @@ export class Vault extends DurableObject<Env> {
       bodyAt: (pageId, ms) => {
         const rows = this.sql.exec<{ fields: string }>(
           `SELECT fields FROM ops WHERE entity = 'page' AND id = ? AND json_extract(fields, '$.body') IS NOT NULL
-             AND CAST(substr(hlc, 1, 16) AS INTEGER) <= ? ORDER BY hlc DESC LIMIT 1`, pageId, Math.floor(ms)).toArray();
+             AND hlc < ? ORDER BY hlc DESC LIMIT 1`, pageId, String(Math.floor(ms) + 1).padStart(16, "0")).toArray();
         if (!rows.length) return null;
         const body = (JSON.parse(rows[0].fields) as { body?: unknown }).body;
         return typeof body === "string" ? body : null;
       },
+      bodyVersionsAt: (pageId, ms) => this.sql.exec<{ n: number }>(
+        `SELECT count(*) AS n FROM ops WHERE entity = 'page' AND id = ? AND json_extract(fields, '$.body') IS NOT NULL
+           AND substr(hlc, 1, 16) = ?`, pageId, String(Math.floor(ms)).padStart(16, "0")).one().n,
     };
     try {
       return { status: 200, result: await runTool(ctx, tool, args) };
@@ -311,9 +314,9 @@ export class Vault extends DurableObject<Env> {
   }
 
   /**
-   * An HLC for an agent's write: the Worker's clock, after the Vault's last
-   * agent clock and after every clock of the fields it is about to replace
-   * (a device clock running ahead must not make the agent's edit lose).
+   * An HLC for an agent's write: the Worker's clock, after every clock of
+   * the fields it is about to replace (a device clock running ahead must not
+   * make the agent's edit lose).
    */
   private agentClock(device: string, after: Record<string, string>[]): string {
     const last = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'agentClock'").toArray()[0]?.value ?? "0:0";
@@ -322,7 +325,10 @@ export class Vault extends DurableObject<Env> {
     for (const clocks of after) for (const c of Object.values(clocks)) if (c > max) max = c;
     const mw = max ? Number(max.slice(0, 16)) : 0;
     const mc = max ? parseInt(max.slice(17, max.indexOf("-", 17)), 16) || 0 : 0;
-    const wall = Math.max(Date.now(), lw, mw);
+    // The wall follows the page's own clocks (not the last agent write elsewhere: a device running
+    // ahead keeps only its own pages ahead), a millisecond past them, so each version of a page has
+    // its own `updated`. The counter keeps equal walls on different pages apart.
+    const wall = Math.max(Date.now(), mw + 1);
     let counter = 0;
     if (wall === lw) counter = Math.max(counter, lc + 1);
     if (wall === mw) counter = Math.max(counter, mc + 1);

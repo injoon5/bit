@@ -133,6 +133,29 @@ check(merged.json.merged === true && afterMerge.includes("- [ ] added by the age
   "update_page body with a stale baseUpdated merges with what changed since", { merged: merged.json, afterMerge });
 check((await tool(W, "update_page", { id: pageId, body: "x", append: "y" })).json.error?.code === "invalid", "update_page takes exactly one change");
 
+// A device whose clock runs ten minutes ahead edits a page; the agent's next writes share that millisecond.
+// A stale baseUpdated from before the agent's own append must still merge (updated carries the HLC counter).
+const ahead = (await tool(W, "create_page", { title: `Ahead ${stamp}` })).json.id;
+const future = String(Date.now() + 600_000).padStart(16, "0") + "-0000-" + signIn.json.device;
+ws.send(JSON.stringify({ type: "push", ops: [{ opId: crypto.randomUUID(), entity: "page", id: ahead, fields: { body: `# Ahead ${stamp}\none\ntwo\n` }, hlc: future, device: signIn.json.device }] }));
+await new Promise((r) => setTimeout(r, 300));
+const seenAhead = (await tool(R, "read_page", { id: ahead })).json;
+await tool(W, "update_page", { id: ahead, append: "three (appended)" });
+const afterAppend = (await tool(R, "read_page", { id: ahead })).json;
+const stale = await tool(W, "update_page", { id: ahead, body: seenAhead.body.replace("two", "TWO"), baseUpdated: seenAhead.updated });
+const aheadBody = (await tool(R, "read_page", { id: ahead })).json.body;
+check(afterAppend.updated !== seenAhead.updated && stale.json.merged === true && aheadBody.includes("TWO") && aheadBody.includes("three (appended)"),
+  "a device clock ahead: the agent's write gets an updated of its own, and a stale baseUpdated still merges", { seen: seenAhead.updated, afterAppend: afterAppend.updated, stale: stale.json, aheadBody });
+// Two device versions in one millisecond: which one the agent read is unknown, so conflict (never a blind overwrite).
+const twice = (await tool(W, "create_page", { title: `Twice ${stamp}` })).json.id;
+const ms16 = String(Date.now() + 700_000).padStart(16, "0");
+ws.send(JSON.stringify({ type: "push", ops: [0, 1].map((n) => ({ opId: crypto.randomUUID(), entity: "page", id: twice,
+  fields: { body: `# Twice ${stamp}\nversion ${n}\n` }, hlc: `${ms16}-000${n}-${signIn.json.device}`, device: signIn.json.device })) }));
+await new Promise((r) => setTimeout(r, 300));
+const twiceRead = (await tool(R, "read_page", { id: twice })).json;
+const twiceWrite = await tool(W, "update_page", { id: twice, body: twiceRead.body + "more\n", baseUpdated: twiceRead.updated });
+check(twiceWrite.status === 409 && twiceWrite.json.error.code === "conflict", "two versions in one millisecond: conflict, not an overwrite", twiceWrite.json);
+
 // set_property
 const sp = await tool(W, "set_property", { id: child, name: "rating", value: "5" });
 check(sp.json.props.rating === 5, "set_property is typed by the existing property (a number)", sp.json);

@@ -345,10 +345,21 @@ struct AgentsSettingsSection: View {
                     Spacer()
                     Button("Revoke", role: .destructive) { confirmRevoke = agent }
                         .buttonStyle(.borderless)
+                        // On the button it confirms (iOS 27 points its popover at the view it hangs on).
+                        .confirmationDialog("Revoke “\(agent.name)”?", isPresented: Binding(
+                            get: { confirmRevoke?.id == agent.id }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
+                            Button("Revoke", role: .destructive) { Task { await model.revokeAgent(agent) } }
+                        } message: {
+                            Text("Agents using this token can no longer reach your notes.")
+                        }
                 }
             }
+            // The sheet hangs on this one row: on a Section, a Form copies it onto every row.
             LabeledContent(model.agents.isEmpty ? "No agent tokens" : "") {
                 Button("New Agent Token…") { creating = true }
+            }
+            .sheet(isPresented: $creating) {
+                NewAgentTokenSheet(model: model)
             }
             if let error = model.agentsError {
                 Text(error).foregroundStyle(.red)
@@ -357,17 +368,6 @@ struct AgentsSettingsSection: View {
             Text("Agents")
         } footer: {
             Text("An agent such as Claude Code uses a token to search, read and change your notes through bit’s MCP server. A revoked token stops working right away.")
-        }
-        .confirmationDialog(confirmRevoke.map { "Revoke “\($0.name)”?" } ?? "", isPresented: Binding(
-            get: { confirmRevoke != nil }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
-            Button("Revoke", role: .destructive) {
-                if let a = confirmRevoke { Task { await model.revokeAgent(a) } }
-            }
-        } message: {
-            Text("Agents using this token can no longer reach your notes.")
-        }
-        .sheet(isPresented: $creating) {
-            NewAgentTokenSheet(model: model)
         }
     }
 

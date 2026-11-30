@@ -68,6 +68,8 @@ public final class BitTextView: UITextView {
         self.engine = engine
         super.init(frame: .zero, textContainer: container)
         wireEngine()
+        // The caret on an image's line shows its source and keeps the image, under it.
+        engine.keepsRevealedBlocks = !Self.rendersAsBefore
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)

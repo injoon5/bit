@@ -37,9 +37,19 @@ builds for it, and what the iPhone runs differs by step:
 | H | perf-a's mapping | Body, bold and a title in Korean and English, light and dark |
 | F | Off (`keepsRevealedBlocks` false) | Turn it on; the caret on an image's line, the selection handles, a gallery |
 
-**Not seen in a real window.** Every capture was an in-app snapshot (the print path) because Screen Time
-shielded the window until 07:00, and that path can't show bug 2 at all. A's proof is the logged geometry of
-AppKit's own views. One look at the real window is owed (see "A real window", at the end, if it is there).
+**Not seen in a real window.** Every capture is an in-app snapshot (the print path), and that path can't show
+bug 2 at all. Screen Time shielded the window until 07:00; at 07:02 `tools/shot.sh` found no window on screen for
+either build, because the Mac's screen was locked. So A's proof is the logged geometry of AppKit's own views, run
+side by side at 07:02 on the editor before the fixes (built from `5a6380e` in a scratch worktree) and on the head:
+content view 576 under a 790 pt text view with 4 paragraphs clipped, against none clipped. One look at the unlocked
+screen is owed: `-BitShow reveal:small`, then `tools/shot.sh <pid> out.png`.
+
+**The older self-checks give the same output before and after** (the same two builds): the table self-test
+(`-BitShow tabletest`: a cell edit and Tab, undo, sort, insert row, Tab past the end, ⌘↩, ⌥⌘→), line for line, and
+the overlay clicks and cursors (`-BitShow hits`, `cursors`) on a page with embeds. One thing in the table
+self-test looks wrong on both builds and is not from this work: after a letter is typed in the last cell of a
+sorted table and Tab is pressed, the letter isn't in the table's text and no cell is being edited. It may be the
+test in a background window; it wants a look in a real one.
 
 **Left out on purpose, each said where it belongs:**
 - Views only for the blocks in the viewport, with a reuse pool (E's section).

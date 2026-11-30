@@ -13,6 +13,7 @@ your notes.
 | `jumps.swift <pid>` | ⌘↓ / ⌘↑ with real key events; checks the caret stays visible |
 | `axdump.swift <pid>` | Dumps the AX tree (to find elements) |
 | `axedit.swift <pid> <find> <replace>` | Edits bit's open page through Accessibility (a normal, undoable edit in bit only; no keystrokes reach other apps). Used for sync latency and offline-merge tests |
+| `swipe.swift <pid> <x> <y> <dx> <dy> [steps]` | A trackpad swipe (scroll events with phases, then momentum) at a point, only if the topmost window there is `<pid>`'s; with `-BitShow sideways`, which logs where to swipe. Needs the screen unlocked |
 | `bench-typing.sh [runs]` | The Mac typing benchmark, N runs, Latin / Korean / structural p50s |
 
 Run a Swift script with `swift tools/<name>.swift …` or compile it with
@@ -87,6 +88,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow handoff` | iPhone, M9 (`Apps/iOS/LaunchHooks+M9.swift`) on a `-BitSeed` store: the place activity (`dev.ij5.bit.page`) as the top screen changes (a page, Tasks, the Library), then a continued activity for the long note at line 120 and at line 40, and an unknown page: which screen is on top, the line at its top, the restoration activity (`BITCHECK handoff:`; with `-BitSyncLog YES` every place change logs too) |
 | `-BitShow nearby\|handoff` | Mac, M9 (`Apps/Mac/LaunchHooks+M9.swift`): with a device connected (two scratch instances signed in to the same `wrangler dev` vault, `-BitSyncLog YES`), logs the sidebar menu and File menu's Open on <Device> items and sends that device an `open` for the open page at line 2 (`BITCHECK nearby:`; the other instance logs `peers: open`); the window's Handoff activity (`BITCHECK handoff:`) |
 | `-BitShow blockundo\|headinglink\|pagelinkhash\|agents` | iPhone, M8 (`Apps/iOS/LaunchHooks+M8.swift`): on "Table undo" (made once) types, edits a table cell as the table sheet does, then undoes and redoes twice (logs `BITCHECK blockundo:`, with any text UIKit rewrote); "Heading test" (made once) opened at a heading far down, then a same-page heading link followed (logs the offset and whether the keyboard came up); the page-link picker's rows for `C#`; Settings open (its Agents row needs `-BitServer http://127.0.0.1:8787 -BitDevSignIn YES`) |
+| `-BitShow sideways` | Mac and iPhone, on a `-BitSeed` store (research/perf/rend-a): "Sideways" (made once: a wide table, the Bookshelf as a gallery embed, text below) opened; logs where the sideways scrollers sit, then the page's y and each scroller's x on every frame one moved (`BITCHECK sideways:`). The Mac logs where to swipe, floats its window, and quits after 40 s (swipe with `swipe.swift`); on the iPhone, drag with agent-device |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
 | `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
 | `-BitQuitAfterSnapshot YES` | Quits after the snapshot (a visible popover or panel, e.g. Open Quickly, also goes to `<png>-popover.png`) |

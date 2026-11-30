@@ -1,0 +1,79 @@
+// A trackpad swipe against a running bit (research/perf/rend-a): scroll events
+// with phases, then momentum, at a point over that process's own window.
+// usage: swipe <pid> <x> <y> <dx> <dy> [steps]
+// x, y: global display coordinates (top left origin), as `-BitShow sideways` logs them;
+// dx, dy: pixels per event (negative dy scrolls down the page, as a finger moving up).
+// It stops unless the topmost window under the point is that process's, so
+// nothing reaches another app.
+import AppKit
+
+let args = CommandLine.arguments
+guard args.count >= 6, let pid = pid_t(args[1]), let x = Double(args[2]), let y = Double(args[3]),
+      let dx = Int32(args[4]), let dy = Int32(args[5]) else {
+    FileHandle.standardError.write(Data("usage: swipe <pid> <x> <y> <dx> <dy> [steps]\n".utf8))
+    exit(2)
+}
+let steps = args.count > 6 ? Int(args[6]) ?? 24 : 24
+let point = CGPoint(x: x, y: y)
+
+func bringToFront() -> Bool {
+    for _ in 0..<20 {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+        NSRunningApplication(processIdentifier: pid)?.activate(from: NSRunningApplication.current)
+        usleep(100_000)
+    }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+}
+
+/// The owner of the topmost normal window under `point`.
+func ownerUnder(_ point: CGPoint) -> pid_t? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    for w in list {
+        // Normal and floating windows (`-BitShow sideways` floats its window above the others).
+        guard let layer = w[kCGWindowLayer as String] as? Int, (0...3).contains(layer),
+              let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+              CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(point) else { continue }
+        return w[kCGWindowOwnerPID as String] as? pid_t
+    }
+    return nil
+}
+
+// Scroll events go to the window under the pointer, frontmost or not (macOS may refuse to
+// bring a background-launched app forward): what matters is whose window is there.
+_ = bringToFront()
+usleep(200_000)
+guard ownerUnder(point) == pid else { print("the window under the point isn't \(pid)'s (it's \(ownerUnder(point).map(String.init) ?? "nobody")'s)"); exit(1) }
+
+let src = CGEventSource(stateID: .hidSystemState)
+CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+usleep(50_000)
+
+func post(_ dx: Int32, _ dy: Int32, phase: Int64, momentum: Int64) {
+    guard let e = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
+    e.location = point
+    e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+    e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    e.post(tap: .cghidEventTap)
+}
+
+// CGScrollPhase: began 1, changed 2, ended 4, may begin 128; CGMomentumScrollPhase: begin 1, continue 2, end 3.
+post(0, 0, phase: 128, momentum: 0)
+usleep(16_000)
+post(dx, dy, phase: 1, momentum: 0)
+for _ in 0..<steps {
+    usleep(8_000)
+    post(dx, dy, phase: 2, momentum: 0)
+}
+usleep(8_000)
+post(0, 0, phase: 4, momentum: 0)
+var mx = Double(dx), my = Double(dy)
+post(dx, dy, phase: 0, momentum: 1)
+for _ in 0..<30 {
+    usleep(8_000)
+    mx *= 0.9
+    my *= 0.9
+    post(Int32(mx.rounded()), Int32(my.rounded()), phase: 0, momentum: 2)
+}
+post(0, 0, phase: 0, momentum: 3)
+print("swiped \(dx) \(dy) at \(Int(x)) \(Int(y))")

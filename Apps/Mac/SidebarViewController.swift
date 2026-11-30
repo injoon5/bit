@@ -123,6 +123,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func reload() {
         // Never pull the row out from under an inline rename; catch up after.
         if renamingId != nil { pendingReload = true; return }
+        let t0 = CACurrentMediaTime()
         let today = item("today", .today)
         today.title = Place.todayTitle
         // The journal is the stream (5-1); its days aren't listed here (your note).
@@ -178,8 +179,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         restoreExpansion(roots)
         if let selected { selectRow(for: selected) }
         isReloading = false
+        lastReloadMs = (CACurrentMediaTime() - t0) * 1000
         scheduleGeometryReport()
     }
+
+    /// How long the last tree change took to apply (the `vault` bench reads it).
+    private(set) var lastReloadMs: Double = 0
 
     override func viewDidLayout() {
         super.viewDidLayout()

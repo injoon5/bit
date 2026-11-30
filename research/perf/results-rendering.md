@@ -84,7 +84,20 @@ So the bug was wider than the report: any growth of the text on a page that fits
 happened to cause a layout. A paste of 30 lines was blank below the old end of the page.
 
 **Cost.** One extra layout pass in a pass where the view grows (a Return at the end of the page, a wrap onto a new
-line). The typing and scroll benches are below.
+line, a day editor's first layout). Benches on the build with B and A (Release, background, downtime), against
+perf-a's baseline of the same night ([baseline-mac.md](baseline-mac.md) on `perf`):
+
+| | Baseline | With B and A |
+|---|---|---|
+| Typing p50, Latin / Korean / structural (`tools/bench-typing.sh 3`) | 2.6–2.7 / 2.2 / 2.8–3.0 ms | 2.6 / 2.2 / 3.0–3.1 ms |
+| Long note scroll: p99, dropped, height changes | 0.9–1.2 ms, 0, 0 | 0.82 ms, 0 of 1,032, **0** |
+| Image page, first scroll: p99, dropped, height changes | 0.9–1.5 ms, 0, 0–56 | 1.33 ms, 0, 58 (unchanged: step C's subject) |
+| Image page, warm scroll | 1.0 ms p99, 0, 0 | 0.99 ms, 0, 1 |
+| Journal, 366 days: open, scroll p99, dropped (4 runs) | 58–61 ms, 4.9–5.0, 0 | **64–67 ms**, 3.8, 0 |
+
+Typing a plain character is unchanged. A structural edit (a new line grows the page) costs about 0.1 ms more, and
+opening the journal about 5 ms more (each day's editor grows once when it first lays out). Both stay inside M9's
+numbers; the journal's open is the one to win back in step D, where the day editors stop laying out twice.
 
 **Mac only.** A `UITextView` is its own scroll view and isn't sized to its text. The journal's day editors are the
 same class and get the same fix.

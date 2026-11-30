@@ -113,7 +113,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         content.tasks.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.tasks.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
-        content.tasks.onOpenToday = { [weak self] in self?.goToday(nil) }
+        content.tasks.onNewTask = { [weak self] in self?.newTask(nil) }
         content.search.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.search.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         content.search.onChange = { [weak self, weak pane] name, query in
@@ -448,6 +448,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             if let parent { sidebar.expand(parent) }
             open(page.id)
             editor.focusTitle()
+        }
+    }
+
+    /// File ▸ New Task (parity-7, the iPhone Tasks' +): today's note, a task
+    /// line at its end, ready to type.
+    @objc func newTask(_ sender: Any?) {
+        Task { @MainActor in
+            guard let today = try? await App.store.dailyPage(DailyNotes.today()) else { return }
+            open(.page(today.id))
+            editor.startTaskAtEnd()
         }
     }
 

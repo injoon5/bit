@@ -188,6 +188,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     /// File ▸ Rename… with the sidebar hidden: the title's text, selected.
     func selectTitle() { textView.selectTitle() }
 
+    /// File ▸ New Task (parity-7): a task line at the end of the page, ready to type.
+    func startTaskAtEnd() {
+        view.window?.makeFirstResponder(textView)
+        textView.apply(EditCommands.taskAtEnd(text: textView.string as NSString))
+        textView.undoManager?.setActionName("New Task")
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
     func focusEnd() {
         view.window?.makeFirstResponder(textView)
         let end = (textView.string as NSString).length

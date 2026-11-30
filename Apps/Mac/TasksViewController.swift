@@ -11,7 +11,8 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     var onOpenPage: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
-    var onOpenToday: (() -> Void)?
+    /// The empty state's New Task (File ▸ New Task, the iPhone Tasks' +).
+    var onNewTask: (() -> Void)?
 
     private enum Row: Equatable {
         case header(TaskGroups.Group, Int)
@@ -22,7 +23,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     private let table = TasksTableView()
     private let empty = NSTextField(labelWithString: "No Open Tasks")
     private let emptyDetail = NSTextField(labelWithString: "Tasks you write as - [ ] and dated collection rows show up here.")
-    private let emptyButton = NSButton(title: "Open Today", target: nil, action: nil)
+    private let emptyButton = NSButton(title: "New Task", target: nil, action: nil)
     private var rows: [Row] = []
     private var observation: StoreObservation?
     private let linger = TaskLinger()
@@ -59,7 +60,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         empty.textColor = .secondaryLabelColor
         emptyDetail.textColor = .tertiaryLabelColor
         emptyButton.target = self
-        emptyButton.action = #selector(openToday)
+        emptyButton.action = #selector(newTask)
         emptyButton.controlSize = .large
         let emptyStack = NSStackView(views: [empty, emptyDetail, emptyButton])
         emptyStack.orientation = .vertical
@@ -214,7 +215,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         onOpenPage?(item.page.id)
     }
 
-    @objc private func openToday() { onOpenToday?() }
+    @objc private func newTask() { onNewTask?() }
 
     private var selectedItem: TaskItem? {
         let row = table.selectedRow

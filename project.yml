@@ -40,6 +40,17 @@ settingGroups:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
 
+  # The Mac app (and its `bit` tool): signed with your team's Apple
+  # Development certificate when Config/Local.xcconfig sets DEVELOPMENT_TEAM,
+  # with no provisioning profile (no restricted entitlements, so nothing
+  # expires). The signature, and so the designated requirement the Keychain
+  # trusts, then stays the same across rebuilds. Without a team: ad hoc.
+  macSigning:
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "$(BIT_MAC_IDENTITY_$(DEVELOPMENT_TEAM):default=Apple Development)"
+    BIT_MAC_IDENTITY_: "-"
+    PROVISIONING_PROFILE_SPECIFIER: ""
+
 packages:
   BitKit:
     path: Packages/BitKit
@@ -62,11 +73,16 @@ targets:
       - package: BitKit
       - package: BitTextKit
       - package: TypstKit
+      # The `bit` command-line tool and `bit mcp` (M8-1), at bit.app/Contents/Helpers/bit.
+      - target: BitCLI
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
-      groups: [app]
+      groups: [app, macSigning]
       base:
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: bit
@@ -75,6 +91,26 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         # `wrangler dev` on 127.0.0.1 (plain HTTP) for sync testing.
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
+
+  # `bit`: the agent API's command-line tool and MCP server (M8-1). Talks to
+  # the Mac app's socket; reads the database read-only when it isn't running.
+  BitCLI:
+    type: tool
+    platform: macOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    sources:
+      - Apps/CLI
+    dependencies:
+      - package: BitKit
+    settings:
+      groups: [macSigning]
+      base:
+        PRODUCT_NAME: bit
+        PRODUCT_MODULE_NAME: BitCLI
+        ENABLE_HARDENED_RUNTIME: NO
+        SKIP_INSTALL: YES
 
   BitiOS:
     type: application

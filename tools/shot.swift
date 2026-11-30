@@ -1,22 +1,27 @@
-// shot <out.png> [window-title|-] [pad]
-// Screenshots bit's windows only (ScreenCaptureKit, filtered to bit's own
-// windows): the main window (or the one titled `window-title`) plus every
-// bit window over it — popovers, child panels. Other apps' windows never
-// appear, even if they overlap. Needs Screen Recording for the terminal.
+// shot <pid> <out.png> [window-title|-] [pad]
+// Screenshots the windows of one bit process only (ScreenCaptureKit,
+// filtered to that process id): its main window (or the one titled
+// `window-title`) plus every window of it over that one — popovers, child
+// panels. Other apps' windows, and any other bit (say, the one with your
+// notes), never appear, even if they overlap. Needs Screen Recording.
 import AppKit
 import ScreenCaptureKit
 
 let args = CommandLine.arguments
-let out = args[1]
-let title = args.count > 2 ? args[2] : "-"
-let pad = args.count > 3 ? Double(args[3]) ?? 0 : 0
+guard args.count > 2, let pid = pid_t(args[1]), pid > 0 else {
+    FileHandle.standardError.write(Data("usage: shot <pid> <out.png> [window-title|-] [pad]\n".utf8))
+    exit(2)
+}
+let out = args[2]
+let title = args.count > 3 ? args[3] : "-"
+let pad = args.count > 4 ? Double(args[4]) ?? 0 : 0
 
 let sem = DispatchSemaphore(value: 0)
 Task {
     defer { sem.signal() }
     do {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let mine = content.windows.filter { $0.owningApplication?.applicationName == "bit" && $0.isOnScreen }
+        let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.isOnScreen }
         let anchors = mine.filter { $0.windowLayer == 0 && $0.frame.height > 200 && (title == "-" || $0.title == title) }
         guard let anchor = anchors.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
               let display = content.displays.first(where: { $0.frame.intersects(anchor.frame) }) ?? content.displays.first else {

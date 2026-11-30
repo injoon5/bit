@@ -150,6 +150,12 @@ targets:
         # Background app refresh for sync (no APNs without the paid program, M2-13).
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [dev.ij5.bit.refresh]
+        # Handoff and scene restoration share one activity type (M9-5).
+        NSUserActivityTypes: [dev.ij5.bit.page]
+        # Nearby (M9-1): asked the first time peers start, which is only once
+        # the vault has another device; a scratch store uses the test type.
+        NSLocalNetworkUsageDescription: bit syncs your notes directly with your Mac when they're near each other.
+        NSBonjourServices: [_bit-peer._tcp, _bit-peer-test._tcp]
         # `wrangler dev` on 127.0.0.1 (plain HTTP) for sync testing.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

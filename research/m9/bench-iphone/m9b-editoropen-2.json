@@ -1,0 +1,21 @@
+{
+  "editorOpen" : [
+    {
+      "focusMs" : 231,
+      "focusToFrameMs" : 414.60000000000002,
+      "run" : 1,
+      "toAppearedMs" : 114.3,
+      "toFirstFrameMs" : 131.09999999999999,
+      "viewDidLoadMs" : 34.399999999999999
+    },
+    {
+      "focusMs" : 66.200000000000003,
+      "focusToFrameMs" : 158.90000000000001,
+      "run" : 2,
+      "toAppearedMs" : 82.900000000000006,
+      "toFirstFrameMs" : 97.200000000000003,
+      "viewDidLoadMs" : 29.399999999999999
+    }
+  ],
+  "platform" : "iOS 27.3 iPhone"
+}

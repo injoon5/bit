@@ -84,6 +84,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow search\|journal\|tasks\|undo` | iPhone: the Library's search, the journal, Tasks; `undo` checks page and text undo without gestures (logs `BITCHECK undo:`) |
 | `-BitShow views\|tablegroups\|gallerygroups\|filters\|pagelink\|searches\|savedsearch\|import\|pastemd` | iPhone, M6 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M6.swift`): the Bookshelf's named views (a grouped list), the table or gallery grouped by Status, the filter sheet, a row's page link, the Library's saved searches and one's results, two `.md` files with front matter imported, a `.md` file pasted into a page (logs `BITCHECK pastemd:`) |
 | `-BitShow photos\|gallerymove\|gallerydrop\|headings\|headingcomplete\|revert` | iPhone, M7 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M7.swift`): "Photos" (made once: 12 sections of a captioned image, some at a width, and a captioned gallery of three; later launches reach it with `-BitPage Photos`, the `pagescroll` bench page) opened; image moves without gestures, then two undos (logs `BITCHECK gallerymove:`); the drop bar a drag shows; "Trip plan" and "Heading links" (made once) opened, or with `[[Trip plan#d` typed; the sample page's Revert To sheet with an older version kept |
+| `-BitShow handoff` | iPhone, M9 (`Apps/iOS/LaunchHooks+M9.swift`) on a `-BitSeed` store: the place activity (`dev.ij5.bit.page`) as the top screen changes (a page, Tasks, the Library), then a continued activity for the long note at line 120 and at line 40, and an unknown page: which screen is on top, the line at its top, the restoration activity (`BITCHECK handoff:`; with `-BitSyncLog YES` every place change logs too) |
 | `-BitShow nearby\|handoff` | Mac, M9 (`Apps/Mac/LaunchHooks+M9.swift`): with a device connected (two scratch instances signed in to the same `wrangler dev` vault, `-BitSyncLog YES`), logs the sidebar menu and File menu's Open on <Device> items and sends that device an `open` for the open page at line 2 (`BITCHECK nearby:`; the other instance logs `peers: open`); the window's Handoff activity (`BITCHECK handoff:`) |
 | `-BitShow blockundo\|headinglink\|pagelinkhash\|agents` | iPhone, M8 (`Apps/iOS/LaunchHooks+M8.swift`): on "Table undo" (made once) types, edits a table cell as the table sheet does, then undoes and redoes twice (logs `BITCHECK blockundo:`, with any text UIKit rewrote); "Heading test" (made once) opened at a heading far down, then a same-page heading link followed (logs the offset and whether the keyboard came up); the page-link picker's rows for `C#`; Settings open (its Agents row needs `-BitServer http://127.0.0.1:8787 -BitDevSignIn YES`) |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
@@ -139,6 +140,13 @@ each other once both are signed in (the first to sign in looks again when it bec
 five minutes; relaunching it is quicker). Edit one through its agent socket
 (`bit --database <a> append_daily "…"`) and watch the other's store or log. Stop `wrangler dev` to
 see the peer path alone.
+
+The iPhone Simulator takes part the same way (`xcrun simctl launch … dev.ij5.bit -BitDatabase <name>.sqlite
+-BitServer http://127.0.0.1:8787 -BitDevSignIn YES -BitSyncLog YES`; its log is `<name>.sqlite.synclog` in the
+app's `tmp/`, `xcrun simctl get_app_container booted dev.ij5.bit data`). Peers run only in the foreground:
+send it Home and back (agent-device `home`, then `open dev.ij5.bit --foreground`) to stop and restart them,
+which also makes it look again for a device that signed in after it. research/m9/e2e-iphone/compare.py
+compares the iPhone's store, the Mac's and the server's snapshot.
 
 The convergence fuzz: `cd Packages/BitKit && swift test --filter PeerFuzzTests` (40 seeds);
 `BIT_FUZZ_SEEDS=7` or `1-200` for others, `BIT_FUZZ_NO_PEERS=1` for server sync alone,

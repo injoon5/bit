@@ -55,8 +55,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var library: LibraryViewController?
-
-    static let pageActivity = "dev.ij5.bit.page"
+    private var placeActivity: PlaceActivity?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -73,8 +72,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = nav
         window.makeKeyAndVisible()
         self.window = window
+        placeActivity = PlaceActivity(scene: scene, nav: nav)
+        // A nearby device's Open on <iPhone> (M9-4): only while bit is on screen.
+        PeerController.shared.onOpen = { [weak self] page, line in
+            guard UIApplication.shared.applicationState == .active, let place = PlaceActivity.target(page: page) else { return }
+            self?.show(place, line: line)
+        }
 
-        let restored = Self.restoredPlace(session.stateRestorationActivity)
+        let restored = session.stateRestorationActivity
+        // Launched to continue a page from the Mac (Handoff, M9-5).
+        let handoff = connectionOptions.userActivities.first { $0.activityType == PlaceActivity.type }
         let launchAction = connectionOptions.shortcutItem
         let startup = AppDelegate.startOnce()
         Task { @MainActor in
@@ -85,8 +92,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self.perform(launchAction)
             } else if let place = await App.launchPage() {
                 library.open(place, animated: false)
-            } else if let restored {
-                library.open(restored, animated: false)
+            } else if let (place, line) = PlaceActivity.target(handoff) ?? PlaceActivity.target(restored) {
+                library.open(place, animated: false, line: line)
             } else if Settings.openToToday {
                 if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
             }
@@ -134,32 +141,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The screen on top comes back after the system ends the app: a page
     /// (the editor or a collection, which keeps its own view tab), Journal or
-    /// Tasks. Ids only (best-in-class p923).
+    /// Tasks. Ids only (best-in-class p923). The same activity Handoff
+    /// offers the Mac (M9-5).
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-        guard let nav = window?.rootViewController as? UINavigationController else { return nil }
-        let place: [String: String]
-        switch nav.topViewController {
-        case let editor as EditorViewController: place = ["page": editor.pageId]
-        case let collection as CollectionViewController: place = ["page": collection.collectionId]
-        case let search as SavedSearchViewController: place = ["page": search.searchId]
-        case is JournalViewController: place = ["place": "journal"]
-        case is TasksViewController: place = ["place": "tasks"]
-        default: return nil
-        }
-        let activity = NSUserActivity(activityType: Self.pageActivity)
-        activity.userInfo = place
-        return activity
+        placeActivity?.current
     }
 
-    /// The place a restoration activity names, if it still exists.
-    private static func restoredPlace(_ activity: NSUserActivity?) -> Place? {
-        switch activity?.userInfo?["place"] as? String {
-        case "journal": return .journal
-        case "tasks": return .tasks
-        default:
-            guard let id = activity?.userInfo?["page"] as? String, let page = App.store.page(id), page.trashedAt == nil else { return nil }
-            return .page(page.id)
+    // MARK: - Continuing (Handoff from the Mac, M9-5)
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        guard let (place, line) = PlaceActivity.target(userActivity) else { return }
+        show(place, line: line)
+    }
+
+    /// Opens a place another device names (Handoff, or an `open` signal from
+    /// a nearby device, M9-4): pushed onto the Library's stack, or, when it is
+    /// already on top, only its line revealed. A sheet holding unsaved input
+    /// (`isModalInPresentation`) keeps the screen; any other sheet closes.
+    func show(_ place: Place, line: Int?) {
+        guard let library, let nav = window?.rootViewController as? UINavigationController else { return }
+        if let sheet = nav.presentedViewController {
+            if sheet.isModalInPresentation { return }
+            nav.dismiss(animated: false)
         }
+        if placeActivity?.place == place {
+            if let line, let editor = nav.topViewController as? EditorViewController { editor.textView.revealLine(line) }
+            return
+        }
+        library.open(place, animated: true, line: line)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
@@ -171,10 +180,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         SyncController.shared.willEnterForeground()
+        // Peers only in the foreground (M9-1); going away flushes them in sync's background task.
+        PeerController.shared.setActive(true)
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
         PageSession.saveAll()
+        placeActivity?.refresh()
     }
 }
 

@@ -219,6 +219,23 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(a.store.outboxCount == 0 && b.store.outboxCount == 0)
     }
 
+    /// The iPhone going to the background and back (`stop()`, `start()`): a
+    /// write made while connected again still goes out on its own, not only
+    /// at the next reconnect. Stopping used to end the store's one change
+    /// stream for good (cancelling an `AsyncStream`'s consumer finishes it).
+    @Test func writesStillSendAfterStopAndStart() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        await settle([a])
+        await offline([a])
+        await a.engine.start()
+        _ = await a.engine.waitUntilIdle(timeout: .seconds(5))
+        let page = try await a.store.createPage(title: "After the foreground")
+        for _ in 0..<300 where a.store.outboxCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(a.store.outboxCount == 0)
+        #expect(await vault.log.contains { $0.id == page.id })
+    }
+
     /// A lost ack: the op stays in flight, goes again on reconnect, and the
     /// server keeps it once. Nothing is applied twice.
     @Test func sendAckResendIsIdempotent() async throws {

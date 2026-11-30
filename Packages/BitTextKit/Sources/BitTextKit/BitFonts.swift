@@ -108,11 +108,15 @@ public enum BitFonts {
         return ct as PlatformFont
     }
 
-    /// PLAN §8: ≤500 → Regular, 600–700 → Bold, 800+ → ExtraBold.
+    /// Nanum's weight for a New York weight, picked so both scripts read as
+    /// one weight (the owner's to-do, perf audit). Nanum Myeongjo is a light
+    /// design, and the 0.93 scale thins it further: its Regular stems are 69 %
+    /// of New York Regular's at 17 pt, its Bold's 92 % (Apple's SF + SD
+    /// Gothic pairing is at 83 %). So ≤500 → Bold, 600+ → ExtraBold (Nanum
+    /// has no heavier cut). Print (Typst) picks its own faces.
     static func nanumName(for weight: PlatformFontWeight) -> String {
-        if weight.rawValue >= PlatformFontWeight.heavy.rawValue { return "NanumMyeongjoExtraBold" }
-        if weight.rawValue >= PlatformFontWeight.semibold.rawValue { return "NanumMyeongjoBold" }
-        return "NanumMyeongjo"
+        if weight.rawValue >= PlatformFontWeight.semibold.rawValue { return "NanumMyeongjoExtraBold" }
+        return "NanumMyeongjoBold"
     }
 
     /// Hangul has no italics, so `*emphasis*` would be invisible in Korean.

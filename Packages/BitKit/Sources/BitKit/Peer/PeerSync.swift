@@ -100,6 +100,10 @@ public actor PeerSync {
     public func setOnPeersChanged(_ handler: @escaping @Sendable ([Peer]) -> Void) { onPeersChanged = handler }
     /// An `open` signal from a device (M9-4): its page id and caret line.
     public func setOnOpen(_ handler: @escaping @Sendable (Peer, String, Int?) -> Void) { onOpen = handler }
+    /// A device connected, or one reaches the server (it has more of its log): a good moment for
+    /// the sync engine to try the server now (M9-c).
+    private var onServerHint: (@Sendable () -> Void)?
+    public func setOnServerHint(_ handler: @escaping @Sendable () -> Void) { onServerHint = handler }
     public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
 
     /// A new key or vault (rotated after a revoke): reconnects with it.
@@ -331,7 +335,9 @@ public actor PeerSync {
             return
         }
         // Hello first, both ways.
-        guard await Self.write(c, .hello(config.hello)), let first = try? await Self.read(c), case .hello(let hello) = first,
+        var hello = config.hello
+        hello.lastSeq = store.lastSeq
+        guard await Self.write(c, .hello(hello)), let first = try? await Self.read(c), case .hello(let hello) = first,
               hello.v == 1, hello.device != config.hello.device, expected == nil || hello.device == expected else {
             log?("peers: no hello from \(expected ?? "a connection")")
             c.cancel()
@@ -349,10 +355,13 @@ public actor PeerSync {
         if let log { await session.setLog(log) }
         let onOpen = self.onOpen
         await session.setOnOpen { page, line in onOpen?(peer, page, line) }
+        let hint = onServerHint
+        if let hint { await session.setOnServerAhead(hint) }
         links[hello.device] = Link(connection: c, session: session, peer: peer, dialedByLower: lowerDialed)
         backoff[hello.device] = nil
         log?("peers: connected to \(hello.name) (\(hello.device))")
         peersChanged()
+        hint?()
         c.stateUpdateHandler = { [weak self] state in
             switch state {
             case .failed, .cancelled:

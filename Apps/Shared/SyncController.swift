@@ -87,6 +87,13 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         }
     }
 
+    /// Try the server now, backoff started over, without refreshing peers (a nearby device
+    /// connected or reaches the server, M9-c). No-op while connected.
+    func retryNow() {
+        guard let engine else { return }
+        Task { await engine.reconnectNow() }
+    }
+
     /// Reconnect now instead of waiting out the backoff (wake, network back).
     func reconnect() {
         guard let engine else { return }

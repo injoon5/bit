@@ -14,6 +14,7 @@ export const MAX_OP_BYTES = 2 * 1024 * 1024;
 
 const HLC = /^\d{16}-[0-9a-f]{4,8}-[A-Za-z0-9_-]{1,64}$/;
 const ID = /^[A-Za-z0-9_:.-]{1,80}$/;
+const NODE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The page fields that sync (`Page.syncFields()` in BitKit), plus the tombstone. */
 const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -42,6 +43,9 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   query: (v) => v === null || (typeof v === "string" && v.length <= 2_000),
   // M9: the clock of the body an edit started from (feature `bodyBase`), so other devices merge from it.
   bodyBase: (v) => typeof v === "string" && HLC.test(v),
+  // M9-c: the body's lineage, the newest version of each device's body it was made from (feature `bodyVV`).
+  bodyVV: (v) => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 64
+    && Object.entries(v).every(([k, c]) => NODE.test(k) && typeof c === "string" && HLC.test(c)),
 };
 
 /** `snapshot:<slug>` / `live:<slug>`: a random 22-character slug, or one you set (3–64 of letters, digits, `-`). */
@@ -60,7 +64,7 @@ function validProp(v: unknown): boolean {
 }
 
 /** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
-export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons", "agents", "peers", "bodyBase"];
+export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons", "agents", "peers", "bodyBase", "bodyVV"];
 
 /**
  * A conflict's losing version (M3): its own entity, written once, so every

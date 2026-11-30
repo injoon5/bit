@@ -46,9 +46,10 @@ enum AttachmentServices {
     nonisolated private static func startDownload(_ sha: String) {
         guard lock.withLock({ downloading.insert(sha).inserted }) else { return }
         Task { @MainActor in
-            var ok = await SyncController.shared.engine?.fetchBlob(sha) ?? false
-            // Not on the server yet (just added on a nearby device, or no internet): ask it (M9-3).
-            if !ok { ok = await PeerController.shared.fetchBlob(sha) }
+            // A connected nearby device first, the server a beat later (M9-c).
+            let engine = SyncController.shared.engine
+            let peers = PeerController.shared.peers.isEmpty ? nil : { @Sendable in await PeerController.shared.fetchBlob(sha) }
+            let ok = await BlobFetch.fetch(peer: peers, server: { await engine?.fetchBlob(sha) ?? false })
             lock.withLock { _ = downloading.remove(sha) }
             if ok { NotificationCenter.default.post(name: Attachments.didLoad, object: nil, userInfo: ["src": BlobRef.source(sha)]) }
         }

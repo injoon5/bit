@@ -109,14 +109,16 @@ extension Store {
     private static func removeFromOutbox(_ opId: String, onServer: Bool, db: Database) throws {
         guard let row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [opId]) else { return }
         try db.execute(sql: "DELETE FROM outbox WHERE opId = ?", arguments: [opId])
-        if onServer, row.entity == "page", row.fields["kind"] != nil, row.fields["createdAt"] != nil {
-            // The server has our create: an older tombstone of this id is gone there too.
-            try db.execute(sql: "DELETE FROM tombstone WHERE id = ? AND hlc < ?", arguments: [row.entityId, row.hlc])
-        }
         if onServer, row.entity == "page", case .string(let body)? = row.fields["body"] {
             try db.execute(sql: "UPDATE page SET syncedBody = ?, syncedClock = ? WHERE id = ? AND (syncedClock IS NULL OR syncedClock < ?)",
                            arguments: [body, row.hlc, row.entityId, row.hlc])
-            try rememberBody(row.entityId, hlc: row.hlc, body: body, db: db)
+            // Deleted since, but newer than the delete: the server keeps it out of sight with the page.
+            if let tomb = try tombstone(row.entityId, db: db), row.hlc > tomb.hlc {
+                var hidden = tomb.hidden
+                noteServerBody(&hidden, .string(body), row.hlc)
+                if hidden != tomb.hidden { try setTombstone(row.entityId, hlc: tomb.hlc, hidden: hidden, db: db) }
+            }
+            try rememberBody(row.entityId, hlc: row.hlc, body: body, vv: BodyLineage.decode(row.fields[BodyLineage.field]), db: db)
         }
     }
 
@@ -175,14 +177,28 @@ extension Store {
                     try Self.removeFromOutbox(op.opId, onServer: true, db: db)
                     continue
                 }
+                let entity = op.entity == "revision" ? "revision" : "page"
+                let before = try Self.changeNumber(entity, op.id, db: db)
+                let merges = result.merged.count + result.recovered.count
                 if op.entity == "revision" {
                     try Self.applyRevisionOp(op, db: db)
                 } else {
                     try self.applyPageOp(op, hlc: hlc, source: source, db: db, result: &result)
                 }
                 result.applied += 1
+                // This op alone made the change (nothing of ours in it): who wrote it and from which
+                // state, so peers aren't offered what they have (M9-c).
+                if result.merged.count + result.recovered.count == merges,
+                   let after = try Self.changeNumber(entity, op.id, db: db), after != before {
+                    let origin: String
+                    switch source { case .server: origin = op.device; case .peer(let p): origin = p }
+                    try db.cachedStatement(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?")
+                        .execute(arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
+                }
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
+            let moved = Set(ops.filter { $0.entity == "page" && $0.fields["parentId"] != nil }.map(\.id))
+            if !moved.isEmpty { result.rehomed += try self.breakLoops(moved, db: db) }
             try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
             if let lastSeq { try Self.setMeta(Self.lastSeqKey, String(lastSeq), db: db) }
             return result
@@ -190,6 +206,10 @@ extension Store {
         // A merge result is a new local op: let the engine send it.
         if !result.merged.isEmpty || !result.recovered.isEmpty || !result.rehomed.isEmpty { localChangesContinuation.yield() }
         return result
+    }
+
+    static func changeNumber(_ entity: String, _ id: String, db: Database) throws -> Int64? {
+        try Int64.fetchOne(db.cachedStatement(sql: "SELECT seq FROM peer_change WHERE entity = ? AND id = ?"), arguments: [entity, id])
     }
 
     /// How far this device has applied the server's log (acks of our own ops
@@ -205,10 +225,11 @@ extension Store {
     func applySnapshot(_ entities: [SyncSnapshot.Entity], seq: Int) async throws -> RemoteResult {
         var ops: [SyncOp] = []
         for e in entities {
-            if e.deleted {
+            // A page's last delete (M9-c): the tombstone, or the floor of a page made again since.
+            // Fields newer than it follow (kept out of sight under a tombstone).
+            if e.deleted || e.clocks["deleted"] != nil {
                 let hlc = e.clocks["deleted"].flatMap(HLC.init) ?? HLC(wallMs: 0, counter: 0, node: "snapshot")
                 ops.append(SyncOp(opId: "snap-\(e.id)-deleted", entity: e.entity, id: e.id, fields: ["deleted": .bool(true)], hlc: hlc, device: "snapshot"))
-                continue
             }
             let byClock = Dictionary(grouping: e.fields.keys) { e.clocks[$0] ?? "" }
             for (clock, keys) in byClock.sorted(by: { $0.key < $1.key }) {
@@ -217,7 +238,8 @@ extension Store {
                                   fields: Dictionary(uniqueKeysWithValues: keys.map { ($0, e.fields[$0]!) }), hlc: hlc, device: "snapshot"))
             }
         }
-        // Creates first (ops carrying `kind`), so a page exists before its later field ops.
+        // Creates first (ops carrying `kind`), so a page exists before its later field ops (a
+        // delete before what is newer than it).
         // (Revision entities sort among them by clock; they don't need their page.)
         ops.sort { $0.hlc < $1.hlc }
         return try await applyRemote(ops, lastSeq: seq)
@@ -225,136 +247,120 @@ extension Store {
 
     private nonisolated func applyPageOp(_ op: SyncOp, hlc: HLC, source: RemoteSource, db: Database, result: inout RemoteResult) throws {
         let isCreate = op.fields["kind"] != nil && op.fields["createdAt"] != nil
-        var resurrected = false
-        if let tomb = try String.fetchOne(db, sql: "SELECT hlc FROM tombstone WHERE id = ?", arguments: [op.id]) {
-            // Deleted for good. Only a newer full create brings the id back (a daily note opened again).
-            // (Not while our own tombstone is on its way: the server applies it after this create.)
-            guard isCreate, op.hlc > tomb, !Self.hasPendingTombstone(op.id, db: db) else { return }
-            try db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [op.id])
-            resurrected = true
-        }
-        let local = try Page.fetchOne(db, key: op.id)
-
         if op.fields["deleted"] == .bool(true) {
-            // Older than the page's create (today's note made again after this delete): the
-            // newer of the two wins, whichever arrives first (the server does the same).
-            if let created = local?.clocks["createdAt"], op.hlc < created { return }
-            // Our own create of this id, newer and not acked yet (today's note made again): the
-            // server applies it after this tombstone and brings the page back, so keep it (M2-15).
-            if local != nil, let create = try Self.pendingCreate(op.id, newerThan: op.hlc, db: db) {
-                // As the server will have it: the tombstone (later ops for the old page are
-                // ignored there, so here too), then our create, which starts the page over.
-                try Self.setTombstone(op.id, hlc: op.hlc, db: db)
-                try Self.deletePageRows(op.id, db: db)
-                var page = Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
-                try Self.reapplyPending(&page, after: create.hlc, including: true, db: db)
-                page.title = PageText.title(fromBody: page.body)
-                // What we typed into the old page before making it again survives (M2-15).
-                if let local, Set(local.body.split(separator: "\n")).subtracting(page.body.split(separator: "\n")).contains(where: { !$0.allSatisfy(\.isWhitespace) }) {
-                    try recover(local, db: db)
-                    result.recovered.append(local.id)
-                }
-                try page.insert(db)
-                try Self.reindex(page, db: db)
-                return
-            }
-            if let local {
-                if try Self.hasPendingBody(op.id, db: db), local.body != (local.syncedBody ?? "") {
-                    try recover(local, db: db)
-                    result.recovered.append(local.id)
-                }
-                try Self.purge(op.id, db: db)
-            }
-            try Self.setTombstone(op.id, hlc: op.hlc, db: db)
+            try applyDelete(op, db: db, result: &result)
             return
         }
-
-        var page = local ?? Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
-        if resurrected, let local {
-            // The server starts the page over from this create (its fields reset), so do we; a
-            // page here under its tombstone is our own create waiting for its ack. Our body is
-            // kept for the merge below: the server takes the newer body, we merge and send.
-            page = Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
-            page.body = local.body
-            page.clocks["body"] = local.clocks["body"]
-            page.syncedBody = local.syncedBody
-            page.syncedClock = local.syncedClock
+        // Deleted for good (M9-c, the server's rule too): what is older than the delete is gone,
+        // what is newer is kept out of sight, and a create newer than the delete brings the
+        // page back with it (today's note opened again), whatever order they arrive in.
+        var revived: Page?
+        if let tomb = try Self.tombstone(op.id, db: db) {
+            guard op.hlc > tomb.hlc else { return }
+            guard isCreate else {
+                var hidden = tomb.hidden
+                for (key, value) in op.fields where key != Page.bodyBaseField {
+                    if let have = hidden[key], have.clock >= op.hlc { continue }
+                    hidden[key] = HiddenField(value: value, clock: op.hlc)
+                }
+                if source == .server, let body = op.fields["body"] { Self.noteServerBody(&hidden, body, op.hlc) }
+                if hidden != tomb.hidden { try Self.setTombstone(op.id, hlc: tomb.hlc, hidden: hidden, db: db) }
+                return
+            }
+            try db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [op.id])
+            var page = Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
+            page.clocks["deleted"] = tomb.hlc
+            for (key, f) in tomb.hidden where key != BodyLineage.field && key != Self.serverBodyKey {
+                page.set(key, f.value)
+                page.clocks[key] = f.clock
+            }
+            if let synced = tomb.hidden[Self.serverBodyKey], case .string(let b) = synced.value {
+                page.syncedBody = b
+                page.syncedClock = synced.clock
+            }
+            if let body = tomb.hidden["body"], let vv = tomb.hidden[BodyLineage.field], vv.clock == body.clock {
+                page.bodyVV = BodyLineage.decode(vv.value)
+            }
+            revived = page
         }
+        let local = try Page.fetchOne(db, key: op.id)
+        // Older than the page's last delete (it was made again since): gone, as on the server.
+        if let floor = local?.clocks["deleted"], op.hlc < floor { return }
+
+        var page = local ?? revived ?? Page(id: op.id, sortKey: "", kind: .note, createdAt: hlc.date)
         var stripped: [String] = []
-        for (key, value) in op.fields where key != "body" && key != "deleted" && key != Page.bodyBaseField {
+        for (key, value) in op.fields where key != "body" && key != "deleted" && key != Page.bodyBaseField && key != BodyLineage.field {
             if let mine = page.clocks[key], mine >= op.hlc { continue }
             page.set(key, value)
             page.clocks[key] = op.hlc
             stripped.append(key)
         }
 
-        var mergedBody: String?
+        var mergedBody: (text: String, lineage: BodyLineage.VV)?
         if case .string(let remoteBody)? = op.fields["body"] {
             let fromPeer = source != .server
-            defer { try? Self.rememberBody(op.id, hlc: op.hlc, body: remoteBody, db: db) }
-            // The server's copy of a body a peer already gave us (M9-3).
-            let seen = try !fromPeer && local != nil && Self.peerBodySeen(op.id, hlc: op.hlc, db: db)
-            // A body we had before (that clock is in our history, or is one of our own) that a
-            // nearby device passes along late: we already merged or replaced it.
-            let stale = try fromPeer && local != nil && page.clocks["body"].map({ op.hlc < $0 }) == true
-                && (HLC(op.hlc)?.node == deviceId || Self.historyBody(op.id, hlc: .string(op.hlc), db: db) != nil)
-            if stale { /* nothing */ } else if page.clocks["body"] == op.hlc || seen {
-                // This very body is here already: nothing to merge. The server has it now.
+            let remoteVV = BodyLineage.decode(op.fields[BodyLineage.field])
+            defer { try? Self.rememberBody(op.id, hlc: op.hlc, body: remoteBody, vv: remoteVV, db: db) }
+            let mine = page.clocks["body"]
+            let mineFull = BodyLineage.full(page.bodyVV, mine)
+            let theirsFull = BodyLineage.full(remoteVV, op.hlc)
+            func take() {
+                page.body = remoteBody
+                page.clocks["body"] = op.hlc
+                page.bodyVV = remoteVV
                 if !fromPeer { page.noteServerBody(remoteBody, op.hlc) }
-                if seen { try db.execute(sql: "DELETE FROM peer_body WHERE pageId = ? AND hlc = ?", arguments: [op.id, op.hlc]) }
-            } else {
-                let pending = local != nil ? try Self.hasPendingBody(op.id, db: db) : false
-                if !pending {
-                    if page.clocks["body"].map({ op.hlc > $0 }) ?? true {
-                        page.body = remoteBody
-                        if !fromPeer { page.noteServerBody(remoteBody, op.hlc) }
-                        page.clocks["body"] = op.hlc
-                        stripped.append("body")
-                        if fromPeer { try Self.rememberPeerBody(op.id, hlc: op.hlc, db: db) }
-                    }
-                } else {
-                    // A create's only ancestor is what both made it from (today's note: the template).
-                    var base = try isCreate ? implicitBase(page, db: db)
-                        : Self.historyBody(op.id, hlc: op.fields[Page.bodyBaseField], db: db)
-                        ?? Self.mergeBase(op.id, remote: remoteBody, fallback: page.syncedBody ?? implicitBase(page, db: db), db: db)
-                    // A line counts as deleted only if both sides had seen it: with our pending
-                    // edit's own base known too, the base is what the two bases share.
-                    if !isCreate, let mine = try Self.ownBase(op.id, db: db),
-                       mine != base {
-                        base = ParagraphMerge.commonLines(base, mine)
-                    }
-                    let localNewer = page.clocks["body"].map { $0 > op.hlc } ?? false
-                    let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
-                    if merge.conflicts > 0 {
-                        try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : page.body, reason: .sync,
-                                              device: localNewer ? op.device : deviceId, tx: tx(db))
-                        result.conflicts += merge.conflicts
-                    }
-                    let localBody = page.body
-                    page.body = merge.text
-                    if !fromPeer { page.noteServerBody(remoteBody, op.hlc) }
-                    if merge.text == remoteBody, !localNewer, try !Self.hasInFlightBody(op.id, newerThan: op.hlc, db: db) {
-                        // Nothing of ours is left over and the remote is newer: take it, with its clock.
-                        // (The newer side keeps its op, so of two devices that merged to the same
-                        // text, exactly one still sends it.)
-                        stripped.append("body")
-                        page.clocks["body"] = op.hlc
-                    } else if localNewer, merge.text == localBody, try Self.newestPendingBody(op.id, db: db) == localBody {
-                        // Ours already has everything, and our newer op says so: nothing new to send.
-                    } else {
-                        // Ours is still in the result (or an in-flight body of ours would replace it
-                        // on the server): the result goes out as a new local edit.
-                        mergedBody = merge.text
-                        if !localNewer { page.clocks["body"] = op.hlc }
-                    }
-                    result.merged.append(page.id)
-                    if fromPeer { try Self.rememberPeerBody(op.id, hlc: op.hlc, db: db) }
-                }
+                stripped.append("body")
             }
-        }
-        if resurrected {
-            // Our edits on their way to the server, newer than this create, land on the page there.
-            try Self.reapplyPending(&page, after: op.hlc, including: false, db: db)
+            if mine == nil {
+                take()
+            } else if let mine, mine == op.hlc || BodyLineage.includes(mineFull, op.hlc) {
+                // This body, or one made from it, is here already (the server's copy of what a
+                // nearby device gave us, or a stale copy passed along): nothing to merge.
+                if !fromPeer { page.noteServerBody(remoteBody, op.hlc) }
+            } else if let mine, remoteVV != nil, BodyLineage.includes(theirsFull, mine) {
+                // Made from ours, so from everything we have (our unsent edits too): it replaces ours.
+                take()
+            } else if let mine {
+                // Made apart from ours: a paragraph 3-way merge from the newest body both had.
+                let root = try implicitBase(page, db: db)
+                let exact = remoteVV != nil && page.bodyVV != nil
+                let base = exact
+                    ? BodyLineage.base(try Self.history(op.id, db: db), mineFull, theirsFull, root: root)
+                    : try legacyBase(op, isCreate: isCreate, page: page, root: root, db: db)
+                let localNewer = mine > op.hlc
+                let merge = ParagraphMerge.merge(base: base, local: page.body, remote: remoteBody, winner: localNewer ? .local : .remote)
+                let localBody = page.body
+                if merge.conflicts > 0 {
+                    try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : localBody, reason: .sync,
+                                          device: localNewer ? op.device : deviceId, tx: tx(db))
+                    result.conflicts += merge.conflicts
+                } else if !exact, Self.dropsLines(of: localBody, in: merge.text) {
+                    // A base we had to guess (an older client's op): what ours had that the result
+                    // lacks may be lines the other side never saw. Kept as a version, never lost.
+                    try Self.keepRevision(pageId: page.id, body: localBody, reason: .sync, device: deviceId, tx: tx(db))
+                }
+                // Both bodies are in the result.
+                let lineage = BodyLineage.union(mineFull, theirsFull)
+                if !fromPeer { page.noteServerBody(remoteBody, op.hlc) }
+                if merge.text == remoteBody, !localNewer, try !Self.hasInFlightBody(op.id, newerThan: op.hlc, db: db) {
+                    // Nothing of ours is left over and theirs is newer: take it, with its clock. (Of
+                    // two devices that merged to the same text, the newer keeps its op.)
+                    page.body = remoteBody
+                    page.clocks["body"] = op.hlc
+                    page.bodyVV = lineage
+                    stripped.append("body")
+                } else if merge.text == localBody, localNewer {
+                    // Ours already has all of theirs and is newer: on the server already, or on its way.
+                    page.bodyVV = lineage
+                    try Self.noteLineage(op.id, body: localBody, theirs: theirsFull, db: db)
+                } else {
+                    // A new body: it goes out as a new local edit, newer than both.
+                    mergedBody = (merge.text, lineage)
+                    page.body = merge.text
+                    page.bodyVV = lineage
+                }
+                result.merged.append(page.id)
+            }
         }
         page.title = PageText.title(fromBody: page.body)
         if page.clocks["body"] == op.hlc || local == nil { page.updatedAt = max(page.updatedAt, hlc.date) }
@@ -370,9 +376,74 @@ extension Store {
         if let mergedBody {
             // The merge result is a new local edit, newer than both sides.
             let tx = try self.tx(db)
-            try Self.enqueue(entity: "page", id: page.id, fields: ["body": .string(mergedBody), Page.bodyBaseField: .string(op.hlc)], tx: tx)
+            try Self.enqueue(entity: "page", id: page.id, fields: ["body": .string(mergedBody.text), Page.bodyBaseField: .string(op.hlc),
+                                                                  BodyLineage.field: BodyLineage.encode(mergedBody.lineage)], tx: tx)
             try db.execute(sql: "UPDATE page SET clocks = json_set(clocks, '$.body', ?) WHERE id = ?", arguments: [tx.hlc.description, page.id])
         }
+    }
+
+    /// A delete for good (M9-c). It is a floor: what is older than it goes. A page made (again)
+    /// after it stays (today's note opened again), losing only properties older than the delete;
+    /// any other page goes, with what is newer than the delete kept out of sight under the
+    /// tombstone, as the server keeps it. Our unsent edit to it survives as a new page.
+    private nonisolated func applyDelete(_ op: SyncOp, db: Database, result: inout RemoteResult) throws {
+        if let tomb = try Self.tombstone(op.id, db: db) {
+            guard op.hlc > tomb.hlc else { return }
+            try Self.setTombstone(op.id, hlc: op.hlc, hidden: tomb.hidden.filter { $0.value.clock > op.hlc }, db: db)
+            return
+        }
+        guard var page = try Page.fetchOne(db, key: op.id) else {
+            try Self.setTombstone(op.id, hlc: op.hlc, db: db)
+            return
+        }
+        if let floor = page.clocks["deleted"], floor >= op.hlc { return }
+        if let created = page.clocks["createdAt"], created > op.hlc {
+            let old = page
+            for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && page.clocks[key]! < op.hlc {
+                page.props.removeValue(forKey: String(key.dropFirst(Page.propsPrefix.count)))
+                page.clocks.removeValue(forKey: key)
+            }
+            page.clocks["deleted"] = op.hlc
+            try page.updateChanges(db, from: old)
+            try Self.reindexAfterChange(page, old: old, db: db)
+            return
+        }
+        let hidden = try Self.hiddenFields(page, after: op.hlc, db: db)
+        if try Self.hasPendingBody(op.id, db: db), page.body != (page.syncedBody ?? "") {
+            try recover(page, db: db)
+            result.recovered.append(page.id)
+        }
+        try Self.purge(op.id, db: db)
+        try Self.setTombstone(op.id, hlc: op.hlc, hidden: hidden, db: db)
+    }
+
+    /// What of `page` is newer than a delete at `d`, as the server will have it (our outbox rows
+    /// still go to it).
+    static func hiddenFields(_ page: Page, after d: String, db: Database) throws -> [String: HiddenField] {
+        var fields = page.syncFields()
+        for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && fields[key] == nil { fields[key] = .null }
+        var hidden: [String: HiddenField] = [:]
+        for (key, value) in fields { if let c = page.clocks[key], c > d { hidden[key] = HiddenField(value: value, clock: c) } }
+        if let body = hidden["body"], let vv = page.bodyVV { hidden[BodyLineage.field] = HiddenField(value: BodyLineage.encode(vv), clock: body.clock) }
+        // The body the server has, if it outlives the delete (it brings it back with the page).
+        if let clock = page.syncedClock, clock > d, let body = page.syncedBody { hidden[serverBodyKey] = HiddenField(value: .string(body), clock: clock) }
+        let rows = try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox WHERE entity = 'page' AND entityId = ? ORDER BY seq", arguments: [page.id])
+        for row in rows where row.hlc > d && row.fields["deleted"] == nil {
+            for (key, value) in row.fields where key != Page.bodyBaseField {
+                if let have = hidden[key], have.clock >= row.hlc { continue }
+                hidden[key] = HiddenField(value: value, clock: row.hlc)
+            }
+        }
+        return hidden
+    }
+
+    /// Under a tombstone, not a field: the body the server has (`syncedBody`), kept with what
+    /// the page comes back with.
+    static let serverBodyKey = "_serverBody"
+
+    static func noteServerBody(_ hidden: inout [String: HiddenField], _ body: JSONValue, _ clock: String) {
+        guard hidden[serverBodyKey].map({ clock > $0.clock }) ?? true else { return }
+        hidden[serverBodyKey] = HiddenField(value: body, clock: clock)
     }
 
     /// A page whose parent no longer exists: one device moved it under a page
@@ -400,6 +471,32 @@ extension Store {
             try Self.commit(&page, old: old, tx: tx)
         }
         return orphans.map(\.id)
+    }
+
+    /// Two devices moved pages under each other at once (A into B here, B into A there): each
+    /// move was fine where it was made, together they loop, and the pages fall out of every tree
+    /// (M9-c, found by the fuzz). The move that closed the loop (newest `parentId` clock) is
+    /// undone to the top level as a local edit; every device picks the same page.
+    private nonisolated func breakLoops(_ moved: Set<String>, db: Database) throws -> [String] {
+        var broken: [String] = []
+        for start in moved.sorted() {
+            var chain: [Page] = []
+            var seen = Set<String>()
+            var cur = try Page.fetchOne(db, key: start)
+            while let p = cur, seen.insert(p.id).inserted {
+                chain.append(p)
+                cur = try p.parentId.flatMap { try Page.fetchOne(db, key: $0) }
+            }
+            guard let back = cur, let at = chain.firstIndex(where: { $0.id == back.id }) else { continue }
+            let loop = chain[at...]
+            guard let last = loop.max(by: { ($0.clocks["parentId"] ?? "", $0.id) < ($1.clocks["parentId"] ?? "", $1.id) }) else { continue }
+            var page = last
+            page.parentId = nil
+            if page.kind == .note || page.kind == .collection { page.sortKey = try Self.endOfTopLevel(excluding: page.id, db: db) }
+            try Self.commit(&page, old: last, tx: try self.tx(db))
+            broken.append(page.id)
+        }
+        return broken
     }
 
     /// A conflict's losing version from another device (M3): kept once, by uid.
@@ -436,12 +533,52 @@ extension Store {
             .contains { $0.fields["body"] != nil }
     }
 
-    /// Keeps a body another device is known to have had (a merge base candidate), the last 64 per page.
-    static func rememberBody(_ id: String, hlc: String, body: String, db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO body_history(pageId, hlc, body) VALUES (?, ?, ?)", arguments: [id, hlc, body])
+    /// Keeps a body another device may have (a merge base candidate) with its lineage, the last 64 per page.
+    static func rememberBody(_ id: String, hlc: String, body: String, vv: BodyLineage.VV?, db: Database) throws {
+        let lineage = try vv.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        try db.execute(sql: "INSERT OR IGNORE INTO body_history(pageId, hlc, body, vv) VALUES (?, ?, ?, ?)", arguments: [id, hlc, body, lineage])
+        // (A range on the primary key: the 65th newest and older.)
         try db.execute(sql: """
-            DELETE FROM body_history WHERE pageId = ? AND hlc NOT IN (SELECT hlc FROM body_history WHERE pageId = ? ORDER BY hlc DESC LIMIT 64)
+            DELETE FROM body_history WHERE pageId = ? AND hlc <= (SELECT hlc FROM body_history WHERE pageId = ? ORDER BY hlc DESC LIMIT 1 OFFSET 64)
             """, arguments: [id, id])
+    }
+
+    /// The bodies another device may have had, with their lineage: merge base candidates.
+    static func history(_ id: String, db: Database) throws -> [BodyLineage.Version] {
+        try Row.fetchAll(db, sql: "SELECT hlc, body, vv FROM body_history WHERE pageId = ?", arguments: [id]).map { row in
+            let vv = (row["vv"] as String?).flatMap { try? JSONDecoder().decode(BodyLineage.VV.self, from: Data($0.utf8)) }
+            return BodyLineage.Version(clock: row["hlc"], body: row["body"], vv: vv)
+        }
+    }
+
+    /// The base for an op whose lineage is unknown (an older client's, or a body made before
+    /// M9-c): the body it says it started from if we have it, else a guess from the bodies other
+    /// devices had **before** it (a newer one can't be what it was made from); a line counts as
+    /// deleted only if our pending edit's own base had it too.
+    private nonisolated func legacyBase(_ op: SyncOp, isCreate: Bool, page: Page, root: String, db: Database) throws -> String {
+        // A create's only ancestor is what both made it from (today's note: the template).
+        if isCreate { return root }
+        let fallback = page.syncedClock.map { $0 < op.hlc.description } == true ? page.syncedBody ?? root : root
+        guard case .string(let remote)? = op.fields["body"] else { return root }
+        var base = try Self.historyBody(op.id, hlc: op.fields[Page.bodyBaseField], db: db)
+            ?? Self.mergeBase(op.id, remote: remote, before: op.hlc.description, fallback: fallback, db: db)
+        if let mine = try Self.ownBase(op.id, db: db), mine != base {
+            base = ParagraphMerge.commonLines(base, mine)
+        }
+        return base
+    }
+
+    /// Whether `merged` lacks a non-blank line `body` has.
+    static func dropsLines(of body: String, in merged: String) -> Bool {
+        let kept = Set(merged.split(separator: "\n"))
+        return body.split(separator: "\n").contains { !kept.contains($0) && !$0.allSatisfy(\.isWhitespace) }
+    }
+
+    /// Ours already has `theirs` merged in: our newest unsent body says so too.
+    private static func noteLineage(_ id: String, body: String, theirs: BodyLineage.VV, db: Database) throws {
+        guard var row = try newestPendingRow(id, db: db), row.sentAt == nil, row.fields["body"] == .string(body) else { return }
+        row.fields[BodyLineage.field] = BodyLineage.encode(BodyLineage.union(BodyLineage.decode(row.fields[BodyLineage.field]) ?? [:], theirs))
+        try row.update(db)
     }
 
     /// The base for merging `remote` into our pending edit: of the bodies
@@ -456,8 +593,8 @@ extension Store {
         return try String.fetchOne(db, sql: "SELECT body FROM body_history WHERE pageId = ? AND hlc = ?", arguments: [id, clock])
     }
 
-    static func mergeBase(_ id: String, remote: String, fallback: String, db: Database) throws -> String {
-        let history = try String.fetchAll(db, sql: "SELECT body FROM body_history WHERE pageId = ? ORDER BY hlc DESC", arguments: [id])
+    static func mergeBase(_ id: String, remote: String, before: String, fallback: String, db: Database) throws -> String {
+        let history = try String.fetchAll(db, sql: "SELECT body FROM body_history WHERE pageId = ? AND hlc < ? ORDER BY hlc DESC", arguments: [id, before])
         let r = remote.split(separator: "\n", omittingEmptySubsequences: false)
         // Lines in common with `remote` (a line diff): the most wins; on a tie the one that
         // would have `remote` delete the fewest lines; then the newest.
@@ -478,29 +615,6 @@ extension Store {
             }
         }
         return best
-    }
-
-    private static func pendingCreate(_ id: String, newerThan hlc: String, db: Database) throws -> OutboxRow? {
-        try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox WHERE entity = 'page' AND entityId = ? AND hlc > ? ORDER BY seq", arguments: [id, hlc])
-            .first { $0.fields["kind"] != nil && $0.fields["createdAt"] != nil }
-    }
-
-    /// Our unacked rows for a page, from `after` on (`including` it), applied per field by clock.
-    private static func reapplyPending(_ page: inout Page, after hlc: String, including: Bool, db: Database) throws {
-        for row in try OutboxRow.fetchAll(db, sql: """
-            SELECT * FROM outbox WHERE entity = 'page' AND entityId = ? AND hlc \(including ? ">=" : ">") ? ORDER BY seq
-            """, arguments: [page.id, hlc]) {
-            for (key, value) in row.fields where key != "deleted" && key != Page.bodyBaseField {
-                guard page.clocks[key].map({ row.hlc > $0 }) ?? true else { continue }
-                page.set(key, value)
-                page.clocks[key] = row.hlc
-            }
-        }
-    }
-
-    private static func hasPendingTombstone(_ id: String, db: Database) -> Bool {
-        ((try? OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox WHERE entity = 'page' AND entityId = ?", arguments: [id])) ?? [])
-            .contains { $0.fields["deleted"] == .bool(true) }
     }
 
     /// The body our pending edit started from: known to others (history), or one of our own
@@ -525,15 +639,6 @@ extension Store {
         return b
     }
 
-    /// A body a nearby device gave us (M9-3), so the server's later copy is a no-op.
-    static func rememberPeerBody(_ id: String, hlc: String, db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO peer_body(pageId, hlc, at) VALUES (?, ?, ?)", arguments: [id, hlc, Date()])
-    }
-
-    private static func peerBodySeen(_ id: String, hlc: String, db: Database) throws -> Bool {
-        try Int.fetchOne(db, sql: "SELECT 1 FROM peer_body WHERE pageId = ? AND hlc = ?", arguments: [id, hlc]) != nil
-    }
-
     /// Removes fields that a newer remote value replaced from our unsent rows.
     private static func strip(_ keys: [String], from id: String, db: Database) throws {
         guard !keys.isEmpty else { return }
@@ -547,16 +652,19 @@ extension Store {
             let before = row.fields.count
             for k in keys { row.fields.removeValue(forKey: k) }
             guard row.fields.count != before else { continue }
-            if row.fields["body"] == nil { row.fields.removeValue(forKey: Page.bodyBaseField) }
+            if row.fields["body"] == nil {
+                row.fields.removeValue(forKey: Page.bodyBaseField)
+                row.fields.removeValue(forKey: BodyLineage.field)
+            }
             if row.fields.isEmpty { try row.delete(db) } else { try row.update(db) }
         }
     }
 
+    /// The page's rows go; its outbox rows stay and are sent (M9-c): what is newer than the
+    /// delete is kept out of sight by the server and every device alike (a nearby device may
+    /// have it already), and comes back with a newer create.
     private static func purge(_ id: String, db: Database) throws {
         try deletePageRows(id, db: db)
-        // Sent rows stay until acked: if the page comes back (a newer create), the server
-        // applies them after it, and so does `applyPageOp`.
-        try db.execute(sql: "DELETE FROM outbox WHERE entity = 'page' AND entityId = ? AND sentAt IS NULL", arguments: [id])
     }
 
     /// A page deleted elsewhere while we still had an unsent edit: keep it

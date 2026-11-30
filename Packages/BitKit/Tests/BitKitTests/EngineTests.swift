@@ -589,4 +589,26 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         let left = await vault.shares
         #expect(pass.deleted == ["mine"] && left.isEmpty)
     }
+
+    /// M9-c: a nudge (a nearby device that reaches the server, the network back) retries at once
+    /// and starts the backoff over. The server is down for a while, so the engine waits longer
+    /// each time; a nudge's try fails too (still down); then the server is back: the next try
+    /// comes after the first delay again, not after the doubled one (before: 3.2 s here).
+    @Test func nudgeStartsTheBackoffOver() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        await vault.setFeatureFailures(1_000)
+        await a.engine.start()
+        try await Task.sleep(for: .milliseconds(1_700))     // 0.05 + 0.1 + 0.2 + 0.4 + 0.8 s of retries, then 1.6 s
+        await vault.setFeatureFailures(1)
+        let page = try await a.store.createPage(body: "# Back\n")
+        await a.engine.reconnectNow()                         // fails once more, then the server is back
+        let start = ContinuousClock.now
+        while await !vault.log.contains(where: { $0.id == page.id }), ContinuousClock.now - start < .seconds(10) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let waited = ContinuousClock.now - start
+        #expect(waited < .milliseconds(600), "synced \(waited) after the nudge")
+        await a.engine.stop()
+    }
 }

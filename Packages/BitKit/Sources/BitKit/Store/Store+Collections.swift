@@ -183,8 +183,8 @@ extension Store {
                 return page
             }
             // Deleted for good earlier: a newer full create brings the id back (as for a daily note).
-            try tx.db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [id])
             var page = Page(id: id, parentId: collectionId, sortKey: "0", kind: .template, body: Self.rowTemplateBody, createdAt: tx.now)
+            try Self.reviving(&page, db: tx.db)
             try Self.commit(&page, old: nil, tx: tx)
             return page
         }

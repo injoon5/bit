@@ -133,9 +133,15 @@ public actor Store {
         if tx.isAgent, let old, old.body != page.body, !old.body.isEmpty {
             try keepRevision(pageId: page.id, body: old.body, reason: .agent, device: tx.device, tx: tx)
         }
-        for key in changed.keys { page.clocks[key] = tx.hlc.description }
-        // The body this edit started from (M9): other devices merge from exactly it.
-        if changed["body"] != nil, let base = old?.clocks["body"] { changed[Page.bodyBaseField] = .string(base) }
+        if changed["body"] != nil {
+            // The body this edit started from (M9) and its lineage (M9-c): other devices merge from
+            // the newest body both had. A new page's body was made from nothing.
+            let lineage = old.map { BodyLineage.full($0.bodyVV, $0.clocks["body"]) } ?? [:]
+            page.bodyVV = lineage
+            changed[BodyLineage.field] = BodyLineage.encode(lineage)
+            if let base = old?.clocks["body"] { changed[Page.bodyBaseField] = .string(base) }
+        }
+        for key in changed.keys where key != BodyLineage.field && key != Page.bodyBaseField { page.clocks[key] = tx.hlc.description }
         if let old {
             try page.updateChanges(tx.db, from: old)
         } else {
@@ -160,14 +166,17 @@ public actor Store {
             // the server as a create of its own, not inside the delete.
             // A body's base stays the first edit's (the row's body grew from it).
             let base = last.fields["body"] != nil ? last.fields[Page.bodyBaseField] : fields[Page.bodyBaseField]
+            // The coalesced body includes everything either row's body was made from.
+            let lineage = [last.fields[BodyLineage.field], fields[BodyLineage.field]].compactMap(BodyLineage.decode)
             last.fields.merge(fields) { _, new in new }
             last.fields[Page.bodyBaseField] = base
+            if !lineage.isEmpty { last.fields[BodyLineage.field] = BodyLineage.encode(lineage.reduce([:], BodyLineage.union)) }
             last.hlc = tx.hlc.description
             last.createdAt = tx.now
             try last.update(tx.db)
             if entity == "page" {
                 // Keep the page's clocks equal to the op that will carry them.
-                try fixClocks(id: id, keys: last.fields.keys.filter { $0 != Page.bodyBaseField }, hlc: tx.hlc, db: tx.db)
+                try fixClocks(id: id, keys: last.fields.keys.filter { $0 != Page.bodyBaseField && $0 != BodyLineage.field }, hlc: tx.hlc, db: tx.db)
             }
             return
         }
@@ -503,10 +512,11 @@ public actor Store {
         FractionalIndex.between(try siblingKeys(parentId: nil, excluding: id, db: db).last?.key, nil)
     }
 
-    /// The page and all its descendants (ids), trashed or not.
+    /// The page and all its descendants (ids), trashed or not. (`UNION`: it ends even if moves
+    /// made on two devices at once left a loop, which sync breaks, M9-c.)
     static func subtree(_ id: String, db: Database) throws -> [String] {
         try String.fetchAll(db, sql: """
-            WITH RECURSIVE t(id) AS (SELECT ? UNION ALL SELECT page.id FROM page JOIN t ON page.parentId = t.id)
+            WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT page.id FROM page JOIN t ON page.parentId = t.id)
             SELECT id FROM t
             """, arguments: [id])
     }
@@ -568,10 +578,39 @@ public actor Store {
         }
     }
 
-    /// Deleted for good: later ops for the id are ignored (M2-15).
-    static func setTombstone(_ id: String, hlc: String, db: Database) throws {
-        try db.execute(sql: "INSERT INTO tombstone(id, hlc) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET hlc = excluded.hlc",
-                       arguments: [id, hlc])
+    /// A field kept out of sight under a tombstone: its value and clock (M9-c).
+    struct HiddenField: Codable, Sendable, Equatable {
+        var value: JSONValue
+        var clock: String
+    }
+
+    /// Deleted for good at `hlc` (M2-15). The delete is a **floor** (M9-c, the same rule as the
+    /// server's): every field older than it is gone; fields newer than it (`hidden`) are kept
+    /// out of sight, and a create newer than the delete brings the page back with them.
+    static func setTombstone(_ id: String, hlc: String, hidden: [String: HiddenField] = [:], db: Database) throws {
+        let json = hidden.isEmpty ? nil : String(decoding: try JSONEncoder().encode(hidden), as: UTF8.self)
+        // (Not an upsert: its conflict clause would override the peer trigger's own.)
+        try db.execute(sql: "UPDATE tombstone SET hlc = ?, hidden = ? WHERE id = ?", arguments: [hlc, json, id])
+        if db.changesCount == 0 {
+            try db.execute(sql: "INSERT INTO tombstone(id, hlc, hidden) VALUES (?, ?, ?)", arguments: [id, hlc, json])
+        }
+    }
+
+    /// The tombstone of `id`: its clock and what it keeps out of sight.
+    static func tombstone(_ id: String, db: Database) throws -> (hlc: String, hidden: [String: HiddenField])? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT hlc, hidden FROM tombstone WHERE id = ?", arguments: [id]) else { return nil }
+        let hidden = (row["hidden"] as String?).flatMap { try? JSONDecoder().decode([String: HiddenField].self, from: Data($0.utf8)) } ?? [:]
+        return (row["hlc"], hidden)
+    }
+
+    /// Making `page` (a fixed id: today's note, a row template) again after it was deleted for
+    /// good: the delete stays its floor, and what the tombstone kept comes back as the server
+    /// keeps it (a create carries every field but properties, so those).
+    static func reviving(_ page: inout Page, db: Database) throws {
+        guard let tomb = try tombstone(page.id, db: db) else { return }
+        try db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [page.id])
+        page.clocks["deleted"] = tomb.hlc
+        for (key, f) in tomb.hidden where key.hasPrefix(Page.propsPrefix) { page.set(key, f.value) }
     }
 
     public func purgeTrash(olderThan days: Int) async throws {
@@ -602,9 +641,9 @@ public actor Store {
                 return page
             }
             // Opened again after being deleted for good: a newer full create brings the id back.
-            try tx.db.execute(sql: "DELETE FROM tombstone WHERE id = ?", arguments: [id])
             var page = Page(id: id, sortKey: iso, kind: .daily, body: try Self.dailyBody(iso, locale: locale, db: tx.db),
                             createdAt: tx.now, dailyDate: iso)
+            try Self.reviving(&page, db: tx.db)
             try Self.commit(&page, old: nil, tx: tx)
             return page
         }

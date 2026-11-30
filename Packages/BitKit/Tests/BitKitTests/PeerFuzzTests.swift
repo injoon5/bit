@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import BitKit
 
 /// Peer sync and server sync running together (M9, the owner's requirement):
@@ -28,12 +29,19 @@ import Testing
     }()
 
     @Test(arguments: seeds) func convergence(seed: UInt64) async throws {
+        Fuzz.watchdog.start()
+        Fuzz.current.store(seed, ordering: .relaxed)
+        var dirs: [URL] = []
         try await PageID.$testBytes.withValue(PageID.SeededBytes(seed: seed)) {
             var fuzz = try Fuzz(seed: seed, peers: ProcessInfo.processInfo.environment["BIT_FUZZ_NO_PEERS"] == nil)
             try await fuzz.run(steps: 70)
-            try await fuzz.settle()
-            fuzz.check()
+            if !fuzz.overBudget { try await fuzz.settle() }
+            if !fuzz.overBudget { fuzz.check() }
+            dirs = fuzz.stores.map { $0.url.deletingLastPathComponent() }
         }
+        // The seed's stores are gone with it; so are their files (a long run would fill the disk).
+        for d in dirs { try? FileManager.default.removeItem(at: d) }
+        if ProcessInfo.processInfo.environment["BIT_FUZZ_MEM"] != nil { print("MEM seed \(seed) \(physFootprint() >> 20) MB") }
     }
 }
 
@@ -42,8 +50,8 @@ struct Fuzz {
     let seed: UInt64
     let clock = SimClock()
     let server = SimServer()
-    let stores: [Store]
-    let links: [SimServerLink]
+    var stores: [Store]
+    var links: [SimServerLink]
     let peer: SimPeerLink
     /// Tokens typed, by page id (and the device that typed them).
     var typed: [(page: String, token: String)] = []
@@ -52,6 +60,46 @@ struct Fuzz {
     var next = 0
     var trace: [String] = []
     let day = "2026-12-01"
+
+    static let lastDump = Mutex("")
+
+    /// The most a run may take (physical footprint), `BIT_FUZZ_MAX_MB` (default 1,500 MB). A seed
+    /// over it fails with its number; a single call that runs away between checks ends the
+    /// process (the watchdog), so a bad seed can never take the machine's memory.
+    static let maxFootprint: UInt64 = (ProcessInfo.processInfo.environment["BIT_FUZZ_MAX_MB"].flatMap(UInt64.init) ?? 1_500) << 20
+    static let current = Atomic<UInt64>(0)
+    static let watchdog = Watchdog()
+
+    final class Watchdog: Sendable {
+        private let started = Mutex(false)
+        func start() {
+            guard started.withLock({ s in defer { s = true }; return !s }) else { return }
+            let t = Thread {
+                while true {
+                    let f = physFootprint()
+                    if f > Fuzz.maxFootprint + (256 << 20) {
+                        print("FUZZ FOOTPRINT \(f >> 20) MB during seed \(Fuzz.current.load(ordering: .relaxed)): stopping")
+                        fflush(stdout)
+                        // BIT_FUZZ_STOP: hold the process (SIGSTOP) so its stacks can be sampled.
+                        if ProcessInfo.processInfo.environment["BIT_FUZZ_STOP"] != nil { kill(getpid(), SIGSTOP) }
+                        exit(70)
+                    }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+            t.start()
+        }
+    }
+
+    /// Past `maxFootprint`: recorded as a failure of this seed, which stops there.
+    var overBudget = false
+    mutating func checkBudget(_ at: String) -> Bool {
+        let f = physFootprint()
+        guard f > Self.maxFootprint else { return false }
+        overBudget = true
+        Issue.record("seed \(seed): footprint \(f >> 20) MB at \(at)\n\(trace.suffix(20).joined(separator: "\n"))")
+        return true
+    }
 
     /// false: the peer link never comes up (server sync alone, for comparison).
     let peers: Bool
@@ -84,6 +132,7 @@ struct Fuzz {
             watch(trace.last ?? "")
             // Some deliveries, in random order across channels.
             for _ in 0..<(rng.next() % 6) { try await deliverOne() }
+            if checkBudget("step \(trace.count)") { return }
             if let big = stores.flatMap({ $0.allPages() }).first(where: { $0.body.utf8.count > 20_000 }) {
                 trace.append("body \(big.id.suffix(6)) grew to \(big.body.utf8.count) bytes")
                 return
@@ -110,8 +159,28 @@ struct Fuzz {
 
     /// `BIT_FUZZ_WATCH=<token>`: where the token is after each step.
     func watch(_ what: String) {
+        if let w = ProcessInfo.processInfo.environment["BIT_FUZZ_DUMP"] {
+            // Each store's body, clocks and outbox rows for one page, when they change.
+            func short(_ s: String?) -> String { (s ?? "nil").replacingOccurrences(of: "\n", with: "⏎") }
+            var out = ""
+            for (n, st) in zip(["A", "B", "C", "D"], stores) {
+                let p = st.allPages().first { $0.id.hasSuffix(w) }
+                out += "  \(n) body@\(p?.clocks["body"] ?? "-") synced@\(p?.syncedClock ?? "-"): \(short(p?.body))\n"
+                for r in st.pendingOps(includeInFlight: true) where r.entityId.hasSuffix(w) {
+                    let base = r.fields[Page.bodyBaseField].map { "\($0)" } ?? "-"
+                    let body = r.fields["body"].map { if case .string(let b) = $0 { short(b) } else { "?" } } ?? "-"
+                    out += "    out \(r.hlc) \(r.sentAt == nil ? "u" : "f") [\(r.fields.keys.sorted().joined(separator: ","))] base=\(base) body=\(body)\n"
+                }
+            }
+            let e = server.entities.first { $0.key.hasSuffix(w) }?.value
+            if case .string(let b)? = e?.fields["body"] { out += "  S body@\(e?.clocks["body"] ?? "-"): \(short(b))\n" }
+            if out != Fuzz.lastDump.withLock({ $0 }) {
+                Fuzz.lastDump.withLock { $0 = out }
+                print("DUMP \(what)\n\(out)", terminator: "")
+            }
+        }
         if let h = ProcessInfo.processInfo.environment["BIT_FUZZ_WATCHHLC"] {
-            for (n, st) in zip(["A", "B", "C"], stores) {
+            for (n, st) in zip(["A", "B", "C", "D"], stores) {
                 let have = ((try? st.pool.read { db in try String.fetchAll(db, sql: "SELECT hlc FROM body_history WHERE hlc = ?", arguments: [h]) }) ?? []).count
                 let out = st.pendingOps(includeInFlight: true).filter { $0.hlc == h }.map { "\($0.entityId.suffix(6)) sent=\($0.sentAt != nil)" }
                 if have > 0 || !out.isEmpty { print("WATCHH \(what) | \(n) history=\(have) outbox=\(out)") }
@@ -141,9 +210,55 @@ struct Fuzz {
         let si = Int(rng.next() % 3)
         let s = stores[si]
         let pages = alive(s)
-        let r = rng.next() % 100
+        let r = rng.next() % 112
         do {
             switch r {
+            case 100..<102:
+                // Revert To (M1-9): the body goes back to a kept version. What this device had
+                // and the version lacks is deleted on purpose (it stays in a local version).
+                guard let p = rng.pick(pages), let rev = rng.pick(s.revisions(p.id)) else { return }
+                let gone = Set(p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }).subtracting(rev.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) })
+                exempt.formUnion(gone)
+                try await s.restoreRevision(p.id, revision: rev.id)
+                trace.append("\(si) revert \(p.id.suffix(6))")
+            case 102..<104:
+                agentWrite(stale: true)
+            case 104..<106:
+                // Typing into a page that is in the Trash (it can be open in a window).
+                guard let p = rng.pick(pages.filter { $0.trashedAt != nil }) else { return }
+                let t = token()
+                _ = try await s.updateBody(p.id, body: p.body + "\nin the trash \(t)")
+                typed.append((p.id, t))
+                trace.append("\(si) edit trashed \(p.id.suffix(6)) \(t)")
+            case 106..<109:
+                // A collection's rows: added, and the same row's cell set on two devices.
+                guard let c = pages.first(where: { $0.kind == .collection && $0.trashedAt == nil }) else { return }
+                let rows = pages.filter { $0.parentId == c.id && $0.kind == .note }
+                if rows.isEmpty || rng.chance(0.3) {
+                    let t = token()
+                    let row = try await s.addRow(to: c.id, title: "Row \(t)")
+                    typed.append((row.id, t))
+                    trace.append("\(si) row \(row.id.suffix(6))")
+                } else if let row = rng.pick(rows) {
+                    let key = "k\(rng.next() % 3)"
+                    for other in [s, rng.pick(stores.filter { $0 !== s }) ?? s] where other.page(row.id) != nil {
+                        try await other.setProp(row.id, key: key, .text("v\(rng.next() % 9)"))
+                    }
+                    trace.append("\(si) cell \(row.id.suffix(6))")
+                }
+            case 109:
+                // A device signs in fresh: an empty store, the server's snapshot, then everything.
+                guard stores.count == 3 else { return }
+                let d = try Store.sim("dddd0004", clock: clock)
+                stores.append(d)
+                let l = SimServerLink(store: d, server: server)
+                links.append(l)
+                try await l.connect()
+                trace.append("3 signs in")
+            case 110..<112:
+                // C runs an older build for a while: its body ops carry no base and no lineage.
+                links[2].legacy.toggle()
+                trace.append("2 legacy \(links[2].legacy)")
             case 0..<10:
                 let parent = rng.chance(0.3) ? rng.pick(pages.filter { $0.kind == .note })?.id : nil
                 let t = token()
@@ -186,6 +301,8 @@ struct Fuzz {
                 guard let p = rng.pick(pages.filter { $0.trashedAt != nil }) else { return }
                 let subtree = Set(s.allPages().filter { $0.id == p.id || $0.parentId == p.id }.map(\.id))
                 for (page, t) in typed where subtree.contains(page) { exempt.insert(t) }
+                // And what is in those pages now (a page recovered from another's delete carries text typed elsewhere).
+                for p in s.allPages() where subtree.contains(p.id) { exempt.formUnion(p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }) }
                 try await s.deleteForever(p.id)
                 trace.append("\(si) delete \(p.id.suffix(6))")
             case 73..<80:
@@ -228,11 +345,36 @@ struct Fuzz {
 
     /// The agent API writing through the server (M8-4): a body change with a
     /// revision of the body before, its clock past every clock of the page (M8-19).
-    mutating func agentWrite() {
+    /// `stale`: the agent read the page earlier (`baseUpdated`); the Worker merges its body from
+    /// that version with the server's, the server's winning a conflict, the agent's losing text
+    /// kept as a revision (M8-2).
+    mutating func agentWrite(stale: Bool = false) {
         let alive = server.entities.filter { !$0.value.deleted && $0.value.entity == "page" && $0.value.fields["body"] != nil }
         guard let (id, e) = alive.sorted(by: { $0.key < $1.key }).randomElement(using: &rng),
               case .string(let body)? = e.fields["body"] else { return }
         let t = token()
+        if stale {
+            let older = server.log.filter { $0.id == id && $0.fields["body"] != nil && $0.fields["deleted"] == nil }.compactMap { op -> String? in
+                if case .string(let b)? = op.fields["body"] { b } else { nil } }
+            guard let base = rng.pick(Array(older.suffix(6))) else { return }
+            let mine = base + "\nagent \(t)"
+            let m = ParagraphMerge.merge(base: base, local: body, remote: mine, winner: .local)
+            let latest = e.clocks.values.compactMap(HLC.init).max()?.wallMs ?? 0
+            let hlc = HLC(wallMs: max(clock.now, latest + 1), counter: 0, node: "agent-fuzz")
+            var ops: [SyncOp] = []
+            if m.conflicts > 0 {
+                ops.append(SyncOp(opId: "op-c-\(t)", entity: "revision", id: "rev-c-\(t)", fields: ["pageId": .string(id), "body": .string(mine),
+                    "at": .number(Double(clock.now)), "reason": .string("conflict"), "device": .string("agent-fuzz")], hlc: hlc, device: "agent-fuzz"))
+            }
+            ops.append(SyncOp(opId: "op-r-\(t)", entity: "revision", id: "rev-\(t)", fields: ["pageId": .string(id), "body": .string(body),
+                "at": .number(Double(clock.now)), "reason": .string("agent"), "device": .string("agent-fuzz")], hlc: hlc, device: "agent-fuzz"))
+            ops.append(SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(m.text), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null,
+                                                                         BodyLineage.field: BodyLineage.encode(Self.serverLineage(e))], hlc: hlc, device: "agent-fuzz"))
+            server.inject(ops)
+            typed.append((id, t))
+            trace.append("agent stale \(id.suffix(6)) \(t)")
+            return
+        }
         let latest = e.clocks.values.compactMap(HLC.init).max()?.wallMs ?? 0
         let hlc = HLC(wallMs: max(clock.now, latest + 1), counter: 0, node: "agent-fuzz")
         let rev = "rev-\(t)"
@@ -240,11 +382,19 @@ struct Fuzz {
             SyncOp(opId: "op-\(rev)", entity: "revision", id: rev,
                    fields: ["pageId": .string(id), "body": .string(body), "at": .number(Double(clock.now)), "reason": .string("agent"), "device": .string("agent-fuzz")],
                    hlc: hlc, device: "agent-fuzz"),
-            SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(body + "\nagent \(t)"), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null],
+            SyncOp(opId: "op-\(t)", entity: "page", id: id, fields: ["body": .string(body + "\nagent \(t)"), "bodyBase": e.clocks["body"].map(JSONValue.string) ?? .null,
+                                                                      BodyLineage.field: BodyLineage.encode(Self.serverLineage(e))],
                    hlc: hlc, device: "agent-fuzz"),
         ])
         typed.append((id, t))
         trace.append("agent \(id.suffix(6)) \(t)")
+    }
+
+    /// The full lineage of the server's body (what the Worker gives an agent's write, M9-c):
+    /// its stored lineage when it came with that body, and the body itself.
+    static func serverLineage(_ e: SimServer.Entity) -> BodyLineage.VV {
+        let vv = e.clocks[BodyLineage.field] == e.clocks["body"] ? BodyLineage.decode(e.fields[BodyLineage.field]) : nil
+        return BodyLineage.full(vv, e.clocks["body"])
     }
 
     /// Everything online until nothing moves (a bound catches anything resent forever).
@@ -252,6 +402,7 @@ struct Fuzz {
         for l in links { try await l.connect() }
         if peers { await peer.connect() }
         for round in 0..<2000 {
+            if checkBudget("settle round \(round)") { return }
             for l in links { try await l.send() }
             await peer.push()
             let busy = links.contains { $0.busy } || peer.busy
@@ -259,6 +410,12 @@ struct Fuzz {
             if let big = stores.flatMap({ $0.allPages() }).first(where: { $0.body.utf8.count > 20_000 }) {
                 Issue.record("seed \(seed): a body keeps growing (\(big.id.suffix(6)), \(big.body.utf8.count) bytes) at round \(round)\n\(trace.suffix(40).joined(separator: "\n"))")
                 return
+            }
+            if round >= 1995 {
+                for l in links { print("STUCK up \(l.store.deviceId): \(l.store.pendingOps(includeInFlight: true).map { "\($0.entityId.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]" })") }
+                for l in links { print("STUCK down \(l.store.deviceId): \(Self.describe(l.inbox.first))") }
+                print("STUCK peer a->b \(peer.aToB.sentOps.last.map { $0.map { "\($0.id.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]@\($0.hlc)" } } ?? [])")
+                print("STUCK peer b->a \(peer.bToA.sentOps.last.map { $0.map { "\($0.id.suffix(6))[\($0.fields.keys.sorted().joined(separator: ","))]@\($0.hlc)" } } ?? [])")
             }
             for l in links { l.deliverUp(); watch("settle up \(l.store.deviceId)") }
             for l in links { let m = l.inbox.first; try await l.deliverDown(); watch("settle down \(l.store.deviceId) \(Self.describe(m))") }
@@ -283,7 +440,7 @@ struct Fuzz {
         // 1. Field by field, every store and the server.
         let livePages = snap.filter { $0.value.entity == "page" && !$0.value.deleted }
         func normalized(_ f: [String: JSONValue]) -> [String: JSONValue] {
-            f.filter { !($0.key.hasPrefix(Page.propsPrefix) && $0.value == .null) && $0.key != Page.bodyBaseField }
+            f.filter { !($0.key.hasPrefix(Page.propsPrefix) && $0.value == .null) && $0.key != Page.bodyBaseField && $0.key != BodyLineage.field }
         }
         for s in stores {
             let pages = Dictionary(uniqueKeysWithValues: s.allPages().map { ($0.id, $0) })
@@ -329,10 +486,20 @@ struct Fuzz {
         for s in stores.prefix(1) {
             for p in s.allPages() {
                 let tokens = p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }
+            // Item 3 (M9-c): how often one token sits in two lines (two edits of one paragraph side by side).
+            let sideBySide = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.count
+            if sideBySide > 0 { print("SIDEBYSIDE seed \(seed) page \(p.id.suffix(6)) \(sideBySide)") }
                 let twice = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.keys
                     // Two different edits of one paragraph kept side by side (no base had the
                     // paragraph, so it couldn't be a conflict): reported, not a failure; nothing is lost.
-                    .filter { t in Set(p.body.components(separatedBy: "\n").filter { $0.contains(t) }).count < Fuzz.count(t, in: p.body) }
+                    .filter { t in
+                        let lines = p.body.components(separatedBy: "\n").filter { $0.contains(t) }
+                        // The same line once as the title heading and once not, kept side by side; typing above it
+                        // later makes the plain one the title too (`# `): side by side, not a duplicating merge.
+                        let headed = Set(lines.filter { $0.hasPrefix("# ") }.map { $0.dropFirst(2) })
+                        if lines.contains(where: { !$0.hasPrefix("# ") && headed.contains(Substring($0)) }) { return false }
+                        return Set(lines).count < Fuzz.count(t, in: p.body)
+                    }
                 #expect(twice.isEmpty, "\(s.deviceId) \(p.id.suffix(6)) duplicated \(twice.sorted()): \(p.body.components(separatedBy: "\n").filter { l in twice.contains { l.contains($0) } }); \(ctx())")
             }
         }

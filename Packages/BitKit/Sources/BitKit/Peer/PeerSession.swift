@@ -23,32 +23,40 @@ public actor PeerSession {
     private var started = false
     private var closed = false
     private var known: Store.PeerKnown = [:]
+    /// How far the device has applied the server's log (it says so in its hello and acks).
+    private var peerLastSeq: Int
     private var blobWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     private var onOpen: (@Sendable (String, Int?) -> Void)?
+    private var onServerAhead: (@Sendable () -> Void)?
     private var log: (@Sendable (String) -> Void)?
 
     public init(store: Store, peer: PeerHello, send: @escaping @Sendable (PeerFrame) async -> Bool) {
         self.store = store
         self.peer = peer
         self.send = send
+        peerLastSeq = peer.lastSeq ?? 0
     }
 
     /// An `open` signal from the device (M9-4): the page id and the caret's line.
     public func setOnOpen(_ handler: @escaping @Sendable (String, Int?) -> Void) { onOpen = handler }
     public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
+    /// The device has applied more of the server's log than this one: it reaches the server, so
+    /// this one should try now rather than wait out its backoff (M9-c).
+    public func setOnServerAhead(_ handler: @escaping @Sendable () -> Void) { onServerAhead = handler }
 
     /// Begins: everything after the device's watermark goes out.
     public func start() async {
         guard !started else { return }
         started = true
         sentUpTo = store.peerWatermark(peer.device)
+        if peerLastSeq > store.lastSeq { onServerAhead?() }
         await push()
     }
 
     /// Sends changes not sent yet, if no batch is waiting for its ack.
     public func push() async {
         while started, !closed, !inFlight {
-            let batch = store.peerChanges(after: sentUpTo, known: known)
+            let batch = store.peerChanges(after: sentUpTo, for: peer.device, known: known, serverSeq: peerLastSeq)
             guard batch.upTo > sentUpTo else { return }
             if batch.ops.isEmpty {
                 // All of it came from this device: it has it.
@@ -60,6 +68,7 @@ public actor PeerSession {
             sentUpTo = batch.upTo
             log?("peer \(peer.device): sent \(batch.ops.count) ops up to \(batch.upTo)")
             guard await send(.ops(batch.ops, upTo: batch.upTo)) else { close(); return }
+            try? await store.rememberSent(batch.ops)
             return
         }
     }
@@ -81,11 +90,15 @@ public actor PeerSession {
             }
             let r = try await store.applyPeer(ops, from: peer.device)
             log?("peer \(peer.device): applied \(ops.count) ops up to \(upTo) merged=\(r.merged.count) conflicts=\(r.conflicts)")
-            guard await send(.ack(upTo: upTo)) else { close(); return }
+            guard await send(.ack(upTo: upTo, seq: store.lastSeq)) else { close(); return }
             // A merge made something new for the device.
             if !r.merged.isEmpty || !r.recovered.isEmpty || !r.rehomed.isEmpty { await push() }
-        case .ack(let upTo):
+        case .ack(let upTo, let seq):
             inFlight = false
+            if let seq {
+                peerLastSeq = max(peerLastSeq, seq)
+                if seq > store.lastSeq { onServerAhead?() }
+            }
             if upTo > store.peerWatermark(peer.device) { try await store.setPeerWatermark(peer.device, upTo) }
             await push()
         case .blobGet(let sha):

@@ -37,7 +37,11 @@ struct SeededRNG: RandomNumberGenerator {
 final class SimServer {
     private(set) var log: [SyncOp] = []
     private var seqByOpId: [String: Int] = [:]
-    var links: [SimServerLink] = []
+    /// Weak: each link holds the server (a strong pair would keep every seed's world alive).
+    private var linkRefs: [Weak] = []
+    struct Weak { weak var link: SimServerLink? }
+    var links: [SimServerLink] { linkRefs.compactMap(\.link) }
+    func add(_ l: SimServerLink) { linkRefs.append(Weak(link: l)) }
 
     struct Entity: Equatable {
         var entity: String
@@ -81,21 +85,23 @@ final class SimServer {
         log.append(op)
         seqByOpId[op.opId] = op.seq
         var e = entities[op.id] ?? Entity(entity: op.entity)
-        if e.deleted {
-            let isCreate = op.fields["kind"] != nil && op.fields["createdAt"] != nil
-            guard isCreate, op.hlc > (e.clocks["deleted"] ?? "") else { return }
-            e = Entity(entity: op.entity)
-        }
+        // The Worker's `fold` (M9-c): a delete is a floor (fields older than it go); the entity is
+        // deleted while no create newer than its last delete survives; newer fields stay, hidden.
         if op.fields["deleted"] == .bool(true) {
-            if !e.deleted, let created = e.clocks["createdAt"], op.hlc < created { return }
-            e.deleted = true
-            e.fields = [:]
-            e.clocks["deleted"] = op.hlc
+            let floor = max(e.clocks["deleted"] ?? "", op.hlc)
+            e.clocks["deleted"] = floor
+            for (k, c) in e.clocks where k != "deleted" && c < floor {
+                e.clocks.removeValue(forKey: k)
+                e.fields.removeValue(forKey: k)
+            }
+            e.deleted = e.fields["createdAt"] == nil
         } else {
+            guard op.hlc > (e.clocks["deleted"] ?? "") else { return }
             for (k, v) in op.fields where e.clocks[k].map({ op.hlc > $0 }) ?? true {
                 e.fields[k] = v
                 e.clocks[k] = op.hlc
             }
+            if e.deleted, op.fields["kind"] != nil, op.fields["createdAt"] != nil { e.deleted = false }
         }
         entities[op.id] = e
     }
@@ -120,11 +126,13 @@ final class SimServerLink {
     private var caughtUp = false
     private var resendInFlight = true
     private var awaiting = Set<String>()
+    /// An older build (before M9): its body ops carry no base and no lineage.
+    var legacy = false
 
     init(store: Store, server: SimServer) {
         self.store = store
         self.server = server
-        server.links.append(self)
+        server.add(self)
     }
 
     func connect() async throws {
@@ -159,7 +167,11 @@ final class SimServerLink {
         guard !rows.isEmpty else { return }
         try await store.markSent(rows.map(\.opId))
         awaiting.formUnion(rows.map(\.opId))
-        outbound.append(rows.map(\.op))
+        outbound.append(rows.map { row in
+            var op = row.op
+            if legacy { op.fields.removeValue(forKey: Page.bodyBaseField); op.fields.removeValue(forKey: BodyLineage.field) }
+            return op
+        })
     }
 
     /// Delivers the next frame device → server.
@@ -200,8 +212,9 @@ final class FrameQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [PeerFrame] = []
     private var up = true
-    /// Every `ops` frame's ops that went through, for tests that count them.
+    /// The last 64 `ops` frames that went through (a long fuzz run sends many), and how many ops in all.
     private(set) var sentOps: [[SyncOp]] = []
+    private(set) var sentOpCount = 0
 
     func push(_ f: PeerFrame) -> Bool {
         lock.withLock {
@@ -209,7 +222,11 @@ final class FrameQueue: @unchecked Sendable {
             // A round trip through JSON, as on the wire.
             let wire = try! JSONDecoder().decode(PeerFrame.self, from: JSONEncoder().encode(f))
             frames.append(wire)
-            if case .ops(let ops, _) = wire { sentOps.append(ops) }
+            if case .ops(let ops, _) = wire {
+                sentOps.append(ops)
+                if sentOps.count > 64 { sentOps.removeFirst() }
+                sentOpCount += ops.count
+            }
             return true
         }
     }
@@ -230,7 +247,11 @@ final class SimPeerLink {
         self.b = b
     }
 
-    private static func hello(_ s: Store) -> PeerHello { PeerHello(device: s.deviceId, serverDevice: nil, name: s.deviceId) }
+    private static func hello(_ s: Store) -> PeerHello {
+        var h = PeerHello(device: s.deviceId, serverDevice: nil, name: s.deviceId)
+        h.lastSeq = s.lastSeq
+        return h
+    }
 
     func connect() async {
         guard !up else { return }
@@ -269,6 +290,16 @@ final class SimPeerLink {
         guard let f = q.pop() else { return }
         try await receiver.receive(f)
     }
+}
+
+/// This process's physical footprint (what the system charges it: resident, compressed and
+/// swapped), in bytes. The fuzz fails a seed whose run goes past `Fuzz.maxFootprint`.
+func physFootprint() -> UInt64 {
+    var info = rusage_info_v4()
+    let kr = withUnsafeMutablePointer(to: &info) { p in
+        p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+    }
+    return kr == 0 ? info.ri_phys_footprint : 0
 }
 
 extension Store {

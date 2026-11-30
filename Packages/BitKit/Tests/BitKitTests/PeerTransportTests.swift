@@ -61,4 +61,22 @@ import Testing
         #expect(await pb.peers.isEmpty)
         await pa.stop(); await pb.stop()
     }
+
+    /// M9-c: an attachment comes from a connected device without waiting for the server to fail
+    /// (before: server first, ~2 s with it unreachable), and from the server at once when the
+    /// device says it doesn't have it.
+    @Test func blobFromThePeerFirst() async throws {
+        let clock = ContinuousClock()
+        let unreachable: @Sendable () async -> Bool = { try? await Task.sleep(for: .seconds(2)); return false }
+        var start = clock.now
+        #expect(await BlobFetch.fetch(peer: { try? await Task.sleep(for: .milliseconds(50)); return true }, server: unreachable))
+        let fromPeer = clock.now - start
+        #expect(fromPeer < .milliseconds(500), "\(fromPeer)")
+
+        start = clock.now
+        #expect(await BlobFetch.fetch(peer: { false }, server: { try? await Task.sleep(for: .milliseconds(50)); return true }))
+        let fromServer = clock.now - start
+        #expect(fromServer < .milliseconds(300), "\(fromServer)")
+        #expect(await !BlobFetch.fetch(peer: { false }, server: { false }))
+    }
 }

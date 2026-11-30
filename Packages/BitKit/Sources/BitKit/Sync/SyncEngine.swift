@@ -113,14 +113,19 @@ public actor SyncEngine {
     /// while it was awaiting) must never touch the current connection.
     private var generation = 0
     private var napTask: Task<Void, any Error>?
+    /// The next retry's delay, in `initialBackoff`s (doubles up to 60).
+    private var backoff = 1.0
 
-    /// Skip the backoff wait and reconnect now (network back, wake). No-op while connected.
+    /// Skip the backoff wait and reconnect now (network back, wake, a nearby device that reaches
+    /// the server). No-op while connected. The backoff starts over (M9-c): before, it kept its
+    /// doubled delay, so one failed early try left the next a minute away.
     public func reconnectNow() {
+        backoff = 1
         napTask?.cancel()
     }
 
     private func run(_ gen: Int) async {
-        var backoff = 1.0
+        backoff = 1
         func current() -> Bool { gen == generation && !Task.isCancelled }
         while current() {
             var conn: (any SyncConnection)?

@@ -185,16 +185,49 @@ public final class BitTextView: UITextView {
         super.scrollRangeToVisible(range)
     }
 
+    /// Find's match (`UITextSearching`): a text that doesn't scroll itself hands
+    /// it to the list around it; otherwise UITextView's own.
+    @objc(scrollRangeToVisible:inDocument:)
+    public func scrollRangeToVisible(_ range: UITextRange, inDocument document: AnyHashable?) {
+        let location = offset(from: beginningOfDocument, to: range.start)
+        let nsRange = NSRange(location: location, length: offset(from: range.start, to: range.end))
+        if !isScrollEnabled {
+            revealInEnclosingScroller(nsRange)
+            return
+        }
+        let selector = NSSelectorFromString("scrollRangeToVisible:inDocument:")
+        guard let method = class_getInstanceMethod(UITextView.self, selector) else {
+            scrollRangeToVisible(nsRange)
+            return
+        }
+        typealias Super = @convention(c) (AnyObject, Selector, UITextRange, AnyObject?) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Super.self)(self, selector, range, document.map { $0 as AnyObject })
+    }
+
     /// A text that doesn't scroll itself (a collection page's text, a journal
     /// day) lives in a list: Find's match, or a command's caret, is brought into
-    /// view by that list.
+    /// view by that list, above the keyboard and the bar on it (the find bar or
+    /// the formatting bar), in the middle of what's left when it was out of view.
     private func revealInEnclosingScroller(_ range: NSRange) {
         var view = superview
         while let v = view, !(v is UIScrollView) { view = v.superview }
         guard let scroller = view as? UIScrollView, let r = textRange(range.location..<NSMaxRange(range)) else { return }
         let rect = range.length == 0 ? caretRect(for: r.start) : firstRect(for: r)
         guard !rect.isNull, !rect.isInfinite else { return }
-        scroller.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -24), to: scroller), animated: false)
+        let target = convert(rect, to: scroller)
+        let inset = scroller.adjustedContentInset
+        let top = scroller.bounds.minY + inset.top
+        var bottom = scroller.bounds.maxY - inset.bottom
+        if let window = scroller.window {
+            let keyboard = window.keyboardLayoutGuide.layoutFrame
+            if keyboard.minY < window.bounds.maxY - window.safeAreaInsets.bottom - 1 {
+                bottom = min(bottom, scroller.convert(CGPoint(x: 0, y: keyboard.minY), from: window).y - 64)
+            }
+        }
+        guard bottom - top > rect.height, target.minY < top || target.maxY > bottom else { return }
+        let y = target.midY - (bottom - top) / 2 - inset.top
+        let maxY = max(-inset.top, scroller.contentSize.height + inset.bottom - scroller.bounds.height)
+        scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: min(max(y, -inset.top), maxY)), animated: false)
     }
 
     private func textRange(_ r: Range<Int>) -> UITextRange? {

@@ -9,13 +9,13 @@ with its verdict. This file says what was built, what stays an idiom, and what's
 |---|---|---|---|---|
 | parity-1 | A page's subpages under its text: the editor's bullet, counts, a disclosure button to open a row in place, a quiet New Page row; hover, click, ⌥-click to the other pane, right-click for the sidebar's page menu | Mac | `PageTree.subpages` (Apps/Shared), fed by the footer model's existing summaries observation, so a page open fetches pages once (iPhone drops its second observation) | `-BitShow subpages`, screenshots `mac-subpages-*` |
 | parity-2 | Edit ▸ Undo for Move to Trash and page moves (sidebar drag, File ▸ Move To, a collection row's Move to Trash) | Mac | `PageUndo` moves to Apps/Shared; both apps register through it | `-BitShow trashundo` |
-| parity-3 | Duplicate in the page menu (notes, collections; the copy opens) | iPhone | `Store.duplicate` | Simulator screenshots |
-| parity-4 | Reading time in the Aa counts | both Aa's | `PageText.Stats.figures` (BitKit): characters, words, min read | `mac-aa-counts-*`, Simulator |
-| parity-5 | A collection page's ⋯ has the page's own menu (Pin, Move, Duplicate, Icon, Find in Page, Share, Export, Print, Revert To, Move to Trash); Find in a collection page's text and in a journal day | iPhone | `PageActions.menu`, one `PageActions.revertMenu` for the editor and the collection screen | Simulator |
-| parity-6 | New Page from an embed's title menu | iPhone | `CollectionQuery.newRowProps`, as the collection screen | Simulator |
+| parity-3 | Duplicate in the page menu (notes, collections; the copy opens) | iPhone | `Store.duplicate` | `ios-duplicate-*` (and it opened "Essays copy") |
+| parity-4 | Reading time in the Aa counts | both Aa's | `PageText.Stats.figures` (BitKit): characters, words, min read | `mac-aa-counts-*`, `ios-aa-counts-*` |
+| parity-5 | A collection page's ⋯ has the page's own menu (Pin, Move, Duplicate, Icon, Find in Page, Share, Export, Print, Revert To, Move to Trash); Find in a collection page's text and in a journal day | iPhone | `PageActions.menu`, one `PageActions.revertMenu` for the editor and the collection screen | `ios-collection-menu-light`, `ios-collection-find-light`, iPhone `-BitShow collectionfind` |
+| parity-6 | New Page from an embed's title menu | iPhone | `CollectionQuery.newRowProps`, as the collection screen | `ios-embed-new-*` (the row opened, caret in its title) |
 | parity-7 | File ▸ New Task, and New Task in Tasks' empty state | Mac | `EditCommands.taskAtEnd` (BitKit), used by both | `-BitShow newtask` |
 | parity-8 | A saved search's rows have the page menu | Mac | the sidebar's page menu, opened for any page (`pageMenu(for:)`) | `-BitShow pagemenu` |
-| parity-9 | Settings ▸ Pages: the default font and width | iPhone | `PageDefaults`, `PageDefaultsSection` | Simulator |
+| parity-9 | Settings ▸ Pages: the default font and width | iPhone | `PageDefaults`, `PageDefaultsSection` | `ios-settings-pages-light`, `ios-default-font-light` (a page without its own font opened in New York with the default set) |
 
 Checks logged on a `-BitSeed` scratch store:
 
@@ -28,7 +28,13 @@ BITCHECK parity: trashed open page: trashed=true now=Tuesday, December 1 undo=Un
 BITCHECK parity: after undo: trashed=false
 BITCHECK parity: new task: page=Tuesday, December 1 last line=- [ ]  caret=167/167 undo=Undo New Task
 BITCHECK parity: subpage menu: [Open in New Tab, Open in New Window, Open in Split View, New Subpage, |, Rename…, Move To, Duplicate, Pin, Icon & Color…, Copy Link, Share, Export as Markdown…, |, Move to Trash]
+BITCHECK collectionfind: Bookshelf: navigator visible true                      (iPhone)
 ```
+
+The iPhone collection ⋯ is longer than the screen; its lower half (Duplicate, Find in Page, Turn into Page, Share,
+Export as Markdown, CSV, Print or Export, Revert To, Move to Trash) was read from the accessibility tree, since a
+scroll gesture closes the menu in the Simulator. iPhone subpages (now on the shared rule) look as before (the
+`ios-duplicate-*` shots show the list behind the menu).
 
 ## Benches (Mac, the footer is on every page)
 
@@ -48,6 +54,18 @@ baseline; every number here is timer-driven, both sides under the same condition
 
 No change beyond run-to-run noise: the subpages come from the observation the footer already had, and a page without
 subpages costs one pass over the summaries.
+
+iPhone 17 Simulator, Release, the same way (three alternating installs each, a fresh store per run, `bench` held):
+
+| | Base | Parity |
+|---|---|---|
+| `editoropen`: the process's first editor, to first frame | 127.8–332.9 ms | 132.6–153.8 ms |
+| `editoropen`: a second editor, to first frame | 80.6–105.7 ms | 91.0–101.6 ms |
+| `journal` (367 days): open to first frame | 180.5–223.1 ms | 191.0–199.4 ms |
+| `journal`: per-step work p50 / p99, steps over 8 ms | 0.15 / 5.71–5.74 ms, 2 each | 0.15 / 5.57–5.81 ms, 0–3 |
+
+The same within the Simulator's noise (the iPhone drops one summaries observation per editor; each journal day gets
+the stock find interaction).
 
 BitKit: `swift test`, 91 tests in 20 suites pass. No new tests: the shared rules added here live in `Apps/Shared`
 (`PageTree.subpages`, `PageUndo`) or are moved code (`EditCommands.taskAtEnd`, `PageText.Stats.figures`).

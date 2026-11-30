@@ -37,7 +37,11 @@ extension BitTextView {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
-        engine.onOverlaysChanged = { [unowned self] in setNeedsOverlayLayout() }
+        engine.onOverlaysChanged = { [unowned self] in
+            // Embeds measure now, so the block's line is right in the frame that shows the change.
+            syncEmbeds()
+            setNeedsOverlayLayout()
+        }
         engine.embedHeight = { [unowned self] block in embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.

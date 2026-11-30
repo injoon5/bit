@@ -280,12 +280,19 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Collection views in the text (M4)
 
     private var embedPanes: [MacCollectionPane] = []
+    private var isSyncingEmbeds = false
 
-    private func layoutEmbeds() {
+    /// A pane for every `bit-view` block, showing the block's view, each measured at the
+    /// column's width as it is now. Runs right after a restyle (so a block that changed its
+    /// view reserves the new view's height before the next frame) and before the panes are
+    /// placed. It sets no frames, so it is safe outside a layout pass.
+    func syncEmbeds() {
+        guard !isSyncingEmbeds else { return }
+        isSyncingEmbeds = true
+        defer { isSyncingEmbeds = false }
         let blocks = engine.embeds
         while embedPanes.count > blocks.count { embedPanes.removeLast().removeFromSuperview() }
         guard !blocks.isEmpty, textLayoutManager != nil else { return }
-        let width = columnWidth
         for (n, block) in blocks.enumerated() {
             let pane: MacCollectionPane
             if n < embedPanes.count, embedPanes[n].collectionId == block.collectionId {
@@ -296,19 +303,37 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 if n < embedPanes.count { embedPanes[n].removeFromSuperview(); embedPanes[n] = pane } else { embedPanes.append(pane) }
                 addSubview(pane)
             }
-            pane.theme = engine.theme
-            if pane.fixedViewId != (block.view ?? "table") { pane.fixedViewId = block.view ?? "table" }
-            let key = block.key
-            pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
+            // Before anything that reloads the pane: a reload reports its height through this.
             pane.onHeightChange = { [weak self, weak pane] in
                 guard let self, let pane else { return }
-                self.embedMeasured(key, height: pane.fittingHeight(width: width))
+                self.measureEmbed(pane)
             }
-            if embedHeights[key] == nil { pane.onHeightChange?() }
+            pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
             pane.onChangeView = { [weak self] id in self?.rewriteEmbed(at: n, view: id) }
             pane.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            pane.theme = engine.theme
+            if pane.fixedViewId != (block.view ?? "table") { pane.fixedViewId = block.view ?? "table" }
+            measureEmbed(pane)
+        }
+    }
+
+    /// The height `pane` needs at the column's width, kept for the block it shows right now
+    /// (read from the text at this moment: never a key or a width remembered from earlier).
+    private func measureEmbed(_ pane: MacCollectionPane) {
+        let blocks = engine.embeds
+        guard let n = embedPanes.firstIndex(where: { $0 === pane }), n < blocks.count,
+              blocks[n].collectionId == pane.collectionId, (blocks[n].view ?? "table") == pane.fixedViewId else { return }
+        embedMeasured(blocks[n].key, height: pane.fittingHeight(width: columnWidth))
+    }
+
+    private func layoutEmbeds() {
+        syncEmbeds()
+        let blocks = engine.embeds
+        guard !blocks.isEmpty, textLayoutManager != nil else { return }
+        let width = columnWidth
+        for (n, block) in blocks.enumerated() where n < embedPanes.count {
             guard let frame = embedFrame(block, x: textOrigin.x, width: width) else { continue }
-            if pane.frame != frame { pane.frame = frame }
+            if embedPanes[n].frame != frame { embedPanes[n].frame = frame }
         }
     }
 

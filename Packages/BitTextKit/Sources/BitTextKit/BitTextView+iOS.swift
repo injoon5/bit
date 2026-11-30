@@ -329,11 +329,18 @@ public final class BitTextView: UITextView {
     public var makeEmbed: ((_ collectionId: String, _ view: String?) -> UIView & EmbedView)?
     private var embedViews: [UIView & EmbedView] = []
 
-    private func layoutEmbeds() {
+    private var isSyncingEmbeds = false
+
+    /// A view for every `bit-view` block, each measured at the column's width as it is now.
+    /// Runs right after a restyle (a block that changed its view reserves the new view's
+    /// height before the next frame) and before the views are placed. It sets no frames.
+    func syncEmbeds() {
+        guard !isSyncingEmbeds else { return }
+        isSyncingEmbeds = true
+        defer { isSyncingEmbeds = false }
         let blocks = engine.embeds
         while embedViews.count > blocks.count { embedViews.removeLast().removeFromSuperview() }
         guard !blocks.isEmpty, let make = makeEmbed, textLayoutManager != nil else { return }
-        let width = columnWidth
         for (n, block) in blocks.enumerated() {
             let key = block.key
             let v: UIView & EmbedView
@@ -342,9 +349,10 @@ public final class BitTextView: UITextView {
                 if n < embedViews.count { embedViews[n].removeFromSuperview(); embedViews[n] = v } else { embedViews.append(v) }
                 addSubview(v)
             }
+            // The width is read when it measures: after a rotation the old one is wrong.
             v.onHeightChange = { [weak self, weak v] in
                 guard let self, let v else { return }
-                self.embedMeasured(key, height: v.fittingHeight(width: width))
+                self.embedMeasured(v.embedKey, height: v.fittingHeight(width: self.columnWidth))
             }
             v.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
             v.onChangeView = { [weak self] view in self?.rewriteEmbed(at: n, view: view) }
@@ -353,11 +361,20 @@ public final class BitTextView: UITextView {
                 guard let self, let v else { return }
                 self.scrollRectToVisible(v.convert(rect, to: self), animated: true)
             }
-            if embedHeights[key] == nil { v.onHeightChange?() }
+            // The text's margins first: a list measures its rows inside them.
+            v.sideMargins = (textContainerInset.left, textContainerInset.right)
+            v.onHeightChange?()
+        }
+    }
+
+    private func layoutEmbeds() {
+        syncEmbeds()
+        let blocks = engine.embeds
+        guard !blocks.isEmpty, textLayoutManager != nil else { return }
+        for (n, block) in blocks.enumerated() where n < embedViews.count {
             // Edge to edge; the view lines its content up with the text itself.
             guard let frame = embedFrame(block, x: 0, width: bounds.width) else { continue }
-            if v.frame != frame { v.frame = frame }
-            v.sideMargins = (textContainerInset.left, textContainerInset.right)
+            if embedViews[n].frame != frame { embedViews[n].frame = frame }
         }
     }
 

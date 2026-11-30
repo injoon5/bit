@@ -308,10 +308,16 @@ public final class BitTextView: UITextView {
         replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Delete Table")
     }
 
-    /// Taps and presses on a table belong to the table; scrolling still passes through.
+    /// Taps and presses on a table belong to the table; scrolling still passes
+    /// through, except a sideways drag on a table or embed that can scroll
+    /// sideways: that one is the scroller's alone (`SidewaysScrollView`).
     override public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === panGestureRecognizer, let handle = imageHandle.superview == nil ? nil : imageHandle,
            handle.frame.contains(g.location(in: self)) {
+            return false
+        }
+        if g === panGestureRecognizer, let inner = sidewaysScroller(at: panGestureRecognizer.location(in: self)),
+           inner.canScrollSideways, SidewaysScrollView.isSideways(panGestureRecognizer.velocity(in: self)) {
             return false
         }
         if g.view === self, !(g is UIPanGestureRecognizer),
@@ -320,6 +326,16 @@ public final class BitTextView: UITextView {
             return false
         }
         return super.gestureRecognizerShouldBegin(g)
+    }
+
+    /// The sideways scroller under a point (in this view), if any.
+    private func sidewaysScroller(at p: CGPoint) -> SidewaysScrollView? {
+        var v = hitTest(p, with: nil)
+        while let x = v, x !== self {
+            if let s = x as? SidewaysScrollView { return s }
+            v = x.superview
+        }
+        return nil
     }
 
     // MARK: - Collection views in the text (M4)

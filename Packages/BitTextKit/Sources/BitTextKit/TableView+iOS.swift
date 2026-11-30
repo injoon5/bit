@@ -31,7 +31,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
     /// The text's side margins: the grid runs edge to edge, so a wide table
     /// scrolls under the screen edge, and starts at the text column.
     var margins: (left: CGFloat, right: CGFloat) = (0, 0) { didSet { setNeedsLayout() } }
-    private let scroll = UIScrollView()
+    private let scroll = SidewaysScrollView()
     private let content = GridContent()
 
     init(table: PipeTable, theme: EditorTheme) {

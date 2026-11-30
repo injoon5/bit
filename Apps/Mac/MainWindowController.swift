@@ -562,7 +562,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.showIconPicker(for: id)
     }
 
-    /// File ▸ Copy Link: `[[Title|p:id]]`, which any bit page reads as a link.
+    /// File ▸ Copy Page Link: `[[Title|p:id]]`, which any bit page reads as a link.
     @objc func copyPageLink(_ sender: Any?) {
         guard let s = targetSummary else { return }
         PageShare.copyLink(s)

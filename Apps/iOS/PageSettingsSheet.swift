@@ -112,7 +112,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         copy.configuration?.contentInsets = .zero
         copy.widthAnchor.constraint(equalToConstant: 22).isActive = true
         copy.setContentCompressionResistancePriority(.required, for: .horizontal)
-        copy.accessibilityLabel = "Copy Link"
+        copy.accessibilityLabel = "Copy Share Link"
         copy.setContentHuggingPriority(.required, for: .horizontal)
         copyButton = copy
         let linkLine = row([linkLabel, copy])

@@ -534,7 +534,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Copy Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Copy Page Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
         menu.addItem(PageShare.menuItem(id))
         menu.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         menu.addItem(.separator())

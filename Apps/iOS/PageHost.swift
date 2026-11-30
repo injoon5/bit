@@ -39,7 +39,7 @@ enum PageHost {
         }
         textView.callbacks.openPage = openPage
         // Touch and hold a link (M7-2): the page's start (at the heading for a
-        // heading link), read-only; Open, Copy Link.
+        // heading link), read-only; Open, Copy Page Link.
         textView.callbacks.openHeading = { id, heading in openHeading(id, heading) }
         textView.linkMenu = { id, heading in
             guard let s = App.store.summary(id) else { return nil }
@@ -50,7 +50,7 @@ enum PageHost {
                     UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in
                         if let heading { openHeading(id, heading) } else { openPage(id) }
                     },
-                    UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+                    UIAction(title: "Copy Page Link", image: UIImage(systemName: "link")) { _ in
                         let title = s.displayTitle
                         // A link inside this page keeps its short form (just the heading).
                         let here = id == pageId()

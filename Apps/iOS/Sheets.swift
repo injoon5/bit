@@ -77,10 +77,10 @@ enum PageActions {
         return UIMenu(children: sections)
     }
 
-    /// Copy Link, for a page that has a share link (a success tap confirms it).
+    /// Copy Share Link, for a page that has a share link (a success tap confirms it).
     private static func copyLink(_ s: PageSummary) -> [UIMenuElement] {
         guard let slug = ShareSetting(App.store.page(s.id)?.share)?.slug else { return [] }
-        return [UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+        return [UIAction(title: "Copy Share Link", image: UIImage(systemName: "link")) { _ in
             UIPasteboard.general.url = ShareService.url(slug)
             Haptics.success()
         }]

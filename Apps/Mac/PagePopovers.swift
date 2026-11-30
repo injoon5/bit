@@ -127,6 +127,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         linkField.maximumNumberOfLines = 1
         let copy = NSButton(title: "Copy", target: self, action: #selector(copyLink))
         copy.controlSize = .small
+        copy.toolTip = "Copy Share Link"
+        copy.setAccessibilityLabel("Copy Share Link")
         let edit = NSButton(title: "Edit…", target: self, action: #selector(editLink))
         edit.controlSize = .small
         update.title = "Update"

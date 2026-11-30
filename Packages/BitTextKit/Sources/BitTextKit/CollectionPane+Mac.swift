@@ -805,7 +805,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         add("Open", #selector(menuOpenRow))
         if Self.openInNewWindow != nil { add("Open in New Window", #selector(menuOpenRowInNewWindow)) }
         menu.addItem(.separator())
-        add("Copy Link", #selector(menuCopyRowLink))
+        add("Copy Page Link", #selector(menuCopyRowLink))
         menu.addItem(.separator())
         add("Move to Trash", #selector(menuTrashRow))
     }

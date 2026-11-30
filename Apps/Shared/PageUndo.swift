@@ -1,13 +1,21 @@
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import BitKit
 
-/// Page-level steps the system's Undo takes back (shake, three-finger swipe,
-/// ⌘Z), named the way the Edit menu names them: "Undo Move to Trash",
-/// "Undo Move Page"; no sheet asks "Undo / OK" after a swipe (TOP 30 item
-/// 12): the action happens, and undo is one gesture away. They have their
-/// own undo manager, which the page lists (Library, a collection's rows)
-/// answer with: the window's also holds text steps of pages already
-/// closed, which must never be undone from a list.
+/// Page-level steps Undo takes back, on both apps (parity-2), named the way
+/// the Edit menu names them: "Undo Move to Trash", "Undo Move Page"; nothing
+/// asks "Undo / OK" first (TOP 30 item 12): the action happens, and undo is
+/// one step away, as in Finder.
+///
+/// iPhone (shake, three-finger swipe, ⌘Z): they have their own undo manager,
+/// which the page lists (Library, a collection's rows) answer with: the
+/// window's also holds text steps of pages already closed, which must never
+/// be undone from a list. Mac (Edit ▸ Undo, ⌘Z): the window's, which holds
+/// only the open page's text steps (opening a page clears it), so the step
+/// is registered once the window has left a trashed page.
 ///
 /// Each step is registered at once (an undo registered after an `await`
 /// would land on the wrong stack); the store work follows.
@@ -26,7 +34,7 @@ enum PageUndo {
         Task { @MainActor in
             do { try await App.store.trash(id) } catch {
                 undoManager?.removeAllActions(withTarget: step)
-                Haptics.error()
+                failed()
             }
         }
     }
@@ -36,9 +44,9 @@ enum PageUndo {
         Task { try? await App.store.restore(id) }
     }
 
-    /// Moves a page (Library drag) and registers the move back to where it
-    /// was. A refused move (into its own subpage) plays the error haptic and
-    /// ends false.
+    /// Moves a page (Library or sidebar drag, Move To) and registers the move
+    /// back to where it was. A refused move (into its own subpage) plays the
+    /// error haptic (the Mac beeps) and ends false.
     @discardableResult
     static func move(_ id: String, toParent parent: String?, index: Int, undoManager: UndoManager? = PageUndo.manager) -> Task<Bool, Never> {
         let tree = PageTree(App.store.summaries())
@@ -53,10 +61,18 @@ enum PageUndo {
                 return true
             } catch {
                 undoManager?.removeAllActions(withTarget: step)
-                Haptics.error()
+                failed()
                 return false
             }
         }
+    }
+
+    private static func failed() {
+        #if os(macOS)
+        NSSound.beep()
+        #else
+        Haptics.error()
+        #endif
     }
 
     /// One registration's target, so a failed action can take back just its step.

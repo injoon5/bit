@@ -139,12 +139,30 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
                 }
             }),
             UIAction(title: "Open \(s.page.displayTitle)", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openCollection() },
+            // As the Mac block's New (parity-6): a row with the view's filter values (dated today in a calendar), opened.
+            UIAction(title: "New Page", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newRow() },
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "Remove from Page", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.onRemove?() },
             ]),
         ])
         build()
         onHeightChange?()
+    }
+
+    /// A new row of the collection, as the collection screen's New makes it.
+    private func newRow() {
+        guard let snap, let v = current else { return }
+        let dated = v.kind == .calendar && CollectionQuery.calendarDate(v, schema: snap.schema) != nil ? snap.today : nil
+        let props = CollectionQuery.newRowProps(v, schema: snap.schema, dated: dated, day: CollectionSupport.day(snap))
+        let id = collectionId
+        Task { @MainActor [weak self] in
+            do {
+                let page = try await App.store.addRow(to: id, props: props)
+                let editor = EditorViewController(pageId: page.id)
+                editor.startEditingTitle = true
+                self?.host?.navigationController?.pushViewController(editor, animated: true)
+            } catch { CollectionSupport.failed(error) }
+        }
     }
 
     /// The cells for the rows, reused (a value edit reconfigures them in place).

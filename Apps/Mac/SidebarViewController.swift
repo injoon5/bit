@@ -578,7 +578,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             siblings.remove(at: old)
         }
         if parent != nil { setExpanded(target.key, true) }
-        Task { try? await App.store.move(id, toParent: parent, index: at) }
+        // Edit ▸ Undo moves it back (parity-2).
+        PageUndo.move(id, toParent: parent, index: at, undoManager: view.window?.undoManager)
         return true
     }
 
@@ -639,7 +640,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         menu.addItem(.separator())
         if summary.kind != .daily {
-            menu.addItem(withTitle: "Rename…", action: #selector(rename(_:)), keyEquivalent: "").target = self
+            // The window's Rename… and Icon & Color…: they show the sidebar (and the row) first, for a page shown elsewhere too.
+            menu.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renamePage(_:)), keyEquivalent: "")
             let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
             let moveMenu = NSMenu(title: "Move To")
             for item in MoveToMenuDelegate.items(moving: summary, target: nil) { moveMenu.addItem(item) }
@@ -648,7 +650,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             menu.addItem(withTitle: "Duplicate", action: #selector(MainWindowController.duplicatePage(_:)), keyEquivalent: "")
         }
         menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Icon & Color…", action: #selector(MainWindowController.showIconPicker(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Copy Page Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
         menu.addItem(PageShare.menuItem(id))
         menu.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
@@ -656,10 +658,33 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         menu.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
     }
 
-    func menuDidClose(_ menu: NSMenu) {
+    /// The page menu for a page shown elsewhere in the window (its subpages
+    /// under the text, a saved search's results): the same items, acting on
+    /// that page until the menu closes.
+    func pageMenu(for id: String) -> NSMenu? {
+        guard tree.all[id] != nil else { return nil }
+        let menu = NSMenu()
+        menu.delegate = PageMenuCloser.shared
+        PageMenuCloser.shared.sidebar = self
+        fill(menu, for: id)
+        return menu
+    }
+
+    /// The page menu's items, for a list that keeps its own menu (a saved
+    /// search's rows); it calls `pageMenuClosed` when that menu closes.
+    func pageMenuItems(for id: String) -> [NSMenuItem] {
+        guard let menu = pageMenu(for: id) else { return [] }
+        let items = menu.items
+        menu.removeAllItems()
+        return items
+    }
+
+    func pageMenuClosed() {
         // Actions run after the menu closes; clear the clicked page on the next turn.
         DispatchQueue.main.async { [weak self] in self?.clickedPageId = nil }
     }
+
+    func menuDidClose(_ menu: NSMenu) { pageMenuClosed() }
 
     @objc private func openInNewWindowMenu(_ sender: Any?) {
         if let id = clickedPageId { onOpenInNewWindow?(id) }
@@ -670,11 +695,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         Task { try? await App.store.setPinned(id, !s.pinned) }
     }
 
-    @objc private func iconMenu(_ sender: Any?) {
-        if let id = clickedPageId { showIconPicker(for: id) }
-    }
-
     func showIconPicker(for id: String) {
+        for a in tree.ancestors(of: id) { if let i = cache[a.id] { outline.expandItem(i) } }
         guard let row = rowFor(id), let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { return }
         let popover = NSPopover()
         popover.behavior = .transient
@@ -834,4 +856,13 @@ nonisolated final class PageDragItem: NSFilePromiseProvider {
         default: super.pasteboardPropertyList(forType: type)
         }
     }
+}
+
+/// Clears the sidebar's clicked page once a page menu shown elsewhere closes
+/// (its items ran first, as they do in the sidebar).
+private final class PageMenuCloser: NSObject, NSMenuDelegate {
+    static let shared = PageMenuCloser()
+    weak var sidebar: SidebarViewController?
+
+    func menuDidClose(_ menu: NSMenu) { sidebar?.pageMenuClosed() }
 }

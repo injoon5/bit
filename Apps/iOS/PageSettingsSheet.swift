@@ -171,14 +171,13 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         ])
         showLink(setting)
 
-        // Counts: characters and words (your note), as two figures.
-        let counts = PageText.stats(text)
-        func figure(_ n: Int, _ noun: String) -> UIView {
+        // Counts: characters, words and reading time, as figures (the Mac's Aa has the same).
+        func figure(_ f: PageText.Stats.Figure) -> UIView {
             let number = UILabel()
-            number.text = n.formatted()
+            number.text = f.value
             number.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .semibold)
             let label = UILabel()
-            label.text = n == 1 ? noun : noun + "s"
+            label.text = f.label
             label.font = .preferredFont(forTextStyle: .footnote)
             label.textColor = .secondaryLabel
             let v = UIStackView(arrangedSubviews: [number, label])
@@ -187,8 +186,8 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             v.spacing = 1
             return v
         }
-        let stats = UIStackView(arrangedSubviews: [figure(counts.characters, "character"), figure(counts.words, "word")])
-        stats.spacing = 44
+        let stats = UIStackView(arrangedSubviews: PageText.stats(text).figures.map(figure))
+        stats.spacing = 36
         let statsLine = UIStackView(arrangedSubviews: [UIView(), stats, UIView()])
         statsLine.distribution = .equalCentering
 

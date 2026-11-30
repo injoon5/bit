@@ -113,9 +113,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.journal.onOpenDate = { [weak self] iso in self?.openDay(iso) }
         content.tasks.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.tasks.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
-        content.tasks.onOpenToday = { [weak self] in self?.goToday(nil) }
+        content.tasks.onNewTask = { [weak self] in self?.newTask(nil) }
         content.search.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         content.search.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        content.search.pageMenuItems = { [weak self] id in self?.sidebar.pageMenuItems(for: id) ?? [] }
+        content.search.pageMenuClosed = { [weak self] in self?.sidebar.pageMenuClosed() }
         content.search.onChange = { [weak self, weak pane] name, query in
             guard let self, let pane, pane === self.panes[self.active], let id = pane.content.search.searchId, self.pageId == id else { return }
             self.window?.title = name
@@ -125,6 +127,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pane.editor.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         pane.editor.onOpenHeading = { [weak self] id, heading in self?.openFromClick(.page(id), heading: heading) }
         pane.editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        pane.editor.onNewSubpage = { [weak self] parent in self?.newSubpage(of: parent) }
+        pane.editor.pageMenu = { [weak self] id in self?.sidebar.pageMenu(for: id) }
         pane.editor.onPageChanged = { [weak self, weak pane] page in
             guard let self, let pane, pane === self.panes[self.active] else { return }
             self.pageChanged(page)
@@ -436,12 +440,26 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func newSubpage(_ sender: Any?) {
-        let parent = targetSummary.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil }
+        newSubpage(of: targetSummary.flatMap { $0.kind == .note || $0.kind == .collection ? $0.id : nil })
+    }
+
+    /// A new page under `parent` (nil: the top level), opened with the caret in its title.
+    func newSubpage(of parent: String?) {
         Task { @MainActor in
             guard let page = try? await App.store.createPage(parentId: parent) else { return }
             if let parent { sidebar.expand(parent) }
             open(page.id)
             editor.focusTitle()
+        }
+    }
+
+    /// File ▸ New Task (parity-7, the iPhone Tasks' +): today's note, a task
+    /// line at its end, ready to type.
+    @objc func newTask(_ sender: Any?) {
+        Task { @MainActor in
+            guard let today = try? await App.store.dailyPage(DailyNotes.today()) else { return }
+            open(.page(today.id))
+            editor.startTaskAtEnd()
         }
     }
 
@@ -501,19 +519,27 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         trash(id)
     }
 
+    /// Move to Trash; Edit ▸ Undo puts it back (parity-2, `PageUndo`, as Finder does).
     func trash(_ id: String) {
         guard let summary = App.store.summary(id), summary.kind != .template else { return }
-        let wasOpen = id == pageId || App.store.ancestors(of: pageId ?? "").contains { $0.id == id }
+        func isGoing(_ page: String) -> Bool { page == id || App.store.ancestors(of: page).contains { $0.id == id } }
+        guard let current = pageId, isGoing(current) else {
+            PageUndo.trash(id, undoManager: window?.undoManager)
+            return
+        }
+        // Leave the trashed page first (back in history, else today): opening
+        // a page clears the window's undo, which then takes the step.
+        editor.saveNow()
+        if let previous = back.last(where: { place in
+            place.pageId.map { !isGoing($0) && App.store.page($0)?.trashedAt == nil } ?? true
+        }) {
+            open(previous, recordHistory: false)
+            PageUndo.trash(id, undoManager: window?.undoManager)
+            return
+        }
         Task { @MainActor in
-            try? await App.store.trash(id)
-            if wasOpen {
-                // Leave the trashed page: back in history, else today.
-                if let previous = back.last(where: { $0.pageId.map { App.store.page($0)?.trashedAt == nil } ?? true }) {
-                    open(previous, recordHistory: false)
-                } else {
-                    goToday(nil)
-                }
-            }
+            if let today = try? await App.store.dailyPage(DailyNotes.today()) { open(.page(today.id), recordHistory: false) }
+            PageUndo.trash(id, undoManager: window?.undoManager)
         }
     }
 
@@ -529,14 +555,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func moveTo(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? MoveTarget else { return }
         let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
+        // Edit ▸ Undo moves it back (parity-2); a refused move beeps.
+        let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: window?.undoManager)
         Task { @MainActor in
-            do {
-                try await App.store.move(target.page, toParent: target.parent, index: siblings)
-                if let parent = target.parent { sidebar.expand(parent) }
-                sidebar.reveal(location ?? .page(target.page))
-            } catch {
-                NSSound.beep()
-            }
+            guard await move.value else { return }
+            if let parent = target.parent { sidebar.expand(parent) }
+            sidebar.reveal(location ?? .page(target.page))
         }
     }
 

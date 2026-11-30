@@ -7,7 +7,7 @@ import BitTextKit
 /// One page menu everywhere a page shows (B4, B6): the Library rows and
 /// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
 /// four inline sections, destructive last: the page (Open, Pin, New Subpage,
-/// Move, Icon), what the screen adds (`content`), sharing (Open on <Device>
+/// Move, Duplicate, Icon), what the screen adds (`content`), sharing (Open on <Device>
 /// while one is near, Share, Export, and the screen's `output`), then Move to
 /// Trash, which Undo takes back.
 enum PageActions {
@@ -50,6 +50,15 @@ enum PageActions {
                 vc.present(UINavigationController(rootViewController: MovePageSheet(pageId: s.id)), animated: true)
             })
         }
+        // As File ▸ Duplicate on the Mac (parity-3): the copy sits after the page and opens.
+        if s.kind == .note || s.kind == .collection {
+            top.append(UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak vc] _ in
+                Task { @MainActor in
+                    guard let copy = try? await App.store.duplicate(s.id) else { return }
+                    vc?.navigationController?.pushViewController(PageRouter.controller(for: copy.id), animated: true)
+                }
+            })
+        }
         top.append(UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
             let nav = UINavigationController(rootViewController: IconPickerSheet(pageId: s.id))
             nav.sheetPresentationController?.detents = [.medium(), .large()]
@@ -75,6 +84,31 @@ enum PageActions {
         sections.append(share)
         if s.kind != .template { sections.append(UIMenu(options: .displayInline, children: [trash])) }
         return UIMenu(children: sections)
+    }
+
+    /// ⋯ ▸ Revert To on a screen with the page's text (the editor, a
+    /// collection page): its kept versions, newest first (M2-9). Picking one
+    /// shows what restoring it changes, with Cancel and Restore (M7-6).
+    static func revertMenu(_ pageId: String, from vc: UIViewController, session: @escaping () -> PageSession?,
+                           text: @escaping () -> String) -> UIMenu {
+        let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
+        let children: [UIMenuElement] = revisions.isEmpty
+            ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
+            : revisions.map { r in
+                UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak vc] _ in
+                    if let vc { showRevision(r, from: vc, session: session(), text: text) }
+                }
+            }
+        return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
+    }
+
+    /// The open text is saved first (so it is kept as a version too); Restore
+    /// brings the old text back through the normal merge path, undoable.
+    static func showRevision(_ r: Revision, from vc: UIViewController, session: PageSession?, text: () -> String) {
+        session?.save()
+        RevisionSheet.present(r, current: text(), from: vc) { [weak session] in
+            Task { await session?.revert(to: r.id) }
+        }
     }
 
     /// Copy Share Link, for a page that has a share link (a success tap confirms it).

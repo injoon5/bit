@@ -13,10 +13,10 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     var onOpen: ((String) -> Void)?
     var onNewPage: (() -> Void)?
     var onHeightChange: (() -> Void)?
-    private var tree = PageTree([])
+    private var pages: [PageSummary] = []
     private var expanded = Set<String>()
     private var rows: [OutlineRowView] = []
-    private var shown: [(id: String, depth: Int)] = []
+    private var shown: [PageTree.SubpageRow] = []
     private let newRow = OutlineRowView()
     static let rowHeight: CGFloat = 44
     static let topPadding: CGFloat = 8
@@ -35,22 +35,16 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     var isEmpty: Bool { shown.isEmpty }
     var fittingHeight: CGFloat { isEmpty ? 0 : Self.topPadding + CGFloat(shown.count + 1) * Self.rowHeight }
 
-    func update(_ tree: PageTree) {
-        self.tree = tree
+    func update(_ pages: [PageSummary]) {
+        self.pages = pages
         rebuild()
     }
 
     private func rebuild() {
         let before = fittingHeight
-        var list: [(String, Int)] = []
-        func add(_ nodes: [PageTree.Node], depth: Int) {
-            for n in nodes {
-                list.append((n.id, depth))
-                if expanded.contains(n.id) { add(n.children, depth: depth + 1) }
-            }
-        }
-        if tree.all[pageId]?.kind == .note { add(tree.node(pageId)?.children ?? [], depth: 0) }
-        shown = list.map { (id: $0.0, depth: $0.1) }
+        let list = PageTree.subpages(of: pageId, in: pages, expanded: expanded)
+        guard list != shown else { return }
+        shown = list
         while rows.count < shown.count {
             let r = OutlineRowView()
             r.addAction(UIAction { [weak self, unowned r] _ in if let id = r.pageId { self?.onOpen?(id) } }, for: .primaryActionTriggered)
@@ -60,10 +54,10 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
             addSubview(r)
         }
         for (i, r) in rows.enumerated() {
-            guard i < shown.count, let s = tree.all[shown[i].id] else { r.isHidden = true; continue }
-            let kids = tree.childCount(of: s.id)
+            guard i < shown.count else { r.isHidden = true; continue }
+            let row = shown[i]
             r.isHidden = false
-            r.configure(s, depth: shown[i].depth, count: kids, expandable: s.kind == .note && kids > 0, expanded: expanded.contains(s.id))
+            r.configure(row.summary, depth: row.depth, count: row.count, expandable: row.expandable, expanded: expanded.contains(row.summary.id))
         }
         newRow.isHidden = shown.isEmpty
         setNeedsLayout()
@@ -94,7 +88,8 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     // MARK: - Context menus (the Library's)
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let row = interaction.view as? OutlineRowView, let id = row.pageId, let s = tree.all[id], let host else { return nil }
+        guard let row = interaction.view as? OutlineRowView, let id = row.pageId,
+              let s = shown.first(where: { $0.summary.id == id })?.summary, let host else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { _ in
             PageActions.menu(for: s, from: host, sourceView: row, onDeleted: {})
         }

@@ -66,6 +66,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "n")
             .keyEquivalentModifierMask = [.command, .option]
         file.addItem(withTitle: "New Collection", action: #selector(MainWindowController.newCollection(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "New Task", action: #selector(MainWindowController.newTask(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindowAction(_:)), keyEquivalent: "N")
         file.addItem(.separator())
         // ⌘K is Link to Page (the macOS text convention); quick open is ⌘O (M1-3).

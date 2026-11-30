@@ -11,6 +11,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     let scrollView = NSScrollView()
     private let document = EditorDocumentView()
     private let footer = PageFooterView()
+    /// Subpages under the text (M5-11, as on iPhone).
+    private let subpages = PageChildrenView()
     private let properties = MacPropertiesView()
     private var collectionPane: MacCollectionPane?
     private var parentObservation: StoreObservation?
@@ -31,6 +33,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     var onOpenHeading: ((String, String) -> Void)?
     var onOpenDate: ((String) -> Void)?
     var onPageChanged: ((Page?) -> Void)?
+    /// The New Page row under the text: a subpage of this page.
+    var onNewSubpage: ((String) -> Void)?
+    /// A subpage row's right-click menu (the sidebar's page menu).
+    var pageMenu: ((String) -> NSMenu?)?
 
     override func loadView() {
         let root = NSView()
@@ -43,11 +49,13 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         document.textView = textView
         document.footer = footer
+        document.subpages = subpages
         document.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
         document.autoresizingMask = [.width]
         textView.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
         textView.minSize = NSSize(width: 0, height: 0)
         document.addSubview(textView)
+        document.addSubview(subpages)
         document.addSubview(footer)
         scrollView.documentView = document
         root.addSubview(scrollView)
@@ -93,6 +101,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
+        subpages.onOpen = { [weak self] id in self?.onOpenPage?(id) }
+        subpages.onNewPage = { [weak self] id in self?.onNewSubpage?(id) }
+        subpages.pageMenu = { [weak self] id in self?.pageMenu?(id) }
+        subpages.onHeightChange = { [weak self] in self?.document.layoutContents() }
         // Properties (Q-E): a grid in the space after the title.
         textView.titleAccessory = properties
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
@@ -155,6 +167,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         session = nil
         footerModel = nil
         footer.show(PageFooterModel.Content())
+        subpages.show(pageId: nil)
         textView.load(text)
         textView.scrollToBeginningOfDocument(nil)
         view.window?.makeFirstResponder(textView)
@@ -174,6 +187,18 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     /// File ▸ Rename… with the sidebar hidden: the title's text, selected.
     func selectTitle() { textView.selectTitle() }
+
+    /// File ▸ New Task (parity-7): a task line at the end of the page, ready to type.
+    func startTaskAtEnd() {
+        view.window?.makeFirstResponder(textView)
+        textView.apply(EditCommands.taskAtEnd(text: textView.string as NSString))
+        textView.undoManager?.setActionName("New Task")
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    /// The subpage rows as shown (`-BitShow subpages`).
+    var subpagesReport: String { subpages.report }
+    func expandFirstSubpage() { subpages.expandFirst() }
 
     func focusEnd() {
         view.window?.makeFirstResponder(textView)
@@ -290,16 +315,20 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         lastSettings = (page?.font, page?.width)
         guard textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? defaultTheme.font,
                                width: page?.width.flatMap(PageWidth.init(rawValue:)) ?? defaultTheme.width) else { return }
+        subpages.setBodySize(textView.theme.bodySize)
         document.layoutContents()
     }
 
     private func observeFooter(_ page: Page?) {
         footerModel = nil
+        subpages.show(pageId: page?.id)
         guard let page else { return }
         footerModel = PageFooterModel(page: page) { [weak self] content in
             self?.footer.show(content)
             self?.document.layoutContents()
         }
+        // Subpages (M5-11), from the footer's own look at the pages (daily notes and templates list none).
+        footerModel?.onPages = { [weak self] pages in self?.subpages.update(pages) }
     }
 
     // MARK: - Word count
@@ -470,6 +499,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 final class EditorDocumentView: NSView {
     weak var textView: BitTextView?
     weak var footer: PageFooterView?
+    /// Subpages, right under the text (before the footer).
+    weak var subpages: PageChildrenView?
     /// A collection page's rows, between the text and the footer (M4).
     weak var collection: MacCollectionPane?
 
@@ -494,10 +525,21 @@ final class EditorDocumentView: NSView {
             collection.frame = NSRect(x: cx, y: y - 8, width: w, height: h)
             y = collection.frame.maxY + 8
         }
+        var hasSubpages = false
+        if let subpages {
+            hasSubpages = !subpages.isEmpty
+            subpages.isHidden = !hasSubpages
+            if hasSubpages {
+                // Right after the last line (in the text's bottom inset), the footer after them.
+                let top = y - max(0, textView.textContainerInset.height - 4)
+                subpages.frame = NSRect(x: x, y: top, width: min(column, width - 2 * x), height: subpages.fittingHeight)
+                y = max(y, subpages.frame.maxY)
+            }
+        }
         let footerHeight = footer.isEmpty ? 0 : footer.fittingHeight(width: min(column, width - 2 * x))
         footer.frame = NSRect(x: x, y: y, width: min(column, width - 2 * x), height: footerHeight)
         footer.isHidden = footer.isEmpty
-        let height = max(clip.bounds.height, y + footerHeight + (footer.isEmpty ? 0 : 48))
+        let height = max(clip.bounds.height, y + footerHeight + (footer.isEmpty && !hasSubpages ? 0 : 48))
         if frame.size != NSSize(width: width, height: height) { setFrameSize(NSSize(width: width, height: height)) }
     }
 

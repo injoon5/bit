@@ -586,12 +586,7 @@ public final class BitTextView: UITextView {
     /// undo step, "Undo New Task"); a blank last line takes it in place.
     public func startTaskAtEnd() {
         focusText()
-        let ns = engine.storage.string as NSString
-        let n = ns.length
-        let lastLineBlank = n == 0 || ns.hasSuffix("\n")
-        let insert = (lastLineBlank ? "" : "\n") + "- [ ] "
-        let end = n + (insert as NSString).length
-        named("New Task") { apply(TextEdit(range: n..<n, replacement: insert, selection: end..<end)) }
+        named("New Task") { apply(EditCommands.taskAtEnd(text: engine.storage.string as NSString)) }
     }
 
     /// Runs an edit and names its undo step ("Undo Bold"), as the Mac's Edit menu does.

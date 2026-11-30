@@ -30,6 +30,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public var onOpen: ((String) -> Void)?
     /// The app's Open in New Window, for every pane (rows' right-click menu).
     nonisolated(unsafe) public static var openInNewWindow: ((String) -> Void)?
+    /// The app's Move to Trash (Edit ▸ Undo puts the row back), for every pane.
+    nonisolated(unsafe) public static var trash: ((String) -> Void)?
     /// The rows or the view changed: the host lays out again (`fittingHeight`).
     public var onHeightChange: (() -> Void)?
     /// `bit-view` blocks: the view the block names, at most `maxRows` rows.
@@ -822,6 +824,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     @objc private func menuTrashRow() {
         guard let id = menuRow, let store = CollectionSupport.store else { return }
+        if let trash = Self.trash { return trash(id) }
         Task { try? await store.trash(id) }
     }
 

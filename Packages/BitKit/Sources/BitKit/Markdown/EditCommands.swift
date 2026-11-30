@@ -57,6 +57,15 @@ public enum EditCommands {
 
     /// Return in a list, task or quote line continues it; Return on an empty
     /// item ends the list (outdenting first if it is nested). `nil` = default.
+    /// New Task (Tasks' + on iPhone, File ▸ New Task on the Mac): an empty
+    /// task line at the end of the text (on a line of its own), the caret after its box.
+    public static func taskAtEnd(text: NSString) -> TextEdit {
+        let n = text.length
+        let insert = (n == 0 || text.hasSuffix("\n") ? "" : "\n") + "- [ ] "
+        let end = n + (insert as NSString).length
+        return TextEdit(range: n..<n, replacement: insert, selection: end..<end)
+    }
+
     public static func newline(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
         guard !doc.lines.isEmpty else { return nil }
         let index = doc.lineIndex(containing: selection.lowerBound)

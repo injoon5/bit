@@ -30,6 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppSetup.install()
         Nearby.install()
         MacCollectionPane.openInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        MacCollectionPane.trash = { id in
+            MainActor.assumeIsolated {
+                if let wc = NSApp.keyWindow?.windowController as? MainWindowController { wc.trash(id) }
+                else { PageUndo.trash(id, undoManager: NSApp.keyWindow?.undoManager) }
+            }
+        }
         // A page link's token (M6-5) opens its page in the key window.
         CollectionSupport.openPage = { id in
             if let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController {

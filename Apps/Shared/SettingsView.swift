@@ -168,6 +168,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            // The Mac's General ▸ Pages (parity-9).
+            PageDefaultsSection()
             JournalSettingsSection(onEditTemplate: onEditTemplate)
             SyncSettingsSections(model: model)
             if model.signedIn && model.agentsAvailable {

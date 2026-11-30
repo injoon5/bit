@@ -13,7 +13,6 @@ final class EditorViewController: UIViewController {
     private lazy var barHost = FormattingBarHost(screen: self, showsAttach: true) { [weak self] _ in .page(self?.session?.pageId) }
     private let footer = PageFooterView()
     private var footerModel: PageFooterModel?
-    private var subpagesObservation: StoreObservation?
     private var contentObservation: NSKeyValueObservation?
     var startEditingTitle = false
     /// Opened from Tasks: the caret goes to the end of this line (0-based).
@@ -172,8 +171,9 @@ final class EditorViewController: UIViewController {
         updateProperties(page)
         if (page.font, page.width) != lastSettings {
             lastSettings = (page.font, page.width)
-            setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro,
-                     width: page.width.flatMap(PageWidth.init(rawValue:)) ?? .standard)
+            // A page without its own Aa settings: Settings ▸ Pages (parity-9).
+            setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font,
+                     width: page.width.flatMap(PageWidth.init(rawValue:)) ?? PageDefaults.width)
         }
     }
 
@@ -183,8 +183,7 @@ final class EditorViewController: UIViewController {
         session?.close()
         session = nil
         footerModel = nil
-        subpagesObservation = nil
-        subpages.update(PageTree([]))
+        subpages.update([])
         toolbarItems = nil
         navigationController?.setToolbarHidden(true, animated: false)
         footer.show(PageFooterModel.Content())
@@ -224,25 +223,8 @@ final class EditorViewController: UIViewController {
         textView.titleAccessoryHeight = properties.fittingHeight
     }
 
-    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9). Picking
-    /// one shows what restoring it changes, with Cancel and Restore (M7-6).
-    private func revertMenu(_ pageId: String) -> UIMenu {
-        let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
-        let children: [UIMenuElement] = revisions.isEmpty
-            ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
-            : revisions.map { r in
-                UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
-                    self?.showRevision(r)
-                }
-            }
-        return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
-    }
-
     func showRevision(_ r: Revision) {
-        session?.save()
-        RevisionSheet.present(r, current: textView.text, from: self) { [weak self] in
-            Task { await self?.session?.revert(to: r.id) }
-        }
+        PageActions.showRevision(r, from: self, session: session) { [textView] in textView.text }
     }
 
     private func configureItems(_ page: Page) {
@@ -269,7 +251,8 @@ final class EditorViewController: UIViewController {
                                 self.session?.save()
                                 PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
                             },
-                            self.revertMenu(page.id)]).children)
+                            PageActions.revertMenu(page.id, from: self, session: { [weak self] in self?.session },
+                                                   text: { [weak self] in self?.textView.text ?? "" })]).children)
             },
         ]))
         more.accessibilityLabel = "More"
@@ -321,10 +304,8 @@ final class EditorViewController: UIViewController {
             self?.footer.show(content)
             self?.layoutFooter()
         }
-        // Subpages (M5-11): daily notes and templates list none.
-        if page.kind != .daily, page.kind != .template {
-            subpagesObservation = App.store.observeSummaries { [weak self] s in self?.subpages.update(PageTree(s)) }
-        }
+        // Subpages (M5-11), from the footer's own look at the pages (daily notes and templates list none).
+        footerModel?.onPages = { [weak self] pages in self?.subpages.update(pages) }
     }
 
     /// The footer sits right under the text, inside the text view's bottom inset.

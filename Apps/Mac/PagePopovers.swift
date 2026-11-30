@@ -82,12 +82,11 @@ final class PageSettingsViewController: FittingPopoverViewController {
 
         let separator = Self.separator()
 
-        // Counts: characters and words (your note), no separators.
-        let counts = PageText.stats(text)
-        func figure(_ n: Int, _ noun: String) -> NSView {
-            let number = NSTextField(labelWithString: n.formatted())
+        // Counts: characters, words and reading time (the iPhone's Aa has the same), no separators.
+        func figure(_ f: PageText.Stats.Figure) -> NSView {
+            let number = NSTextField(labelWithString: f.value)
             number.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
-            let label = NSTextField(labelWithString: n == 1 ? noun : noun + "s")
+            let label = NSTextField(labelWithString: f.label)
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             label.textColor = .secondaryLabelColor
             let v = NSStackView(views: [number, label])
@@ -95,7 +94,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
             v.spacing = 1
             return v
         }
-        let stats = NSStackView(views: [figure(counts.characters, "character"), figure(counts.words, "word")])
+        let stats = NSStackView(views: PageText.stats(text).figures.map(figure))
         stats.spacing = 36
 
         let focusLabel = NSTextField(labelWithString: "Focus Mode")

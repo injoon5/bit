@@ -254,7 +254,7 @@ import Testing
         await w.peer.cut()
         await w.peer.connect()
         try await w.drain()
-        func sent(_ q: FrameQueue) -> Int { q.sentOps.reduce(0) { $0 + $1.count } }
+        func sent(_ q: FrameQueue) -> Int { q.sentOpCount }
 
         // Edits on A, one at a time, each delivered everywhere.
         let back = sent(w.peer.bToA)

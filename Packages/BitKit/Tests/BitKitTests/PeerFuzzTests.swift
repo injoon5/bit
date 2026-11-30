@@ -29,12 +29,19 @@ import Synchronization
     }()
 
     @Test(arguments: seeds) func convergence(seed: UInt64) async throws {
+        Fuzz.watchdog.start()
+        Fuzz.current.store(seed, ordering: .relaxed)
+        var dirs: [URL] = []
         try await PageID.$testBytes.withValue(PageID.SeededBytes(seed: seed)) {
             var fuzz = try Fuzz(seed: seed, peers: ProcessInfo.processInfo.environment["BIT_FUZZ_NO_PEERS"] == nil)
             try await fuzz.run(steps: 70)
-            try await fuzz.settle()
-            fuzz.check()
+            if !fuzz.overBudget { try await fuzz.settle() }
+            if !fuzz.overBudget { fuzz.check() }
+            dirs = fuzz.stores.map { $0.url.deletingLastPathComponent() }
         }
+        // The seed's stores are gone with it; so are their files (a long run would fill the disk).
+        for d in dirs { try? FileManager.default.removeItem(at: d) }
+        if ProcessInfo.processInfo.environment["BIT_FUZZ_MEM"] != nil { print("MEM seed \(seed) \(physFootprint() >> 20) MB") }
     }
 }
 
@@ -55,6 +62,44 @@ struct Fuzz {
     let day = "2026-12-01"
 
     static let lastDump = Mutex("")
+
+    /// The most a run may take (physical footprint), `BIT_FUZZ_MAX_MB` (default 1,500 MB). A seed
+    /// over it fails with its number; a single call that runs away between checks ends the
+    /// process (the watchdog), so a bad seed can never take the machine's memory.
+    static let maxFootprint: UInt64 = (ProcessInfo.processInfo.environment["BIT_FUZZ_MAX_MB"].flatMap(UInt64.init) ?? 1_500) << 20
+    static let current = Atomic<UInt64>(0)
+    static let watchdog = Watchdog()
+
+    final class Watchdog: Sendable {
+        private let started = Mutex(false)
+        func start() {
+            guard started.withLock({ s in defer { s = true }; return !s }) else { return }
+            let t = Thread {
+                while true {
+                    let f = physFootprint()
+                    if f > Fuzz.maxFootprint + (256 << 20) {
+                        print("FUZZ FOOTPRINT \(f >> 20) MB during seed \(Fuzz.current.load(ordering: .relaxed)): stopping")
+                        fflush(stdout)
+                        // BIT_FUZZ_STOP: hold the process (SIGSTOP) so its stacks can be sampled.
+                        if ProcessInfo.processInfo.environment["BIT_FUZZ_STOP"] != nil { kill(getpid(), SIGSTOP) }
+                        exit(70)
+                    }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+            t.start()
+        }
+    }
+
+    /// Past `maxFootprint`: recorded as a failure of this seed, which stops there.
+    var overBudget = false
+    mutating func checkBudget(_ at: String) -> Bool {
+        let f = physFootprint()
+        guard f > Self.maxFootprint else { return false }
+        overBudget = true
+        Issue.record("seed \(seed): footprint \(f >> 20) MB at \(at)\n\(trace.suffix(20).joined(separator: "\n"))")
+        return true
+    }
 
     /// false: the peer link never comes up (server sync alone, for comparison).
     let peers: Bool
@@ -87,6 +132,7 @@ struct Fuzz {
             watch(trace.last ?? "")
             // Some deliveries, in random order across channels.
             for _ in 0..<(rng.next() % 6) { try await deliverOne() }
+            if checkBudget("step \(trace.count)") { return }
             if let big = stores.flatMap({ $0.allPages() }).first(where: { $0.body.utf8.count > 20_000 }) {
                 trace.append("body \(big.id.suffix(6)) grew to \(big.body.utf8.count) bytes")
                 return
@@ -354,6 +400,7 @@ struct Fuzz {
         for l in links { try await l.connect() }
         if peers { await peer.connect() }
         for round in 0..<2000 {
+            if checkBudget("settle round \(round)") { return }
             for l in links { try await l.send() }
             await peer.push()
             let busy = links.contains { $0.busy } || peer.busy
@@ -437,6 +484,9 @@ struct Fuzz {
         for s in stores.prefix(1) {
             for p in s.allPages() {
                 let tokens = p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }
+            // Item 3 (M9-c): how often one token sits in two lines (two edits of one paragraph side by side).
+            let sideBySide = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.count
+            if sideBySide > 0 { print("SIDEBYSIDE seed \(seed) page \(p.id.suffix(6)) \(sideBySide)") }
                 let twice = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.keys
                     // Two different edits of one paragraph kept side by side (no base had the
                     // paragraph, so it couldn't be a conflict): reported, not a failure; nothing is lost.

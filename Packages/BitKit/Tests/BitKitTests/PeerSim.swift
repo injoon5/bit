@@ -37,7 +37,11 @@ struct SeededRNG: RandomNumberGenerator {
 final class SimServer {
     private(set) var log: [SyncOp] = []
     private var seqByOpId: [String: Int] = [:]
-    var links: [SimServerLink] = []
+    /// Weak: each link holds the server (a strong pair would keep every seed's world alive).
+    private var linkRefs: [Weak] = []
+    struct Weak { weak var link: SimServerLink? }
+    var links: [SimServerLink] { linkRefs.compactMap(\.link) }
+    func add(_ l: SimServerLink) { linkRefs.append(Weak(link: l)) }
 
     struct Entity: Equatable {
         var entity: String
@@ -128,7 +132,7 @@ final class SimServerLink {
     init(store: Store, server: SimServer) {
         self.store = store
         self.server = server
-        server.links.append(self)
+        server.add(self)
     }
 
     func connect() async throws {
@@ -208,8 +212,9 @@ final class FrameQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [PeerFrame] = []
     private var up = true
-    /// Every `ops` frame's ops that went through, for tests that count them.
+    /// The last 64 `ops` frames that went through (a long fuzz run sends many), and how many ops in all.
     private(set) var sentOps: [[SyncOp]] = []
+    private(set) var sentOpCount = 0
 
     func push(_ f: PeerFrame) -> Bool {
         lock.withLock {
@@ -217,7 +222,11 @@ final class FrameQueue: @unchecked Sendable {
             // A round trip through JSON, as on the wire.
             let wire = try! JSONDecoder().decode(PeerFrame.self, from: JSONEncoder().encode(f))
             frames.append(wire)
-            if case .ops(let ops, _) = wire { sentOps.append(ops) }
+            if case .ops(let ops, _) = wire {
+                sentOps.append(ops)
+                if sentOps.count > 64 { sentOps.removeFirst() }
+                sentOpCount += ops.count
+            }
             return true
         }
     }
@@ -281,6 +290,16 @@ final class SimPeerLink {
         guard let f = q.pop() else { return }
         try await receiver.receive(f)
     }
+}
+
+/// This process's physical footprint (what the system charges it: resident, compressed and
+/// swapped), in bytes. The fuzz fails a seed whose run goes past `Fuzz.maxFootprint`.
+func physFootprint() -> UInt64 {
+    var info = rusage_info_v4()
+    let kr = withUnsafeMutablePointer(to: &info) { p in
+        p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+    }
+    return kr == 0 ? info.ri_phys_footprint : 0
 }
 
 extension Store {

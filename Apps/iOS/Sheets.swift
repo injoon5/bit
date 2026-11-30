@@ -7,7 +7,7 @@ import BitTextKit
 /// One page menu everywhere a page shows (B4, B6): the Library rows and
 /// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
 /// four inline sections, destructive last: the page (Open, Pin, New Subpage,
-/// Move, Icon), what the screen adds (`content`), sharing (Open on <Device>
+/// Move, Duplicate, Icon), what the screen adds (`content`), sharing (Open on <Device>
 /// while one is near, Share, Export, and the screen's `output`), then Move to
 /// Trash, which Undo takes back.
 enum PageActions {
@@ -48,6 +48,15 @@ enum PageActions {
             })
             top.append(UIAction(title: "Move…", image: UIImage(systemName: "folder")) { _ in
                 vc.present(UINavigationController(rootViewController: MovePageSheet(pageId: s.id)), animated: true)
+            })
+        }
+        // As File ▸ Duplicate on the Mac (parity-3): the copy sits after the page and opens.
+        if s.kind == .note || s.kind == .collection {
+            top.append(UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak vc] _ in
+                Task { @MainActor in
+                    guard let copy = try? await App.store.duplicate(s.id) else { return }
+                    vc?.navigationController?.pushViewController(PageRouter.controller(for: copy.id), animated: true)
+                }
             })
         }
         top.append(UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in

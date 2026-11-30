@@ -7,6 +7,7 @@
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
 > **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
 > **M4 is built** on branch `m4` (collections, properties, share links): decisions M4-1…M4-18 in §15e, [results](research/m4/results.md). Server deployed. The M5 plan is in §20.
+> **M7 is done** on branch `m7` (Editor and links): decisions M7-1…M7-20 in §15h, [results](research/m7/results.md).
 > **M6 is done** on branch `m6` (Collections 2): decisions M6-1…M6-18 in §15g, [results](research/m6/results.md).
 > **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
 
@@ -273,7 +274,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M4 | Collections (table / list / gallery), properties, share links (no web view: your call). Built on branch `m4`: [results](research/m4/results.md), decisions in §15e |
 | M5 | The daily driver: journal stream, Tasks, recurrence, calendar views, property registry and order, unlinked mentions, iPhone pages as one screen, UX pass. Built on branch `m5`: [results](research/m5/results.md), decisions in §15f; then an untangle pass, branding and a design pass |
 | M6 ✓ | Collections 2 (§21): named views, group by, richer filters, row templates, page-link property, tags, front matter import, saved searches, editable iPhone embeds. Built on branch `m6`: [results](research/m6/results.md), decisions in §15g. Worker deploy for `pageLinks` and `searches` pending your OK |
-| M7 | Editor and links (§21) |
+| M7 ✓ | Editor and links (§21): heading links, link previews, image width and captions, gallery reorder, Mac split view, revision diff, share previews, iPhone polish. Built on branch `m7`: [results](research/m7/results.md), decisions in §15h. Worker deploy (`icons`) pending your OK |
 | M8 | Agent API: CLI + MCP, remote, bulk import for Obsidian/Notion (§20, §21) |
 | M9 | Nearby (D15): P2P sync + presence signals, Handoff (§21) |
 | M10 | iPad (proposed): the Library as a split view, `buildMenu` shortcuts, drag and drop between windows, scenes per window |
@@ -524,6 +525,31 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M6-16 | A `.md` file dropped or pasted into a page becomes a subpage (a row in a collection) with a link where it landed; other text files still insert their text | Text is text, a file is a page |
 | M6-17 | `#a` matches `#a` and nested `#a/…`, not tags that only start with `a`; `#pre` in search lists matching tags until a whole tag is typed | Obsidian's nested tags |
 | M6-18 | iPhone: blocks in a page don't group; the filter sheet saves each change at once (no Cancel); Save Search is the results' first row; a tap on `#tag` searches (tap beside it to edit) | Six rows under headers read badly; a live sheet needs no Cancel |
+
+## 15h. Decisions made during M7
+
+| # | Decision | Why |
+|---|---|---|
+| M7-1 | **Heading links** (4-2): `[[Title › Heading\|p:id#Heading]]`, the heading's text as written (any case, first match; missing → the page's top); `[[Page#` and `[[#` complete headings; opening puts the caret at the heading; backlinks ignore the anchor; share pages link to heading anchors, export to `Title.md#slug` | No slugs in storage; reads like Obsidian |
+| M7-2 | **Link previews** (11-4): one shared "page start" model; Mac: a transient `NSPopover` after a 0.5 s hover; iPhone: the system context-menu preview on touch and hold, with Open and Copy Link | Stock on both |
+| M7-3 | **Image width and caption** (6-4, M4-21): `![name\|320](blob:…)` (Obsidian's syntax), snaps to 25 / 50 / 75 / 100 % and the original; a caption is a line directly after an image (or gallery) that is wholly `*…*`; print (`figure`) and share pages (`<figure>`) follow | Text is text; the one new reading of old text is an emphasized line under an image |
+| M7-4 | **Gallery reorder** (6-5): drag an image within a gallery, into another or between lines; one undoable line move | §21 |
+| M7-5 | **Mac split view** (11-2): two editors in a stock `NSSplitView`, each with its own page, history and Aa; the focused one drives toolbar, title and sidebar; restored | §21 |
+| M7-6 | **Revision diff** (9-2): Revert To shows a paragraph diff (the merge's line LCS), unchanged runs folded, before restoring through M2-9's path | Never revert blind |
+| M7-7 | **Share previews** (10-2): favicon, touch icon (Worker static assets behind feature `icons`), and a 1200 × 630 title card rendered on the device when a page has no image | Branding exists (M5-19) |
+| M7-8 | UX pass and iPhone polish alongside (Tags pills clip; Library ⋯ in sections; Trash empty state and row menu; the Aa sheet hides the keyboard) | §20.6, §20.7 |
+| M7-9 | The caption is the line's own text, styled small, secondary, centered under its image: edited in place with IME, undo and spelling | Text is text |
+| M7-10 | Print no longer prints an image's file name as its caption; only a caption line prints | Print follows the editor (M0-1) |
+| M7-11 | A chosen width lifts M3's height cap (an image without a width keeps it) | A width is a deliberate choice |
+| M7-12 | Heading text in a link is the heading as shown (markers dropped, NFC); share anchors are GitHub slugs | Matches what you see |
+| M7-13 | `[[Page#` splits at the last `#`: a `#` in a query means headings (also in the page-link sheet) | Rare titles with `#` lose that search |
+| M7-14 | The diff shows what reverting would do (current → version): red goes away, green comes back | One direction on both apps |
+| M7-15 | Split View opens with the same page in the new pane, which takes the focus; no extra focus marker (Xcode's way) | Least surprise |
+| M7-16 | The title card is a blob (`Link Preview.png`, deterministic bytes per title), synced like attachments | Reuses the share's image path |
+| M7-17 | Mac image menu sizes by name (Small 25 %, Medium 50 %, Large 75 %, Full Width, Actual Size) | Keyboard and trackpad free |
+| M7-18 | **iPhone: a tap on an image selects it** (outline, handle, edit menu: Open, Add Caption, Reset Size), a tap on the selected image opens it; touch and hold lifts it for a drag (changes M5-27's one tap opens) | Pages and Freeform; the handle needs a selection |
+| M7-19 | Copy Link in a link's menu copies the link itself (pastes as the same link); deleting from the Trash asks first (moving to it still never asks) | The page menu's Copy Link stays the share URL; deleting for good can't be undone |
+| M7-20 | On iPhone, a heading link scrolls to the heading without bringing up the keyboard (the Mac puts the caret there) | Opening a page on a phone shouldn't summon the keyboard; m7-b had proposed focusing |
 
 ## 16. M1 plan (done)
 

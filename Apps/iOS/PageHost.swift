@@ -78,8 +78,12 @@ enum PageHost {
             ql.dataSource = source
             ql.delegate = source
             ql.currentPreviewItemIndex = index
-            // Full screen: Quick Look zooms out of the image (as a sheet it slides up).
-            ql.modalPresentationStyle = .fullScreen
+            // The stock zoom out of the image (as the gallery opens a card), and back into the
+            // image the viewer ends on; it brings swipe down and pinch to close.
+            ql.preferredTransition = .zoom { [weak source] context in
+                guard let ql = context.zoomedViewController as? QLPreviewController else { return nil }
+                return source?.standIn(at: ql.currentPreviewItemIndex)
+            }
             // Quick Look holds its data source weakly.
             objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             screen.present(ql, animated: true)
@@ -111,13 +115,13 @@ enum PageHost {
 }
 
 /// A page's attachments for Quick Look, and where each is drawn: the
-/// preview zooms out of the image you tapped and back into the one you
+/// viewer zooms out of the image you tapped and back into the one you
 /// end on (a stand-in snapshot of it, removed once Quick Look is gone).
 final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
     nonisolated(unsafe) static var key = 0
     private let items: [(src: String, url: URL)]
     private weak var textView: BitTextView?
-    private var standIns: [UIView] = []
+    private var standIns: [String: UIView] = [:]
 
     init(items: [(String, URL)], textView: BitTextView?) {
         self.items = items.map { (src: $0.0, url: $0.1) }
@@ -127,20 +131,42 @@ final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewCon
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { items.count }
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { items[index].url as NSURL }
 
-    func previewController(_ controller: QLPreviewController, transitionViewFor item: any QLPreviewItem) -> UIView? {
-        guard let textView, let url = (item as? NSURL) as URL?, let src = items.first(where: { $0.url == url })?.src,
-              let rect = textView.attachmentRect(src), textView.bounds.intersects(rect),
-              let snap = textView.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+    /// The zoom's source for the item at `index`: a snapshot of it laid over the page. When
+    /// the viewer ended on an image that is off screen, the page scrolls to it first, so
+    /// the viewer closes into it.
+    func standIn(at index: Int) -> UIView? {
+        guard let textView, items.indices.contains(index) else { return nil }
+        let src = items[index].src
+        if let view = standIns[src] { return view }
+        var rect = textView.attachmentRect(src)
+        let scrolled = rect.map { !textView.bounds.intersects($0) } ?? true
+        if scrolled {
+            let r = (textView.text as NSString).range(of: src)
+            if r.location != NSNotFound { textView.scrollRangeToVisible(r) }
+            textView.layoutIfNeeded()
+            if let found = textView.attachmentRect(src) {
+                // Centered, within the page's scroll range.
+                let inset = textView.adjustedContentInset
+                let visible = textView.bounds.height - inset.top - inset.bottom
+                let top = -inset.top, bottom = max(top, textView.contentSize.height + inset.bottom - textView.bounds.height)
+                let y = min(max(found.midY - inset.top - visible / 2, top), bottom)
+                textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: y), animated: false)
+                textView.layoutIfNeeded()
+            }
+            rect = textView.attachmentRect(src)
+        }
+        guard let rect, textView.bounds.intersects(rect),
+              let snap = textView.resizableSnapshotView(from: rect, afterScreenUpdates: scrolled, withCapInsets: .zero) else { return nil }
         snap.frame = rect
         snap.isUserInteractionEnabled = false
         textView.addSubview(snap)
-        standIns.append(snap)
+        standIns[src] = snap
         return snap
     }
 
     func previewControllerDidDismiss(_ controller: QLPreviewController) {
-        standIns.forEach { $0.removeFromSuperview() }
-        standIns = []
+        standIns.values.forEach { $0.removeFromSuperview() }
+        standIns = [:]
     }
 }
 

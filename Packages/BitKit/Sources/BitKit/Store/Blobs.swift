@@ -79,6 +79,22 @@ extension Store {
         return "![\(label)](\(BlobRef.source(sha)))"
     }
 
+    /// The same, written before it returns (a share's link-preview card, M7-7,
+    /// which the share upload reads right after): the blob's `sha`.
+    public nonisolated func addBlobNow(_ data: Data, mime: String, name: String?) throws -> String {
+        let sha = Self.sha256(data)
+        try FileManager.default.createDirectory(at: blobFolder, withIntermediateDirectories: true)
+        let file = blobFile(sha)
+        if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
+        try pool.write { db in
+            if try BlobInfo.fetchOne(db, key: sha) == nil {
+                try BlobInfo(sha: sha, mime: mime, size: data.count, name: name, uploaded: false, createdAt: Date()).insert(db)
+            }
+        }
+        localChangesContinuation.yield()
+        return sha
+    }
+
     nonisolated func pendingBlobUploads(limit: Int = 20) -> [BlobInfo] {
         (try? pool.read { db in
             try BlobInfo.fetchAll(db, sql: "SELECT * FROM blob WHERE uploaded = 0 ORDER BY createdAt LIMIT ?", arguments: [limit])

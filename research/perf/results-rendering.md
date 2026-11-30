@@ -17,9 +17,41 @@ where that matters, the proof is the logged geometry instead.
 | C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | `7b39598` |
 | D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
 | E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
-| H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), this commit (the measurement) |
+| H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), `850c6b0` (the measurement) |
 | G, layout stays exact after edits | **Done, proven on the Mac**; shared code, unseen on the iPhone | `1e72c0a` |
-| F, the caret on an image keeps the image | **Done on the Mac** for images, galleries and file chips. Off on the iPhone until it is seen there. Formulas and "images as layers" not done | this commit |
+| F, the caret on an image keeps the image | **Done on the Mac** for images, galleries and file chips. Off on the iPhone until it is seen there. Formulas and "images as layers" not done | `dbc9cd5` |
+
+## What is left
+
+**Nothing here has run on an iPhone.** The Simulator was held by other agents the whole night. Every commit
+builds for it, and what the iPhone runs differs by step:
+
+| Step | What the iPhone runs now | To verify there |
+|---|---|---|
+| B | The fix (measure on every pass, the width read when measuring) | Rotate with a gallery embed; switch an embed's view |
+| A | Nothing (a Mac-only bug) | Nothing |
+| C | The time-based fade and the caret-move skip; a decode still restyles, as before | Find the call that redraws a fragment's view without a layout, then return true from `redrawFragments` |
+| D | The next-turn placement, as before | Place overlays in `layoutSubviews` after `super`; watch for a layout loop |
+| E | All of it (the block record, block numbers, views paired by number, frames from the line) | A table edited while a table is added above; an embed switched; image taps, the resize handle, Quick Look's zoom |
+| G | All of it | A sync merge on a long page, then scroll |
+| H | perf-a's mapping | Body, bold and a title in Korean and English, light and dark |
+| F | Off (`keepsRevealedBlocks` false) | Turn it on; the caret on an image's line, the selection handles, a gallery |
+
+**Not seen in a real window.** Every capture was an in-app snapshot (the print path) because Screen Time
+shielded the window until 07:00, and that path can't show bug 2 at all. A's proof is the logged geometry of
+AppKit's own views. One look at the real window is owed (see "A real window", at the end, if it is there).
+
+**Left out on purpose, each said where it belongs:**
+- Views only for the blocks in the viewport, with a reuse pool (E's section).
+- Display formulas keeping their formula under their source (F's section).
+- The marker fade still editing the storage for its eight frames (C's section).
+- The journal's open, about 5 ms slower since A (each day's editor lays out twice when it first grows).
+- The typography values of audit §4, callouts and highlights, the image pipeline, the selection tint over
+  blocks: the Opus list, untouched here.
+
+**Three things the audit got wrong, corrected above:** the cause of bug 2 (not the viewport: AppKit's content
+view, sized a step early); "a fragment can't make room" (it can, through its margins); and "Nanum Bold will
+overshoot" (it is the best match).
 
 ## B: an embed reserves the height of the view it shows
 

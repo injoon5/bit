@@ -18,7 +18,8 @@ where that matters, the proof is the logged geometry instead.
 | D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
 | E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
 | H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), this commit (the measurement) |
-| G, F | Not started | |
+| G, layout stays exact after edits | **Done, proven on the Mac**; shared code, unseen on the iPhone | this commit |
+| F | Not started | |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -257,6 +258,35 @@ them happens on the next turn, outside any layout. D's lag check still reads 0.
 `layoutOverlays` still walks them all. Two things make that the next thing to do here rather than part of this:
 it wants the iPhone verified, and a pane that is destroyed when it scrolls away loses its scroll position and any
 open cell editor, so it needs a reuse pool, not just a check against the viewport.
+
+## G: the page's height stays exact after edits
+
+**Before.** The whole document is laid out once after open (M0-4), and the scheduler then said "complete" for
+good. But TextKit lays out only what is on screen: any restyle or edit that reaches outside the viewport throws
+those paragraphs' layout away, and they are estimates again. `-BitShow layoutrepair:off -BitPage long` shows it on
+the 20,000-word note: a change from elsewhere that touches a line near the top and one near the end is applied as
+one replacement, so the 970 lines between are restyled.
+
+| | Without the repair | With it |
+|---|---|---|
+| The page's height right after the change (exact: 42,205) | 35,479 | 35,479 |
+| 2.5 s later | 35,479 | **42,205** |
+| Height changes while scrolling to the end | **99**, the largest 10,770 pt | **0** |
+
+That is M0's estimated-height problem back in full, after one sync merge on a long page.
+
+**The change** (`FullLayout.swift`, `EditorEngine.swift`, `BitTextView+Shared.swift`). After every restyle the
+engine reports the range of text it covered. If that range isn't inside the viewport (whose own layout takes care
+of it), the scheduler takes it up: after 0.3 s without another such report it lays the range out again in the same
+6 ms idle slices as the first pass, then refreshes the viewport and the view's height. The range reaches one line
+past the restyled lines: TextKit drops the layout of the paragraph after an edited one too (the first version left
+exactly one 25 pt change at the end of the scroll).
+
+It deliberately does not make jumps wait: `laidOutOffset` stays as it was, so a keystroke's "keep the caret on
+screen" never triggers a whole-document layout because some line far above was restyled a moment ago.
+
+**Cost.** Two offset lookups per restyle. Typing p50 2.6 / 2.2–2.3 / 3.0–3.2 ms; long note scroll p99 0.96 ms, 0
+height changes; image page first scroll 0 height changes; journal open 56–62 ms. Every check passes.
 
 ## H: Nanum next to New York, measured over the cuts that exist
 

@@ -30,6 +30,9 @@ import UIKit
     /// Called after a restyle that may have moved what the view lays over the
     /// text (tables, `bit-view` embeds, the title accessory): their frames are stale.
     var onOverlaysChanged: (() -> Void)?
+    /// Called after lines were restyled, with the range of text they cover: TextKit has thrown
+    /// their layout away, and lays out again only what is in the viewport.
+    var onLayoutInvalidated: ((Range<Int>) -> Void)?
     /// Asks the view to draw the lines in this range again, with nothing about their
     /// attributes or layout changed (an image decoded, a step of its fade). False when the
     /// view can't: then the lines are restyled, which lays them out again too.
@@ -768,6 +771,11 @@ import UIKit
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }
         stats.restyles += 1
         stats.restyledLines += lines.count
+        if let first = lines.first, let last = lines.last, first < document.lines.count {
+            // And the line after them: TextKit drops the layout of the paragraph that follows an edited one too.
+            let through = min(last + 1, document.lines.count - 1)
+            onLayoutInvalidated?(document.lines[first].start..<document.lines[through].fullEnd)
+        }
     }
 
     // MARK: - Marker fade

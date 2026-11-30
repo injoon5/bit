@@ -39,6 +39,64 @@ public final class FullLayoutScheduler {
 
     public init() {}
 
+    // MARK: - Keeping it exact
+
+    /// Off for a check's baseline run (`-BitShow layoutrepair:off`).
+    @_spi(Checks) public static var repairs = true
+    /// How many repairs have finished (checks).
+    @_spi(Checks) public private(set) var repairsDone = 0
+    private var repairRange: Range<Int>?
+    private var repairTimer: Timer?
+
+    /// The layout of these UTF-16 offsets was thrown away after the whole document had been
+    /// laid out: a restyle or an edit that reached outside the viewport (a remote change
+    /// merged in, a long paste, every embed restyled when one measured itself). TextKit lays
+    /// out only what is on screen, so those paragraphs are estimates again, and the height,
+    /// the scroller and jumps with them. This lays them out again, in idle slices like the
+    /// first pass, once typing and scrolling have been quiet for a moment.
+    public func repair(_ range: Range<Int>, _ layoutManager: NSTextLayoutManager?) {
+        guard Self.repairs, let layoutManager, !range.isEmpty else { return }
+        // The first pass is still running: it gets there (again, if it had passed it).
+        guard isComplete else { laidOut = min(laidOut, range.lowerBound); return }
+        self.layoutManager = layoutManager
+        repairRange = repairRange.map { min($0.lowerBound, range.lowerBound)..<max($0.upperBound, range.upperBound) } ?? range
+        repairTimer?.invalidate()
+        repairTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRepair() }
+        }
+    }
+
+    private func scheduleRepair() {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.repairStep() }
+        }
+    }
+
+    private func repairStep() {
+        guard isComplete, let range = repairRange, let tlm = layoutManager, let cm = tlm.textContentManager else { repairRange = nil; return }
+        let total = cm.offset(from: cm.documentRange.location, to: cm.documentRange.endLocation)
+        let upper = min(range.upperBound, total)
+        var at = min(range.lowerBound, upper)
+        let t0 = CACurrentMediaTime()
+        while at < upper {
+            let end = min(upper, at + stride)
+            guard let endLocation = cm.location(cm.documentRange.location, offsetBy: end),
+                  let r = NSTextRange(location: cm.documentRange.location, end: endLocation) else { at = upper; break }
+            // From the start, as in the first pass: what is laid out is a no-op, and positions need what is above them.
+            tlm.ensureLayout(for: r)
+            at = end
+            if (CACurrentMediaTime() - t0) * 1000 > budgetMs { break }
+        }
+        if at >= upper {
+            repairRange = nil
+            repairsDone += 1
+            viewDidComplete?()
+        } else {
+            repairRange = at..<upper
+            scheduleRepair()
+        }
+    }
+
     /// Starts over for `layoutManager` (call after loading a page or a full restyle).
     public func start(_ layoutManager: NSTextLayoutManager?) {
         self.layoutManager = layoutManager
@@ -49,6 +107,8 @@ public final class FullLayoutScheduler {
         started = CACurrentMediaTime()
         isComplete = false
         stride = 2_000
+        repairRange = nil
+        repairTimer?.invalidate()
         // Let the first frame go out before any background layout runs.
         let gen = generation
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { [weak self] _ in
@@ -76,6 +136,8 @@ public final class FullLayoutScheduler {
     public func cancel() {
         generation += 1
         isComplete = true
+        repairRange = nil
+        repairTimer?.invalidate()
     }
 
     private func schedule(_ gen: Int) {

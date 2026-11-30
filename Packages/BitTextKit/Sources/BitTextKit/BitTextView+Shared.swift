@@ -44,6 +44,7 @@ extension BitTextView {
             setNeedsOverlayLayout()
         }
         engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
+        engine.onLayoutInvalidated = { [unowned self] range in layoutInvalidated(range) }
         engine.embedHeight = { [unowned self] id in embedHeights[id] ?? EditorMetrics.embedDefaultHeight }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
@@ -160,6 +161,20 @@ extension BitTextView {
     @_spi(Checks) public var stats: EditorEngine.Stats { engine.stats }
     @_spi(Checks) public var tables: [TableBlock] { engine.tables }
     @_spi(Checks) public func emptyLineCaretHeight(at caret: Int) -> CGFloat? { engine.emptyLineCaretHeight(at: caret) }
+
+    // MARK: - Layout stays exact
+
+    /// Lines were restyled. What is in the viewport is laid out again by the viewport's own
+    /// layout; what is outside it would stay an estimate, so the idle layout takes it up again.
+    func layoutInvalidated(_ range: Range<Int>) {
+        guard automaticFullLayout, !isLoading, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        if let viewport = tlm.textViewportLayoutController.viewportRange {
+            let start = cm.offset(from: cm.documentRange.location, to: viewport.location)
+            let end = cm.offset(from: cm.documentRange.location, to: viewport.endLocation)
+            if range.lowerBound >= start, range.upperBound <= end { return }
+        }
+        fullLayout.repair(range, tlm)
+    }
 
     // MARK: - Width
 

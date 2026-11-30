@@ -39,6 +39,11 @@ import BitKit
 ///   embed. A new table and a new embed are typed above them, then removed again (undo): every
 ///   block that was there must keep the very view it had, showing what it showed, as tall as
 ///   the line it sits on (`BITCHECK blockviews:`).
+/// - `-BitShow layoutrepair[:off] -BitPage long`: the 20,000-word note, laid out whole. A change
+///   from elsewhere is applied that touches a line near the top and one near the end (so the
+///   lines between are restyled, most of them off screen). Then the page is scrolled top to
+///   bottom: its height must not change on the way (`BITCHECK layoutrepair:`). `:off` is the
+///   same without the repair, for the count before.
 extension LaunchHooks {
     static func showRender(_ what: String, in wc: MainWindowController) -> Bool {
         switch what {
@@ -56,6 +61,8 @@ extension LaunchHooks {
             Task { @MainActor in await OverlayLagCheck.run(wc) }
         case "blockviews":
             Task { @MainActor in await BlockViewsCheck.run(wc) }
+        case "layoutrepair", "layoutrepair:off":
+            Task { @MainActor in await LayoutRepairCheck.run(wc, repairs: what == "layoutrepair") }
         default: return false
         }
         return true
@@ -64,7 +71,7 @@ extension LaunchHooks {
 
 @MainActor
 enum RenderChecks {
-    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll", "overlaylag", "blockviews"]
+    static let names: Set<String> = ["reveal", "reveal:long", "reveal:short", "reveal:keys", "reveal:small", "embedswitch", "blockheights", "decode", "decode:scroll", "overlaylag", "blockviews", "layoutrepair", "layoutrepair:off"]
 
     /// Lets layout and display run for a while, as the run loop would.
     static func settle(_ wc: MainWindowController, _ ms: Int = 400) async { await pause(ms) }
@@ -652,6 +659,64 @@ enum BlockViewsCheck {
         let same = switched.first.map { $0.object == before.first?.object && $0.shows == "table" && abs($0.off) < 0.5 } ?? false
         benchLog("BITCHECK blockviews: the first embed switched to its table: \(show(switched)); still its own pane \(same ? "ok" : "WRONG")")
         benchLog("BITCHECK blockviews: \(kept && restored && same && RenderChecks.reaches(tv) ? "PASS" : "FAIL")")
+        RenderChecks.finish(wc)
+    }
+}
+
+@MainActor
+enum LayoutRepairCheck {
+    static func run(_ wc: MainWindowController, repairs: Bool) async {
+        FullLayoutScheduler.repairs = repairs
+        let tv = wc.editor.textView
+        let scroll = wc.editor.scrollView
+        // The first whole-document layout.
+        for _ in 0..<100 where !tv.fullLayout.isComplete { await RenderChecks.pause(100) }
+        await RenderChecks.pause(300)
+        let exact = tv.frame.height
+        let text = tv.string as NSString
+        guard text.length > 20_000 else { benchLog("BITCHECK layoutrepair: open the long note (-BitPage long)"); return RenderChecks.finish(wc) }
+        // One letter changed near the top and one near the end: same lengths, same wrapping, so the true height is the same.
+        func letter(near fraction: Double) -> Int? {
+            var i = Int(Double(text.length) * fraction)
+            while i + 2 < text.length {
+                let a = text.character(at: i), b = text.character(at: i + 1), c = text.character(at: i + 2)
+                if (97...122).contains(a), (97...122).contains(b), (97...122).contains(c) { return i + 1 }
+                i += 1
+            }
+            return nil
+        }
+        guard let first = letter(near: 0.04), let second = letter(near: 0.96) else { return RenderChecks.finish(wc) }
+        let changed = NSMutableString(string: text)
+        for at in [first, second] {
+            let ch = text.character(at: at)
+            changed.replaceCharacters(in: NSRange(location: at, length: 1), with: String(UnicodeScalar(ch == 110 ? 117 : 110)!))   // n, or u for an n: the same width class
+        }
+        let restyles = tv.stats.restyledLines
+        tv.applyExternalText(changed as String)
+        await RenderChecks.pause(150)
+        let rightAfter = tv.frame.height
+        // Time for the repair (or for nothing, when it is off).
+        await RenderChecks.pause(2500)
+        let settled = tv.frame.height
+        benchLog("BITCHECK layoutrepair: \(repairs ? "with" : "without") the repair: \(tv.stats.restyledLines - restyles) lines restyled by the change; "
+                 + "height \(Int(exact)) before, \(Int(rightAfter)) right after, \(Int(settled)) settled; repairs done \(tv.fullLayout.repairsDone)")
+        // Top to bottom, as the scroll bench does.
+        let clip = scroll.contentView
+        var changes = 0, largest: CGFloat = 0, last = tv.frame.height, y: CGFloat = 0
+        while true {
+            let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+            guard y < maxY else { break }
+            y = min(maxY, y + 400)
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            wc.window?.layoutIfNeeded()
+            wc.window?.displayIfNeeded()
+            let h = tv.frame.height
+            if abs(h - last) > 0.5 { changes += 1; largest = max(largest, abs(h - last)) }
+            last = h
+        }
+        let ok = changes == 0 && abs(last - exact) < 1
+        benchLog("BITCHECK layoutrepair: scrolled to the end: \(changes) height changes (largest \(Int(largest)) pt), height \(Int(last)) at the end against \(Int(exact)) \(ok ? "PASS" : "FAIL")")
         RenderChecks.finish(wc)
     }
 }

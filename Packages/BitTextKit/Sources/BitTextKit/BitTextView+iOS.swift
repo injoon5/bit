@@ -46,8 +46,8 @@ public final class BitTextView: UITextView {
     var isLoading = false
     var isSnapping = false
     var overlayLayoutPending = false
-    /// Measured heights of `bit-view` embeds (plus padding), by `EmbedBlock.key`.
-    var embedHeights: [String: CGFloat] = [:]
+    /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
+    var embedHeights: [Int: CGFloat] = [:]
     private let proxy = DelegateProxy()
     private let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
@@ -260,6 +260,7 @@ public final class BitTextView: UITextView {
     // MARK: - Tables (D8)
 
     private var tableGrids: [BitTableGrid] = []
+    private var tableGridIDs: [Int?] = []
     /// Set while a table cell field resigns (see `BitTableGrid.onFieldResigning`, M4-1).
     private var refusesFocus = false
 
@@ -267,22 +268,37 @@ public final class BitTextView: UITextView {
         refusesFocus ? false : super.becomeFirstResponder()
     }
 
+    /// A grid over each table's reserved line. A grid stays with its table (by the block's
+    /// number): a table added above one being edited doesn't hand its grid another table.
     private func layoutTables() {
         let tables = engine.tables
-        while tableGrids.count > tables.count { tableGrids.removeLast().removeFromSuperview() }
-        guard !tables.isEmpty, textLayoutManager != nil else { return }
+        guard textLayoutManager != nil else { return }
+        let ids = tables.map { engine.blockID(at: $0.range.lowerBound) }
+        let kept = pair(ids, with: zip(tableGridIDs, tableGrids).map { (id: $0, view: $1) }) { _, _ in true }
+        var grids: [BitTableGrid] = []
         for (n, block) in tables.enumerated() {
-            let grid: BitTableGrid
-            if n < tableGrids.count {
-                grid = tableGrids[n]
+            if let grid = kept[n] {
                 grid.update(table: block.table, theme: engine.theme)
+                grids.append(grid)
             } else {
-                grid = BitTableGrid(table: block.table, theme: engine.theme)
+                let grid = BitTableGrid(table: block.table, theme: engine.theme)
                 addSubview(grid)
-                tableGrids.append(grid)
+                grids.append(grid)
             }
-            grid.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
-            grid.onDelete = { [weak self] in self?.deleteTable(at: n) }
+        }
+        for old in tableGrids where !grids.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        tableGrids = grids
+        tableGridIDs = ids
+        for (n, block) in tables.enumerated() {
+            let grid = grids[n]
+            grid.onChange = { [weak self, weak grid] t in
+                guard let self, let grid, let n = self.tableGrids.firstIndex(where: { $0 === grid }) else { return }
+                self.replaceTable(at: n, with: t)
+            }
+            grid.onDelete = { [weak self, weak grid] in
+                guard let self, let grid, let n = self.tableGrids.firstIndex(where: { $0 === grid }) else { return }
+                self.deleteTable(at: n)
+            }
             grid.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
             grid.onReveal = { [weak self, weak grid] rect in
                 guard let self, let grid else { return }
@@ -291,11 +307,15 @@ public final class BitTextView: UITextView {
             grid.onEdit = { [weak self, weak grid] in
                 guard let self, let grid else { return }
                 // The grid's table, not `block.table`: a cell edit may have just landed.
-                self.callbacks.editTable?(grid.table) { [weak self] t in self?.replaceTable(at: n, with: t) }
+                self.callbacks.editTable?(grid.table) { [weak self, weak grid] t in
+                    guard let self, let grid, let n = self.tableGrids.firstIndex(where: { $0 === grid }) else { return }
+                    self.replaceTable(at: n, with: t)
+                }
             }
+            // As tall as the line it sits on, read from the line.
             guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
-            let frame = CGRect(x: 0, y: textContainerInset.top + f.minY, width: bounds.width,
-                               height: engine.theme.tableHeight(rows: block.table.rows.count))
+            let height = engine.reservedHeight(at: block.range.lowerBound) ?? engine.theme.tableHeight(rows: block.table.rows.count)
+            let frame = CGRect(x: 0, y: textContainerInset.top + f.minY, width: bounds.width, height: height)
             if grid.frame != frame { grid.frame = frame }
             grid.margins = (textContainerInset.left, textContainerInset.right)
         }
@@ -344,36 +364,71 @@ public final class BitTextView: UITextView {
     /// `bit-view` block, and its height at a width.
     public var makeEmbed: ((_ collectionId: String, _ view: String?) -> UIView & EmbedView)?
     private var embedViews: [UIView & EmbedView] = []
+    private var embedViewIDs: [Int?] = []
+    private var isSyncingEmbeds = false
 
-    private func layoutEmbeds() {
+    /// A view for every `bit-view` block, each measured at the column's width as it is now. A
+    /// view stays with its block (by the block's number) while the block shows the same view.
+    /// Runs right after a restyle (a block that changed its view reserves the new view's
+    /// height before the next frame) and before the views are placed. It sets no frames.
+    func syncEmbeds() {
+        guard !isSyncingEmbeds else { return }
+        isSyncingEmbeds = true
+        defer { isSyncingEmbeds = false }
         let blocks = engine.embeds
-        while embedViews.count > blocks.count { embedViews.removeLast().removeFromSuperview() }
-        guard !blocks.isEmpty, let make = makeEmbed, textLayoutManager != nil else { return }
-        let width = columnWidth
+        guard let make = makeEmbed, textLayoutManager != nil else { return }
+        let ids = blocks.map { engine.blockID(at: $0.range.lowerBound) }
+        let existing: [(id: Int?, view: UIView & EmbedView)] = zip(embedViewIDs, embedViews).map { (id: $0, view: $1) }
+        var unused = existing
+        var views: [UIView & EmbedView] = []
         for (n, block) in blocks.enumerated() {
-            let key = block.key
-            let v: UIView & EmbedView
-            if n < embedViews.count, embedViews[n].embedKey == key { v = embedViews[n] } else {
-                v = make(block.collectionId, block.view)
-                if n < embedViews.count { embedViews[n].removeFromSuperview(); embedViews[n] = v } else { embedViews.append(v) }
+            // Its own view (same number, still the same collection and view), else one nobody's number claims.
+            let k = unused.firstIndex { $0.id != nil && $0.id == ids[n] && $0.view.embedKey == block.key }
+                ?? unused.firstIndex { v in v.view.embedKey == block.key && !ids.contains(where: { $0 != nil && $0 == v.id }) }
+            if let k { views.append(unused.remove(at: k).view) } else {
+                let v = make(block.collectionId, block.view)
                 addSubview(v)
+                views.append(v)
             }
+        }
+        for old in embedViews where !views.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        embedViews = views
+        embedViewIDs = ids
+        embedHeights = embedHeights.filter { ids.contains($0.key) }
+        for v in views {
+            // The block and the width are found when it measures: after a rotation or an edit above, the old ones are wrong.
             v.onHeightChange = { [weak self, weak v] in
-                guard let self, let v else { return }
-                self.embedMeasured(key, height: v.fittingHeight(width: width))
+                guard let self, let v, let n = self.embedViews.firstIndex(where: { $0 === v }), n < self.embedViewIDs.count,
+                      let id = self.embedViewIDs[n] else { return }
+                self.embedMeasured(id, height: v.fittingHeight(width: self.columnWidth))
             }
             v.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
-            v.onChangeView = { [weak self] view in self?.rewriteEmbed(at: n, view: view) }
-            v.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            v.onChangeView = { [weak self, weak v] view in
+                guard let self, let v, let n = self.embedViews.firstIndex(where: { $0 === v }) else { return }
+                self.rewriteEmbed(at: n, view: view)
+            }
+            v.onRemove = { [weak self, weak v] in
+                guard let self, let v, let n = self.embedViews.firstIndex(where: { $0 === v }) else { return }
+                self.removeEmbed(at: n)
+            }
             v.onReveal = { [weak self, weak v] rect in
                 guard let self, let v else { return }
                 self.scrollRectToVisible(v.convert(rect, to: self), animated: true)
             }
-            if embedHeights[key] == nil { v.onHeightChange?() }
+            // The text's margins first: a list measures its rows inside them.
+            v.sideMargins = (textContainerInset.left, textContainerInset.right)
+            v.onHeightChange?()
+        }
+    }
+
+    private func layoutEmbeds() {
+        syncEmbeds()
+        let blocks = engine.embeds
+        guard !blocks.isEmpty, textLayoutManager != nil else { return }
+        for (n, block) in blocks.enumerated() where n < embedViews.count {
             // Edge to edge; the view lines its content up with the text itself.
             guard let frame = embedFrame(block, x: 0, width: bounds.width) else { continue }
-            if v.frame != frame { v.frame = frame }
-            v.sideMargins = (textContainerInset.left, textContainerInset.right)
+            if embedViews[n].frame != frame { embedViews[n].frame = frame }
         }
     }
 
@@ -1214,6 +1269,11 @@ public final class BitTextView: UITextView {
     var isEditingText: Bool { isFirstResponder }
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
+
+    /// Draws these lines' fragments again without laying them out. Not yet on iPhone: UIKit
+    /// keeps each fragment in a view of its own too, but which call makes one draw again
+    /// hasn't been verified there, so the engine restyles instead (as it always did).
+    func redrawFragments(in range: Range<Int>) -> Bool { false }
 
     /// With no text, the caret takes the view's own font: give it the title's.
     func matchEmptyCaret(_ attributes: [NSAttributedString.Key: Any]) {

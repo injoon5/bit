@@ -30,6 +30,13 @@ import UIKit
     /// Called after a restyle that may have moved what the view lays over the
     /// text (tables, `bit-view` embeds, the title accessory): their frames are stale.
     var onOverlaysChanged: (() -> Void)?
+    /// Called after lines were restyled, with the range of text they cover: TextKit has thrown
+    /// their layout away, and lays out again only what is in the viewport.
+    var onLayoutInvalidated: ((Range<Int>) -> Void)?
+    /// Asks the view to draw the lines in this range again, with nothing about their
+    /// attributes or layout changed (an image decoded, a step of its fade). False when the
+    /// view can't: then the lines are restyled, which lays them out again too.
+    var onRedraw: ((Range<Int>) -> Bool)?
 
     /// Counters for the M0/M1 measurements.
     @_spi(Checks) public struct Stats: Sendable {
@@ -57,8 +64,7 @@ import UIKit
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
-        layoutDelegate = BitTextLayoutDelegate(attachmentWidth: PageWidth.standard.columnWidth,
-                                               attachmentMaxHeight: EditorMetrics.attachmentMaxHeight(bodySize: theme.bodySize))
+        layoutDelegate = BitTextLayoutDelegate()
         self.document = MarkdownDocument(text: storage.string as NSString)
         super.init()
         storage.delegate = self
@@ -71,7 +77,6 @@ import UIKit
         set {
             guard newValue != styler.theme else { return }
             styler.theme = newValue
-            layoutDelegate.attachmentMaxHeight = attachmentMaxHeight
             restyleAll(selection: styledSelection)
         }
     }
@@ -89,7 +94,7 @@ import UIKit
     /// Restyles lines whose look changed without a text change (spelling marks).
     func restyleLines(_ indices: [Int]) {
         guard !indices.isEmpty, !isComposing() else { return }
-        for i in indices { restyle(lines: i..<(i + 1), selection: styledSelection) }
+        restyle(IndexSet(indices), selection: styledSelection)
     }
 
     private func restyleAll(selection: Range<Int>?) {
@@ -128,7 +133,8 @@ import UIKit
             }
         }
         dirty = nil
-        lines.formUnion(takeArrivals())
+        let arrivals = takeArrivals()
+        lines.formUnion(arrivals)
         let previousSelection = styledSelection
         styledSelection = sel
         // A table, an embed, display math and an attachment run restyle as a
@@ -144,16 +150,38 @@ import UIKit
         }
         lastTableCount = index.tables.count
         guard !lines.isEmpty else { return }
+        // A caret that only moved: if it reveals and hides nothing, the lines look the same.
+        if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
         fade?.cancel()
-        for range in lines.rangeView {
-            restyle(lines: range, selection: sel)
-        }
+        restyle(lines, selection: sel)
         let now = revealedMarkers(for: sel)
         if !textChanged && !MarkerFade.reduceMotion {
             let fresh = now.filter { revealed[$0.key] == nil }
             if !fresh.isEmpty { startFade(fresh) }
         }
         revealed = now
+    }
+
+    /// Whether a selection change (no text change) leaves every line it touches looking the
+    /// same: no marker shows or hides, no block shows or hides its source, and no line among
+    /// them is one whose look follows the caret without a marker (a `---` rule, a footnote
+    /// mark). Then the restyle, and the layout it would cause, is skipped: most caret moves
+    /// through prose.
+    private func selectionChangesNothing(from old: Range<Int>?, to new: Range<Int>?, lines: IndexSet) -> Bool {
+        guard revealedAttachments(old) == revealedAttachments(new), revealedMath(old) == revealedMath(new),
+              revealedMarkers(for: old) == revealedMarkers(for: new) else { return false }
+        let text = storage.string as NSString
+        for i in lines where i < document.lines.count {
+            let line = document.lines[i]
+            switch line.style.block {
+            case .paragraph, .heading, .bullet, .ordered, .task, .quote, .blank, .code, .codeFence: break
+            default: return false
+            }
+            guard line.length > 0 else { continue }
+            let s = text.substring(with: NSRange(location: line.start, length: line.length))
+            if s.contains("[^") || Dialect.isRule(s) { return false }
+        }
+        return true
     }
 
     /// Attributes for text typed at `caret` (also used for marked text).
@@ -331,8 +359,77 @@ import UIKit
     var tables: [TableBlock] { blocks.tables }
     var embeds: [EmbedBlock] { blocks.embeds }
 
-    /// The view's height for a block (set by the text view, which owns the views).
-    var embedHeight: ((EmbedBlock) -> CGFloat)?
+    /// The height of the view over an embed, by the block's number (set by the text view,
+    /// which owns the views).
+    var embedHeight: ((Int) -> CGFloat)?
+
+    // MARK: - A block's own geometry, read back from its styled line
+
+    private var nextBlockID = 1
+
+    /// The number of the table or embed whose first line starts at `location`, once it is
+    /// styled. It is an attribute on that line, so it moves with the text: edits above the
+    /// block don't change it, and a rewrite of the block's own text keeps it (new text takes
+    /// the attributes of the first character it replaces).
+    func blockID(at location: Int) -> Int? {
+        guard location < storage.length else { return nil }
+        return storage.attribute(.bitBlockID, at: location, effectiveRange: nil) as? Int
+    }
+
+    /// The block's number for styling: the one its line has, or a new one. A number another
+    /// block styled earlier in the page already has is not taken twice (text put back by an
+    /// undo can come with a neighbor's attributes).
+    private func blockIDForStyling(at location: Int, taken: (Int) -> Bool) -> Int {
+        if let id = blockID(at: location), !taken(id) { return id }
+        nextBlockID += 1
+        return nextBlockID
+    }
+
+    /// The height the line that starts at `location` reserves, as it is styled now (a table's,
+    /// an embed's, an attachment run's, a formula's). The view over a block is as tall as its
+    /// line by reading this: one number, not two that should agree.
+    func reservedHeight(at location: Int) -> CGFloat? {
+        guard location < storage.length,
+              let style = storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle,
+              style.minimumLineHeight > 0, style.minimumLineHeight == style.maximumLineHeight else { return nil }
+        return style.minimumLineHeight
+    }
+
+    /// Whether an attachment run stays drawn while the caret is in it and its source shows:
+    /// under its last source line, in room that line's fragment reserves. Then putting the
+    /// caret on an image moves the page by one line, not by the image's height. (The Mac;
+    /// the iPhone until it has been seen there.)
+    var keepsRevealedBlocks = false
+
+    /// An attachment run as it is drawn now: its record, the start of the line whose
+    /// fragment draws it, and whether it is drawn under that line's text (its source shows)
+    /// or over the line (its source is hidden). Nil when it isn't drawn.
+    struct DrawnRun {
+        var drawing: AttachmentDrawing
+        var location: Int
+        var below: Bool
+    }
+
+    func drawn(_ run: AttachmentRun) -> DrawnRun? {
+        guard run.range.lowerBound < storage.length else { return nil }
+        if let d = storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? AttachmentDrawing {
+            return DrawnRun(drawing: d, location: run.range.lowerBound, below: false)
+        }
+        guard run.lines.upperBound - 1 < document.lines.count else { return nil }
+        let last = document.lines[run.lines.upperBound - 1].start
+        guard last < storage.length, let d = storage.attribute(.bitAttachmentsBelow, at: last, effectiveRange: nil) as? AttachmentDrawing else { return nil }
+        return DrawnRun(drawing: d, location: last, below: true)
+    }
+
+    /// The run a revealed line keeps drawn under itself: the last source line of the run the caret is in.
+    private func revealedBelow(line i: Int, selection: Range<Int>?) -> AttachmentDrawing? {
+        guard keepsRevealedBlocks, case .attachments(let n)? = blocks.block(ofLine: i), revealedAttachments(selection) == .attachments(n) else { return nil }
+        let run = blocks.attachments[n]
+        guard i == run.lines.upperBound - 1 else { return nil }
+        let layout = layout(of: run)
+        requestDecodes(for: run, rects: layout.rects)
+        return AttachmentDrawing(sources: run.sources, widths: run.widths, rects: layout.rects, height: layout.height)
+    }
 
     private var lastShown: [Range<Int>] = []
     private var lastTableCount = 0
@@ -396,7 +493,7 @@ import UIKit
         guard !isComposing() else { embedsChanged = true; return }
         var lines = IndexSet()
         for b in embeds { lines.insert(integersIn: b.lines) }
-        for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
+        restyle(lines, selection: styledSelection)
     }
 
     // MARK: - Display math (M3)
@@ -414,7 +511,6 @@ import UIKit
     /// The text column's width (set by the view); attachment blocks size to it.
     var containerWidth: CGFloat = PageWidth.standard.columnWidth {
         didSet {
-            layoutDelegate.attachmentWidth = containerWidth
             if abs(containerWidth - oldValue) > 0.5, !blocks.attachments.isEmpty { restyleAttachments() }
         }
     }
@@ -435,24 +531,33 @@ import UIKit
         var lines = IndexSet()
         // Captions too: they center under their image, which sizes to the column.
         for (n, _) in blocks.attachments.enumerated() { lines.insert(integersIn: blocks.lines(of: .attachments(n))) }
-        for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
+        restyle(lines, selection: styledSelection)
     }
 
-    /// Where each attachment of a run goes (its first line fragment's coordinates), and the run's height.
-    func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
+    /// Lays a run out for the column as it is now: where each attachment goes (its first
+    /// line fragment's coordinates), and the run's height. Only styling calls this; what is
+    /// on screen is read back with `drawn(_:)`.
+    private func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
         AttachmentLayout.layout(run.sources.map { Attachments.describe($0) }, widths: run.widths, width: containerWidth, maxHeight: attachmentMaxHeight)
     }
 
-    /// The attachment under a point in the run's first line fragment coordinates, if any.
-    func attachment(in run: AttachmentRun, at point: CGPoint) -> String? {
-        layout(of: run).rects.firstIndex { $0.contains(point) }.map { run.sources[$0] }
+    /// Each image decoded for the size it's drawn at (a gallery cell is small).
+    private func requestDecodes(for run: AttachmentRun, rects: [CGRect]) {
+        for (k, src) in run.sources.enumerated() where k < rects.count && Attachments.describe(src).kind == .image {
+            Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(rects[k].width, rects[k].height)))
+        }
+    }
+
+    /// The attachment under a point in the run's own coordinates (where its rects are), if any.
+    func attachment(in drawing: AttachmentDrawing, at point: CGPoint) -> String? {
+        drawing.rects.firstIndex { $0.contains(point) }.flatMap { $0 < drawing.sources.count ? drawing.sources[$0] : nil }
     }
 
     /// How far a caption line's image ends short of the column's right edge
     /// (a caption centers under its image; a gallery fills the column).
     private func captionTail(line i: Int) -> CGFloat {
         guard let run = blocks.attachments.first(where: { $0.caption == i }), run.sources.count == 1,
-              revealedAttachments(styledSelection).map({ blocks.lines(of: $0).contains(i) }) != true,
+              keepsRevealedBlocks || revealedAttachments(styledSelection).map({ blocks.lines(of: $0).contains(i) }) != true,
               let r = layout(of: run).rects.first else { return 0 }
         return max(0, containerWidth - r.maxX)
     }
@@ -465,11 +570,13 @@ import UIKit
         switch index.block(ofLine: i) {
         case .table(let n)?:
             let block = index.tables[n]
-            return i == block.lines.lowerBound ? .overlay(height: theme.tableHeight(rows: block.table.rows.count)) : .overlayRest
+            guard i == block.lines.lowerBound else { return .overlayRest }
+            return .overlay(height: theme.tableHeight(rows: block.table.rows.count), id: idForStyling(block.range.lowerBound, index))
         case .embed(let n)?:
             let block = index.embeds[n]
-            return i == block.lines.lowerBound
-                ? .overlay(height: max(EditorMetrics.embedMinHeight, embedHeight?(block) ?? EditorMetrics.embedDefaultHeight)) : .overlayRest
+            guard i == block.lines.lowerBound else { return .overlayRest }
+            let id = idForStyling(block.range.lowerBound, index)
+            return .overlay(height: max(EditorMetrics.embedMinHeight, embedHeight?(id) ?? EditorMetrics.embedDefaultHeight), id: id)
         case .math(let n)?:
             guard revealedMath(selection) != .math(n) else { return nil }
             let b = index.math[n]
@@ -480,16 +587,20 @@ import UIKit
             guard revealedAttachments(selection) != .attachments(n) else { return nil }
             let run = index.attachments[n]
             guard i == run.lines.lowerBound else { return .collapsed }
-            let infos = run.sources.map { Attachments.describe($0) }
             let layout = layout(of: run)
-            // Each image decoded for the size it's drawn at (a gallery cell is small).
-            for (k, (src, info)) in zip(run.sources, infos).enumerated() where info.kind == .image {
-                let r = layout.rects[k]
-                Attachments.request(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
-            }
-            return .attachments(AttachmentDrawing(sources: run.sources, widths: run.widths), height: layout.height)
+            requestDecodes(for: run, rects: layout.rects)
+            return .attachments(AttachmentDrawing(sources: run.sources, widths: run.widths, rects: layout.rects, height: layout.height),
+                                height: layout.height)
         case nil:
             return nil
+        }
+    }
+
+    /// The number for the block at `location` while styling it: its own, unless a block
+    /// before it in the page carries the same one.
+    private func idForStyling(_ location: Int, _ index: BlockIndex) -> Int {
+        blockIDForStyling(at: location) { id in
+            (index.tables.map(\.range.lowerBound) + index.embeds.map(\.range.lowerBound)).contains { $0 < location && blockID(at: $0) == id }
         }
     }
 
@@ -562,18 +673,21 @@ import UIKit
 
     // MARK: - Images and formulas arriving
 
-    /// An image was decoded: restyle the lines that show it.
+    /// An image arrived (decoded, or its file landed): the lines that show it draw again. If
+    /// its skeleton was on screen, it fades in over it (0.2 s), in place. The fade's progress
+    /// is read off the clock (`Attachments.fadeFraction`), and this only asks for the frames.
     private func observeAttachments() {
         attachmentObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
             MainActor.assumeIsolated {
                 guard let self, let src else { return }
+                _ = Attachments.beginFade(src)
+                if MarkerFade.reduceMotion { Attachments.endFade(src) }
                 self.refresh(source: src)
-                // It replaced a skeleton on screen: fade it in over the skeleton (the line keeps its height).
-                guard Attachments.beginFade(src), !MarkerFade.reduceMotion else { Attachments.setFade(src, 1); return }
-                let fade = MarkerFade(duration: Attachments.fadeDuration) { [weak self] fraction in
-                    guard let self else { Attachments.setFade(src, 1); return false }
-                    Attachments.setFade(src, fraction)
+                // Fading (begun here, or by another editor that shows the same image): draw until it's done.
+                guard Attachments.isFading(src), self.shows(src) else { return }
+                let fade = MarkerFade(duration: Attachments.fadeDuration + 0.02) { [weak self] fraction in
+                    guard let self else { return false }
                     self.refresh(source: src)
                     if fraction >= 1 { self.imageFades[src] = nil }
                     return true
@@ -586,6 +700,8 @@ import UIKit
     }
     private var attachmentObserver: NSObjectProtocol?
     private var imageFades: [String: MarkerFade] = [:]
+
+    private func shows(_ src: String) -> Bool { blocks.attachments.contains { $0.sources.contains(src) } }
 
     /// A formula was rendered: restyle the lines that show it.
     private func observeMath() {
@@ -600,10 +716,24 @@ import UIKit
     }
     private var mathObserver: NSObjectProtocol?
 
+    /// The runs that show `src` draw again. A run whose size didn't change (a decode, a fade
+    /// step) is only drawn again; one whose size did (a file that landed has its real shape
+    /// now), or a view that can't redraw a fragment, is restyled, which lays it out again.
     private func refresh(source src: String) {
-        guard !isComposing() else { arrivedSources.insert(src); return }
-        // A decode that arrived changes the drawing, not the size: the caption under it stays as styled.
-        for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
+        for b in blocks.attachments where b.sources.contains(src) {
+            // Not drawn (it shows as its source, and this editor doesn't keep it under that): nothing to do.
+            guard let drawn = drawn(b) else { continue }
+            let layout = layout(of: b)
+            requestDecodes(for: b, rects: layout.rects)
+            // The same shape as it is drawn with: only the pixels changed.
+            let same = drawn.drawing.rects == layout.rects && abs(drawn.drawing.height - layout.height) < 0.5
+            if same, onRedraw?(drawn.location..<max(drawn.location + 1, b.range.upperBound)) == true { continue }
+            // A restyle waits for the commit while composing (a redraw doesn't need to).
+            guard !isComposing() else { arrivedSources.insert(src); continue }
+            // The caption under it stays as styled unless the shape changed (it centers under the image).
+            let lines = same ? b.lines : blocks.lines(of: .attachments(blocks.attachments.firstIndex(of: b) ?? 0))
+            restyle(lines: lines, selection: styledSelection)
+        }
     }
 
     private func lines(showing latex: String) -> IndexSet {
@@ -647,21 +777,33 @@ import UIKit
     }
 
     private func restyle(lines: Range<Int>, selection: Range<Int>?) {
+        restyle(IndexSet(integersIn: lines), selection: selection)
+    }
+
+    /// Restyles these lines in one editing transaction: TextKit lays out once for all of
+    /// them, not once per run of lines.
+    private func restyle(_ lines: IndexSet, selection: Range<Int>?) {
         guard !lines.isEmpty else { return }
         if isComposing() { stats.restylesWhileComposing += 1 }   // must stay 0
         var touchedOverlay = false
         let index = blocks
+        layoutDelegate.hasRunBelow = keepsRevealedBlocks && revealedAttachments(selection) != nil
         storage.beginEditing()
         for i in lines where i < document.lines.count {
             if index.isOverlay(line: i) { touchedOverlay = true }
             let line = document.lines[i]
             styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
-                         captionTail: line.style.isCaption ? captionTail(line: i) : 0)
+                         captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection))
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }
         stats.restyles += 1
         stats.restyledLines += lines.count
+        if let first = lines.first, let last = lines.last, first < document.lines.count {
+            // And the line after them: TextKit drops the layout of the paragraph that follows an edited one too.
+            let through = min(last + 1, document.lines.count - 1)
+            onLayoutInvalidated?(document.lines[first].start..<document.lines[through].fullEnd)
+        }
     }
 
     // MARK: - Marker fade
@@ -770,6 +912,8 @@ final class MarkerFade {
         timer?.invalidate()
         timer = nil
     }
+
+    isolated deinit { timer?.invalidate() }
 
     private func tick() {
         let t = min(1, (CACurrentMediaTime() - startTime) / duration)

@@ -12,7 +12,8 @@ import UIKit
 /// at the same moments. The few platform calls this needs are the shims at
 /// the end of each platform file: `textSelection`, `textOrigin`,
 /// `columnWidth`, `isEditingText`, `hasComposition`, `focusText()`,
-/// `apply(_:)`, `replaceBlock(_:with:actionName:)` and `matchEmptyCaret(_:)`.
+/// `apply(_:)`, `replaceBlock(_:with:actionName:)`, `matchEmptyCaret(_:)` and
+/// `redrawFragments(in:)`.
 extension BitTextView {
 
     // MARK: - Setup
@@ -37,8 +38,14 @@ extension BitTextView {
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }
         }
-        engine.onOverlaysChanged = { [unowned self] in setNeedsOverlayLayout() }
-        engine.embedHeight = { [unowned self] block in embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight }
+        engine.onOverlaysChanged = { [unowned self] in
+            // Embeds measure now, so the block's line is right in the frame that shows the change.
+            syncEmbeds()
+            setNeedsOverlayLayout()
+        }
+        engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
+        engine.onLayoutInvalidated = { [unowned self] range in layoutInvalidated(range) }
+        engine.embedHeight = { [unowned self] id in embedHeights[id] ?? EditorMetrics.embedDefaultHeight }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -121,15 +128,20 @@ extension BitTextView {
     /// Where an attachment is drawn, in view coordinates (Quick Look zooms from it).
     public func attachmentRect(_ src: String) -> CGRect? {
         for run in engine.attachmentRuns {
-            guard let i = run.sources.firstIndex(of: src),
-                  engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let rects = engine.layout(of: run).rects
-            guard rects.indices.contains(i) else { return nil }
-            let origin = textOrigin
-            return rects[i].offsetBy(dx: origin.x, dy: origin.y + f.minY)
+            guard let i = run.sources.firstIndex(of: src), let (origin, drawing) = drawnOrigin(of: run) else { continue }
+            guard drawing.rects.indices.contains(i) else { return nil }
+            return drawing.rects[i].offsetBy(dx: origin.x, dy: origin.y)
         }
         return nil
+    }
+
+    /// Where a run is drawn right now: the origin of its rects in view coordinates, and its
+    /// record. Over its first line when its source is hidden; under its last source line
+    /// when the caret is in it (where the editor keeps it drawn). Nil when it isn't drawn.
+    func drawnOrigin(of run: EditorEngine.AttachmentRun) -> (origin: CGPoint, drawing: AttachmentDrawing)? {
+        guard let drawn = engine.drawn(run), let f = fragmentFrame(at: drawn.location) else { return nil }
+        let origin = textOrigin
+        return (CGPoint(x: origin.x, y: origin.y + (drawn.below ? f.maxY - drawn.drawing.height : f.minY)), drawn.drawing)
     }
 
     /// Focuses the text with the caret at the end of line `n` (the last line
@@ -157,6 +169,20 @@ extension BitTextView {
     @_spi(Checks) public var tables: [TableBlock] { engine.tables }
     @_spi(Checks) public func emptyLineCaretHeight(at caret: Int) -> CGFloat? { engine.emptyLineCaretHeight(at: caret) }
 
+    // MARK: - Layout stays exact
+
+    /// Lines were restyled. What is in the viewport is laid out again by the viewport's own
+    /// layout; what is outside it would stay an estimate, so the idle layout takes it up again.
+    func layoutInvalidated(_ range: Range<Int>) {
+        guard automaticFullLayout, !isLoading, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        if let viewport = tlm.textViewportLayoutController.viewportRange {
+            let start = cm.offset(from: cm.documentRange.location, to: viewport.location)
+            let end = cm.offset(from: cm.documentRange.location, to: viewport.endLocation)
+            if range.lowerBound >= start, range.upperBound <= end { return }
+        }
+        fullLayout.repair(range, tlm)
+    }
+
     // MARK: - Width
 
     /// A new width rewraps everything: lay it all out again.
@@ -175,14 +201,19 @@ extension BitTextView {
 
     // MARK: - Overlays: the title accessory, embeds and tables
 
-    /// Lays the overlays out on the next turn: laying views out inside
-    /// TextKit's viewport layout re-enters it (M1-13).
+    /// The overlays need placing: not here (inside TextKit's viewport layout, laying views
+    /// out re-enters it, M1-13), but as soon as it is over. On the Mac the layout pass that is
+    /// running, or that the edit behind this has already asked for, moves the views that
+    /// exist to their lines when it ends (`layout()`), so they move in the same frame as the
+    /// lines. The full pass (views made, measured, updated) runs on the next turn, outside
+    /// any layout, on both platforms.
     func setNeedsOverlayLayout() {
         guard !overlayLayoutPending else { return }
         overlayLayoutPending = true
         DispatchQueue.main.async { [weak self] in
-            self?.overlayLayoutPending = false
-            self?.layoutOverlays()
+            guard let self, self.overlayLayoutPending else { return }
+            self.overlayLayoutPending = false
+            self.layoutOverlays()
         }
     }
 
@@ -206,21 +237,41 @@ extension BitTextView {
         if accessory.frame != frame { accessory.frame = frame }
     }
 
-    /// An embed's view measured `height`: its block reserves that plus the
+    /// The view over block `id` measured `height`: its block reserves that plus the
     /// padding, restyled when it changed.
-    func embedMeasured(_ key: String, height: CGFloat) {
+    func embedMeasured(_ id: Int, height: CGFloat) {
         let h = height + 2 * EditorMetrics.embedPadding
-        if abs((embedHeights[key] ?? 0) - h) > 0.5 {
-            embedHeights[key] = h
+        if abs((embedHeights[id] ?? 0) - h) > 0.5 {
+            embedHeights[id] = h
             engine.invalidateEmbeds()
         }
+    }
+
+    /// Pairs the blocks of the page, in order, with the views that already show them: a view
+    /// stays with its block's number (so a block added or removed above doesn't hand every
+    /// view below to a different block); a block without a view of its own takes an unused one
+    /// that `fits` it, or none (the caller makes one). Views left over are not returned.
+    func pair<V: AnyObject>(_ ids: [Int?], with views: [(id: Int?, view: V)], fits: (Int, V) -> Bool) -> [V?] {
+        var unused = views
+        var out = [V?](repeating: nil, count: ids.count)
+        for (n, id) in ids.enumerated() {
+            guard let id, let k = unused.firstIndex(where: { $0.id == id && fits(n, $0.view) }) else { continue }
+            out[n] = unused.remove(at: k).view
+        }
+        for n in ids.indices where out[n] == nil {
+            // An earlier block's own view is never taken: only views whose block is gone or was never numbered.
+            guard let k = unused.firstIndex(where: { v in !ids.contains(where: { $0 != nil && $0 == v.id }) && fits(n, v.view) }) else { continue }
+            out[n] = unused.remove(at: k).view
+        }
+        return out
     }
 
     /// Where an embed's view goes: inside its block's reserved line, between
     /// the padding. The platform picks `x` and `width`.
     func embedFrame(_ block: EditorEngine.EmbedBlock, x: CGFloat, width: CGFloat) -> CGRect? {
+        // As tall as the line it sits on, read from the line: never a second number.
         guard let f = fragmentFrame(at: block.range.lowerBound) else { return nil }
-        let reserved = embedHeights[block.key] ?? EditorMetrics.embedDefaultHeight
+        let reserved = engine.reservedHeight(at: block.range.lowerBound) ?? EditorMetrics.embedDefaultHeight
         return CGRect(x: x, y: textOrigin.y + f.minY + EditorMetrics.embedPadding, width: width,
                       height: max(EditorMetrics.embedMinHeight, reserved - 2 * EditorMetrics.embedPadding))
     }
@@ -281,13 +332,11 @@ extension BitTextView {
 
     /// The attachment (image or file chip) under a point in view coordinates.
     func attachment(at point: CGPoint) -> String? {
-        let origin = textOrigin
         for run in engine.attachmentRuns {
-            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y - f.minY)
-            guard local.y >= 0, local.y <= f.height else { continue }
-            if let src = engine.attachment(in: run, at: local) { return src }
+            guard let (origin, drawing) = drawnOrigin(of: run) else { continue }
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            guard local.y >= 0, local.y <= drawing.height else { continue }
+            if let src = engine.attachment(in: drawing, at: local) { return src }
         }
         return nil
     }

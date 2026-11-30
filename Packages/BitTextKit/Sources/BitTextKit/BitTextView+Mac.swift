@@ -27,8 +27,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var isLoading = false
     var isSnapping = false
     var overlayLayoutPending = false
-    /// Measured heights of `bit-view` embeds (plus padding), by `EmbedBlock.key`.
-    var embedHeights: [String: CGFloat] = [:]
+    /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
+    var embedHeights: [Int: CGFloat] = [:]
     private var isApplyingExternal = false
     /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
@@ -50,6 +50,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         self.engine = engine
         super.init(frame: .zero, textContainer: container)
         wireEngine()
+        // The caret on an image's line shows its source and keeps the image, under it.
+        engine.keepsRevealedBlocks = true
         configure()
         installFallbackGuard()
         delegate = self
@@ -130,6 +132,55 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Debug check callers can sprinkle in (benchmarks call it after every phase).
     @_spi(Checks) public var isOnTextKit2: Bool { textLayoutManager != nil && BitTextView.fallbackCount == 0 }
 
+    // MARK: - Layout checks
+
+    /// What the text's geometry is right now, without laying anything out
+    /// (`-BitShow reveal`): the view's own height against what the text uses,
+    /// how far the viewport reaches into the text, and how many paragraphs have
+    /// layout in it.
+    @_spi(Checks) public struct LayoutReport: Sendable, CustomStringConvertible {
+        public var frameHeight: CGFloat
+        public var visibleMaxY: CGFloat
+        public var usageMaxY: CGFloat
+        public var viewportEnd: Int
+        public var length: Int
+        public var viewportFragments: Int
+        public var lastFragmentMaxY: CGFloat
+        public var description: String {
+            "frame \(Int(frameHeight)) visible to \(Int(visibleMaxY)) usage \(Int(usageMaxY)) viewport to \(viewportEnd)/\(length) "
+                + "fragments \(viewportFragments) last at \(Int(lastFragmentMaxY))"
+        }
+    }
+
+    /// Checks send clicks in-process, where there is no current event: this makes a
+    /// selection change count as a click's (no "keep the caret on screen" pass after it).
+    @_spi(Checks) public var checkActsAsMouse = false
+
+    @_spi(Checks) public var layoutReport: LayoutReport {
+        var r = LayoutReport(frameHeight: frame.height, visibleMaxY: visibleRect.maxY, usageMaxY: 0, viewportEnd: 0,
+                             length: (string as NSString).length, viewportFragments: 0, lastFragmentMaxY: 0)
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return r }
+        r.usageMaxY = tlm.usageBoundsForTextContainer.maxY
+        guard let viewport = tlm.textViewportLayoutController.viewportRange else { return r }
+        r.viewportEnd = cm.offset(from: cm.documentRange.location, to: viewport.endLocation)
+        tlm.enumerateTextLayoutFragments(from: viewport.location, options: []) { f in
+            guard f.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else { return false }
+            r.viewportFragments += 1
+            r.lastFragmentMaxY = f.layoutFragmentFrame.maxY
+            return true
+        }
+        return r
+    }
+
+    /// How often fragments drew (all, and those that drew attachments) and how often the viewport was laid out.
+    @_spi(Checks) public static var drawCounts: (all: Int, attachments: Int) { (BitLayoutFragment.drawCount, BitLayoutFragment.attachmentDrawCount) }
+    @_spi(Checks) public private(set) var viewportLayouts = 0
+    /// The images whose last drawing was the skeleton (once they have all arrived, none on screen may be among them).
+    @_spi(Checks) public static var skeletonLast: Set<String> { BitLayoutFragment.skeletonLast }
+
+    /// The layout frame of the line that starts at `location` (container coordinates), as it is now.
+    @_spi(Checks) public func lineFrame(at location: Int) -> CGRect? { fragmentFrame(at: location) }
+
     // MARK: - Layout: a centered text column
 
     override public func setFrameSize(_ newSize: NSSize) {
@@ -137,6 +188,104 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         super.setFrameSize(newSize)
         updateColumnInsets()
         if widthChanged { widthDidChange() }
+    }
+
+    // MARK: - Layout: the views AppKit shows the text in keep up with its height
+
+    /// On macOS 27 a text view shows its text in views of its own: one per fragment, inside a
+    /// content view that clips. `layout()` sizes those to the text view first, then lays the
+    /// viewport out, and at the end of that AppKit makes the text view as tall as its text. So
+    /// when the text grew in this pass (the caret left an image, an embed measured itself, a
+    /// paste), the content view kept the old height and everything below it was clipped away:
+    /// laid out, in place, not shown, until something else caused a layout. Laying out once
+    /// more sizes them to the text. (A scroll view's document is never shorter than the
+    /// window, so stock text views don't show this; this view is exactly as tall as its text,
+    /// with the page's footer under it.)
+    override public func layout() {
+        let before = frame.height
+        super.layout()
+        if frame.height > before + 0.5 { super.layout() }
+        // The views over the text (tables, embeds, the properties grid) go to their lines in
+        // the pass that moved the lines, so the frame that shows an edit shows both. (TextKit
+        // has finished its viewport layout by now; inside it, placing views re-entered it.)
+        // Frames only: nothing here may measure a pane or restyle a line. A storage edit inside
+        // a layout pass asks for a layout that the pass then forgets, and the lines it changed
+        // stay without layout (seen: every line under an embed at 0 after an undo). The full pass
+        // (panes made, measured, tables updated) still runs on the next turn, outside any layout.
+        if overlayLayoutPending { placeOverlays() }
+    }
+
+    private var heightAtLastViewportLayout: CGFloat = 0
+
+    // MARK: - Drawing a fragment again without laying it out
+
+    /// Images that arrived while their lines were outside the viewport: their fragments
+    /// draw again when they come into it (AppKit may still hold what they drew before).
+    private var staleSources: Set<String> = []
+
+    /// Draws the fragment of the block that starts at `range` again, with its layout left
+    /// alone: for a decode that arrived or a step of a fade, where nothing changed size.
+    ///
+    /// There is no public call for this on macOS 27. The text view shows each fragment in a
+    /// view of its own (inside a content view AppKit adds), and `setNeedsDisplay` on the text
+    /// view, `invalidateRenderingAttributes` and even `invalidateLayout` leave that view's
+    /// drawing as it was; only marking the fragment's own view draws it again. Those views
+    /// are found by where they are, among the subviews AppKit added. If AppKit ever shows
+    /// fragments another way, none is found, this returns false and the engine restyles the
+    /// lines instead, which is what it did before.
+    func redrawFragments(in range: Range<Int>) -> Bool {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange,
+              let location = cm.location(cm.documentRange.location, offsetBy: range.lowerBound) else { return false }
+        guard viewport.contains(location) else {
+            // Nothing of it is on screen. It draws when it comes into the viewport.
+            if range.lowerBound < engine.storage.length,
+               let drawing = (engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil)
+                              ?? engine.storage.attribute(.bitAttachmentsBelow, at: range.lowerBound, effectiveRange: nil)) as? AttachmentDrawing {
+                staleSources.formUnion(drawing.sources)
+            }
+            return true
+        }
+        guard let frame = fragmentFrame(at: range.lowerBound) else { return false }
+        let views = fragmentViews(showing: frame)
+        views.forEach { $0.needsDisplay = true }
+        return !views.isEmpty
+    }
+
+    /// AppKit's views for the fragment with this layout frame (container coordinates): the
+    /// ones centered on it (a fragment's view is its frame plus the room it may draw over,
+    /// so the neighbors' views overlap it too).
+    private func fragmentViews(showing frame: CGRect) -> [NSView] {
+        let rect = frame.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        var out: [NSView] = []
+        for holder in subviews where String(describing: type(of: holder)).hasPrefix("_NS") {
+            for view in holder.subviews {
+                let f = view.convert(view.bounds, to: self)
+                if f.minY <= rect.minY + 0.5, f.maxY >= rect.maxY - 0.5, abs(f.midY - rect.midY) < 1 { out.append(view) }
+            }
+        }
+        return out
+    }
+
+    /// After a viewport layout: the blocks in it whose image arrived while they were outside draw again.
+    private func redrawStaleFragments() {
+        guard !staleSources.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let viewport = tlm.textViewportLayoutController.viewportRange else { return }
+        for run in engine.attachmentRuns where !staleSources.isDisjoint(with: run.sources) {
+            guard let at = engine.drawn(run)?.location,
+                  let location = cm.location(cm.documentRange.location, offsetBy: at), viewport.contains(location),
+                  let frame = fragmentFrame(at: at) else { continue }
+            fragmentViews(showing: frame).forEach { $0.needsDisplay = true }
+            staleSources.subtract(run.sources)
+        }
+    }
+
+    /// The same when the viewport was laid out outside a layout pass (the idle layout
+    /// finishing, a jump): the next pass sizes the views.
+    private func noteHeightAfterViewportLayout() {
+        let height = frame.height
+        if height > heightAtLastViewportLayout + 0.5 { needsLayout = true }
+        heightAtLastViewportLayout = height
     }
 
     /// The container is exactly the column, centered. The inset leaves room
@@ -215,6 +364,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        viewportLayouts += 1
+        noteHeightAfterViewportLayout()
+        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 
@@ -234,38 +386,92 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         layoutTables()
     }
 
+    /// Moves the views that exist to their lines, as the lines are now. No view is made,
+    /// measured or updated here (see `layout()`); a view whose block isn't the one it was
+    /// paired with is left for the full pass.
+    private func placeOverlays() {
+        layoutTitleAccessory(titleAccessory)
+        placeEmbeds()
+        placeTables()
+    }
+
     // MARK: - Collection views in the text (M4)
 
+    /// The panes over the page's `bit-view` blocks, in block order, and each one's block number.
     private var embedPanes: [MacCollectionPane] = []
+    private var embedPaneIDs: [Int?] = []
+    private var isSyncingEmbeds = false
 
-    private func layoutEmbeds() {
+    /// A pane for every `bit-view` block, showing the block's view, each measured at the
+    /// column's width as it is now. A pane stays with its block (by the block's number), so a
+    /// block added or removed above doesn't hand every pane below to another block. Runs
+    /// right after a restyle (so a block that changed its view reserves the new view's height
+    /// before the next frame) and before the panes are placed. It sets no frames, so it is
+    /// safe outside a layout pass.
+    func syncEmbeds() {
+        guard !isSyncingEmbeds else { return }
+        isSyncingEmbeds = true
+        defer { isSyncingEmbeds = false }
         let blocks = engine.embeds
-        while embedPanes.count > blocks.count { embedPanes.removeLast().removeFromSuperview() }
-        guard !blocks.isEmpty, textLayoutManager != nil else { return }
-        let width = columnWidth
+        guard textLayoutManager != nil else { return }
+        let ids = blocks.map { engine.blockID(at: $0.range.lowerBound) }
+        let kept = pair(ids, with: zip(embedPaneIDs, embedPanes).map { (id: $0, view: $1) }) { n, pane in pane.collectionId == blocks[n].collectionId }
+        var panes: [MacCollectionPane] = []
         for (n, block) in blocks.enumerated() {
-            let pane: MacCollectionPane
-            if n < embedPanes.count, embedPanes[n].collectionId == block.collectionId {
-                pane = embedPanes[n]
-            } else {
-                pane = MacCollectionPane(collectionId: block.collectionId, theme: engine.theme)
-                pane.maxRows = 8
-                if n < embedPanes.count { embedPanes[n].removeFromSuperview(); embedPanes[n] = pane } else { embedPanes.append(pane) }
-                addSubview(pane)
+            if let pane = kept[n] { panes.append(pane); continue }
+            let pane = MacCollectionPane(collectionId: block.collectionId, theme: engine.theme)
+            pane.maxRows = 8
+            addSubview(pane)
+            panes.append(pane)
+        }
+        for old in embedPanes where !panes.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        embedPanes = panes
+        embedPaneIDs = ids
+        embedHeights = embedHeights.filter { ids.contains($0.key) }
+        for (n, block) in blocks.enumerated() {
+            let pane = panes[n]
+            // Before anything that reloads the pane: a reload reports its height through this.
+            pane.onHeightChange = { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                self.measureEmbed(pane)
+            }
+            pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
+            pane.onChangeView = { [weak self, weak pane] id in
+                guard let self, let pane, let n = self.embedPanes.firstIndex(where: { $0 === pane }) else { return }
+                self.rewriteEmbed(at: n, view: id)
+            }
+            pane.onRemove = { [weak self, weak pane] in
+                guard let self, let pane, let n = self.embedPanes.firstIndex(where: { $0 === pane }) else { return }
+                self.removeEmbed(at: n)
             }
             pane.theme = engine.theme
             if pane.fixedViewId != (block.view ?? "table") { pane.fixedViewId = block.view ?? "table" }
-            let key = block.key
-            pane.onOpen = { [weak self] id in self?.callbacks.openPage?(id) }
-            pane.onHeightChange = { [weak self, weak pane] in
-                guard let self, let pane else { return }
-                self.embedMeasured(key, height: pane.fittingHeight(width: width))
-            }
-            if embedHeights[key] == nil { pane.onHeightChange?() }
-            pane.onChangeView = { [weak self] id in self?.rewriteEmbed(at: n, view: id) }
-            pane.onRemove = { [weak self] in self?.removeEmbed(at: n) }
+            measureEmbed(pane)
+        }
+    }
+
+    /// The height `pane` needs at the column's width, kept for the block it shows right now
+    /// (found from the text at this moment: never a key or a width remembered from earlier).
+    private func measureEmbed(_ pane: MacCollectionPane) {
+        let blocks = engine.embeds
+        guard let n = embedPanes.firstIndex(where: { $0 === pane }), n < blocks.count,
+              blocks[n].collectionId == pane.collectionId, (blocks[n].view ?? "table") == pane.fixedViewId,
+              let id = engine.blockID(at: blocks[n].range.lowerBound) else { return }
+        embedMeasured(id, height: pane.fittingHeight(width: columnWidth))
+    }
+
+    private func layoutEmbeds() {
+        syncEmbeds()
+        placeEmbeds()
+    }
+
+    private func placeEmbeds() {
+        let blocks = engine.embeds
+        guard !blocks.isEmpty, textLayoutManager != nil, embedPanes.count == blocks.count else { return }
+        let width = columnWidth
+        for (n, block) in blocks.enumerated() where embedPaneIDs[n] != nil && embedPaneIDs[n] == engine.blockID(at: block.range.lowerBound) {
             guard let frame = embedFrame(block, x: textOrigin.x, width: width) else { continue }
-            if pane.frame != frame { pane.frame = frame }
+            if embedPanes[n].frame != frame { embedPanes[n].frame = frame }
         }
     }
 
@@ -287,32 +493,57 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Tables (D8)
 
     private(set) var tableViews: [BitTableView] = []
+    private var tableViewIDs: [Int?] = []
 
-    /// Puts a stock table view over each table's reserved space (its first
-    /// line, made as tall as the table by the styler).
+    /// Puts a stock table view over each table's reserved space (its first line, made as
+    /// tall as the table by the styler). A view stays with its table (by the block's number):
+    /// a table added above one that is being edited doesn't hand its view another table.
     private func layoutTables() {
         let tables = engine.tables
-        while tableViews.count > tables.count { tableViews.removeLast().removeFromSuperview() }
-        guard !tables.isEmpty, textLayoutManager != nil else { return }
-        let origin = textOrigin
-        let width = columnWidth
+        guard textLayoutManager != nil else { return }
+        let ids = tables.map { engine.blockID(at: $0.range.lowerBound) }
+        let kept = pair(ids, with: zip(tableViewIDs, tableViews).map { (id: $0, view: $1) }) { _, _ in true }
+        var views: [BitTableView] = []
         for (n, block) in tables.enumerated() {
-            let view: BitTableView
-            if n < tableViews.count {
-                view = tableViews[n]
+            if let view = kept[n] {
                 view.update(table: block.table, theme: engine.theme)
+                views.append(view)
             } else {
-                view = BitTableView(table: block.table, theme: engine.theme)
+                let view = BitTableView(table: block.table, theme: engine.theme)
                 addSubview(view)
-                tableViews.append(view)
+                views.append(view)
             }
-            view.onChange = { [weak self] t in self?.replaceTable(at: n, with: t) }
-            view.onDelete = { [weak self] in self?.deleteTable(at: n) }
-            guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
-            let frame = CGRect(x: origin.x, y: origin.y + f.minY, width: width, height: engine.theme.tableHeight(rows: block.table.rows.count))
-            if view.frame != frame { view.frame = frame }
+        }
+        for old in tableViews where !views.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        tableViews = views
+        tableViewIDs = ids
+        for (n, block) in tables.enumerated() {
+            let view = views[n]
+            view.onChange = { [weak self, weak view] t in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.replaceTable(at: n, with: t)
+            }
+            view.onDelete = { [weak self, weak view] in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.deleteTable(at: n)
+            }
             // Marks the checker left on the pipes while they showed would peek out as dots.
             setSpellingState(0, range: NSRange(location: block.range.lowerBound, length: block.range.count))
+        }
+        placeTables()
+    }
+
+    private func placeTables() {
+        let tables = engine.tables
+        guard !tables.isEmpty, textLayoutManager != nil, tableViews.count == tables.count else { return }
+        let origin = textOrigin
+        let width = columnWidth
+        for (n, block) in tables.enumerated() where tableViewIDs[n] != nil && tableViewIDs[n] == engine.blockID(at: block.range.lowerBound) {
+            // As tall as the line it sits on, read from the line.
+            guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
+            let height = engine.reservedHeight(at: block.range.lowerBound) ?? engine.theme.tableHeight(rows: block.table.rows.count)
+            let frame = CGRect(x: origin.x, y: origin.y + f.minY, width: width, height: height)
+            if tableViews[n].frame != frame { tableViews[n].frame = frame }
         }
     }
 
@@ -371,6 +602,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Whether the event being handled is one of these mouse events (a
     /// selection change from a click), not a stale one left from earlier.
     private func isRecentMouse(_ types: [NSEvent.EventType]) -> Bool {
+        if checkActsAsMouse { return true }
         guard let e = NSApp.currentEvent else { return false }
         return types.contains(e.type) && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5
     }

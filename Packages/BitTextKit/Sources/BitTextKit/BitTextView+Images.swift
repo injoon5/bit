@@ -85,17 +85,15 @@ extension BitTextView {
 
     /// Every image drawn right now, in page order.
     func allImageHits() -> [ImageHit] {
-        let origin = textOrigin
         var out: [ImageHit] = []
         for run in engine.attachmentRuns {
-            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let rects = engine.layout(of: run).rects
+            guard let (origin, drawing) = drawnOrigin(of: run), drawing.rects.count == run.sources.count else { continue }
+            let rects = drawing.rects
             let images = run.sources.indices.filter { Attachments.describe(run.sources[$0]).kind != .pdf && Attachments.describe(run.sources[$0]).kind != .file }
             for k in images {
                 let info = Attachments.describe(run.sources[k])
                 out.append(ImageHit(line: run.lines.lowerBound + k, source: run.sources[k],
-                                    rect: rects[k].offsetBy(dx: origin.x, dy: origin.y + f.minY), inGallery: images.count > 1,
+                                    rect: rects[k].offsetBy(dx: origin.x, dy: origin.y), inGallery: images.count > 1,
                                     width: run.widths[k], naturalWidth: AttachmentLayout.naturalWidth(info, column: engine.containerWidth),
                                     columnWidth: engine.containerWidth))
             }

@@ -52,6 +52,14 @@ nonisolated extension NSAttributedString.Key {
     static let bitSpelling = NSAttributedString.Key("bit.spelling")
     /// On the lines of a table or a `bit-view` embed (a view lies over them): "t" (first line) or "c" (collapsed).
     static let bitTable = NSAttributedString.Key("bit.table")
+    /// On the last line of an attachment run that shows as its source (the caret is in it)
+    /// where the run stays drawn (the Mac): the run's record (an `AttachmentDrawing`). The
+    /// fragment reserves the run's height under the line itself and draws it there.
+    static let bitAttachmentsBelow = NSAttributedString.Key("bit.attachmentsBelow")
+    /// On the first line of a table or an embed: the block's number (an `Int`). It stays with
+    /// the block's text through edits around it and through a rewrite of its own text, so the
+    /// view over it stays the same view.
+    static let bitBlockID = NSAttributedString.Key("bit.blockID")
     /// Inline math shown as a formula (a `MathDrawing`): the fragment draws it over the reserved width.
     static let bitMath = NSAttributedString.Key("bit.math")
     /// The first line of a display-math block shown as a formula (a `MathDrawing`).

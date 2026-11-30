@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import QuartzCore
 import BitKit
 #if os(macOS)
 import AppKit
@@ -123,26 +124,39 @@ extension Attachments {
     /// Images whose skeleton was on screen: when they arrive, they fade in
     /// once over it (0.2 s), never with a shimmer.
     nonisolated(unsafe) private static var skeletonShown: Set<String> = []
-    nonisolated(unsafe) private static var fades: [String: CGFloat] = [:]
-    public static let fadeDuration: CFTimeInterval = 0.2
+    /// When each fade began. The fraction is read off the clock, so a fade
+    /// always ends: whoever draws the image 0.2 s later draws it whole, whether
+    /// or not the editor that started the fade is still there to step it.
+    nonisolated(unsafe) private static var fadeStarts: [String: CFTimeInterval] = [:]
+    nonisolated public static let fadeDuration: CFTimeInterval = 0.2
 
     nonisolated static func noteSkeleton(_ src: String) { _ = lock.withLock { skeletonShown.insert(src) } }
 
-    /// 0…1 while an image fades in over its skeleton, 1 otherwise.
-    nonisolated public static func fadeFraction(_ src: String) -> CGFloat { lock.withLock { fades[src] ?? 1 } }
+    /// 0…1 while an image fades in over its skeleton (ease-out), 1 otherwise.
+    nonisolated public static func fadeFraction(_ src: String) -> CGFloat {
+        lock.withLock {
+            guard let start = fadeStarts[src] else { return 1 }
+            let t = (CACurrentMediaTime() - start) / fadeDuration
+            guard t < 1 else { fadeStarts[src] = nil; return 1 }
+            let u = CGFloat(max(0, t))
+            return 1 - (1 - u) * (1 - u)
+        }
+    }
 
-    /// An image arrived: true if its skeleton was showing (so it should fade in).
+    /// An image arrived: true if its skeleton was showing, and its fade starts now.
     nonisolated public static func beginFade(_ src: String) -> Bool {
         lock.withLock {
             guard skeletonShown.remove(src) != nil else { return false }
-            fades[src] = 0
+            fadeStarts[src] = CACurrentMediaTime()
             return true
         }
     }
 
-    nonisolated public static func setFade(_ src: String, _ fraction: CGFloat) {
-        lock.withLock { if fraction >= 1 { fades.removeValue(forKey: src) } else { fades[src] = fraction } }
-    }
+    /// Whether the image is fading in right now (in any editor that shows it).
+    nonisolated public static func isFading(_ src: String) -> Bool { fadeFraction(src) < 1 }
+
+    /// Shows the image whole at once (Reduce Motion).
+    nonisolated public static func endFade(_ src: String) { lock.withLock { fadeStarts[src] = nil } }
 }
 
 /// A photo that isn't here yet: a quiet static card at the image's final
@@ -254,9 +268,14 @@ nonisolated public enum AttachmentLayout {
     }
 }
 
-/// What an attachment run's first line carries for drawing (`.bitAttachments`):
-/// its sources and the width set on each line (M7-3).
-nonisolated struct AttachmentDrawing: Equatable, @unchecked Sendable {
+/// What an attachment run's first line carries (`.bitAttachments`): its sources, the width
+/// set on each line (M7-3), and where each one goes. The run is laid out once, when its line
+/// is styled, for the column's width then; the reserved height, the drawing, clicks, the
+/// resize handle and Quick Look's zoom all read this one record, so they can't disagree.
+nonisolated struct AttachmentDrawing: Hashable, @unchecked Sendable {
     var sources: [String]
     var widths: [CGFloat?]
+    /// Each attachment's rect in the line's coordinates, and the height the line reserves.
+    var rects: [CGRect]
+    var height: CGFloat
 }

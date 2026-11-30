@@ -5,20 +5,21 @@ import Testing
 /// M8, the agent API: the tool layer on a scratch store (what the socket,
 /// the `bit` tool and `bit mcp` call) and bulk import against the shared
 /// fixtures (`Tests/Fixtures/agent`, M8-8).
-@Suite final class AgentTests {
-    /// Scratch stores this test made, removed after it.
-    private var folders: [URL] = []
-    deinit { for f in folders { try? FileManager.default.removeItem(at: f) } }
+@Suite struct AgentTests {
 
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/agent")
 
+    /// All of this suite's scratch stores, removed when each test ends (`defer { cleanUp(store) }`).
     func scratch() throws -> (Store, AgentTools) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)")
-        folders.append(folder)
         let url = folder.appendingPathComponent("bit.sqlite")
         let store = try Store(url: url)
         return (store, AgentTools(store: store))
+    }
+
+    func cleanUp(_ store: Store) {
+        try? FileManager.default.removeItem(at: store.url.deletingLastPathComponent())
     }
 
     /// The store's state after an import, in `expected.json`'s shape: pages in
@@ -77,6 +78,7 @@ import Testing
     /// typed properties, the CSV's collection, `_source`; the tool's answer too.
     @Test(arguments: ["obsidian", "notion"]) func importMatchesFixtures(_ name: String) async throws {
         let (store, tools) = try scratch()
+        defer { cleanUp(store) }
         let expected = try Self.expected(name)
         let result = try await tools.call("import", ["dir": .string(Self.dir(name))], agent: "test")
         let snap = Self.snapshot(store, root: nil)
@@ -91,6 +93,7 @@ import Testing
     /// is done (`_source`) and links new pages to the pages made before.
     @Test func importDryRunAndResume() async throws {
         let (store, tools) = try scratch()
+        defer { cleanUp(store) }
         let dir = Self.dir("obsidian")
         let dry = try await tools.call("import", ["dir": .string(dir), "dryRun": true], agent: nil)
         #expect(dry["dryRun"] == true && dry["created"] == 6)
@@ -122,6 +125,7 @@ import Testing
     /// append to a day, properties, a collection query, tags; errors by code.
     @Test func toolRoundTrips() async throws {
         let (store, tools) = try scratch()
+        defer { cleanUp(store) }
         let made = try await tools.call("create_page", ["markdown": "---\nStatus: Draft\n---\n# Plan\nOne\nTwo\nThree\n"], agent: "claude-code")
         let id = try #require(made["id"]?.string)
         let read = try await tools.call("read_page", ["title": "plan"], agent: nil)
@@ -199,6 +203,7 @@ import Testing
     /// and a second server for the same store refuses to take the socket.
     @Test func socketRoundTrip() async throws {
         let (store, tools) = try scratch()
+        defer { cleanUp(store) }
         let url = AgentSocket.url(forDatabase: store.url)
         #expect(url != AgentSocket.url(forDatabase: Store.defaultURL))
         #expect(AgentSocket.url(forDatabase: Store.defaultURL).lastPathComponent == "agent.sock")
@@ -226,6 +231,7 @@ import Testing
     /// remote edit.
     @Test func agentOpsKeepTheirDevice() async throws {
         let (store, _) = try scratch()
+        defer { cleanUp(store) }
         let page = try await store.createPage(title: "Notes")
         try await Store.$agent.withValue("claude-code") { try await store.updateBody(page.id, body: "# Notes\nfrom the agent\n") }
         try await store.updateBody(page.id, body: "# Notes\nfrom the agent\nand you\n")

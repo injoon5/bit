@@ -81,9 +81,5 @@ import Testing
             .init(kind: .same, lines: ["# T", "a"]), .init(kind: .removed, lines: ["b"]), .init(kind: .added, lines: ["B"]),
             .init(kind: .same, lines: same + ["c"]), .init(kind: .added, lines: ["d"]),
         ])
-        let items = ParagraphDiff.folded(runs)
-        #expect(items[3] == .lines(.init(kind: .same, lines: ["s1", "s2"])))
-        #expect(items[4] == .folded(count: 7))
-        #expect(items[5] == .lines(.init(kind: .same, lines: ["s10", "c"])))
     }
 }

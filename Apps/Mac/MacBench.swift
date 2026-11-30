@@ -31,6 +31,7 @@ final class MacBench {
         if which.contains("scroll") { await fullLayoutVariant() }
         if which.contains("collection") { await collection() }
         if which.contains("journal") { await journal() }
+        if which.contains("imagescroll") { await imageScroll() }
         report.set("textKit2", tv.isOnTextKit2)
         report.set("textKit1Fallbacks", BitTextView.fallbackCount)
         report.emit()
@@ -196,6 +197,36 @@ final class MacBench {
             "stepPt": step,
             "heightAtEnd": round1(track.heights.last ?? 0),
         ]) { a, _ in a }) { a, _ in a })
+    }
+
+    /// `-BitSeedM7 YES -BitBench imagescroll` (M7-3): a page of 30 sections, each with an image at a
+    /// width and its caption and a captioned gallery of three; a first sweep (decodes arrive) and a
+    /// second one (warm), like the long-note sweep.
+    private func imageScroll() async {
+        benchLog("imagescroll")
+        let lines = (App.store.page(App.store.summaries().first { $0.title == Store.M7Titles.trip }?.id ?? "")?.body ?? "")
+            .components(separatedBy: "\n").filter { $0.hasPrefix("![") }
+        guard lines.count >= 4 else { benchLog("imagescroll: no M7 images (-BitSeedM7 YES)"); return }
+        let plain = lines.map { $0.replacing(/\|[0-9]+\]/, with: "]") }
+        var text = "# Many images"
+        for k in 0..<30 {
+            let widths = [240, 340, 480, 680]
+            let one = plain[k % 4].replacingOccurrences(of: "](", with: "|" + String(widths[k % 4]) + "](")
+            text += "\n## Section \(k + 1)\nA paragraph before the picture, long enough to wrap once in the column at the standard width.\n"
+            text += one + "\n*Caption \(k + 1), centered under its image*\nText between.\n"
+            text += plain[(k + 1) % 4] + "\n" + plain[(k + 2) % 4] + "\n" + plain[(k + 3) % 4] + "\n*A gallery caption*"
+        }
+        // `-BitBenchNoCaptions YES`: the same page without captions (to tell their cost apart).
+        if UserDefaults.standard.bool(forKey: "BitBenchNoCaptions") { text = text.replacing(/\n\*[^\n]*\*/, with: "") }
+        wc.editor.loadDetached(text)
+        var done = false
+        tv.fullLayout.onComplete = { [weak tv] _ in done = true; tv?.needsLayout = true }
+        let start = CACurrentMediaTime()
+        while !done, CACurrentMediaTime() - start < 5 { await frames(1) }
+        await frames(3)
+        await scrollSweep(key: "imageScrollFirst")
+        await frames(10)
+        await scrollSweep(key: "imageScroll")
     }
 
     private func jumps() async {

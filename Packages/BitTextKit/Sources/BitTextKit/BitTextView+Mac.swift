@@ -30,6 +30,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Measured heights of `bit-view` embeds (plus padding), by `EmbedBlock.key`.
     var embedHeights: [String: CGFloat] = [:]
     private var isApplyingExternal = false
+    /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
+    public var onHoverLink: ((HoveredLink?) -> Void)?
+    var lastHoveredLink: HoveredLink?
+    /// The corner handle over a hovered image, the image pan and its drag (M7-3, M7-4).
+    var imageHandle: ImageResizeHandle?
+    var imagePan: NSPanGestureRecognizer?
+    var imageDrag: ImageDrag?
+    var dropIndicator: NSView?
+    private var hoverArea: NSTrackingArea?
     private var fallbackObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
 
@@ -45,6 +54,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         installFallbackGuard()
         delegate = self
         installAttachmentClicks()
+        installImageDrag()
     }
 
     @available(*, unavailable)
@@ -526,8 +536,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     public func gestureRecognizerShouldBegin(_ g: NSGestureRecognizer) -> Bool {
+        if g === imagePan { return imagePanShouldBegin(g) }
         guard g === attachmentClick else { return true }
         return attachment(at: g.location(in: self)) != nil
+    }
+
+    /// The image pan looks only at presses on an image, so every other click reaches the text at once.
+    public func gestureRecognizer(_ g: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        guard g === imagePan else { return true }
+        return isEditable && imageHit(at: convert(event.locationInWindow, from: nil)) != nil
     }
 
     @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) {
@@ -545,7 +562,21 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return OverlayCursor.cursor(for: hit, windowPoint: event.locationInWindow)
     }
 
+    override public func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override public func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        endHover()
+    }
+
     override public func mouseMoved(with event: NSEvent) {
+        updateHover(event)
         if let c = overlayCursor(event) { c.set(); return }
         super.mouseMoved(with: event)
         // An image or a file chip opens on click: the pointing hand, not the I-beam.
@@ -625,6 +656,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Right-click on one of bit's Korean marks: its fixes first, then Ignore
     /// and Learn (the system's own items act on the system's idea of the word).
     override public func menu(for event: NSEvent) -> NSMenu? {
+        // An image's own menu (M7-3): Quick Look, Caption, Size.
+        if let images = imageMenu(at: convert(event.locationInWindow, from: nil)) { return images }
         let menu = super.menu(for: event)
         if let menu {
             addFormatSubmenu(to: menu)

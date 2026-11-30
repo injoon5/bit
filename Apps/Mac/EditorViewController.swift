@@ -17,6 +17,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var parentPage: Page?
     private let wordCount = WordCountButton()
     private lazy var completion = CompletionController(textView: textView) { [weak self] in .page(self?.session?.pageId) }
+    /// Hovering a page link shows its start (M7-2).
+    private(set) lazy var linkPreview = LinkPreviewController(textView: textView)
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
     private var wordCountTimer: Timer?
@@ -25,6 +27,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var launchFont: PageFont?
 
     var onOpenPage: ((String) -> Void)?
+    /// A heading link (M7-1): the page and the heading's text.
+    var onOpenHeading: ((String, String) -> Void)?
     var onOpenDate: ((String) -> Void)?
     var onPageChanged: ((Page?) -> Void)?
 
@@ -65,11 +69,13 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         view = root
 
         textView.completionDelegate = completion
+        _ = linkPreview
         textView.callbacks.textChanged = { [weak self] in
             self?.session?.textChanged()
             self?.scheduleWordCount()
         }
         textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
+        textView.callbacks.openHeading = { [weak self] id, heading in self?.onOpenHeading?(id, heading) }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
         textView.callbacks.importMarkdownFiles = { [weak self] urls in
             // Subpages of this page (rows of a collection); a daily note's go to the top level.
@@ -128,6 +134,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         _ = view
         session?.close()
         completion.close()
+        linkPreview.close()
         let session = PageSession(pageId: pageId, textView: textView)
         self.session = session
         session.pageChanged = { [weak self] page in self?.pageChanged(page) }

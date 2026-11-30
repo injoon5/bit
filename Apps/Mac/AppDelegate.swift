@@ -192,6 +192,11 @@ final class WindowRestorer: NSObject, NSWindowRestoration {
         var place = (state.decodeObject(of: NSString.self, forKey: MainWindowController.pageKey) as String?).flatMap(Place.init(id:))
         if let id = place?.pageId, App.store.page(id) == nil { place = nil }
         let wc = AppDelegate.shared.newWindow(place, show: false)
+        // A split (M7-5) comes back with both pages and the focused one.
+        if var split = (state.decodeObject(of: NSString.self, forKey: MainWindowController.splitPageKey) as String?).flatMap(Place.init(id:)) {
+            if let id = split.pageId, App.store.page(id) == nil { split = place ?? .journal }
+            wc.restoreSplit(split, active: state.decodeInteger(forKey: MainWindowController.activePaneKey))
+        }
         completionHandler(wc.window, nil)
     }
 }

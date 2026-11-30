@@ -433,7 +433,8 @@ import UIKit
 
     private func restyleAttachments() {
         var lines = IndexSet()
-        for b in blocks.attachments { lines.insert(integersIn: b.lines) }
+        // Captions too: they center under their image, which sizes to the column.
+        for (n, _) in blocks.attachments.enumerated() { lines.insert(integersIn: blocks.lines(of: .attachments(n))) }
         for r in lines.rangeView { restyle(lines: r, selection: styledSelection) }
     }
 
@@ -601,6 +602,7 @@ import UIKit
 
     private func refresh(source src: String) {
         guard !isComposing() else { arrivedSources.insert(src); return }
+        // A decode that arrived changes the drawing, not the size: the caption under it stays as styled.
         for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
     }
 

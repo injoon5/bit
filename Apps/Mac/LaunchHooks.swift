@@ -80,7 +80,11 @@ enum LaunchHooks {
             case .properties(let what, let path):
                 try? await Task.sleep(for: .milliseconds(1200))
                 guard let window = wc.window, let content = window.contentView,
-                      let grid = OverlayChecks.all(MacPropertiesView.self, in: content).first else { benchLog("no properties grid"); return }
+                      let grid = OverlayChecks.all(MacPropertiesView.self, in: content).first else {
+                    benchLog("no properties grid")
+                    if options.quitAfterSnapshot { quitAfterSnapshot() }
+                    return
+                }
                 grid.showForScreenshot(what)
                 try? await Task.sleep(for: .milliseconds(900))
                 guard let path else { return }
@@ -305,7 +309,7 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: _ = showM7(what, in: wc)
+        default: if !showM7(what, in: wc) { _ = showM9(what, in: wc) }
         }
     }
 

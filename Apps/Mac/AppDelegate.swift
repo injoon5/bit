@@ -218,6 +218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentServer.stop()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // A device may have joined the vault meanwhile (Nearby, M9).
+        PeerController.shared.refresh()
+    }
+
     func applicationWillResignActive(_ notification: Notification) {
         PageSession.saveAll()
     }

@@ -31,6 +31,8 @@ final class PeerController {
 
     private var sync: PeerSync?
     private var active = true
+    /// While the vault has no other device known: look again now and then (one may sign in).
+    private var lonelyTimer: Timer?
     private var refreshing = false
     private var state: Cached
 
@@ -91,6 +93,15 @@ final class PeerController {
     /// Starts, updates or stops `PeerSync` by the policy.
     private func apply() {
         let sc = SyncController.shared
+        let lonely = sc.isSignedIn && state.devices.isEmpty && active
+        if lonely, lonelyTimer == nil {
+            lonelyTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+                MainActor.assumeIsolated { PeerController.shared.refresh() }
+            }
+        } else if !lonely {
+            lonelyTimer?.invalidate()
+            lonelyTimer = nil
+        }
         let run = PeerPolicy.shouldRun(signedIn: sc.isSignedIn, serverHasPeers: state.serverHasPeers,
                                        hasKey: state.key?.keyData != nil, otherDevices: state.devices.count, active: active)
         guard run, let key = state.key, let keyData = key.keyData, let credentials = sc.credentials else {

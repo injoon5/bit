@@ -29,6 +29,8 @@ nonisolated struct LaunchOptions: Sendable {
     var seedCollection: Int
     /// `-BitSeedJournal N`: N daily notes before today (the M5 benchmark).
     var seedJournal: Int
+    /// `-BitSeedPages N`: the perf audit's big vault, N pages with text, tags and 1 in 25 linking to "Vault hub".
+    var seedPages: Int
     /// `-BitSeedM6 YES`: M6's samples on the seeded Bookshelf (page links, a row template, named views, tags, saved searches).
     var seedM6: Bool
     /// `-BitSeedM7 YES`: M7's samples (headings and heading links, images with a width and captions, a gallery, versions).
@@ -103,6 +105,7 @@ nonisolated struct LaunchOptions: Sendable {
         seedExtra = d.integer(forKey: "BitSeedExtra")
         seedCollection = d.integer(forKey: "BitSeedCollection")
         seedJournal = d.integer(forKey: "BitSeedJournal")
+        seedPages = d.integer(forKey: "BitSeedPages")
         seedM6 = d.bool(forKey: "BitSeedM6")
         seedM7 = d.bool(forKey: "BitSeedM7")
         demo = d.bool(forKey: "BitDemo")

@@ -17,6 +17,8 @@ public enum SampleDocuments {
         public static let demoStart = "Start here"
         /// `-BitSeedCollection N`: the collection the M4 benchmark opens.
         public static let bigCollection = "Big collection"
+        /// `-BitSeedPages N` (perf audit): the page 1 in 25 of the vault links to.
+        public static let vaultHub = "Vault hub"
     }
 
     /// The page id in `editorSample`'s link (Seed points it at a real page; benches find the link by it).

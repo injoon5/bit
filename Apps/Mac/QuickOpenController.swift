@@ -192,6 +192,12 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     func controlTextDidChange(_ obj: Notification) { search() }
 
+    /// Benchmarks: the field's text, then what a keystroke in it does.
+    func setQueryForBench(_ q: String) {
+        field.stringValue = q
+        search()
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         // ↑ ↓ wrap around, like Spotlight (your note).

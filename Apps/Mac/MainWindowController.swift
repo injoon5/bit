@@ -507,19 +507,27 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         trash(id)
     }
 
+    /// Move to Trash; Edit ▸ Undo puts it back (parity-2, `PageUndo`, as Finder does).
     func trash(_ id: String) {
         guard let summary = App.store.summary(id), summary.kind != .template else { return }
-        let wasOpen = id == pageId || App.store.ancestors(of: pageId ?? "").contains { $0.id == id }
+        func isGoing(_ page: String) -> Bool { page == id || App.store.ancestors(of: page).contains { $0.id == id } }
+        guard let current = pageId, isGoing(current) else {
+            PageUndo.trash(id, undoManager: window?.undoManager)
+            return
+        }
+        // Leave the trashed page first (back in history, else today): opening
+        // a page clears the window's undo, which then takes the step.
+        editor.saveNow()
+        if let previous = back.last(where: { place in
+            place.pageId.map { !isGoing($0) && App.store.page($0)?.trashedAt == nil } ?? true
+        }) {
+            open(previous, recordHistory: false)
+            PageUndo.trash(id, undoManager: window?.undoManager)
+            return
+        }
         Task { @MainActor in
-            try? await App.store.trash(id)
-            if wasOpen {
-                // Leave the trashed page: back in history, else today.
-                if let previous = back.last(where: { $0.pageId.map { App.store.page($0)?.trashedAt == nil } ?? true }) {
-                    open(previous, recordHistory: false)
-                } else {
-                    goToday(nil)
-                }
-            }
+            if let today = try? await App.store.dailyPage(DailyNotes.today()) { open(.page(today.id), recordHistory: false) }
+            PageUndo.trash(id, undoManager: window?.undoManager)
         }
     }
 
@@ -535,14 +543,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func moveTo(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? MoveTarget else { return }
         let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
+        // Edit ▸ Undo moves it back (parity-2); a refused move beeps.
+        let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: window?.undoManager)
         Task { @MainActor in
-            do {
-                try await App.store.move(target.page, toParent: target.parent, index: siblings)
-                if let parent = target.parent { sidebar.expand(parent) }
-                sidebar.reveal(location ?? .page(target.page))
-            } catch {
-                NSSound.beep()
-            }
+            guard await move.value else { return }
+            if let parent = target.parent { sidebar.expand(parent) }
+            sidebar.reveal(location ?? .page(target.page))
         }
     }
 

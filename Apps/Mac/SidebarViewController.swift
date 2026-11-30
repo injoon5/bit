@@ -458,7 +458,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             siblings.remove(at: old)
         }
         if parent != nil { setExpanded(target.key, true) }
-        Task { try? await App.store.move(id, toParent: parent, index: at) }
+        // Edit ▸ Undo moves it back (parity-2).
+        PageUndo.move(id, toParent: parent, index: at, undoManager: view.window?.undoManager)
         return true
     }
 

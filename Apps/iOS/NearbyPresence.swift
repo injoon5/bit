@@ -7,18 +7,25 @@ import BitKit
 /// shows that a device is near (§0.3).
 @MainActor
 enum NearbyPresence {
-    /// The connected nearby device, if any: its name and SF Symbol.
-    static var peer: (name: String, symbol: String)? { nil }
-
-    /// Open on <Device>: the page, and the line you're at when it's the editor's.
-    static func open(_ pageId: String, line: Int?) {}
-
-    /// The page menu's item, only while a peer is connected.
+    /// The page menu's items, one per connected device (usually none or one).
     static func menuItems(pageId: String, from vc: UIViewController) -> [UIMenuElement] {
-        guard let peer else { return [] }
-        return [UIAction(title: "Open on \(peer.name)", image: UIImage(systemName: peer.symbol)) { [weak vc] _ in
-            let editor = vc as? EditorViewController
-            open(pageId, line: editor?.pageId == pageId && editor?.isViewLoaded == true ? editor?.textView.currentLine : nil)
-        }]
+        let pc = PeerController.shared
+        return pc.peers.map { peer in
+            let name = pc.name(of: peer)
+            return UIAction(title: "Open on \(name)", image: UIImage(systemName: symbol(for: name))) { [weak vc] _ in
+                let editor = vc as? EditorViewController
+                let line = editor?.pageId == pageId && editor?.isViewLoaded == true ? editor?.textView.currentLine : nil
+                pc.open(page: pageId, line: line, on: peer)
+            }
+        }
+    }
+
+    /// The device's kind as its name tells it (a peer of an iPhone is almost always a Mac).
+    private static func symbol(for name: String) -> String {
+        let n = name.lowercased()
+        if n.contains("ipad") { return "ipad" }
+        if n.contains("iphone") { return "iphone" }
+        if n.contains("imac") || n.contains("mac mini") || n.contains("mac studio") || n.contains("mac pro") { return "desktopcomputer" }
+        return "laptopcomputer"
     }
 }

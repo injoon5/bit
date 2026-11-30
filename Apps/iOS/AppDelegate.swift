@@ -73,6 +73,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         placeActivity = PlaceActivity(scene: scene, nav: nav)
+        // A nearby device's Open on <iPhone> (M9-4): only while bit is on screen.
+        PeerController.shared.onOpen = { [weak self] page, line in
+            guard UIApplication.shared.applicationState == .active, let place = PlaceActivity.target(page: page) else { return }
+            self?.show(place, line: line)
+        }
 
         let restored = session.stateRestorationActivity
         // Launched to continue a page from the Mac (Handoff, M9-5).
@@ -175,6 +180,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         SyncController.shared.willEnterForeground()
+        // Peers only in the foreground (M9-1); going away flushes them in sync's background task.
+        PeerController.shared.setActive(true)
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

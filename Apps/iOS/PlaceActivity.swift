@@ -115,9 +115,15 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         case "journal": return (.journal, nil)
         case "tasks": return (.tasks, nil)
         default:
-            guard let id = info["page"] as? String, let page = App.store.page(id), page.trashedAt == nil else { return nil }
-            return (.page(page.id), (info["line"] as? NSNumber)?.intValue)
+            guard let id = info["page"] as? String, let place = target(page: id) else { return nil }
+            return (place, (info["line"] as? NSNumber)?.intValue)
         }
+    }
+
+    /// A page an `open` signal names, if it is here and not in the Trash.
+    static func target(page id: String) -> Place? {
+        guard let page = App.store.page(id), page.trashedAt == nil else { return nil }
+        return .page(page.id)
     }
 
     private func log(_ s: String) {

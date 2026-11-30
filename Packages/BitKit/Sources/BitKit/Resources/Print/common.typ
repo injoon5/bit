@@ -86,21 +86,27 @@
   ))
 }
 
-#let bit-image(path, alt: "") = {
-  if path == none {
-    block(width: 100%, height: 3em, radius: 0.25em, stroke: 0.05em + bit-rule-color,
+#let bit-image(path, alt: "", width: auto, caption: none) = {
+  let w = if width == auto { 100% } else { width }
+  let shown = if path == none {
+    block(width: w, height: 3em, radius: 0.25em, stroke: 0.05em + bit-rule-color,
       align(center + horizon, text(fill: bit-quiet, size: 0.85em, if alt == "" [Image] else { alt })))
   } else {
-    figure(image(path, width: 100%, alt: if alt == "" { none } else { alt }),
-      caption: if alt == "" { none } else { text(size: 0.85em, fill: bit-quiet, alt) }, gap: 0.6em)
+    image(path, width: w, alt: if alt == "" { none } else { alt })
   }
+  // The caption is the line under the image in the page (M7-3), not its file name.
+  figure(shown, numbering: none, gap: 0.6em,
+    caption: if caption == none { none } else { text(size: 0.85em, fill: bit-quiet, caption) })
 }
-#let bit-gallery(..images) = {
+#let bit-gallery(..images, caption: none) = {
   let items = images.pos()
   let n = calc.min(items.len(), 3)
-  block(above: 1.1em, below: 1.1em, grid(columns: (1fr,) * n, gutter: 0.5em,
+  let cells = grid(columns: (1fr,) * n, gutter: 0.5em,
     ..items.map(i => box(clip: true, radius: 0.2em, if i.at(0) == none { rect(width: 100%, height: 6em, stroke: 0.05em + bit-rule-color) }
-      else { image(i.at(0), width: 100%, height: 9em, fit: "cover") }))))
+      else { image(i.at(0), width: 100%, height: 9em, fit: "cover") })))
+  block(above: 1.1em, below: 1.1em, if caption == none { cells } else {
+    figure(cells, numbering: none, gap: 0.6em, caption: text(size: 0.85em, fill: bit-quiet, caption))
+  })
 }
 
 #let bit-date(iso) = text(number-type: "lining", iso)

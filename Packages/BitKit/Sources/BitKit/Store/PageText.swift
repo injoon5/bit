@@ -181,7 +181,9 @@ public enum PageText {
     public static func attachments(_ body: String) -> [(name: String, source: String)] {
         body.matches(of: /!\[([^\]\n]*)\]\((blob:[^)\s]*)\)/).compactMap { m in
             let source = String(m.output.2)
-            return BlobRef.sha(of: source) == nil ? nil : (String(m.output.1), source)
+            // `name|320` (M7-3): the width isn't part of the name.
+            let name = String(m.output.1).replacing(/\|[0-9]{1,5}([xX][0-9]+)?$/, with: "")
+            return BlobRef.sha(of: source) == nil ? nil : (name, source)
         }
     }
 
@@ -304,8 +306,8 @@ public enum PageText {
             var seen = Set<String>()
             for run in style.runs {
                 guard let payload = run.payload else { continue }
-                if run.style.contains(.link), payload.hasPrefix("p:") {
-                    let target = String(payload.dropFirst(2))
+                if run.style.contains(.link), let target = PageLink.target(payload)?.id {
+                    // A heading link (M7-1) links the page: the anchor isn't part of the target.
                     if seen.insert("p" + target).inserted {
                         links.append(LinkRef(target: target, kind: .page, line: n, context: context()))
                     }

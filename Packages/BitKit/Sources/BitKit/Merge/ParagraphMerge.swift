@@ -88,16 +88,22 @@ public enum ParagraphMerge {
         return out
     }
 
-    /// Changed regions of `side` relative to `base`, from a Myers diff.
-    private static func hunks(_ base: [Substring], _ side: [Substring], _ tag: Side) -> [Hunk] {
-        let diff = side.difference(from: base)
+    /// The lines of `base` that `side` removed and the lines of `side` it
+    /// inserted, from a Myers diff (the line LCS the merge and the revision diff share).
+    static func lineChanges(_ base: [Substring], _ side: [Substring]) -> (removed: Set<Int>, inserted: Set<Int>) {
         var removed = Set<Int>(), inserted = Set<Int>()
-        for change in diff {
+        for change in side.difference(from: base) {
             switch change {
             case .remove(let offset, _, _): removed.insert(offset)
             case .insert(let offset, _, _): inserted.insert(offset)
             }
         }
+        return (removed, inserted)
+    }
+
+    /// Changed regions of `side` relative to `base`, from a Myers diff.
+    private static func hunks(_ base: [Substring], _ side: [Substring], _ tag: Side) -> [Hunk] {
+        let (removed, inserted) = lineChanges(base, side)
         var result: [Hunk] = []
         var i = 0, j = 0
         while i < base.count || j < side.count {
@@ -112,5 +118,65 @@ public enum ParagraphMerge {
             result.append(Hunk(range: bs..<i, lines: Array(side[ss..<j]), side: tag))
         }
         return result
+    }
+}
+
+/// What changed between two texts, by paragraph (lines are paragraphs,
+/// M0-1), for Revert To (M7-6): runs of unchanged, removed and added lines,
+/// from the merge's own line diff.
+public enum ParagraphDiff {
+
+    public enum Kind: Sendable, Equatable { case same, removed, added }
+
+    public struct Run: Sendable, Equatable {
+        public var kind: Kind
+        public var lines: [String]
+        public init(kind: Kind, lines: [String]) {
+            self.kind = kind
+            self.lines = lines
+        }
+    }
+
+    /// The runs that turn `old` into `new`, in order; at a change, removed lines come before the added ones.
+    public static func runs(from old: String, to new: String) -> [Run] {
+        let a = old.split(separator: "\n", omittingEmptySubsequences: false)
+        let b = new.split(separator: "\n", omittingEmptySubsequences: false)
+        let (removed, inserted) = ParagraphMerge.lineChanges(a, b)
+        var out: [Run] = []
+        func add(_ kind: Kind, _ line: Substring) {
+            if out.last?.kind == kind { out[out.count - 1].lines.append(String(line)) }
+            else { out.append(Run(kind: kind, lines: [String(line)])) }
+        }
+        var i = 0, j = 0
+        while i < a.count || j < b.count {
+            if i < a.count, removed.contains(i) { add(.removed, a[i]); i += 1; continue }
+            if j < b.count, inserted.contains(j) { add(.added, b[j]); j += 1; continue }
+            guard i < a.count, j < b.count else { break }   // defensive: the sets cover every unmatched line
+            add(.same, a[i]); i += 1; j += 1
+        }
+        return out
+    }
+
+    /// One row of a diff as shown: lines, or a fold of unchanged lines ("12 unchanged lines").
+    public enum Item: Sendable, Equatable {
+        case lines(Run)
+        case folded(count: Int)
+    }
+
+    /// Long unchanged runs folded, keeping `context` lines next to each
+    /// change; a run is folded only when that hides more than `minimum` lines.
+    public static func folded(_ runs: [Run], context: Int = 2, minimum: Int = 3) -> [Item] {
+        var out: [Item] = []
+        for (n, run) in runs.enumerated() {
+            guard run.kind == .same else { out.append(.lines(run)); continue }
+            let head = n == 0 ? 0 : context              // lines kept after the change above
+            let tail = n == runs.count - 1 ? 0 : context // lines kept before the change below
+            let hidden = run.lines.count - head - tail
+            guard hidden > minimum else { out.append(.lines(run)); continue }
+            if head > 0 { out.append(.lines(Run(kind: .same, lines: Array(run.lines.prefix(head))))) }
+            out.append(.folded(count: hidden))
+            if tail > 0 { out.append(.lines(Run(kind: .same, lines: Array(run.lines.suffix(tail))))) }
+        }
+        return out
     }
 }

@@ -217,11 +217,16 @@ public enum TypstRenderer {
                 out += closed ? "```\n\n" : "```\n"
             case .math(let latex, let closed):
                 out += "$ " + MathConvert.typst(latex) + (closed ? " $\n\n" : " $\n")
-            case .attachments(let items):
+            case .attachments(let items, let captionLine):
                 // One image, or consecutive ones as a gallery; a PDF prints as its name.
-                let images = items.map { image($0.alt, $0.src, o) }
-                if images.count == 1 { out += "#bit-image(\(images[0]))\n\n" }
-                else if !images.isEmpty { out += "#bit-gallery(\(images.map { "(\($0))" }.joined(separator: ", ")))\n\n" }
+                // A width (M7-3) is points of the editor's standard column; a caption goes under the image or the gallery.
+                let caption = captionLine.map { ", caption: [\(inl($0))]" } ?? ""
+                if items.count == 1 {
+                    let width = items[0].width.map { ", width: \(percent($0))" } ?? ""
+                    out += "#bit-image(\(image(items[0].alt, items[0].src, o))\(width)\(caption))\n\n"
+                } else if !items.isEmpty {
+                    out += "#bit-gallery(\(items.map { "(\(image($0.alt, $0.src, o)))" }.joined(separator: ", "))\(caption))\n\n"
+                }
             case .table(let t):
                 out += table(t, o, page.footnotes) + "\n\n"
             case .pipes(let n):
@@ -233,6 +238,11 @@ public enum TypstRenderer {
             }
         }
         return (abstract ?? "") + out
+    }
+
+    /// An image width in points of the column as a share of print's column (the editor's standard column is 680 pt).
+    static func percent(_ points: Int) -> String {
+        "\(min(100, max(5, Int((Double(points) / 680 * 100).rounded()))))%"
     }
 
     /// An attachment → the arguments of `bit-image`.

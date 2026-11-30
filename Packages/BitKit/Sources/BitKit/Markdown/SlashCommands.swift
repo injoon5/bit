@@ -208,6 +208,32 @@ public enum PageLink {
             .replacingOccurrences(of: "[[", with: "[ [")
         return "[[\(clean)|p:\(id)]]"
     }
+
+    /// A link to a heading (M7-1): `[[Title › Heading|p:id#Heading]]`; with
+    /// no title (a link inside the same page) the label is the heading alone.
+    public static func markdown(id: String, title: String?, heading: String) -> String {
+        let h = cleanHeading(heading)
+        let label = title.map { "\($0) › \(h)" } ?? h
+        let clean = label.replacingOccurrences(of: "|", with: "-").replacingOccurrences(of: "]]", with: "] ]")
+            .replacingOccurrences(of: "[[", with: "[ [")
+        return "[[\(clean)|p:\(id)#\(h)]]"
+    }
+
+    /// A heading's text as a link target holds it: on one line, no `|`, `]]` or `[[`.
+    public static func cleanHeading(_ s: String) -> String {
+        s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "-")
+            .replacingOccurrences(of: "]]", with: "] ]").replacingOccurrences(of: "[[", with: "[ [")
+    }
+
+    /// A link run's payload (`p:id` or `p:id#Heading`): the page and the heading it names.
+    public static func target(_ payload: String) -> (id: String, heading: String?)? {
+        guard payload.hasPrefix("p:") else { return nil }
+        let rest = payload.dropFirst(2)
+        guard let hash = rest.firstIndex(of: "#") else { return rest.isEmpty ? nil : (String(rest), nil) }
+        let heading = String(rest[rest.index(after: hash)...])
+        let id = String(rest[..<hash])
+        return id.isEmpty ? nil : (id, heading.isEmpty ? nil : heading)
+    }
 }
 
 /// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).

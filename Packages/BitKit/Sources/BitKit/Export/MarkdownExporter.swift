@@ -139,7 +139,7 @@ public enum MarkdownExporter {
         var cursor = 0
         for line in doc.lines {
             for run in line.style.runs where run.style.contains(.link) {
-                guard let payload = run.payload, payload.hasPrefix("p:") else { continue }
+                guard let payload = run.payload, let target = PageLink.target(payload) else { continue }
                 // The whole `[[…]]` span: from its opening marker to its closing one.
                 let markers = line.style.markers
                 guard let open = markers.last(where: { $0.kind == .inline && $0.range.upperBound <= run.range.lowerBound }),
@@ -151,8 +151,10 @@ public enum MarkdownExporter {
                 let title = String(decoding: units[(line.start + run.range.lowerBound)..<(line.start + run.range.upperBound)], as: UTF16.self)
                 let isEmbed = run.style.contains(.embed)
                 out += String(decoding: units[cursor..<spanStart], as: UTF16.self)
-                if let target = paths[String(payload.dropFirst(2))] {
-                    out += (isEmbed ? "!" : "") + "[\(title)](\(relative(target, from: path)))"
+                if let file = paths[target.id] {
+                    // A heading link (M7-1): `[Title › Heading](Title.md#heading)`, the anchor other viewers use.
+                    let anchor = target.heading.map { "#" + PageHeadings.slug($0) } ?? ""
+                    out += (isEmbed ? "!" : "") + "[\(title)](\(relative(file, from: path))\(anchor))"
                 } else {
                     out += title
                 }

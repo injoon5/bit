@@ -52,13 +52,14 @@ final class MarkdownStyler {
     func context(for style: LineStyle) -> LineContext {
         let block = style.block
         let isTitle = style.isTitle
-        let size = theme.size(for: block, isTitle: isTitle)
+        // A caption under an image (M7-3): small and secondary.
+        let size = style.isCaption ? EditorMetrics.captionSize(bodySize: theme.bodySize) : theme.size(for: block, isTitle: isTitle)
         let weight = theme.weight(for: block, isTitle: isTitle)
         let mono: Bool = {
             switch block { case .code, .codeFence, .math, .mathFence, .mathLine: return true; default: return false }
         }()
         let font = BitFonts.font(theme.font, size: size, weight: weight, mono: mono)
-        let lineHeight = theme.lineHeight(for: block, isTitle: isTitle)
+        let lineHeight = style.isCaption ? EditorMetrics.captionLineHeight(bodySize: theme.bodySize) : theme.lineHeight(for: block, isTitle: isTitle)
         // TextKit puts the extra space of a fixed line height above the glyphs;
         // move the baseline up by half of it so text sits centered in its line.
         let natural = font.ascender - font.descender
@@ -74,6 +75,7 @@ final class MarkdownStyler {
         if case .codeFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
         if case .mathFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
         if case .task(_, true) = block { base[.foregroundColor] = PlatformColor.bitSecondary }
+        if style.isCaption { base[.foregroundColor] = PlatformColor.bitSecondary }
         return LineContext(size: size, weight: weight, mono: mono, font: font,
                            baselineOffset: baselineOffset, base: base)
     }
@@ -93,13 +95,14 @@ final class MarkdownStyler {
         case math(MathDrawing, height: CGFloat)
         /// The first line of an attachment run (images, a gallery, file chips)
         /// while the caret is outside it: the fragment draws them.
-        case attachments(sources: [String], height: CGFloat)
+        case attachments(AttachmentDrawing, height: CGFloat)
         /// Every other line of display math or an attachment run.
         case collapsed
     }
 
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil) {
+    /// `captionTail`: on a caption line, how far the image above it ends short of the column's right edge (it centers under the image).
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil, captionTail: CGFloat = 0) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
@@ -118,9 +121,9 @@ final class MarkdownStyler {
             case .math(let drawing, let h):
                 height = h
                 a[.bitMathBlock] = drawing
-            case .attachments(let sources, let h):
+            case .attachments(let drawing, let h):
                 height = h
-                a[.bitAttachments] = sources
+                a[.bitAttachments] = drawing
             case .collapsed:
                 height = 0.01
             }
@@ -132,7 +135,7 @@ final class MarkdownStyler {
         }
 
         var base = ctx.base
-        let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage)
+        let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage, captionTail: captionTail)
         base[.paragraphStyle] = paragraph
         switch style.block {
         case .code, .codeFence, .math, .mathFence, .mathLine: base[.bitBlock] = BlockDecoration.code.rawValue
@@ -328,7 +331,8 @@ final class MarkdownStyler {
             if let payload {
                 a[.bitLink] = payload
                 #if os(macOS)
-                if payload.hasPrefix("p:") { a[.link] = EditorLinkURL.page(payload.dropFirst(2)) }
+                // A heading link (M7-1) links its page; the heading is read from `.bitLink` on click.
+                if let id = PageLink.target(payload)?.id { a[.link] = EditorLinkURL.page(Substring(id)) }
                 #endif
             }
         }
@@ -401,7 +405,7 @@ final class MarkdownStyler {
     /// The paragraph style for a line, plus the kern (at an absolute location)
     /// that pads its block marker to a fixed slot.
     private func paragraphStyle(for style: LineStyle, ctx: LineContext, line: MarkdownDocument.Line,
-                                storage: NSTextStorage) -> (NSParagraphStyle, (Int, CGFloat)?) {
+                                storage: NSTextStorage, captionTail: CGFloat = 0) -> (NSParagraphStyle, (Int, CGFloat)?) {
         let p = NSMutableParagraphStyle()
         var slotKern: (Int, CGFloat)? = nil
         // The text container is the column itself; nothing is indented into a margin.
@@ -460,7 +464,11 @@ final class MarkdownStyler {
             p.paragraphSpacing = 0
 
         case .paragraph:
-            break
+            if style.isCaption {
+                p.alignment = .center
+                p.tailIndent = -max(0, captionTail)
+                p.paragraphSpacing = (theme.bodySize * 0.6).rounded()
+            }
         }
         return (p, slotKern)
     }

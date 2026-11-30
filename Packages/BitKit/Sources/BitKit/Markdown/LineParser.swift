@@ -48,8 +48,10 @@ public enum LineParser {
         // An attachment line (M3): only `![name](src)`.
         if indent <= 3, line[p] == A.bang, let (alt, src) = imageLine(line, from: p) {
             var style = LineStyle(block: .image, contentStart: 0)
-            style.runs = [StyleRun(range: alt, style: .embed, payload: String(decoding: line[src], as: UTF16.self))]
-            return (style, .normal)
+            let (name, width) = imageName(line, alt)
+            style.runs = [StyleRun(range: name, style: .embed, payload: String(decoding: line[src], as: UTF16.self))]
+            style.imageWidth = width
+            return (style, .image)
         }
 
         // Tables (D8): rows start with `|`; the `{: }` line only right after one.
@@ -130,7 +132,33 @@ public enum LineParser {
 
         var style = LineStyle(block: .paragraph, contentStart: 0)
         parseInline(line, from: 0, into: &style)
+        if state == .image { style.isCaption = isWhollyEmphasized(line, style) }
         return (style, .normal)
+    }
+
+    /// `*…*` or `_…_` around the whole line (spaces aside): a caption after an image (M7-3).
+    static func isWhollyEmphasized(_ line: [UInt16], _ style: LineStyle) -> Bool {
+        guard let p = line.firstIndex(where: { $0 != A.space && $0 != A.tab }),
+              let last = line.lastIndex(where: { $0 != A.space && $0 != A.tab }), last - p >= 2 else { return false }
+        let span = p..<(last + 1)
+        return style.markers.contains { $0.kind == .inline && $0.range == p..<(p + 1) && $0.revealRange == span }
+            && style.runs.allSatisfy { $0.style.contains(.emphasis) }
+    }
+
+    /// An image's alt split into its name and an Obsidian width (`name|320`, `name|320x200`; M7-3).
+    static func imageName(_ line: [UInt16], _ alt: Range<Int>) -> (Range<Int>, Int?) {
+        guard let bar = alt.last(where: { line[$0] == A.pipe }) else { return (alt, nil) }
+        var i = bar + 1
+        var width = 0
+        while i < alt.upperBound, isDigit(line[i]), i - bar <= 5 { width = width * 10 + Int(line[i] - A.zero); i += 1 }
+        guard i > bar + 1, width > 0 else { return (alt, nil) }
+        if i < alt.upperBound {
+            guard line[i] == A.x || line[i] == A.X else { return (alt, nil) }
+            var j = i + 1
+            while j < alt.upperBound, isDigit(line[j]) { j += 1 }
+            guard j == alt.upperBound, j > i + 1 else { return (alt, nil) }
+        }
+        return (alt.lowerBound..<bar, width)
     }
 
     // MARK: - Block helpers

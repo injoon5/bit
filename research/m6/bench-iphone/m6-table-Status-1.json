@@ -1,0 +1,10 @@
+{
+  "collection" : {
+    "groupedBy" : "Status",
+    "openToAppearedMs" : 281.5,
+    "rows" : 500,
+    "textHeightRelayoutMs" : 2.1000000000000001,
+    "view" : "table"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

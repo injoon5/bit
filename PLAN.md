@@ -7,6 +7,7 @@
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
 > **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
 > **M4 is built** on branch `m4` (collections, properties, share links): decisions M4-1…M4-18 in §15e, [results](research/m4/results.md). Server deployed. The M5 plan is in §20.
+> **M9 is done** on branch `m9` (Nearby): decisions M9-1…M9-c9 in §15j, [results](research/m9/results.md). Server deployed.
 > **M8 is done** on branch `m8` (the agent API): decisions M8-1…M8-25 in §15i, [results](research/m8/results.md). Server deployed.
 > **M7 is done** on branch `m7` (Editor and links): decisions M7-1…M7-20 in §15h, [results](research/m7/results.md).
 > **M6 is done** on branch `m6` (Collections 2): decisions M6-1…M6-18 in §15g, [results](research/m6/results.md).
@@ -277,7 +278,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M6 ✓ | Collections 2 (§21): named views, group by, richer filters, row templates, page-link property, tags, front matter import, saved searches, editable iPhone embeds. Built on branch `m6`: [results](research/m6/results.md), decisions in §15g. Deployed |
 | M7 ✓ | Editor and links (§21): heading links, link previews, image width and captions, gallery reorder, Mac split view, revision diff, share previews, iPhone polish. Built on branch `m7`: [results](research/m7/results.md), decisions in §15h. Deployed |
 | M8 ✓ | Agent API (§7, §20, §21): `bit` CLI and MCP on the Mac, the same tools remotely (`/api/agent`, `/mcp`) with agent tokens, bulk import for Obsidian/Notion, a GitHub-style revision diff. Built on branch `m8`: [results](research/m8/results.md), decisions in §15i. Deployed |
-| M9 | Nearby (D15): P2P sync + presence signals, Handoff (§21) |
+| M9 ✓ | Nearby (D15): peer-to-peer sync over Bonjour/AWDL with a vault key, Open on <Device>, Handoff; sync made convergent under a 2,000-seed fuzz (lineage merge bases, delete as a floor). Built on branch `m9`: [results](research/m9/results.md), decisions in §15j. Deployed |
 | M10 | iPad (proposed): the Library as a split view, `buildMenu` shortcuts, drag and drop between windows, scenes per window |
 
 ---
@@ -581,6 +582,34 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M8-23 | Settings ▸ Agents: a Mac pane and an iPhone row, only when signed in and the server lists `agents`; a dialog in a Settings form hangs on a row, never a Section | A Form copies Section modifiers onto every row (it closed Settings) |
 | M8-24 | **Revision diff, GitHub style** (your feedback, replaces M7-6's look): hunks with 3 lines of context, two line-number gutters, `+`/`−`, red/green rows, changed words highlighted (paired when over half their words match), folded gaps open in place, `+N −M`; unified only | Your request ("like diffs.com or GitHub"); `@pierre/diffs` is JavaScript, so native with the standard library's `difference(from:)` |
 | M8-25 | **Mac signing with the Apple Development certificate** when a team is set (ad hoc otherwise), no provisioning profile; the sync token is read once a launch | Your note: the Keychain asked twice on launch. A stable identity keeps the Keychain item's ACL across builds (one last Always Allow); also what Handoff needs (M9) |
+
+## 15j. Decisions made during M9
+
+| # | Decision | Why |
+|---|---|---|
+| M9-1 | **Discovery and transport**: Bonjour `_bit-peer._tcp` over Network.framework with peer to peer (AWDL) on; one connection per device pair (the lower id dials); length-prefixed JSON frames. Mac: while running and awake; iPhone: in the foreground only, flushed (3 s, with the server's 8 s) in the one background task before peers stop | Nearby devices agree in about 0.3 s with or without internet; nothing runs in the background |
+| M9-2 | **A vault peer key**: 32 random bytes from `GET /api/peer-key` (device token, feature `peers`), cached in the Keychain, rotated when a device is revoked; **TLS 1.2 ECDHE-PSK (ChaCha20-Poly1305)** with HKDF(key) as the PSK, not 1.3 (Network.framework has no 1.3 external PSK); TXT record: a vault hash and the device id only | Only the vault's signed-in devices can connect or read; forward secrecy |
+| M9-3 | **State, not log**: a changed page goes as its synced fields grouped by clock, applied through `applyRemote(.peer)` (per-field LWW, tombstones, 3-way bodies); `syncedBody` never moves; a peer body is remembered (`peer_body`) so the server's later copy is a no-op; attachments (≤ 50 MB) fetched from a connected peer first (M9-c4) and stored as not uploaded | Nothing a peer sends needs the server to fix it later |
+| M9-4 | **Presence**: Open on <Device> (Mac sidebar and File menus; iPhone page menu, sharing section) with the caret's line; an incoming open shows the page at the line (iPhone only while active). No peer list, badge or spinner | Invisible sync (§0.3) |
+| M9-5 | **Handoff**: one `NSUserActivity` `dev.ij5.bit.page` (page id or `:journal` / `:tasks`, plus `line`), shared with iPhone state restoration; continuing opens the place at the line, keyboard down | Exactly where you were |
+| M9-6 | **Tests**: two-store peer tests, a loopback TLS test (wrong key can't connect), a seeded convergence fuzz (3–4 stores, server, peer channel, random ops and delivery orders; 40 seeds by default, 2,000 opt-in), the six-scenario end to end | The owner's "no weird behavior on local and web sync" |
+| M9-7 | `-BitQuitAfterSnapshot` ends sheets and modal sessions before quitting | Test hook hung with a sheet up |
+| M9-a1 | Peer watermarks are a local change number per entity (`peer_change`, triggers), not an HLC | Server values carry old clocks; triggers can't be forgotten |
+| M9-a3 | Peers run only when signed in, the server lists `peers`, the key is cached, the vault has another device, and the app is active (`PeerPolicy`, one rule for both apps) | A one-device vault never sees the local network prompt |
+| M9-a4 / a5 | Merge results never hold a line more often than the side with most of it; an extended paragraph replaces its shorter twin; reorder-only results take the newer side | Duplicated lines and ping-pong found by the fuzz |
+| M9-a6 / a8 | A create is its own op with the clock of when the page was made; `syncedBody` only moves forward (`syncedClock`) | Today's note coming back or vanishing; regressions on late acks |
+| M9-a7 / a9 | Synced revisions stay (hidden) on delete for good; a merge loser's revision uid is derived from page and text | Devices agree on revision lists; one kept loser per conflict |
+| M9-a10 | Children move to the top level only when their parent was deleted for good | Peers deliver out of the server's causal order |
+| M9-a11 | Attachments from a peer are stored as not uploaded | The origin may never reach the server |
+| M9-B1…B6 | Handoff/restoration carry the line, keyboard down; `place` uses the Mac's `:journal` form (old form still read); a continued activity or incoming open is pushed on the Library's stack, a sheet with unsaved input keeps the screen; Open on <Device> first in the sharing section; one background task flushes peers and server; a newly signed-in device is noticed at the next refresh, no polling | Least surprise on the iPhone |
+| M9-c1 | **Bodies carry their lineage** (`bodyVV`, a version vector by device, ≤ 64 entries; feature `bodyVV`); the merge base is the newest body both sides had; a body made apart from ours is merged, never replaced | Seeds 101, 139, 190: lost words came from a base the other side never saw |
+| M9-c2 | **A delete for good is a floor**, on the Worker (`fold`) and every device: older fields go, newer ones wait hidden under it, a newer create brings them back; same result in any arrival order | Seed 100: today's note moved, deleted and re-made on three devices |
+| M9-c3 | Peers skip what the other device has: its own values, a change it made to a state it had, server seqs it applied | The echo after each edit and the re-offer after a reconnect |
+| M9-c5 | A nearby device that connects or reaches the server resets the sync backoff | An iPhone waited up to 60 s after an outage |
+| M9-c6 | Ops without lineage (older builds) merge from a body older than the op and keep ours as a sync revision if a line would go | Mixed builds during the switch can't lose text |
+| M9-c7 | Moves that form a loop are broken on apply (the newest move goes to the top level); tree queries stop on any loop | Two devices moving pages under each other looped until memory ran out |
+| M9-c8 | Unsent edits to a page deleted elsewhere are still sent (hidden), and the text is also recovered as a new page | A peer may already have the edit |
+| M9-c9 | When several newest common bodies exist, the base is their recursive merge, only when both lineages prove this device holds all of them; otherwise the lines they share | Two edits of one paragraph side by side went from 133 to 34 seeds in 2,000 without breaking convergence (design from a Fable review) |
 
 ## 16. M1 plan (done)
 

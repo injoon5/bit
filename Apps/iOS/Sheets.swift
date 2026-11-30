@@ -86,6 +86,31 @@ enum PageActions {
         return UIMenu(children: sections)
     }
 
+    /// ⋯ ▸ Revert To on a screen with the page's text (the editor, a
+    /// collection page): its kept versions, newest first (M2-9). Picking one
+    /// shows what restoring it changes, with Cancel and Restore (M7-6).
+    static func revertMenu(_ pageId: String, from vc: UIViewController, session: @escaping () -> PageSession?,
+                           text: @escaping () -> String) -> UIMenu {
+        let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
+        let children: [UIMenuElement] = revisions.isEmpty
+            ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
+            : revisions.map { r in
+                UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak vc] _ in
+                    if let vc { showRevision(r, from: vc, session: session(), text: text) }
+                }
+            }
+        return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
+    }
+
+    /// The open text is saved first (so it is kept as a version too); Restore
+    /// brings the old text back through the normal merge path, undoable.
+    static func showRevision(_ r: Revision, from vc: UIViewController, session: PageSession?, text: () -> String) {
+        session?.save()
+        RevisionSheet.present(r, current: text(), from: vc) { [weak session] in
+            Task { await session?.revert(to: r.id) }
+        }
+    }
+
     /// Copy Link, for a page that has a share link (a success tap confirms it).
     private static func copyLink(_ s: PageSummary) -> [UIMenuElement] {
         guard let slug = ShareSetting(App.store.page(s.id)?.share)?.slug else { return [] }

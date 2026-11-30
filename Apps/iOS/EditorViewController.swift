@@ -222,25 +222,8 @@ final class EditorViewController: UIViewController {
         textView.titleAccessoryHeight = properties.fittingHeight
     }
 
-    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9). Picking
-    /// one shows what restoring it changes, with Cancel and Restore (M7-6).
-    private func revertMenu(_ pageId: String) -> UIMenu {
-        let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
-        let children: [UIMenuElement] = revisions.isEmpty
-            ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
-            : revisions.map { r in
-                UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
-                    self?.showRevision(r)
-                }
-            }
-        return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
-    }
-
     func showRevision(_ r: Revision) {
-        session?.save()
-        RevisionSheet.present(r, current: textView.text, from: self) { [weak self] in
-            Task { await self?.session?.revert(to: r.id) }
-        }
+        PageActions.showRevision(r, from: self, session: session) { [textView] in textView.text }
     }
 
     private func configureItems(_ page: Page) {
@@ -267,7 +250,8 @@ final class EditorViewController: UIViewController {
                                 self.session?.save()
                                 PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
                             },
-                            self.revertMenu(page.id)]).children)
+                            PageActions.revertMenu(page.id, from: self, session: { [weak self] in self?.session },
+                                                   text: { [weak self] in self?.textView.text ?? "" })]).children)
             },
         ]))
         more.accessibilityLabel = "More"

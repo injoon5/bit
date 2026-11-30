@@ -146,6 +146,8 @@ final class CollectionViewController: UICollectionViewController {
         barHost.textView = textView
         textView.completionDelegate = barHost
         textView.layer.zPosition = 10
+        // Find in Page (⋯, or ⌘F on a hardware keyboard), as in the editor.
+        textView.isFindInteractionEnabled = true
         collectionView.addSubview(textView)
         textView.callbacks.textChanged = { [weak self] in
             self?.session?.textChanged()
@@ -438,32 +440,55 @@ final class CollectionViewController: UICollectionViewController {
             views.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
         }
         views += CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children
+        // The view, the collection's properties and template, then the page's own
+        // menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in Page,
+        // Share, Print, Revert To, Move to Trash), with Turn into Page and CSV.
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIMenu(title: view.title, options: .displayInline, children: views),
-            UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
-                                    children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
-            UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
-                CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
-            } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
-                UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
-            }),
-            // Row template (M6-4): New starts a row from it.
-            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(
-                CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.showSettings() },
-                UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
-                UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in
-                    guard let self else { return }
-                    let id = self.collectionId
-                    CollectionSupport.write { try await $0.setCollection(id, false) }
-                    self.navigationController?.setViewControllers((self.navigationController?.viewControllers.dropLast() ?? []) + [EditorViewController(pageId: id)], animated: false)
-                },
-            ]),
+                UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                       children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
+                UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
+                    CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
+                } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
+                    UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
+                }),
+            ] + CollectionSupport.uiMenu(
+                // Row template (M6-4): New starts a row from it.
+                CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let s = App.store.summary(self.collectionId) else { return completion([]) }
+                completion(self.pageMenu(s).children)
+            },
         ]))
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
         aa.accessibilityLabel = "Page settings"
         navigationItem.rightBarButtonItems = [more, aa]
+    }
+
+    /// The page's own sections of ⋯ (`PageActions`, as in the editor).
+    private func pageMenu(_ s: PageSummary) -> UIMenu {
+        PageActions.menu(for: s, from: self, sourceView: nil,
+                         onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
+            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                          self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
+                      },
+                      UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() }],
+            output: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
+                     UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                         guard let self else { return }
+                         session?.save()
+                         PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
+                     },
+                     PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
+                                            text: { [weak self] in self?.textView.text ?? "" })])
+    }
+
+    /// ⋯ ▸ Turn into Page: the same page, in the editor.
+    private func turnIntoPage() {
+        let id = collectionId
+        CollectionSupport.write { try await $0.setCollection(id, false) }
+        navigationController?.setViewControllers((navigationController?.viewControllers.dropLast() ?? []) + [EditorViewController(pageId: id)], animated: false)
     }
 
     /// A view tab: that view becomes the one this device shows.

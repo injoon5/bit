@@ -16,8 +16,9 @@ where that matters, the proof is the logged geometry instead.
 | A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
 | C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | `7b39598` |
 | D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
-| E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | this commit |
-| G, F, H | Not started (H's measurement script is written: existing cuts only; perf-a's commit is on the branch as `65de258`) | |
+| E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
+| H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), this commit (the measurement) |
+| G, F | Not started | |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -256,6 +257,37 @@ them happens on the next turn, outside any layout. D's lag check still reads 0.
 `layoutOverlays` still walks them all. Two things make that the next thing to do here rather than part of this:
 it wants the iPhone verified, and a pane that is destroyed when it scrolls away loses its scroll position and any
 open cell editor, so it needs a reuse pool, not just a check against the viewport.
+
+## H: Nanum next to New York, measured over the cuts that exist
+
+The owner's direction for this step: don't go too far, just match the existing weights well. So nothing is
+synthesized (the audit's stroke idea is dropped); the only question is which of Nanum Myeongjo's three cuts goes
+with each New York weight. perf-a's commit (`ffbffe1`, here `65de258`) says Bold up to weight 500, ExtraBold from 600.
+
+`tools/weight-measure.swift` (Core Text into a bitmap, no app) sets four Korean and four English sentences in each
+pairing and reports the ink per em² of the Korean lines over the Latin lines, and the stem of ㅣ over the stem of
+l. The reference is Apple's own pairing, SF with Apple SD Gothic Neo: the cut whose ink ratio is nearest the
+reference's reads as one weight.
+
+| New York weight | Reference (SF + SD Gothic): ink, stem | Nanum Regular | Nanum Bold | Nanum ExtraBold |
+|---|---|---|---|---|
+| Regular (body), 16–17 pt | 1.06–1.07, 86–87 % | 0.75, 64–65 % | **1.02, 88 %** | 1.21, 108 % |
+| Medium (links), 16–17 pt | 1.02–1.04, 76–78 % | 0.65, 53 % | 0.89, 72–73 % | 1.05, 88–90 % |
+| Semibold (strong, headings), 16–22 pt | 1.06–1.07, 68–72 % | 0.59, 46 % | 0.81, 62–66 % | **0.96, 76–77 %** |
+| Bold (title, H1), 26–34 pt | 1.07–1.08, 66–68 % | 0.53, 37–39 % | 0.72, 54–55 % | **0.86, 64–66 %** |
+
+- **Body: Bold is right.** 1.02 against the reference's 1.06, where Regular is at 0.75 and ExtraBold at 1.21. The
+  audit's §4.6 predicted Bold would overshoot. It doesn't; I was wrong, and perf-a's reading was right. The sheet
+  (`captures/font-weights-sheet.png`, every pairing in light and dark) shows the same thing to the eye.
+- **Strong and headings: ExtraBold is right,** and it is the heaviest cut there is. It is still 10 % lighter than
+  the reference at semibold and 20 % lighter at bold, so a Korean title reads a little lighter than an English
+  one. No existing cut closes that.
+- **Medium (links, table titles) is the one close call.** By ink, ExtraBold (1.05) is nearer the reference (1.03)
+  than Bold (0.89); by stem, Bold (73 %) is nearer than ExtraBold (89 %). Bold stays: with ExtraBold a Korean link
+  would weigh the same as Korean bold text, and a link is already marked by its underline.
+
+So `nanumName(for:)` stays as perf-a left it. Not seen on a device: the numbers are the same at 17 pt (the
+iPhone's body size), and perf-a's window captures are on `perf` (`captures/font-{before,after}-{light,dark}.png`).
 
 ## A fragment can reserve room itself (a correction to the audit)
 

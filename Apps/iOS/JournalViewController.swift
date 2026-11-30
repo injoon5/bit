@@ -220,6 +220,13 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
     // MARK: - Navigation
 
+    /// Go ▸ Go to Date… on the Mac (⇧⌘D).
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(title: "Go to Date…", action: #selector(goToDate), input: "d", modifierFlags: [.command, .shift])]
+    }
+
+    @objc private func goToDate() { showDatePicker(from: nil, to: nil) }
+
     func openPage(_ id: String) {
         guard App.store.page(id) != nil else { return }
         saveAll()

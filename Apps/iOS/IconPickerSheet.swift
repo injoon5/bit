@@ -41,6 +41,7 @@ final class IconPickerSheet: UICollectionViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
+        navigationItem.rightBarButtonItem?.style = .prominent
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Reset", primaryAction: UIAction { [weak self] _ in
             self?.symbol = nil
             self?.color = nil

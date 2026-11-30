@@ -128,6 +128,8 @@ final class CollectionViewController: UICollectionViewController {
 
     private func configureText() {
         textView.automaticFullLayout = false
+        // Its own undo: this screen's undo manager holds the rows' steps.
+        textView.ownsUndo = true
         textView.isScrollEnabled = false
         textView.backgroundColor = .clear
         barHost.textView = textView
@@ -185,10 +187,12 @@ final class CollectionViewController: UICollectionViewController {
         guard let window = collectionView.window else { return }
         let frame = collectionView.convert(collectionView.bounds, to: window)
         keyboardOverlap = end == .zero ? 0 : max(0, frame.maxY - end.minY)
-        let barSpace: CGFloat = textView.isFirstResponder && keyboardOverlap > 0 ? FormattingBar.height + 4 : 0
+        // A hardware keyboard leaves only its small shortcuts row: no bar then.
+        let showsBar = textView.isFirstResponder && keyboardOverlap > 120
+        let barSpace: CGFloat = showsBar ? FormattingBar.height + 4 : 0
         // The toolbar's inset is the system's; the keyboard's covers it.
         collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace
-        setBarVisible(textView.isFirstResponder && keyboardOverlap > 0)
+        setBarVisible(showsBar)
         DispatchQueue.main.async { self.revealCaret() }
     }
 
@@ -208,6 +212,13 @@ final class CollectionViewController: UICollectionViewController {
         placeTabBar()
         barHost.fade(show)
     }
+
+    /// First responder after a row's Trash (as in the Library), so shake and
+    /// ⌘Z reach the undo manager; only while there is something to undo.
+    override var canBecomeFirstResponder: Bool { PageUndo.manager.canUndo || PageUndo.manager.canRedo }
+
+    /// The rows' steps; the page's text keeps its own undo (`ownsUndo`).
+    override var undoManager: UndoManager? { PageUndo.manager }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -296,18 +307,23 @@ final class CollectionViewController: UICollectionViewController {
         }
     }
 
-    /// Touch and hold a row (any view): open it, or move it to the trash.
+    /// Touch and hold a row (any view): the page's preview and the shared
+    /// page menu (Open first; Move to Trash, which Undo takes back, last).
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let ip = indexPaths.first, let r = row(at: ip) else { return nil }
-        return UIContextMenuConfiguration(identifier: r.id as NSString, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [
-                UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(r.id) },
-                UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-                    CollectionSupport.write { try await $0.trash(r.id) }
-                },
-            ])
+        guard let ip = indexPaths.first, let r = row(at: ip), let s = App.store.summary(r.id) else { return nil }
+        let id = r.id
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: { PagePreviewController(pageId: id) }) { [weak self] _ in
+            guard let self else { return nil }
+            return PageActions.menu(for: s, from: self, sourceView: collectionView.cellForItem(at: ip),
+                                    open: { [weak self] in self?.open(id) }, onDeleted: {})
         }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+                                 animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let id = configuration.identifier as? String else { return }
+        animator.addCompletion { [weak self] in self?.open(id) }
     }
 
 
@@ -412,7 +428,7 @@ final class CollectionViewController: UICollectionViewController {
 
     private func showSettings() {
         let sheet = PageSettingsSheet(pageId: collectionId, text: snap?.page.body ?? "")
-        presentFitting(sheet)
+        presentFitting(sheet, keepsPageLive: true)
     }
 
     /// ⋯ ▸ Export as CSV (13-2): the current view's rows, through the share sheet.
@@ -459,10 +475,14 @@ final class CollectionViewController: UICollectionViewController {
 
     private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = row(at: ip)?.id else { return nil }
-        return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
-            CollectionSupport.write { try await $0.trash(id) }
+        // As in the Library: Trash, and Undo (shake, three fingers) brings it back.
+        let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
+            PageUndo.trash(id)
+            if self?.textView.isFirstResponder != true { self?.becomeFirstResponder() }
             done(true)
-        }])
+        }
+        trash.image = UIImage(systemName: "trash.fill")
+        return UISwipeActionsConfiguration(actions: [trash])
     }
 
     // MARK: - Data source
@@ -603,7 +623,16 @@ final class CollectionViewController: UICollectionViewController {
             return
         }
         guard current.kind != .table, ip.item < rows.count else { return }
-        open(rows[ip.item].id)
+        let id = rows[ip.item].id
+        guard current.kind == .gallery else { return open(id) }
+        // A card opens into its page and the back swipe shrinks it into the
+        // card again, with the finger's speed (stock zoom, wave.md candidate 7).
+        let vc = PageRouter.controller(for: id)
+        vc.preferredTransition = .zoom { [weak self] _ in
+            guard let self, self.current.kind == .gallery, let i = self.rows.firstIndex(where: { $0.id == id }) else { return nil }
+            return self.collectionView.cellForItem(at: IndexPath(item: i, section: 1))
+        }
+        navigationController?.pushViewController(vc, animated: true)
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt ip: IndexPath) -> Bool {

@@ -62,7 +62,11 @@ final class PageFooterView: UIView {
         config.image = task.isRow ? UIImage(systemName: task.page.symbol) : BitLook.taskBox(checked: task.checked)
         config.imagePadding = 10
         config.title = task.text
-        let source = task.isRow ? task.collection ?? "" : task.page.displayTitle
+        // A daily note's task with a date says Journal (its long title and the
+        // date read twice: "Monday, November 16, due Nov 16"), as in Tasks.
+        let source = task.isRow ? task.collection ?? ""
+            : task.page.kind == .daily && task.due != nil ? (task.page.dailyDate == task.due ? "" : Place.journal.title ?? "Journal")
+            : task.page.displayTitle
         let sub = NSMutableAttributedString(string: source, attributes: [.foregroundColor: UIColor.secondaryLabel])
         if let note = PageFooterModel.Content.overdueNote(task) {
             sub.append(NSAttributedString(string: source.isEmpty ? "" : ", ", attributes: [.foregroundColor: UIColor.secondaryLabel]))
@@ -75,7 +79,7 @@ final class PageFooterView: UIView {
         config.titleAlignment = .leading
         let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             if task.isRow { self?.onOpenPage?(task.page.id); return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tick()
             Task { try? await App.store.toggle(task) }
         })
         if task.isRow { b.configuration?.imageColorTransformer = .init { _ in .secondaryLabel } }
@@ -124,7 +128,7 @@ final class PageFooterView: UIView {
         lc.cornerStyle = .capsule
         lc.buttonSize = .small
         let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tick()
             self?.onLinkMention?(m)
         })
         link.accessibilityLabel = "Link “\(m.text)” in \(m.source.displayTitle)"

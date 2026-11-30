@@ -466,34 +466,85 @@ public final class BitTextView: UITextView {
     }
 
     public func indent(outdent: Bool) {
-        if !runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: outdent) }), !outdent {
+        if runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: outdent) }) {
+            undoManager?.setActionName(outdent ? "Outdent" : "Indent")
+        } else if !outdent {
             insertText("\t")
         }
     }
 
     /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.
-    override public func toggleBoldface(_ sender: Any?) { wrapSelection("**") }
+    override public func toggleBoldface(_ sender: Any?) { named("Bold") { wrapSelection("**") } }
 
-    override public func toggleItalics(_ sender: Any?) { wrapSelection("*") }
+    override public func toggleItalics(_ sender: Any?) { named("Italic") { wrapSelection("*") } }
 
     override public func toggleUnderline(_ sender: Any?) {}
 
     /// ⌘K and the bar's `[[` button.
-    @objc public func insertPageLink() { startPageLink() }
+    @objc public func insertPageLink() { named("Link") { startPageLink() } }
 
     /// The bar's task button and ⇧⌘L.
-    @objc public func formatTask() { toggleTaskLine() }
+    @objc public func formatTask() { named("Task") { toggleTaskLine() } }
 
     /// The keyboard bar's `#` (none → H2 → H3 → none).
     @objc public func formatHeading() {
-        runCommand { EditCommands.cycleHeading(text: $0, document: $1, selection: $2) }
+        named("Heading") { runCommand { EditCommands.cycleHeading(text: $0, document: $1, selection: $2) } }
     }
 
+    /// Code (the edit menu's Format ▸ Code).
+    @objc public func formatCode() { named("Code") { wrapSelection("`") } }
+
+    /// Tasks ▸ New Task: the caret at the end on a new `- [ ] ` line (one
+    /// undo step, "Undo New Task"); a blank last line takes it in place.
+    public func startTaskAtEnd() {
+        focusText()
+        let ns = engine.storage.string as NSString
+        let n = ns.length
+        let lastLineBlank = n == 0 || ns.hasSuffix("\n")
+        let insert = (lastLineBlank ? "" : "\n") + "- [ ] "
+        let end = n + (insert as NSString).length
+        named("New Task") { apply(TextEdit(range: n..<n, replacement: insert, selection: end..<end)) }
+    }
+
+    /// Runs an edit and names its undo step ("Undo Bold"), as the Mac's Edit menu does.
+    public func named(_ actionName: String, _ edit: () -> Void) {
+        edit()
+        undoManager?.setActionName(actionName)
+    }
+
+    // MARK: - Undo shows what it changed
+
+    private var undoObservers: [NSObjectProtocol] = []
+
+    /// After Undo or Redo in this text (shake, three fingers, ⌘Z), the
+    /// changed place scrolls into view (the HIG's "show what changed"):
+    /// UIKit restores the selection but not always the scroll position.
+    override public func didMoveToWindow() {
+        super.didMoveToWindow()
+        undoObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        undoObservers = []
+        guard window != nil else { return }
+        for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let manager = (note.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let own = self.undoManager, manager == ObjectIdentifier(own), self.isFirstResponder else { return }
+                    DispatchQueue.main.async { self.scrollRangeToVisible(self.selectedRange) }
+                }
+            })
+        }
+    }
+
+    /// Format shortcuts, the same keys as the Mac's Format menu; their titles
+    /// show in the hold-⌘ panel (iPad) and in a menu bar later.
     override public var keyCommands: [UIKeyCommand]? {
         var commands = [
-            UIKeyCommand(title: "Link", action: #selector(insertPageLink), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "Bold", action: #selector(toggleBoldface(_:)), input: "b", modifierFlags: .command),
+            UIKeyCommand(title: "Italic", action: #selector(toggleItalics(_:)), input: "i", modifierFlags: .command),
+            UIKeyCommand(title: "Link to Page", action: #selector(insertPageLink), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "Task", action: #selector(formatTask), input: "l", modifierFlags: [.command, .shift]),
         ]
+        for c in commands { c.discoverabilityTitle = c.title }
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(keyTab))
         tab.wantsPriorityOverSystemBehavior = true
         let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(keyBacktab))
@@ -552,6 +603,22 @@ public final class BitTextView: UITextView {
 
     // MARK: - Taps on links, dates, checkboxes and attachments
 
+    /// Where an attachment (`blob:` source) is drawn, in view coordinates:
+    /// Quick Look zooms out of it and back into it.
+    public func attachmentRect(_ src: String) -> CGRect? {
+        let origin = textOrigin
+        for run in engine.attachmentRuns {
+            guard let k = run.sources.firstIndex(of: src),
+                  engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
+                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
+            let infos = run.sources.map { Attachments.describe($0) }
+            let rects = AttachmentLayout.layout(infos, width: engine.containerWidth, maxHeight: engine.attachmentMaxHeight).rects
+            guard k < rects.count else { return nil }
+            return rects[k].offsetBy(dx: origin.x, dy: origin.y + f.minY)
+        }
+        return nil
+    }
+
     fileprivate func tapTarget(at point: CGPoint) -> EditorEngine.Target? {
         if let src = attachment(at: point) { return .attachment(src) }
         guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }
@@ -581,9 +648,14 @@ public final class BitTextView: UITextView {
     fileprivate func handleTap(_ target: EditorEngine.Target) {
         let wasEditing = isFirstResponder
         guard open(target), case .task = target else { return }
+        undoManager?.setActionName("Toggle Task")
         if !wasEditing { flushStyles() }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Self.taskHaptic.impactOccurred()
+        Self.taskHaptic.prepare()
     }
+
+    /// One prepared generator for the checkbox tap.
+    private static let taskHaptic = UIImpactFeedbackGenerator(style: .light)
 
     // MARK: - Marked text (IME)
 
@@ -650,7 +722,7 @@ public final class BitTextView: UITextView {
                 UIAction(title: "Bold", image: UIImage(systemName: "bold")) { [weak owner] _ in owner?.toggleBoldface(nil) },
                 UIAction(title: "Italic", image: UIImage(systemName: "italic")) { [weak owner] _ in owner?.toggleItalics(nil) },
                 UIAction(title: "Code", image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { [weak owner] _ in
-                    owner?.wrapSelection("`")
+                    owner?.formatCode()
                 },
                 UIAction(title: "Link to Page", image: UIImage(systemName: "link")) { [weak owner] _ in owner?.insertPageLink() },
                 UIMenu(options: .displayInline, children: [

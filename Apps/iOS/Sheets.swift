@@ -4,14 +4,22 @@ import BitTextKit
 
 // MARK: - Page actions (context menu, editor ⋯ menu)
 
+/// One page menu everywhere a page shows (B4, B6): the Library rows and
+/// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
+/// four inline sections, destructive last: the page (Open, Pin, New Subpage,
+/// Move, Icon), what the screen adds (`content`), sharing (Share, Export,
+/// and the screen's `output`), then Move to Trash, which Undo takes back.
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
-                     onDeleted: @escaping () -> Void, extra: [UIMenuElement] = []) -> UIMenu {
-        var top: [UIMenuElement] = [
-            UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
-                Task { try? await App.store.setPinned(s.id, !s.pinned) }
-            },
-        ]
+                     open: (() -> Void)? = nil, onDeleted: @escaping () -> Void,
+                     content: [UIMenuElement] = [], output: [UIMenuElement] = []) -> UIMenu {
+        var top: [UIMenuElement] = []
+        if let open {
+            top.append(UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in open() })
+        }
+        top.append(UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
+            Task { try? await App.store.setPinned(s.id, !s.pinned) }
+        })
         if s.kind != .daily && s.kind != .template {
             top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { [weak vc] _ in
                 if let vc { PageHost.newPage(parent: s.id, from: vc) }
@@ -25,19 +33,35 @@ enum PageActions {
             nav.sheetPresentationController?.detents = [.medium(), .large()]
             vc.present(nav, animated: true)
         })
-        let share = UIMenu(options: .displayInline, children: extra + [
-            UIAction(title: "Export as Markdown", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+        let share = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                ShareExport.share(s, from: vc, sourceView: sourceView)
+            },
+            UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
                 ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
             },
-        ])
-        let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-            Task { @MainActor in
-                try? await App.store.trash(s.id)
-                onDeleted()
-            }
+        ] + copyLink(s) + output)
+        // Undo (shake, three fingers, ⌘Z) brings it back; no confirmation.
+        let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
+            PageUndo.trash(s.id)
+            // The screen takes first responder (if it can), so shake reaches the step.
+            if vc?.canBecomeFirstResponder == true { vc?.becomeFirstResponder() }
+            onDeleted()
         }
-        return UIMenu(children: [UIMenu(options: .displayInline, children: top), share,
-                                 UIMenu(options: .displayInline, children: s.kind == .template ? [] : [trash])])
+        var sections = [UIMenu(options: .displayInline, children: top)]
+        if !content.isEmpty { sections.append(UIMenu(options: .displayInline, children: content)) }
+        sections.append(share)
+        if s.kind != .template { sections.append(UIMenu(options: .displayInline, children: [trash])) }
+        return UIMenu(children: sections)
+    }
+
+    /// Copy Link, for a page that has a share link (a success tap confirms it).
+    private static func copyLink(_ s: PageSummary) -> [UIMenuElement] {
+        guard let slug = ShareSetting(App.store.page(s.id)?.share)?.slug else { return [] }
+        return [UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+            UIPasteboard.general.url = ShareService.url(slug)
+            Haptics.success()
+        }]
     }
 }
 
@@ -81,13 +105,21 @@ extension FittingSheet {
 
 extension UIViewController {
     /// Presents `root` in a sheet that fits its content (and can grow to large).
-    func presentFitting(_ root: some FittingSheet) {
+    /// `keepsPageLive`: at its fitting height the page behind isn't dimmed
+    /// and takes touches, so a change (the Aa sheet's font and width) shows
+    /// on the page as you make it (B3).
+    func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false) {
         let nav = UINavigationController(rootViewController: root)
         if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.custom(identifier: .init("fit")) { [weak root] ctx in
+            let fit = UISheetPresentationController.Detent.Identifier("fit")
+            sheet.detents = [.custom(identifier: fit) { [weak root] ctx in
                 min(ctx.maximumDetentValue, root?.fittingHeight ?? 400)
             }, .large()]
             sheet.prefersGrabberVisible = true
+            if keepsPageLive {
+                sheet.largestUndimmedDetentIdentifier = fit
+                sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            }
         }
         present(nav, animated: true)
     }

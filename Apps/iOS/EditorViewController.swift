@@ -18,11 +18,14 @@ final class EditorViewController: UIViewController {
     var startEditingTitle = false
     /// Opened from Tasks: the caret goes to the end of this line (0-based).
     var startLine: Int?
+    /// Tasks ▸ New Task: a new task line at the end, ready to type.
+    var startNewTask = false
     private let properties = PropertiesGridView()
     /// Subpages under the text (M5-11): the drill-in is the page itself.
     private lazy var subpages = PageChildrenListView(pageId: pageId)
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
+    private var editingObserver: NSObjectProtocol?
 
     init(pageId: String) {
         self.pageId = pageId
@@ -63,7 +66,15 @@ final class EditorViewController: UIViewController {
         }
 
         barHost.textView = textView
-        barHost.pinAboveKeyboard(in: view, scrollView: textView)
+        // The bar is made on the first edit, not with the screen (its glass
+        // buttons were most of an editor's first open; reading needs none).
+        editingObserver = NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: textView,
+                                                                 queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.barHost.isPinned else { return }
+                self.barHost.pinAboveKeyboard(in: self.view, scrollView: self.textView)
+            }
+        }
         textView.completionDelegate = barHost
         // Find in page (the stock find bar; ⌘F on a hardware keyboard).
         textView.isFindInteractionEnabled = true
@@ -93,6 +104,10 @@ final class EditorViewController: UIViewController {
             startLine = nil
             textView.caretToEnd(ofLine: line)
         }
+        if startNewTask {
+            startNewTask = false
+            textView.startTaskAtEnd()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -102,11 +117,15 @@ final class EditorViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
+        // Daily notes keep the day stepper in the toolbar.
+        navigationController?.setToolbarHidden(toolbarItems?.isEmpty ?? true, animated: animated)
     }
 
     deinit {
-        MainActor.assumeIsolated { session?.close() }
+        MainActor.assumeIsolated {
+            session?.close()
+            if let editingObserver { NotificationCenter.default.removeObserver(editingObserver) }
+        }
     }
 
     // MARK: - Page
@@ -136,6 +155,8 @@ final class EditorViewController: UIViewController {
         footerModel = nil
         subpagesObservation = nil
         subpages.update(PageTree([]))
+        toolbarItems = nil
+        navigationController?.setToolbarHidden(true, animated: false)
         footer.show(PageFooterModel.Content())
         textView.load(text)
         layoutFooter()
@@ -194,45 +215,65 @@ final class EditorViewController: UIViewController {
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self, let s = App.store.summary(page.id) else { return completion([]) }
-                // Its sections inline (as a submenu it showed as an empty first row with a chevron).
+                // Its sections inline (as a submenu it showed as an empty first row with a chevron):
+                // the page, then what's in it, then sharing, then Move to Trash.
                 completion(PageActions.menu(for: s, from: self, sourceView: nil,
                                             onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-                   extra: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
-                               self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
-                           },
-                           CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
-                           UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
-                               guard let self else { return }
-                               let id = page.id
-                               Task { @MainActor in
-                                   if page.kind != .collection { try? await App.store.setCollection(id, true) }
-                                   self.session?.save()
-                                   var stack = self.navigationController?.viewControllers ?? []
-                                   stack.removeAll { ($0 as? CollectionViewController)?.collectionId == id }
-                                   if let i = stack.firstIndex(of: self) { stack[i] = CollectionViewController(collectionId: id) }
-                                   self.navigationController?.setViewControllers(stack, animated: true)
-                               }
-                           },
-                           UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
-                       guard let self else { return }
-                       self.session?.save()
-                       PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
-                   }, self.revertMenu(page.id)]).children)
+                   content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                                 self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
+                             },
+                             CollectionSupport.uiMenu(self.properties.addMenu(), title: "Add Property"),
+                             UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection",
+                                      image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.turnIntoCollection(page) }],
+                   output: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                                guard let self else { return }
+                                self.session?.save()
+                                PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
+                            },
+                            self.revertMenu(page.id)]).children)
             },
         ]))
-        var items = [more, aa]
-        if let date = page.dailyDate {
-            let next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), primaryAction: UIAction { [weak self] _ in
-                self?.openDay(DailyNotes.adding(days: 1, to: date), replace: true)
-            })
-            next.accessibilityLabel = "Next day"
-            let prev = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), primaryAction: UIAction { [weak self] _ in
-                self?.openDay(DailyNotes.adding(days: -1, to: date), replace: true)
-            })
-            prev.accessibilityLabel = "Previous day"
-            items += [next, prev]
+        more.accessibilityLabel = "More"
+        navigationItem.rightBarButtonItems = [more, aa]
+        configureDayBar(page)
+    }
+
+    /// A daily note steps through days from the bottom toolbar (previous,
+    /// Today, next), so the navigation bar keeps two trailing items like
+    /// every page (B1: at most three).
+    private func configureDayBar(_ page: Page) {
+        guard let date = page.dailyDate else {
+            toolbarItems = nil
+            return
         }
-        navigationItem.rightBarButtonItems = items
+        let prev = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), primaryAction: UIAction { [weak self] _ in
+            self?.openDay(DailyNotes.adding(days: -1, to: date), replace: true)
+        })
+        prev.accessibilityLabel = "Previous Day"
+        let next = UIBarButtonItem(image: UIImage(systemName: "chevron.right"), primaryAction: UIAction { [weak self] _ in
+            self?.openDay(DailyNotes.adding(days: 1, to: date), replace: true)
+        })
+        next.accessibilityLabel = "Next Day"
+        let today = DailyNotes.today()
+        let todayItem = UIBarButtonItem(title: Place.todayTitle, primaryAction: UIAction { [weak self] _ in
+            self?.openDay(today, replace: true)
+        })
+        todayItem.isHidden = date == today
+        toolbarItems = [prev, .flexibleSpace(), todayItem, .flexibleSpace(), next]
+        if view.window != nil { navigationController?.setToolbarHidden(false, animated: false) }
+    }
+
+    /// ⋯ ▸ Turn into Collection: the same page, on the collection screen.
+    private func turnIntoCollection(_ page: Page) {
+        let id = page.id
+        Task { @MainActor in
+            if page.kind != .collection { try? await App.store.setCollection(id, true) }
+            self.session?.save()
+            var stack = self.navigationController?.viewControllers ?? []
+            stack.removeAll { ($0 as? CollectionViewController)?.collectionId == id }
+            if let i = stack.firstIndex(of: self) { stack[i] = CollectionViewController(collectionId: id) }
+            self.navigationController?.setViewControllers(stack, animated: true)
+        }
     }
 
     private func observeFooter(_ page: Page?) {
@@ -292,8 +333,23 @@ final class EditorViewController: UIViewController {
         }
     }
 
+    /// A daily note steps through days with the Mac's keys (Go ▸ Previous Day, Next Day).
+    override var keyCommands: [UIKeyCommand]? {
+        guard session?.page?.dailyDate != nil else { return nil }
+        return [UIKeyCommand(title: "Previous Day", action: #selector(previousDay), input: "[", modifierFlags: [.command, .alternate]),
+                UIKeyCommand(title: "Next Day", action: #selector(nextDay), input: "]", modifierFlags: [.command, .alternate])]
+    }
+
+    @objc private func previousDay() {
+        if let date = session?.page?.dailyDate { openDay(DailyNotes.adding(days: -1, to: date), replace: true) }
+    }
+
+    @objc private func nextDay() {
+        if let date = session?.page?.dailyDate { openDay(DailyNotes.adding(days: 1, to: date), replace: true) }
+    }
+
     private func showSettings() {
-        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text))
+        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text), keepsPageLive: true)
     }
 
 }

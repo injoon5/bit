@@ -18,11 +18,20 @@ enum PageHost {
         textView.callbacks.openPage = openPage
         textView.callbacks.openDate = openDate
         textView.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
-        textView.callbacks.openAttachment = { [weak screen] src in
-            guard let screen, let url = AttachmentServices.namedFile(src) else { return }
+        textView.callbacks.openAttachment = { [weak screen, weak textView] src in
+            guard let screen, let textView else { return }
+            // Every attachment of the page, in order: swipe through them (B3, 18).
+            var seen = Set<String>()
+            let sources = PageText.attachments(textView.text).map(\.source).filter { seen.insert($0).inserted }
+            let items = (sources.contains(src) ? sources : [src]).compactMap { s in AttachmentServices.namedFile(s).map { (s, $0) } }
+            guard let index = items.firstIndex(where: { $0.0 == src }) else { return }
             let ql = QLPreviewController()
-            let source = PreviewSource(url: url)
+            let source = PreviewSource(items: items, textView: textView)
             ql.dataSource = source
+            ql.delegate = source
+            ql.currentPreviewItemIndex = index
+            // Full screen: Quick Look zooms out of the image (as a sheet it slides up).
+            ql.modalPresentationStyle = .fullScreen
             // Quick Look holds its data source weakly.
             objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             screen.present(ql, animated: true)
@@ -53,12 +62,38 @@ enum PageHost {
     }
 }
 
-final class PreviewSource: NSObject, QLPreviewControllerDataSource {
+/// A page's attachments for Quick Look, and where each is drawn: the
+/// preview zooms out of the image you tapped and back into the one you
+/// end on (a stand-in snapshot of it, removed once Quick Look is gone).
+final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
     nonisolated(unsafe) static var key = 0
-    let url: URL
-    init(url: URL) { self.url = url }
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
+    private let items: [(src: String, url: URL)]
+    private weak var textView: BitTextView?
+    private var standIns: [UIView] = []
+
+    init(items: [(String, URL)], textView: BitTextView?) {
+        self.items = items.map { (src: $0.0, url: $0.1) }
+        self.textView = textView
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { items.count }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { items[index].url as NSURL }
+
+    func previewController(_ controller: QLPreviewController, transitionViewFor item: any QLPreviewItem) -> UIView? {
+        guard let textView, let url = (item as? NSURL) as URL?, let src = items.first(where: { $0.url == url })?.src,
+              let rect = textView.attachmentRect(src), textView.bounds.intersects(rect),
+              let snap = textView.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        snap.frame = rect
+        snap.isUserInteractionEnabled = false
+        textView.addSubview(snap)
+        standIns.append(snap)
+        return snap
+    }
+
+    func previewControllerDidDismiss(_ controller: QLPreviewController) {
+        standIns.forEach { $0.removeFromSuperview() }
+        standIns = []
+    }
 }
 
 // MARK: - The formatting bar
@@ -122,13 +157,28 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         edge.edge = .bottom
         bar.addInteraction(edge)
         for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak scrollView] _ in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak scrollView, weak view] note in
+                let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
                 MainActor.assumeIsolated {
-                    guard let self, let scrollView else { return }
-                    self.setVisible(showing, insetting: scrollView)
+                    guard let self, let scrollView, let view else { return }
+                    self.setVisible(showing && !Self.isHardwareKeyboard(end, in: view), insetting: scrollView)
                 }
             }
         }
+        isPinned = true
+        // Pinned while the text is already being edited (the editor makes the
+        // bar on the first edit): show it now, it rides up with the keyboard guide.
+        if textView?.isFirstResponder == true { setVisible(true, insetting: scrollView) }
+    }
+
+    private(set) var isPinned = false
+
+    /// A hardware keyboard leaves only the small shortcuts row (or nothing)
+    /// on screen: the bar's tools are keys there (⌘K, ⇧⌘L, ⌘B, Tab), so it
+    /// stays hidden instead of covering the text.
+    static func isHardwareKeyboard(_ end: CGRect?, in view: UIView) -> Bool {
+        guard let end, let window = view.window else { return false }
+        return window.screen.bounds.intersection(end).height < 120
     }
 
     private func setVisible(_ visible: Bool, insetting scrollView: UIScrollView) {
@@ -199,7 +249,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         let sheet = UIAlertController(title: "Collection View", message: choices.isEmpty ? "No collections yet." : nil, preferredStyle: .actionSheet)
         for choice in choices {
             sheet.addAction(UIAlertAction(title: choice.title, style: .default) { [weak textView] _ in
-                textView?.insertAttachmentLines([choice.markdown])
+                textView?.named("Insert Collection View") { textView?.insertAttachmentLines([choice.markdown]) }
             })
         }
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -236,7 +286,7 @@ extension FormattingBarHost: PHPickerViewControllerDelegate {
                 let mime = type.preferredMIMEType ?? "image/jpeg"
                 if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
             }
-            textView.insertAttachmentLines(lines)
+            textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) }
         }
     }
 }
@@ -245,7 +295,8 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let textView else { return }
         Task { @MainActor in
-            textView.insertAttachmentLines(await AttachmentServices.lines(forFiles: urls))
+            let lines = await AttachmentServices.lines(forFiles: urls)
+            textView.named(lines.count == 1 ? "Insert File" : "Insert Files") { textView.insertAttachmentLines(lines) }
         }
     }
 }
@@ -258,7 +309,7 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
 /// keyboard, so the text scrolls under it. While completing, the row shows
 /// suggestions.
 final class FormattingBar: UIView {
-    static let height: CGFloat = 54
+    static let height: CGFloat = 52
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
     /// The attach button: true = photos, false = a file.
@@ -278,7 +329,8 @@ final class FormattingBar: UIView {
         super.init(frame: CGRect(x: 0, y: 0, width: 390, height: Self.height))
         backgroundColor = .clear
         autoresizingMask = .flexibleWidth
-        // Every tool is the same 46 pt glass circle with its glyph centered, so
+        // Every tool is the same 44 pt glass circle (the system's control
+        // size) with its glyph centered, so
         // symbols with uneven optical weight ([[, the checklist) still line up.
         func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
             var config = UIButton.Configuration.glass()
@@ -297,8 +349,8 @@ final class FormattingBar: UIView {
             b.contentHorizontalAlignment = .center
             b.contentVerticalAlignment = .center
             NSLayoutConstraint.activate([
-                b.widthAnchor.constraint(equalToConstant: 46),
-                b.heightAnchor.constraint(equalToConstant: 46),
+                b.widthAnchor.constraint(equalToConstant: 44),
+                b.heightAnchor.constraint(equalToConstant: 44),
             ])
             return b
         }
@@ -372,8 +424,8 @@ final class FormattingBar: UIView {
             stack.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor, constant: 4),
             stack.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor, constant: -8),
             create.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            create.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            create.heightAnchor.constraint(equalToConstant: 46),
+            create.centerYAnchor.constraint(equalTo: centerYAnchor),
+            create.heightAnchor.constraint(equalToConstant: 44),
             create.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
         ])
         strip.isHidden = true
@@ -420,7 +472,7 @@ final class FormattingBar: UIView {
             let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
             if let tint = item.tint, i != 0 { button.configuration?.imageColorTransformer = .init { _ in tint } }
             button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             stack.addArrangedSubview(button)
         }
         create.configuration?.title = createItem?.title
@@ -429,5 +481,36 @@ final class FormattingBar: UIView {
         strip.isHidden = !showing
         tools.isHidden = showing
         strip.contentOffset = .zero
+    }
+}
+
+/// The first editor of a launch paid ~75 ms more than the next one (Release,
+/// Simulator): the first `BitTextView` sets up TextKit 2, the fonts and the
+/// spelling checker, and the first formatting bar its glass. Both are made
+/// once, off screen, when the app is idle after launch, so the first page
+/// opens like any other. Runs in the default run-loop mode only: never in
+/// the middle of a scroll.
+@MainActor
+enum EditorPrewarm {
+    private static var done = false
+
+    static func schedule(after delay: TimeInterval = 0.3) {
+        guard !done else { return }
+        done = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated { run() }
+            }
+        }
+    }
+
+    private static func run() {
+        let tv = BitTextView(theme: .iPhone)
+        tv.automaticFullLayout = false
+        tv.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        tv.load("Prewarm\n## Heading\n- [ ] A task @2026-01-01\n**Bold** and *italic*, 한글과 `code`.\n- item\n1. one")
+        tv.layoutIfNeeded()
+        let bar = FormattingBar()
+        bar.layoutIfNeeded()
     }
 }

@@ -238,6 +238,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     /// Copy: the icon turns into a check for a moment.
     private func copied() {
+        Haptics.success()
         copyButton?.configuration?.image = UIImage(systemName: "checkmark")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.copyButton?.configuration?.image = UIImage(systemName: "square.on.square")

@@ -56,9 +56,9 @@ final class MovePageSheet: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let parent = rows[indexPath.row].summary?.id
-        let id = pageId
+        let move = PageUndo.move(pageId, toParent: parent, index: Int.max)
         Task { @MainActor in
-            try? await App.store.move(id, toParent: parent, index: Int.max)
+            _ = await move.value
             dismiss(animated: true)
         }
     }

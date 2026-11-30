@@ -17,6 +17,8 @@ final class TasksViewController: UICollectionViewController {
     private let linger = TaskLinger()
     private var items: [String: TaskItem] = [:]
     private var today = DailyNotes.today()
+    /// Each shown task's box (for the tick).
+    private var boxes: [String: UIButton] = [:]
 
     init() {
         super.init(collectionViewLayout: UICollectionViewLayout())
@@ -31,7 +33,14 @@ final class TasksViewController: UICollectionViewController {
         super.viewDidLoad()
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.headerMode = .supplementary
+        // Swipes mirror the context menu (no gesture is the only path).
+        config.leadingSwipeActionsConfigurationProvider = { [weak self] ip in self?.leadingSwipe(ip) }
+        config.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.trailingSwipe(ip) }
         collectionView.collectionViewLayout = UICollectionViewCompositionalLayout.list(using: config)
+        // New Task: a task line at the end of today's note, ready to type.
+        let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newTask() })
+        add.accessibilityLabel = "New Task"
+        navigationItem.rightBarButtonItem = add
         configureDataSource()
         linger.onChange = { [weak self] in self?.applySnapshot() }
         observation = App.store.observeTasks { [weak self] g in
@@ -72,8 +81,17 @@ final class TasksViewController: UICollectionViewController {
         c.text = task.text.isEmpty ? PageText.untitled : task.text
         c.textProperties.color = checked ? .secondaryLabel : .label
         c.textProperties.numberOfLines = 3
-        // The source page (a row's collection), then the date.
-        let source = task.isRow ? (task.collection ?? "") : task.page.displayTitle
+        // The source page (a row's collection), then the date. A task in a
+        // daily note says Journal (its day's long title next to the date read
+        // twice: "Monday, November 16, Nov 16"), or nothing when due that day.
+        let source: String
+        if task.isRow {
+            source = task.collection ?? ""
+        } else if task.page.kind == .daily, task.due != nil {
+            source = task.page.dailyDate == task.due ? "" : Place.journal.title ?? "Journal"
+        } else {
+            source = task.page.displayTitle
+        }
         let detail = NSMutableAttributedString(string: source, attributes: [.foregroundColor: UIColor.secondaryLabel])
         if let due = task.due {
             if !source.isEmpty { detail.append(NSAttributedString(string: ", ", attributes: [.foregroundColor: UIColor.secondaryLabel])) }
@@ -90,7 +108,9 @@ final class TasksViewController: UICollectionViewController {
         b.image = BitLook.taskBox(checked: checked)
         b.contentInsets = .init(top: 0, leading: 0, bottom: 0, trailing: 0)
         let box = UIButton(configuration: b, primaryAction: UIAction { [weak self] _ in self?.check(task) })
+        box.addAction(UIAction { _ in Haptics.prepare() }, for: .touchDown)
         box.frame = CGRect(x: 0, y: 0, width: 30, height: 44)
+        boxes[task.id] = box
         box.accessibilityLabel = checked ? "Done" : "Mark as done"
         var accessories: [UICellAccessory] = [
             .customView(configuration: .init(customView: box, placement: .leading(), reservedLayoutWidth: .custom(30))),
@@ -105,6 +125,7 @@ final class TasksViewController: UICollectionViewController {
 
     private func applySnapshot() {
         items = [:]
+        boxes = [:]
         var snap = NSDiffableDataSourceSnapshot<TaskGroups.Group, Item>()
         for (group, list) in linger.shown {
             snap.appendSections([group])
@@ -131,7 +152,7 @@ final class TasksViewController: UICollectionViewController {
     /// moves to its next date, M5-1); a row is marked done.
     private func check(_ task: TaskItem) {
         guard !linger.contains(task.id) else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tick()
         linger.check(task)
         // Only its box changes, in place.
         var snap = dataSource.snapshot()
@@ -141,13 +162,58 @@ final class TasksViewController: UICollectionViewController {
             snap.reconfigureItems([Item(group: group, id: t.id)].filter { snap.indexOfItem($0) != nil })
         }
         dataSource.apply(snap, animatingDifferences: false)
+        // The new box presses in and springs back (wave.md candidate 1).
+        if let box = boxes[task.id] { BitMotion.tick(box) }
+    }
+
+    /// Today's note, a new task line at its end, the keyboard up.
+    private func newTask() {
+        Task { @MainActor in
+            guard let today = try? await App.store.dailyPage(DailyNotes.today()) else { return }
+            let editor = EditorViewController(pageId: today.id)
+            editor.startNewTask = true
+            navigationController?.pushViewController(editor, animated: true)
+        }
+    }
+
+    // MARK: - Swipes (Reschedule) and the menu
+
+    private func task(at ip: IndexPath) -> TaskItem? {
+        dataSource.itemIdentifier(for: ip).flatMap { items[$0.id] }
+    }
+
+    /// Leading: Tomorrow (a full swipe) and Next Week.
+    private func leadingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let task = task(at: ip), !task.checked else { return nil }
+        let actions = TaskReschedule.choices().dropFirst().filter { $0.iso != task.due }.map { c in
+            let a = UIContextualAction(style: .normal, title: c.title) { _, _, done in
+                Task { await TaskReschedule.reschedule(task, to: c.iso) }
+                done(true)
+            }
+            a.image = UIImage(systemName: c.symbol)
+            a.backgroundColor = c.title == "Tomorrow" ? .systemOrange : .systemIndigo
+            return a
+        }
+        return actions.isEmpty ? nil : UISwipeActionsConfiguration(actions: actions)
+    }
+
+    /// Trailing: Reschedule… (a date).
+    private func trailingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let task = task(at: ip), !task.checked else { return nil }
+        let pick = UIContextualAction(style: .normal, title: "Reschedule") { [weak self] _, _, done in
+            TaskReschedule.pickDate(for: task, from: self)
+            done(true)
+        }
+        pick.image = UIImage(systemName: "calendar")
+        pick.backgroundColor = .systemBlue
+        return UISwipeActionsConfiguration(actions: [pick])
     }
 
     // MARK: - Selection
 
-    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
-        guard let item = dataSource.itemIdentifier(for: indexPath), let task = items[item.id] else { return }
+    /// A tap, Return or a trackpad click opens the task where it's written.
+    override func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
+        guard let task = task(at: indexPath) else { return }
         open(task)
     }
 
@@ -159,9 +225,16 @@ final class TasksViewController: UICollectionViewController {
 
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let ip = indexPaths.first, let item = dataSource.itemIdentifier(for: ip), let task = items[item.id] else { return nil }
+        guard let ip = indexPaths.first, let task = task(at: ip) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in self?.open(task) }])
+            guard let self else { return nil }
+            var top: [UIMenuElement] = [UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.open(task) }]
+            if !task.checked {
+                top.append(UIAction(title: "Mark as Done", image: UIImage(systemName: "checkmark.square")) { [weak self] _ in self?.check(task) })
+            }
+            var sections = [UIMenu(options: .displayInline, children: top)]
+            if !task.checked { sections.append(UIMenu(options: .displayInline, children: [TaskReschedule.menu(for: task, from: self)])) }
+            return UIMenu(children: sections)
         }
     }
 }

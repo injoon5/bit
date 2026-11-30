@@ -1,0 +1,9 @@
+{
+  "collection" : {
+    "openToAppearedMs" : 160.5,
+    "rows" : 500,
+    "textHeightRelayoutMs" : 1.2,
+    "view" : "gallery"
+  },
+  "platform" : "iOS 27.3 iPhone"
+}

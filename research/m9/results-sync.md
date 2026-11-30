@@ -9,7 +9,7 @@ per-reader `localChanges` stream checked against my `Store.swift` changes: no ov
 |---|---|
 | 1. Seeds 101, 139 (peers), 190 (server alone): a typed token lost | **Fixed at the root**: every body carries its lineage, the merge starts from the newest body both sides provably had, and a body made apart from ours is merged, never replaced. All three pass |
 | 2. Seed 100: today's note moved, deleted for good, made again on three devices | **Fixed**: a delete for good is a *floor*, one rule on the Worker (`fold`) and every device, order-independent. New `PeerTests.deleteIsAFloorInAnyOrder` and `Server/test/sync-fold.mjs` |
-| 3. Two edits of one paragraph side by side | **Reduced, not gone**: with exact lineage the base has the paragraph whenever one newest common body exists (one paragraph, the loser a conflict revision, M2). Seeds ending side by side: 133 → 69 (peers), 119 → 99 (alone). Left: the criss-cross case (two newest common bodies); a recursive base fixed it but didn't converge, so it's out. Nothing is lost either way |
+| 3. Two edits of one paragraph side by side | **Mostly gone**: exact lineage gives a base with the paragraph when one newest common body exists; for the criss-cross case (several), a recursive base built only when the lineages prove this device holds all of them (so every device builds the same). Seeds ending side by side: **133 → 34** (peers), **119 → 46** (alone). Left: a device that can't prove it (history evicted, a body only a peer had), and older clients. Nothing is lost either way |
 | 4. Fuzz widened, seeds 1–2000 both modes | 6 new step kinds. **m9-c 2,000/2,000 with peers and 2,000/2,000 server alone** (base: 1,944 and 1,970) |
 | 5. Worker tests | `agent-api.mjs` 79/79, new `sync-fold.mjs` 17/17 against `wrangler dev`; `tsc` clean |
 | Lead's additions | Echo after an edit: fixed (5 → 0 ops for 5 edits). Re-offer after a reconnect: fixed (3 + 3 → 0). Attachment from a peer first (2 s → ~0.05 s with the server down). Reconnect backoff: a nearby device's connect or lead on the server's log retries at once, backoff started over |
@@ -83,9 +83,17 @@ the server holds (`syncedBody`): the server's body is now kept under the tombsto
   alone fixes 101/139's shape), and if such a merge drops a line ours had, ours is kept as a sync revision.
 - Item 3: two different edits of one paragraph were kept side by side when the base lacked the paragraph. With
   lineage the base is a body both sides had, so when there is one newest common body it has the paragraph: one
-  paragraph, the loser kept as a conflict revision. Side by side remains when there are several newest common bodies
-  (criss-cross: both sides merged the same two edits; the base is the lines they share), when the history was
-  evicted, or for an older client's op. Both versions are kept; neither is lost. Counted in the fuzz (below).
+  paragraph, the loser kept as a conflict revision. With several newest common bodies (criss-cross: both sides
+  merged the same two edits), the base is their own merge from *their* common base (git's recursive merge), but
+  only when the two lineages prove this device holds every one of them: for each device both lineages share, the
+  newest version both include must be in one of them (`BodyLineage.frontier`/`meet`). Then the set depends only on
+  the two lineages, so every device that builds the base builds the same one; otherwise the base is the lines they
+  share, as before. (A plain recursive base, without that proof, removed most cases but never settled on seeds 53
+  and 200: devices with different histories built different bases and traded their merges forever.) Every line of
+  the recursive base was in a body both sides had, so a line it lacks is never read as deleted. This design came
+  from a read-only Fable review the owner suggested. Left side by side: a device that can't prove it holds the set
+  (evicted history, a body that only reached a peer: remembering bodies when offered to a peer would help, at the
+  cost of a flag so the older-client guess skips them), and older clients' ops. Both versions are kept, never lost.
 
 ### A delete is a floor (item 2; M9-c2)
 
@@ -147,14 +155,13 @@ the same seed number is a different run).
 |---|---|---|
 | Base `bbf44dc` | **1,944 / 2,000** (48 fail; 8 more stopped by the footprint watchdog: the page loop) | **1,970 / 2,000** (20 fail; 8 stopped, 2 hung) |
 | m9-c, before the last two fixes | 1,999 (1260) | 1,999 (637) |
-| **m9-c head** | **2,000 / 2,000** | **2,000 / 2,000** |
+| m9-c with the shared-lines base | 2,000 / 2,000 | 2,000 / 2,000 |
+| **m9-c head** (recursive base when provable) | **2,000 / 2,000** | **2,000 / 2,000** |
 
-Item 3, seeds whose final text has one typed token in two lines (side by side): base 133 (peers) / 119 (alone),
-m9-c 69 / 99. What is left is the criss-cross case: both sides merged the same two edits, so there are two
-"newest" common bodies, and the base is the lines they share, which lacks a paragraph they differ in. A
-git-style recursive base (merge the two from their own common base) removed most of them but broke convergence
-(seeds 53 and 200 traded merges forever: devices with different histories build different virtual bases), so it is
-not in; see the proposal below.
+Item 3, seeds whose final text has one typed token in two lines (side by side): base 133 (peers) / 119 (alone);
+m9-c with the shared-lines base 69 / 99; **head 34 / 46**. The duplicate check now counts one line kept once as the
+title heading and once not (`# x` / `x`, which typing above it later makes identical) as side by side, not as a merge
+duplicating text (seed 200 found it).
 
 Memory: `vmmap` physical footprint 16 MB (peak 16 MB) during the runs; temp files removed per seed.
 
@@ -189,6 +196,7 @@ seed 114's runaway query was found. The base worktree got the same harness fixes
 | M9-c4 | Attachments: a connected device first, the server a beat later | 2 s → milliseconds when the server is unreachable |
 | M9-c5 | A nearby device that connects or reaches the server makes the engine retry now, backoff started over | An iPhone waited up to 60 s after an outage |
 | M9-c8 | A page deleted elsewhere still gets our unsent edits sent (kept out of sight by everyone), and the text is also recovered as a new page | Seed 1260: a peer may already have the edit |
+| M9-c9 | Several newest common bodies: their recursive merge as the base, only when both lineages prove this device holds all of them; else the lines they share | Item 3 without breaking convergence |
 | M9-c7 | Moves that loop are broken on apply (the newest move goes to the top level); tree queries end on any loop | Seeds 102, 114 |
 | M9-c6 | Ops without lineage (older clients) merge from a body older than the op, and keep ours as a sync revision if a line of ours would go | Old builds during the switch can't lose text on a new device |
 
@@ -223,4 +231,5 @@ On `m9-c` after `bbf44dc` (plus the merge of `m9`, `abccf2d`), oldest first:
 - `4b8f6fd` Fuzz harness: memory stays flat (13 to 18 MB over 60 seeds, was +3 MB a seed), a footprint guard, each seed's files removed
 - `d3217bc` BitKit: a page deleted elsewhere keeps sending our unsent edits to it (seed 1260)
 - `171804f` Fuzz: delete for good exempts the text in the deleted pages, not only what was typed into them (seed 637: a recovered page deleted on purpose)
-- this report
+- `e89df4a` this report
+- the criss-cross base (item 3) and this report's update

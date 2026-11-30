@@ -7,6 +7,7 @@
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
 > **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
 > **M4 is built** on branch `m4` (collections, properties, share links): decisions M4-1…M4-18 in §15e, [results](research/m4/results.md). Server deployed. The M5 plan is in §20.
+> **M8 is done** on branch `m8` (the agent API): decisions M8-1…M8-25 in §15i, [results](research/m8/results.md). Server deployed.
 > **M7 is done** on branch `m7` (Editor and links): decisions M7-1…M7-20 in §15h, [results](research/m7/results.md).
 > **M6 is done** on branch `m6` (Collections 2): decisions M6-1…M6-18 in §15g, [results](research/m6/results.md).
 > **M2 is built** (M1 follow-ups + sync): [research/m2/results.md](research/m2/results.md). Decisions M2-1…M2-31 are in §15c. Sync is deployed at bit.ij5.dev (§17). The M3 plan is in §18.
@@ -159,7 +160,7 @@ Domain: **`bit.ij5.dev`** (default; tell me if you'd rather use injoon5.com)
 - **First device:** the app opens `ASWebAuthenticationSession` → Access login via ij5.dev → `/api/auth/device` (the Worker checks the `Cf-Access-Jwt-Assertion`) → mints a long-lived **device token** → redirects to `bit://auth?token=…` → stored in the Keychain.
   As built (M2-10): Access covers only `bit.ij5.dev/api/auth/*` (and later `/`, the web view); every other API route checks the device token instead, since an app can't carry an Access session. ij5.dev is an OIDC provider with one client, Access, so bit never holds a client secret. The Worker needs only `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (plain vars).
 - **More devices:** sign in the same way, **or** pair by QR code from a signed-in device (B). The QR carries a one-time code that the Worker exchanges for a new device token.
-- **Agents / scripts:** **Access service tokens** (C) with a scoped API (read pages, write pages, append to the daily note).
+- **Agents / scripts:** ~~Access service tokens (C)~~ → **agent tokens** minted in Settings ▸ Agents (read only or read and write), as built in M8 (M8-3).
 - Revoke any device from Settings → Devices.
 
 ---
@@ -273,9 +274,9 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M3 | Tables, slash commands, print templates, math, images + R2 attachments, synced revisions, Korean writing. Built on branch `m3`: [results](research/m3/results.md), decisions in §15d |
 | M4 | Collections (table / list / gallery), properties, share links (no web view: your call). Built on branch `m4`: [results](research/m4/results.md), decisions in §15e |
 | M5 | The daily driver: journal stream, Tasks, recurrence, calendar views, property registry and order, unlinked mentions, iPhone pages as one screen, UX pass. Built on branch `m5`: [results](research/m5/results.md), decisions in §15f; then an untangle pass, branding and a design pass |
-| M6 ✓ | Collections 2 (§21): named views, group by, richer filters, row templates, page-link property, tags, front matter import, saved searches, editable iPhone embeds. Built on branch `m6`: [results](research/m6/results.md), decisions in §15g. Worker deploy for `pageLinks` and `searches` pending your OK |
-| M7 ✓ | Editor and links (§21): heading links, link previews, image width and captions, gallery reorder, Mac split view, revision diff, share previews, iPhone polish. Built on branch `m7`: [results](research/m7/results.md), decisions in §15h. Worker deploy (`icons`) pending your OK |
-| M8 | Agent API: CLI + MCP, remote, bulk import for Obsidian/Notion (§20, §21) |
+| M6 ✓ | Collections 2 (§21): named views, group by, richer filters, row templates, page-link property, tags, front matter import, saved searches, editable iPhone embeds. Built on branch `m6`: [results](research/m6/results.md), decisions in §15g. Deployed |
+| M7 ✓ | Editor and links (§21): heading links, link previews, image width and captions, gallery reorder, Mac split view, revision diff, share previews, iPhone polish. Built on branch `m7`: [results](research/m7/results.md), decisions in §15h. Deployed |
+| M8 ✓ | Agent API (§7, §20, §21): `bit` CLI and MCP on the Mac, the same tools remotely (`/api/agent`, `/mcp`) with agent tokens, bulk import for Obsidian/Notion, a GitHub-style revision diff. Built on branch `m8`: [results](research/m8/results.md), decisions in §15i. Deployed |
 | M9 | Nearby (D15): P2P sync + presence signals, Handoff (§21) |
 | M10 | iPad (proposed): the Library as a split view, `buildMenu` shortcuts, drag and drop between windows, scenes per window |
 
@@ -550,6 +551,36 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M7-18 | **iPhone: a tap on an image selects it** (outline, handle, edit menu: Open, Add Caption, Reset Size), a tap on the selected image opens it; touch and hold lifts it for a drag (changes M5-27's one tap opens) | Pages and Freeform; the handle needs a selection |
 | M7-19 | Copy Link in a link's menu copies the link itself (pastes as the same link); deleting from the Trash asks first (moving to it still never asks) | The page menu's Copy Link stays the share URL; deleting for good can't be undone |
 | M7-20 | On iPhone, a heading link scrolls to the heading without bringing up the keyboard (the Mac puts the caret there) | Opening a page on a phone shouldn't summon the keyboard; m7-b had proposed focusing |
+
+## 15i. Decisions made during M8
+
+| # | Decision | Why |
+|---|---|---|
+| M8-1 | **Local transport**: the Mac app listens on a Unix socket next to its store (0600, same-user peers, newline JSON-RPC); the `bit` CLI inside the app (`Contents/Helpers/bit`, Install Command Line Tool… in Settings ▸ General) and `bit mcp` (MCP over stdio); offline reads open the database read-only, writes start the app hidden | Agents never touch the database or op log; edits sync like yours (§7) |
+| M8-2 | **Writes as an agent**: ops from `agent-<name>`; a synced revision "agent: <name>" before every body change; `update_page` against a `baseUpdated` goes through the paragraph merge (M1-8) | Revert To undoes any agent edit; an agent never overwrites what you typed since it read |
+| M8-3 | **Remote auth: agent tokens** minted in Settings ▸ Agents (Read Only / Read and Write, shown once, revocable), hashed in the Vault, never holding back compaction. **Changes §6 C** (Access service tokens) | Service tokens need an Access change per agent and have no read-only scope |
+| M8-4 | **Remote API**: `POST /api/agent/<tool>` and a stateless MCP endpoint `POST /mcp`, bearer agent token; reads from the snapshot; writes are ops the Vault sequences as the agent's device; 60 writes a minute per token. Deployed (feature `agents`) | Works with the Mac off |
+| M8-5 | Remote writes carry a `revision` op (reason `agent`) with the body before the change | Every device can revert an agent edit |
+| M8-6 | **Bulk import** (`import`): front matter, folders as parent pages, Obsidian and Notion names and links resolved to `[[Title\|p:id]]` (headings per M7-1), embeds as blobs, a Notion CSV as a collection, `dryRun`, resumable | Migration from Obsidian and Notion through agents (M4-28) |
+| M8-7 | Tests: tool round trips on scratch stores; the Worker's routes against `wrangler dev` (`Server/test/agent-api.mjs`); a remote write reaching two engines once (`AgentRemoteTests`, opt-in) | §20.8 |
+| M8-8 | Shared fixtures (`Packages/BitKit/Tests/Fixtures/agent/`: a mini Obsidian vault, a Notion export, `expected.json`, `RULES.md`) pin local and remote import alike | One behavior in two languages |
+| M8-9 | M7 follow-ups: `tools/shot.sh` by process id; iPhone block edits keep undo; heading links on iPhone don't raise the keyboard; the page-link sheet finds `#` titles | Found in M7 |
+| M8-10 | The hidden import key is `_source` | Real vaults use `source:` |
+| M8-11 | A local merge base is a body this app process handed out; an unknown base is `conflict`. On the Worker the base is the op log's body at that time; compacted away → `conflict` | Refusing beats overwriting |
+| M8-12 | Every agent body change keeps a synced revision (no 30-minute spacing) | Each edit undoable; coalescing proposed for the audit |
+| M8-13 | A scratch store's socket is `<database>.sock` (or a hashed `$TMPDIR` name past 103 bytes) | Socket path limit; app and CLI agree |
+| M8-14 | Auto-start opens your notes hidden, not activated, no window (`-BitNoWindow`); another store starts as its own process | Never routes a scratch request to your notes |
+| M8-15 | The app quits on SIGTERM like ⌘Q (saves, removes the socket) | A `kill` from an agent or launchd loses nothing |
+| M8-16 | Import keeps any referenced non-markdown file as a blob (50 MB cap); a folder without pages isn't a page | Attachment folders shouldn't become pages |
+| M8-17 | Agent tokens are `bit_agent_` + 32 random bytes, SHA-256 at rest, their own table, no expiry | Secret scanners recognize them; never confused with device tokens |
+| M8-18 | Error codes beyond the contract: `unauthorized` (401), `rate_limited` (429) | Agents can tell "token gone" and "slow down" from tool errors |
+| M8-19 | The Worker's HLC for a write is at least 1 ms past every clock of the page | A device clock running ahead can't make an agent edit lose |
+| M8-20 | Remote `append_daily` without `date` uses the caller's time zone; a remote-made daily note's title is English | The Worker has no locale; agents should pass `date` |
+| M8-21 | Remote search: a plain case-insensitive match (titles, bodies, "Name: value", `#tags`), no Korean spacing or 초성 | No FTS on the server |
+| M8-22 | `/mcp` is stateless (no sessions or SSE), refuses a foreign `Origin`, marks read-only tools | MCP's DNS-rebinding guard |
+| M8-23 | Settings ▸ Agents: a Mac pane and an iPhone row, only when signed in and the server lists `agents`; a dialog in a Settings form hangs on a row, never a Section | A Form copies Section modifiers onto every row (it closed Settings) |
+| M8-24 | **Revision diff, GitHub style** (your feedback, replaces M7-6's look): hunks with 3 lines of context, two line-number gutters, `+`/`−`, red/green rows, changed words highlighted (paired when over half their words match), folded gaps open in place, `+N −M`; unified only | Your request ("like diffs.com or GitHub"); `@pierre/diffs` is JavaScript, so native with the standard library's `difference(from:)` |
+| M8-25 | **Mac signing with the Apple Development certificate** when a team is set (ad hoc otherwise), no provisioning profile; the sync token is read once a launch | Your note: the Keychain asked twice on launch. A stable identity keeps the Keychain item's ACL across builds (one last Always Allow); also what Handoff needs (M9) |
 
 ## 16. M1 plan (done)
 

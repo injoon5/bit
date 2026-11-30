@@ -441,14 +441,16 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             selectSegment()
             return
         }
-        var n = views.count
-        while true {
-            var shown = Array(views.prefix(n))
-            if !shown.contains(where: { $0.id == current.id }), let cur = views.first(where: { $0.id == current.id }) { shown[shown.count - 1] = cur }
-            show(shown)
-            if n <= 1 || switcher.fittingSize.width <= budget { break }
-            n -= 1
+        // How many fit, from the labels' widths (measuring the control per try cost ~10 ms on open).
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        func segmentWidth(_ v: CollectionView) -> CGFloat {
+            ceil((v.title as NSString).size(withAttributes: [.font: font]).width) + 16 + 4 + 20
         }
+        var n = views.count
+        while n > 1, views.prefix(n).reduce(0, { $0 + segmentWidth($1) }) > budget { n -= 1 }
+        var shown = Array(views.prefix(n))
+        if !shown.contains(where: { $0.id == current.id }), let cur = views.first(where: { $0.id == current.id }) { shown[shown.count - 1] = cur }
+        show(shown)
         switcherFit = (key, width)
         selectSegment()
         viewsButton.toolTip = views.count > switcherViews.count ? "\(views.count - switcherViews.count) more views" : "Views"

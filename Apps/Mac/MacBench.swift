@@ -78,6 +78,17 @@ final class MacBench {
         benchLog("collection")
         guard let id = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.bigCollection })?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id)
+        // `-BitBenchGrouped YES` (M6): every view grouped by Status, with two filters matched by Any.
+        let grouped = UserDefaults.standard.bool(forKey: "BitBenchGrouped")
+        if grouped, let page = App.store.page(id), let schema = page.schema,
+           let status = schema.first(where: { $0.name == "Status" }), let pages = schema.first(where: { $0.name == "Pages" }) {
+            let views = CollectionView.Kind.allCases.map { kind in
+                CollectionView(id: kind.rawValue, name: kind.title, kind: kind, filters: [.init(key: status.key, op: .isNot, value: "Gone"),
+                                                                                       .init(key: pages.key, op: .greaterThan, value: "0")],
+                               match: .any, group: status.key)
+            }
+            try? await App.store.setViews(id, views)
+        }
         let t0 = CACurrentMediaTime()
         wc.open(id)
         // Until the pane has laid out its rows.
@@ -104,6 +115,13 @@ final class MacBench {
         var shown = 0
         for _ in 0..<20 { shown = CollectionQuery.apply(view, schema: snap.schema, rows: rows).count }
         let queryMs = (CACurrentMediaTime() - q0) * 1000 / 20
+        // Grouping (M6-2): a pure pass over the sorted rows.
+        var groupView = view
+        groupView.group = status.key
+        let sorted = CollectionQuery.apply(CollectionView(kind: .table), schema: snap.schema, rows: rows)
+        let g0 = CACurrentMediaTime()
+        for _ in 0..<20 { _ = CollectionQuery.groups(groupView, schema: snap.schema, rows: sorted) }
+        let groupMs = (CACurrentMediaTime() - g0) * 1000 / 20
         let r0 = CACurrentMediaTime()
         for _ in 0..<5 { _ = App.store.collectionRows(id) }
         let fetchMs = (CACurrentMediaTime() - r0) * 1000 / 5
@@ -111,6 +129,7 @@ final class MacBench {
             "rows": rows.count, "view": kind?.rawValue ?? "table",
             "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
             "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
+            "groupMs": round1(groupMs), "grouped": grouped,
         ])
     }
 

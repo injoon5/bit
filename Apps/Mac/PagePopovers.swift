@@ -127,6 +127,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         linkField.maximumNumberOfLines = 1
         let copy = NSButton(title: "Copy", target: self, action: #selector(copyLink))
         copy.controlSize = .small
+        copy.toolTip = "Copy Share Link"
+        copy.setAccessibilityLabel("Copy Share Link")
         let edit = NSButton(title: "Edit…", target: self, action: #selector(editLink))
         edit.controlSize = .small
         update.title = "Update"
@@ -435,8 +437,7 @@ final class SymbolItem: NSCollectionViewItem {
     private var tint: NSColor?
 
     override func loadView() {
-        let box = NSView()
-        box.wantsLayer = true
+        let box = FillView()
         image.translatesAutoresizingMaskIntoConstraints = false
         image.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         box.addSubview(image)
@@ -461,9 +462,29 @@ final class SymbolItem: NSCollectionViewItem {
 
     private func update() {
         let color = tint ?? .controlAccentColor
-        view.layer?.backgroundColor = isSelected ? color.cgColor : nil
+        (view as? FillView)?.fill = isSelected ? color : nil
         image.contentTintColor = isSelected ? .white : (tint ?? .secondaryLabelColor)
     }
 
     override var isSelected: Bool { didSet { update() } }
+}
+
+/// A layer filled with a color that follows light and dark: the fill is
+/// resolved in `updateLayer`, which runs again when the appearance changes.
+private final class FillView: NSView {
+    var fill: NSColor? { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = fill?.cgColor
+    }
 }

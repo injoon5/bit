@@ -45,7 +45,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
 
     private let title = UIButton(type: .system)
     /// Table and gallery scroll sideways, edge to edge.
-    private let scroll = UIScrollView()
+    private let scroll = SidewaysScrollView()
     private let header = TableHeaderRow()
     private var tableRows: [TableRowCell] = []
     private var tiles: [CardCell] = []

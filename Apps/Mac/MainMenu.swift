@@ -90,7 +90,7 @@ enum MainMenu {
         revert.submenu?.delegate = RevertMenuDelegate.shared
         file.addItem(.separator())
         file.addItem(withTitle: "Share…", action: #selector(MainWindowController.sharePage(_:)), keyEquivalent: "")
-        file.addItem(withTitle: "Copy Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Copy Page Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Import Markdown…", action: #selector(MainWindowController.importMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")

@@ -205,8 +205,9 @@ private final class TemplateCell: UICollectionViewCell {
         page.layer.cornerRadius = 4
         page.layer.cornerCurve = .continuous
         page.clipsToBounds = true
-        page.layer.borderColor = UIColor.separator.cgColor
-        page.layer.borderWidth = 1 / UIScreen.main.scale
+        applyBorder()
+        // A layer's color is fixed: resolve it again when light and dark switch.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: Self, _: UITraitCollection) in cell.applyBorder() }
         label.font = .preferredFont(forTextStyle: .caption1)
         label.textAlignment = .center
         label.adjustsFontForContentSizeCategory = true
@@ -227,10 +228,14 @@ private final class TemplateCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private func applyBorder() {
+        page.layer.borderWidth = isSelected ? 2.5 : 1 / UIScreen.main.scale
+        page.layer.borderColor = (isSelected ? UIColor.tintColor : UIColor.separator).resolvedColor(with: traitCollection).cgColor
+    }
+
     override var isSelected: Bool {
         didSet {
-            page.layer.borderWidth = isSelected ? 2.5 : 1 / UIScreen.main.scale
-            page.layer.borderColor = (isSelected ? UIColor.tintColor : UIColor.separator).cgColor
+            applyBorder()
             label.font = isSelected ? .preferredFont(forTextStyle: .caption1).withTraits(.traitBold) : .preferredFont(forTextStyle: .caption1)
             accessibilityTraits = isSelected ? [.button, .selected] : .button
         }

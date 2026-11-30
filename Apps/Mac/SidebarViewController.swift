@@ -123,6 +123,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func reload() {
         // Never pull the row out from under an inline rename; catch up after.
         if renamingId != nil { pendingReload = true; return }
+        let t0 = CACurrentMediaTime()
+        // What the outline shows, before the rows (reused by key) are rebuilt.
+        let before = roots.isEmpty ? nil : Snapshot(roots)
         let today = item("today", .today)
         today.title = Place.todayTitle
         // The journal is the stream (5-1); its days aren't listed here (your note).
@@ -172,13 +175,130 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         roots = rows
 
         isReloading = true
-        outline.reloadData()
+        // Only the difference, so expansion, selection, hover and scrolling stay as they are.
+        if before.map(applyDifference) != true { outline.reloadData() }
         // Section headers collapse (Show/Hide on hover); they start open.
         for r in roots where r.kind == .section && !expanded.contains("collapsed:" + r.key) { outline.expandItem(r) }
         restoreExpansion(roots)
         if let selected { selectRow(for: selected) }
         isReloading = false
+        lastReloadMs = (CACurrentMediaTime() - t0) * 1000
         scheduleGeometryReport()
+    }
+
+    /// How long the last tree change took to apply (the `vault` bench reads it).
+    private(set) var lastReloadMs: Double = 0
+
+    /// Whether the outline's rows are the model's, row for row and level for level,
+    /// under every open row (`-BitShow sidebartree`); nil when they are, else the first difference.
+    func outlineMismatch() -> String? {
+        var expected: [(Item, Int)] = []
+        func walk(_ list: [Item], _ level: Int) {
+            for i in list {
+                expected.append((i, level))
+                if outline.isItemExpanded(i) { walk(i.children, level + 1) }
+            }
+        }
+        walk(roots, 0)
+        guard expected.count == outline.numberOfRows else { return "\(outline.numberOfRows) rows, \(expected.count) in the model" }
+        for (row, (i, level)) in expected.enumerated() {
+            guard outline.item(atRow: row) as? Item === i, outline.level(forRow: row) == level else {
+                return "row \(row) is \((outline.item(atRow: row) as? Item)?.title ?? "?"), the model has \(i.title)"
+            }
+        }
+        return nil
+    }
+
+    /// The titles of the rows on screen, indented by level (`-BitShow sidebartree`).
+    func visibleRowTitles() -> [String] {
+        (0..<outline.numberOfRows).compactMap { row in
+            (outline.item(atRow: row) as? Item).map { String(repeating: "  ", count: outline.level(forRow: row)) + $0.title }
+        }
+    }
+
+    /// Every row's children (keys) and what it shows, keyed by the row's key ("" for the top).
+    private struct Snapshot {
+        struct Row: Equatable { var title: String; var summary: PageSummary? }
+        var children: [String: [String]] = [:]
+        var rows: [String: Row] = [:]
+
+        init(_ roots: [Item]) {
+            children[""] = roots.map(\.key)
+            func walk(_ items: [Item]) {
+                for i in items {
+                    rows[i.key] = Row(title: i.title, summary: i.summary)
+                    children[i.key] = i.children.map(\.key)
+                    walk(i.children)
+                }
+            }
+            walk(roots)
+        }
+    }
+
+    /// Applies the change from `old` to the rebuilt rows as removals, insertions
+    /// and reloads of the rows whose content changed (a move is a removal and an
+    /// insertion; `restoreExpansion` reopens what it had open). False, with nothing
+    /// done, when the change is so large that a full reload is as good.
+    private func applyDifference(from old: Snapshot) -> Bool {
+        var removals: [(parent: Item?, at: IndexSet)] = []
+        var insertions: [(parent: Item?, at: IndexSet)] = []
+        var reloads: [Item] = []
+        var reloadsWithChildren: [Item] = []
+        var changes = 0
+        /// Whether anything under a row was added, removed or moved.
+        func subtreeChanged(_ i: Item) -> Bool {
+            old.children[i.key] != i.children.map(\.key) || i.children.contains(where: subtreeChanged)
+        }
+        func walk(_ parent: Item?) {
+            let list = parent?.children ?? roots
+            guard let oldKeys = old.children[parent?.key ?? ""] else { return }
+            let keys = list.map(\.key)
+            // A closed row shows only whether it has children: reload it and what's under it
+            // (rows it had open come back when it opens).
+            if let parent, !outline.isItemExpanded(parent) {
+                if subtreeChanged(parent) { reloadsWithChildren.append(parent) }
+                return
+            }
+            if oldKeys != keys {
+                var removed = IndexSet(), inserted = IndexSet()
+                for change in keys.difference(from: oldKeys) {
+                    switch change {
+                    case .remove(let offset, _, _): removed.insert(offset)
+                    case .insert(let offset, _, _): inserted.insert(offset)
+                    }
+                }
+                removals.append((parent, removed))
+                insertions.append((parent, inserted))
+                changes += removed.count + inserted.count
+                // An open row that lost its last child loses its disclosure triangle.
+                if let parent, keys.isEmpty { reloadsWithChildren.append(parent) }
+            }
+            let kept = Set(oldKeys)
+            for child in list where kept.contains(child.key) {
+                if old.rows[child.key] != Snapshot.Row(title: child.title, summary: child.summary) { reloads.append(child) }
+                walk(child)
+            }
+        }
+        walk(nil)
+        guard changes <= 200 else { return false }
+        // A row that was open and moves comes back open. (The removed rows come from the
+        // snapshot: the outline's `child(_:ofItem:)` asks the data source, the new rows.)
+        var reopen: [Item] = []
+        for r in removals {
+            let keys = old.children[r.parent?.key ?? ""] ?? []
+            for k in r.at where keys.indices.contains(k) {
+                if let i = cache[keys[k]], outline.isItemExpanded(i) { reopen.append(i) }
+            }
+        }
+        outline.beginUpdates()
+        // Removals at the old indexes, then insertions at the new ones (parents before their children).
+        for r in removals where !r.at.isEmpty { outline.removeItems(at: r.at, inParent: r.parent, withAnimation: []) }
+        for i in insertions where !i.at.isEmpty { outline.insertItems(at: i.at, inParent: i.parent, withAnimation: []) }
+        outline.endUpdates()
+        for i in reloads { outline.reloadItem(i) }
+        for i in reloadsWithChildren { outline.reloadItem(i, reloadChildren: true) }
+        for i in reopen where outline.row(forItem: i) >= 0 { outline.expandItem(i) }
+        return true
     }
 
     override func viewDidLayout() {
@@ -529,7 +649,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Icon & Color…", action: #selector(iconMenu(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Copy Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Copy Page Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
         menu.addItem(PageShare.menuItem(id))
         menu.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         menu.addItem(.separator())

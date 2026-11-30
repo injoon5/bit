@@ -17,7 +17,8 @@ import BitKit
 ///   collection until the store's observation delivers it and the window has drawn.
 /// - `vault` (`-BitSeedPages 5000`): search (Open Quickly per keystroke: Latin, Korean,
 ///   초성, `#tag`), a saved search refreshing after an edit, the tree observation after
-///   one edit, the 200-backlink footer.
+///   one edit (and the sidebar's own part of a title edit, a new page and its trash),
+///   the 200-backlink footer.
 /// - `memory` (`-BitSeedPages N` or `-BitSeedExtra N`): physical footprint after opening 50 pages.
 extension MacBench {
 
@@ -303,6 +304,10 @@ extension MacBench {
         await frames(3)
         let some = summaries.first { $0.title.hasPrefix("River notes") } ?? summaries[summaries.count / 2]
         var treeMs: [Double] = []
+        // The sidebar's own part of it (rebuilding its rows and updating the outline).
+        var sidebarMs: [String: [Double]] = [:]
+        // The edited page's row on screen (its ancestors open), so the change lands in shown rows.
+        wc.sidebar.reveal(.page(some.id))
         for k in 0..<5 {
             let before = trees
             let t0 = CACurrentMediaTime()
@@ -311,10 +316,30 @@ extension MacBench {
             tv.window?.layoutIfNeeded()
             tv.window?.displayIfNeeded()
             treeMs.append((CACurrentMediaTime() - t0) * 1000)
+            await frames(1)
+            sidebarMs["titleEdit", default: []].append(wc.sidebar.lastReloadMs)
+            await frames(1)
+        }
+        // A new page next to it, then into the Trash (an insertion and a removal in shown rows).
+        for _ in 0..<5 {
+            var before = trees
+            var t1 = CACurrentMediaTime()
+            guard let made = try? await App.store.createPage(title: "Sidebar bench page", parentId: some.parentId) else { break }
+            while trees == before, CACurrentMediaTime() - t1 < 3 { await Task.yield() }
+            await frames(1)
+            sidebarMs["newPage", default: []].append(wc.sidebar.lastReloadMs)
+            await frames(2)
+            before = trees
+            t1 = CACurrentMediaTime()
+            try? await App.store.trash(made.id)
+            while trees == before, CACurrentMediaTime() - t1 < 3 { await Task.yield() }
+            await frames(1)
+            sidebarMs["trash", default: []].append(wc.sidebar.lastReloadMs)
             await frames(2)
         }
         treeObs.cancel()
         out["treeAfterEditMs"] = treeMs.map(round1)
+        out["sidebarTreeChangeMs"] = sidebarMs.mapValues { $0.map(round1) }
 
         // A saved search refreshing after an edit makes a page match.
         if let search = try? await App.store.createSearch(name: "Bench search", query: "quietmatch") {

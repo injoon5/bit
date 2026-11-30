@@ -24,7 +24,8 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        // The navigation controller's opaque background shows through (`presentFitting(opaque:)`).
+        view.backgroundColor = nil
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
@@ -112,7 +113,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         copy.configuration?.contentInsets = .zero
         copy.widthAnchor.constraint(equalToConstant: 22).isActive = true
         copy.setContentCompressionResistancePriority(.required, for: .horizontal)
-        copy.accessibilityLabel = "Copy Link"
+        copy.accessibilityLabel = "Copy Share Link"
         copy.setContentHuggingPriority(.required, for: .horizontal)
         copyButton = copy
         let linkLine = row([linkLabel, copy])

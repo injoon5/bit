@@ -10,11 +10,21 @@ import BitTextKit
 /// - `tablegroups`, `gallerygroups`: the table or gallery grouped by Status
 /// - `filters`: the filter sheet over a view with two filters (Any)
 /// - `pagelink`: a row with a page-link value in the properties grid
+/// - `searches`: the Library with two saved searches; `savedsearch`: the first one's results
 @MainActor
 enum M6Show {
-    static let shows: Set<String> = ["views", "tablegroups", "gallerygroups", "filters", "pagelink"]
+    static let shows: Set<String> = ["views", "tablegroups", "gallerygroups", "filters", "pagelink", "searches", "savedsearch"]
 
     static func run(_ what: String, library: LibraryViewController) async {
+        if what == "searches" || what == "savedsearch" {
+            if App.store.savedSearches().isEmpty {
+                _ = try? await App.store.createSearch(name: "Sync notes", query: "sync")
+                _ = try? await App.store.createSearch(name: "Reading", query: "#novel")
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            if what == "savedsearch", let first = App.store.savedSearches().first { library.open(first.id, animated: false) }
+            return
+        }
         guard let shelf = App.page(matching: "Bookshelf"), let snapPage = App.store.page(shelf.id) else { return }
         let schema = snapPage.schema ?? []
         let status = schema.first { $0.name == "Status" }?.key ?? "status"

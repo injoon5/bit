@@ -63,7 +63,7 @@ enum Completion {
                                action: .date(iso: $0.iso))
             }
         case .link(_, let query):
-            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template }
+            let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
             let tree = PageTree(summaries)
             let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
             let q = query.trimmingCharacters(in: .whitespaces)

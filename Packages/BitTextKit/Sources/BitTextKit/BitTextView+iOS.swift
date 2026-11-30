@@ -668,6 +668,7 @@ public final class BitTextView: UITextView {
         guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
         switch engine.target(at: index) {
         case .page(let id)?: return .page(id)
+        case .heading(let id, let heading)?: return .heading(page: id, heading: heading)
         case .date(let iso)?: return .date(iso)
         case .tag(let tag)? where callbacks.openTag != nil: return .tag(tag)
         default: return nil   // a checkbox counts where it's drawn (above), not by its characters
@@ -689,18 +690,19 @@ public final class BitTextView: UITextView {
     // MARK: - Link previews (M7-2)
 
     /// Touch and hold a page link: the app's menu for it (a preview of the
-    /// page, Open, Copy Link). `link` is the target after `p:` (an id, or
-    /// `id#Heading` for a heading link). Committing the preview opens the link.
-    public var linkMenu: ((_ link: String) -> UIContextMenuConfiguration?)?
+    /// page, at the heading for a heading link; Open, Copy Link). Committing
+    /// the preview opens the link as a tap does.
+    public var linkMenu: ((_ pageId: String, _ heading: String?) -> UIContextMenuConfiguration?)?
 
-    /// The page link drawn at `point` (only on its glyphs) and its range.
-    fileprivate func pageLink(at point: CGPoint) -> (link: String, range: NSRange)? {
+    /// The page link drawn at `point` (only on its glyphs), and its range.
+    fileprivate func pageLink(at point: CGPoint) -> (target: EditorEngine.Target, id: String, heading: String?, range: NSRange)? {
         guard !engine.document.lines.isEmpty, let charRange = characterRange(at: point) else { return nil }
         let index = offset(from: beginningOfDocument, to: charRange.start)
         guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
         var range = NSRange()
-        guard let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: &range) as? String, link.hasPrefix("p:") else { return nil }
-        return (String(link.dropFirst(2)), range)
+        guard let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: &range) as? String,
+              let t = PageLink.target(link) else { return nil }
+        return (t.heading.map { .heading(page: t.id, heading: $0) } ?? .page(t.id), t.id, t.heading, range)
     }
 
     /// The lines a link's text covers, for the menu's lifted preview.
@@ -715,14 +717,14 @@ public final class BitTextView: UITextView {
 
     private final class LinkMenuHandler: NSObject, UIContextMenuInteractionDelegate {
         weak var owner: BitTextView?
-        private var current: (link: String, range: NSRange)?
+        private var current: (target: EditorEngine.Target, range: NSRange)?
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
             guard let owner, let make = owner.linkMenu, owner.markedTextRange == nil,
                   let hit = owner.pageLink(at: location) else { return nil }
-            current = hit
-            return make(hit.link)
+            current = (hit.target, hit.range)
+            return make(hit.id, hit.heading)
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
@@ -733,77 +735,13 @@ public final class BitTextView: UITextView {
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
                                     animator: any UIContextMenuInteractionCommitAnimating) {
-            guard let link = current?.link else { return }
+            guard let target = current?.target else { return }
             animator.preferredCommitStyle = .pop
-            animator.addCompletion { [weak owner] in owner?.callbacks.openPage?(link) }
+            animator.addCompletion { [weak owner] in _ = owner?.open(target) }
         }
     }
 
     // MARK: - Moving images (M7-4)
-
-    /// Where a dragged image line would go: before line `line`, with the
-    /// indicator's rect (a bar between gallery cells, or across the column).
-    fileprivate struct ImageDropTarget: Equatable {
-        var line: Int
-        var indicator: CGRect
-    }
-
-    /// The image (or file) drawn at `point` and its line.
-    fileprivate func attachmentLine(at point: CGPoint) -> (src: String, line: Int, rect: CGRect)? {
-        guard let src = attachment(at: point), let rect = attachmentRect(src),
-              let run = engine.attachmentRuns.first(where: { $0.sources.contains(src) }),
-              let k = run.sources.firstIndex(of: src), run.lines.count == run.sources.count else { return nil }
-        return (src, run.lines.lowerBound + k, rect)
-    }
-
-    /// Before which line a drop at `point` puts an image: beside a gallery
-    /// cell (left or right half), above or below a single image, else at the
-    /// nearest line boundary (never above the title or inside a table or an embed).
-    fileprivate func imageDropTarget(at point: CGPoint) -> ImageDropTarget? {
-        let doc = engine.document
-        guard doc.lines.count > 1 else { return nil }
-        let origin = textOrigin
-        let bar: CGFloat = 3
-        for run in engine.attachmentRuns where run.lines.count == run.sources.count {
-            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let top = origin.y + f.minY
-            guard point.y >= top, point.y <= top + f.height else { continue }
-            let rects = run.sources.compactMap(attachmentRect)
-            guard rects.count == run.sources.count else { continue }
-            if rects.count == 1 {
-                let r = rects[0]
-                let before = point.y < r.midY
-                let y = before ? r.minY - 6 : r.maxY + 6
-                return ImageDropTarget(line: run.lines.lowerBound + (before ? 0 : 1),
-                                       indicator: CGRect(x: origin.x, y: y - bar / 2, width: columnWidth, height: bar))
-            }
-            // The cells in the touched row, then the nearest one in it.
-            let row = rects.enumerated().filter { $0.element.minY <= point.y && point.y <= $0.element.maxY }
-            let pool = row.isEmpty ? Array(rects.enumerated()) : row
-            guard let (k, r) = pool.min(by: { abs($0.element.midX - point.x) < abs($1.element.midX - point.x) }) else { continue }
-            let before = point.x < r.midX
-            let x = before ? r.minX - 4 : r.maxX + 4
-            return ImageDropTarget(line: run.lines.lowerBound + k + (before ? 0 : 1),
-                                   indicator: CGRect(x: x - bar / 2, y: r.minY, width: bar, height: r.height))
-        }
-        guard let pos = closestPosition(to: point) else { return nil }
-        var i = doc.lineIndex(containing: offset(from: beginningOfDocument, to: pos))
-        guard let f = fragmentFrame(at: doc.lines[i].start) else { return nil }
-        if point.y > origin.y + f.midY { i += 1 }
-        // Not inside a table or an embed: before it.
-        for lines in engine.tables.map(\.lines) + engine.embeds.map(\.lines) where lines.contains(i) && i != lines.lowerBound {
-            i = lines.lowerBound
-        }
-        i = max(1, min(i, doc.lines.count))
-        let y: CGFloat
-        if i < doc.lines.count, let g = fragmentFrame(at: doc.lines[i].start) {
-            y = origin.y + g.minY
-        } else if let g = fragmentFrame(at: doc.lines[i - 1].start) {
-            y = origin.y + g.maxY
-        } else { return nil }
-        return ImageDropTarget(line: i, indicator: CGRect(x: origin.x, y: y - bar / 2, width: columnWidth, height: bar))
-    }
 
     /// Moves line `from` to just before line `to` (`lines.count`: the end), as
     /// one undo step ("Move Image"). Two small edits through UIKit's own
@@ -853,7 +791,10 @@ public final class BitTextView: UITextView {
     private func restyleGalleries() {
         let doc = engine.document
         var lines = IndexSet()
-        for run in engine.attachmentRuns { lines.insert(integersIn: run.lines) }
+        for run in engine.attachmentRuns {
+            lines.insert(integersIn: run.lines)
+            if let caption = run.caption { lines.insert(caption) }
+        }
         let valid = lines.filter { $0 < doc.lines.count }
         guard !valid.isEmpty else { return }
         engine.restyleLines(valid)
@@ -877,9 +818,8 @@ public final class BitTextView: UITextView {
     /// A drag of the image at `from` dropped at `to`, without gestures
     /// (`-BitShow gallerymove`): the indicator it showed, or nil if nothing moved.
     @_spi(Checks) public func checkImageDrop(from: CGPoint, to: CGPoint) -> CGRect? {
-        guard let hit = attachmentLine(at: from), let t = imageDropTarget(at: to),
-              t.line != hit.line, t.line != hit.line + 1 else { return nil }
-        moveLine(hit.line, toBefore: t.line)
+        guard let hit = imageHit(at: from), let t = imageDropTarget(at: to, moving: hit.line) else { return nil }
+        moveLine(hit.line, toBefore: t.before)
         return t.indicator
     }
 
@@ -915,14 +855,14 @@ public final class BitTextView: UITextView {
 
         func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
             guard let owner, owner.isEditable, owner.markedTextRange == nil,
-                  let hit = owner.attachmentLine(at: session.location(in: owner)) else { return [] }
+                  let hit = owner.imageHit(at: session.location(in: owner)) else { return [] }
             let item = UIDragItem(itemProvider: NSItemProvider())
             item.localObject = Lifted(line: hit.line, view: owner)
             return [item]
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
-            guard let owner, let hit = owner.attachmentLine(at: session.location(in: owner)) else { return nil }
+            guard let owner, let hit = owner.imageHit(at: session.location(in: owner)) else { return nil }
             let params = UIDragPreviewParameters()
             params.visiblePath = UIBezierPath(roundedRect: hit.rect, cornerRadius: 8)
             return UITargetedDragPreview(view: owner, parameters: params)
@@ -941,10 +881,9 @@ public final class BitTextView: UITextView {
             return l
         }
 
-        private func target(_ session: any UIDropSession) -> ImageDropTarget? {
-            guard let owner, let l = lifted(session), let t = owner.imageDropTarget(at: session.location(in: owner)),
-                  t.line != l.line, t.line != l.line + 1 else { return nil }
-            return t
+        private func target(_ session: any UIDropSession) -> (before: Int, indicator: CGRect)? {
+            guard let owner, let l = lifted(session) else { return nil }
+            return owner.imageDropTarget(at: session.location(in: owner), moving: l.line)
         }
 
         func textDroppableView(_ view: any UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest) -> UITextDropProposal {
@@ -964,7 +903,7 @@ public final class BitTextView: UITextView {
         func textDroppableView(_ view: any UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest) {
             indicator.removeFromSuperview()
             guard let owner, let l = lifted(drop.dropSession), let t = target(drop.dropSession) else { return }
-            owner.moveLine(l.line, toBefore: t.line)
+            owner.moveLine(l.line, toBefore: t.before)
         }
 
         func textDroppableView(_ view: any UIView & UITextDroppable, dropSessionDidExit session: any UIDropSession) { indicator.removeFromSuperview() }

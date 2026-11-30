@@ -6,13 +6,28 @@ import BitKit
 /// - `revert`: the sample page with an older version kept, its Revert To sheet open (M7-6)
 /// - `gallerymove`: on "Photos", drags without gestures: a gallery's first image after its third, the
 ///   second section's single image into the first gallery, then undoes both (logs `BITCHECK gallerymove:`)
+/// - `headings`: makes "Trip plan" (headings, a link to its own heading) and "Heading links" (links to
+///   Trip plan's headings) once, and opens "Heading links"; `headingcomplete` also types `[[Trip plan#d` there
 /// - `photos`: makes "Photos" once (single images with captions, galleries, set widths) and opens it;
 ///   later launches on the same store reach it with `-BitPage Photos` (the `pagescroll` bench)
 @MainActor
 enum M7Show {
-    static let shows: Set<String> = ["revert", "photos", "gallerymove"]
+    static let shows: Set<String> = ["revert", "photos", "gallerymove", "headings", "headingcomplete"]
 
     static func run(_ what: String, library: LibraryViewController) async {
+        if what == "headings" || what == "headingcomplete" {
+            let id = await headingPages()
+            let editor = EditorViewController(pageId: id)
+            library.navigationController?.pushViewController(editor, animated: false)
+            if what == "headingcomplete" {
+                try? await Task.sleep(for: .milliseconds(800))
+                let tv = editor.textView
+                tv.becomeFirstResponder()
+                tv.selectedRange = NSRange(location: (tv.text as NSString).length, length: 0)
+                tv.insertText("\n[[Trip plan#d")
+            }
+            return
+        }
         if what == "photos" || what == "gallerymove" {
             let id = await photosPage()
             let editor = EditorViewController(pageId: id)
@@ -105,5 +120,21 @@ enum M7Show {
         tv.undoManager?.undo()
         try? await Task.sleep(for: .milliseconds(300))
         log("after two undos \(names()) drawn \(tv.drawnGalleries().prefix(4))")
+    }
+
+    /// "Trip plan" and "Heading links" (M7-1), made once; returns "Heading links".
+    static func headingPages() async -> String {
+        if let p = App.page(matching: "Heading links"), p.title == "Heading links" { return p.id }
+        guard let trip = try? await App.store.createPage(body: "# Trip plan\nThree days by the sea.\n") else { return "" }
+        var body = "# Trip plan\nThree days by the sea. Pack light: see \(PageLink.markdown(id: trip.id, title: nil, heading: "Packing")).\n"
+        for (day, text) in [("Day 1", "Arrive at noon, walk the harbor, early dinner."), ("Day 2", "The lighthouse in the morning, the market after."),
+                            ("Day 3", "A slow breakfast, the last ferry home.")] {
+            body += "\n## \(day)\n" + Array(repeating: text, count: 6).joined(separator: "\n") + "\n"
+        }
+        body += "\n## Packing\n- [ ] Rain jacket\n- [ ] Charger\n- [ ] A book\n"
+        _ = try? await App.store.updateBody(trip.id, body: body)
+        let links = "# Heading links\nThe second day: \(PageLink.markdown(id: trip.id, title: "Trip plan", heading: "Day 2")).\n"
+            + "What to bring: \(PageLink.markdown(id: trip.id, title: "Trip plan", heading: "Packing")).\n"
+        return (try? await App.store.createPage(body: links))?.id ?? ""
     }
 }

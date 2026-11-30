@@ -20,6 +20,8 @@ final class EditorViewController: UIViewController {
     var startLine: Int?
     /// Tasks ▸ New Task: a new task line at the end, ready to type.
     var startNewTask = false
+    /// Opened from a heading link (M7-1): the caret at that heading's start.
+    var startHeading: String?
     private let properties = PropertiesGridView()
     /// Subpages under the text (M5-11): the drill-in is the page itself.
     private lazy var subpages = PageChildrenListView(pageId: pageId)
@@ -108,6 +110,10 @@ final class EditorViewController: UIViewController {
         if startNewTask {
             startNewTask = false
             textView.startTaskAtEnd()
+        }
+        if let heading = startHeading {
+            startHeading = nil
+            textView.revealHeading(heading)
         }
     }
 
@@ -211,8 +217,7 @@ final class EditorViewController: UIViewController {
 
     func showRevision(_ r: Revision) {
         session?.save()
-        let lines = r.body.components(separatedBy: "\n").map(RevisionSheet.Line.same)
-        RevisionSheet.present(r, lines: lines, from: self) { [weak self] in
+        RevisionSheet.present(r, current: textView.text, from: self) { [weak self] in
             Task { await self?.session?.revert(to: r.id) }
         }
     }

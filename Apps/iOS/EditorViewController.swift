@@ -246,13 +246,14 @@ final class EditorViewController: UIViewController {
                                     children: CollectionSupport.uiMenu(self.properties.addMenu()).children),
                              UIAction(title: page.kind == .collection ? "Show Collection" : "Turn into Collection",
                                       image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.turnIntoCollection(page) }],
-                   output: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
-                                guard let self else { return }
-                                self.session?.save()
-                                PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
-                            },
-                            PageActions.revertMenu(page.id, from: self, session: { [weak self] in self?.session },
-                                                   text: { [weak self] in self?.textView.text ?? "" })]).children)
+                   exports: [UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                                 guard let self else { return }
+                                 self.session?.save()
+                                 PDFExport.run(pageId: page.id, markdown: textView.text, font: textView.theme.font, from: self)
+                             }],
+                   output: [PageActions.revertMenu(page.id, from: self, session: { [weak self] in self?.session },
+                                                   text: { [weak self] in self?.textView.text ?? "" })],
+                   screenMenu: true).children)
             },
         ]))
         more.accessibilityLabel = "More"

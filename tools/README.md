@@ -82,6 +82,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow search\|journal\|tasks\|undo` | iPhone: the Library's search, the journal, Tasks; `undo` checks page and text undo without gestures (logs `BITCHECK undo:`) |
 | `-BitShow views\|tablegroups\|gallerygroups\|filters\|pagelink\|searches\|savedsearch\|import\|pastemd` | iPhone, M6 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M6.swift`): the Bookshelf's named views (a grouped list), the table or gallery grouped by Status, the filter sheet, a row's page link, the Library's saved searches and one's results, two `.md` files with front matter imported, a `.md` file pasted into a page (logs `BITCHECK pastemd:`) |
 | `-BitShow photos\|gallerymove\|gallerydrop\|headings\|headingcomplete\|revert` | iPhone, M7 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M7.swift`): "Photos" (made once: 12 sections of a captioned image, some at a width, and a captioned gallery of three; later launches reach it with `-BitPage Photos`, the `pagescroll` bench page) opened; image moves without gestures, then two undos (logs `BITCHECK gallerymove:`); the drop bar a drag shows; "Trip plan" and "Heading links" (made once) opened, or with `[[Trip plan#d` typed; the sample page's Revert To sheet with an older version kept |
+| `-BitShow blockundo\|headinglink\|pagelinkhash\|agents` | iPhone, M8 (`Apps/iOS/LaunchHooks+M8.swift`): on "Table undo" (made once) types, edits a table cell as the table sheet does, then undoes and redoes twice (logs `BITCHECK blockundo:`, with any text UIKit rewrote); "Heading test" (made once) opened at a heading far down, then a same-page heading link followed (logs the offset and whether the keyboard came up); the page-link picker's rows for `C#`; Settings open (its Agents row needs `-BitServer http://127.0.0.1:8787 -BitDevSignIn YES`) |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
 | `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
 | `-BitQuitAfterSnapshot YES` | Quits after the snapshot (a visible popover or panel, e.g. Open Quickly, also goes to `<png>-popover.png`) |
@@ -98,3 +99,11 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitQuitAfterBench YES` | Mac only: quits after the report (the iPhone app keeps running) |
 | `-BitExportPDF <path> [-BitTemplate simple\|report\|speech\|letter\|handout\|all]` | Renders the sample pages to PDF (with the `.typ` and timings in `.json` next to it); the Mac quits after. Default template `simple` |
 | `-BitExportMarkdown <zip>` | Mac: every page as markdown, then quits |
+
+## The agent API against wrangler dev (M8)
+
+`Server/test/agent-api.mjs` runs every remote tool, MCP, read-only, the rate limit, revocation and the
+shared import fixtures against `wrangler dev` (never a deployed Worker): `cd Server && npx wrangler dev
+--port 8787` (`.dev.vars`: `DEV_AUTH=1`, `ACCESS_TEAM_DOMAIN=`, `ACCESS_AUD=`), then `node test/agent-api.mjs`.
+The fixtures' comparison needs a vault that hasn't imported them yet (a fresh `--persist-to`). The
+two-engine test: `cd Packages/BitKit && BIT_WRANGLER=http://127.0.0.1:8787 swift test --filter AgentRemoteTests`.

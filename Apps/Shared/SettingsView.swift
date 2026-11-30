@@ -305,6 +305,11 @@ struct SyncSettingsSections: View {
                         if device.id != model.current {
                             Button("Remove", role: .destructive) { confirmRevoke = device }
                                 .buttonStyle(.borderless)
+                                // On its own button: on the Section, a Form copied the dialog onto every row.
+                                .confirmationDialog("Remove “\(device.name)”?", isPresented: Binding(
+                                    get: { confirmRevoke?.id == device.id }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
+                                    Button("Remove", role: .destructive) { Task { await model.revoke(device) } }
+                                }
                         }
                     }
                 }
@@ -312,12 +317,6 @@ struct SyncSettingsSections: View {
                 Text("Devices")
             } footer: {
                 Text("A removed device stops syncing right away. Its notes stay on it.")
-            }
-            .confirmationDialog(confirmRevoke.map { "Remove “\($0.name)”?" } ?? "", isPresented: Binding(
-                get: { confirmRevoke != nil }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
-                Button("Remove", role: .destructive) {
-                    if let d = confirmRevoke { Task { await model.revoke(d) } }
-                }
             }
         }
     }

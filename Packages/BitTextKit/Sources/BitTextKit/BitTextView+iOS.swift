@@ -54,6 +54,10 @@ public final class BitTextView: UITextView {
     private let linkMenuHandler = LinkMenuHandler()
     private let imageDrag = ImageDragHandler()
     private var isApplying = false
+    /// Times UIKit changed a block's replacement and it was put back (`-BitShow blockundo` logs it; expected 0).
+    @_spi(Checks) public private(set) var replacementFixups = 0
+    /// What UIKit made of the last replacement it changed.
+    @_spi(Checks) public private(set) var lastFixup: String?
     private var lastCaret = 0
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
@@ -372,27 +376,51 @@ public final class BitTextView: UITextView {
         replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Remove Collection View")
     }
 
-    /// Edits the storage directly, with our own undo (M3-10). UIKit's
-    /// `replace(_:withText:)` on a view that isn't first responder (the table
-    /// sheet has the focus) turned `---` into em dashes, whatever the
-    /// text view's smart-dash setting says. The caret and scroll position stay.
+    /// A block's text replaced as one undoable step (a table cell, Delete
+    /// Table, Change View, Remove Collection View, an image's move or width),
+    /// through UIKit's `replace(_:withText:)`: an edit of the storage behind
+    /// UIKit's back made it drop every earlier step of its text undo (M8-9),
+    /// so typing before a table edit couldn't be undone. UIKit's `replace`
+    /// turns a table's `---` into em dashes while the text isn't first
+    /// responder (the table sheet has the focus), smart dashes off or not
+    /// (M3-10; still so on iOS 27.3): what it wrote is put back as given
+    /// within the same undo step. The caret and scroll position stay.
     func replaceBlock(_ range: NSRange, with replacement: String, actionName: String?) {
         let ns = text as NSString
-        guard NSMaxRange(range) <= ns.length else { return }
-        let old = ns.substring(with: range)
-        guard old != replacement else { return }
-        let sel = Self.shiftedSelection(selectedRange, afterReplacing: range, withLength: (replacement as NSString).length)
+        guard NSMaxRange(range) <= ns.length, ns.substring(with: range) != replacement,
+              let r = textRange(range.location..<NSMaxRange(range)) else { return }
+        let length = (replacement as NSString).length
+        let sel = Self.shiftedSelection(selectedRange, afterReplacing: range, withLength: length)
         let offset = contentOffset
+        undoManager?.beginUndoGrouping()
         isApplying = true
-        engine.storage.replaceCharacters(in: range, with: replacement)
+        replace(r, withText: replacement)
+        let landed = NSRange(location: range.location, length: (text as NSString).length - ns.length + range.length)
+        if landed.length >= 0, NSMaxRange(landed) <= (text as NSString).length,
+           (text as NSString).substring(with: landed) != replacement, let back = textRange(landed.location..<NSMaxRange(landed)) {
+            replacementFixups += 1
+            lastFixup = (text as NSString).substring(with: landed)
+            replace(back, withText: replacement)
+            // Still not what we meant: the storage itself, as before M8 (correct text over undo history).
+            let now = NSRange(location: range.location, length: (text as NSString).length - ns.length + range.length)
+            if NSMaxRange(now) <= (text as NSString).length, (text as NSString).substring(with: now) != replacement {
+                engine.storage.replaceCharacters(in: now, with: replacement)
+            }
+        }
         isApplying = false
-        selectedRange = sel
+        undoManager?.endUndoGrouping()
+        if let actionName { undoManager?.setActionName(actionName) }
+        selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: min(sel.length, max(0, (text as NSString).length - sel.location)))
         setContentOffset(offset, animated: false)
         textDidChange()
-        undoManager?.registerUndo(withTarget: self) { tv in
-            tv.replaceBlock(NSRange(location: range.location, length: (replacement as NSString).length), with: old, actionName: actionName)
-        }
-        if let actionName { undoManager?.setActionName(actionName) }
+    }
+
+    /// `-BitShow blockundo`: the first table's first body cell set to `text`, as the table sheet does (M8-9).
+    @_spi(Checks) public func checkEditTableCell(_ text: String) -> Bool {
+        guard var t = engine.tables.first?.table, !t.rows.isEmpty, !t.rows[0].isEmpty else { return false }
+        t.rows[0][0] = text
+        replaceTable(at: 0, with: t)
+        return true
     }
 
     // MARK: - Korean spelling marks (M3-1)

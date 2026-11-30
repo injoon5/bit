@@ -85,8 +85,9 @@ enum Completion {
 
     /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
     /// `currentHeadings`: the headings of the text being typed in, as it is now (the store may lag a keystroke behind).
+    /// `headings` false (a page-link property's picker): a `#` is part of a title, never `[[Page#heading` (M8-9).
     static func items(for trigger: CompletionTrigger, excluding currentId: String?, listsCreate: Bool = true,
-                      currentHeadings: [PageHeading]? = nil) -> [CompletionItem] {
+                      currentHeadings: [PageHeading]? = nil, headings: Bool = true) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
             return SlashCommand.matches(query).prefix(12).map {
@@ -98,7 +99,7 @@ enum Completion {
                                action: .date(iso: $0.iso))
             }
         case .link(_, let query):
-            if let (page, heading) = headingQuery(query) {
+            if headings, let (page, heading) = headingQuery(query) {
                 return headingItems(page: page, heading: heading, currentId: currentId, currentHeadings: currentHeadings)
             }
             let summaries = App.store.summaries().filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }

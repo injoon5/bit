@@ -94,6 +94,7 @@ enum LaunchHooks {
         case "undo": Task { await checkUndo(library) }
         case let m6 where M6Show.shows.contains(m6): Task { await M6Show.run(m6, library: library) }
         case let m7 where M7Show.shows.contains(m7): Task { await M7Show.run(m7, library: library) }
+        case let m8 where M8Show.shows.contains(m8): Task { await M8Show.run(m8, library: library) }
         default: break
         }
     }

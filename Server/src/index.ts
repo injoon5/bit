@@ -156,6 +156,12 @@ export class Vault extends DurableObject<Env> {
           window_start  INTEGER NOT NULL DEFAULT 0,
           window_writes INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS agent_bases (
+          agent TEXT NOT NULL,
+          page  TEXT NOT NULL,
+          hlc   TEXT NOT NULL,
+          PRIMARY KEY (agent, page)
+        );
         CREATE TABLE IF NOT EXISTS shares (
           slug        TEXT PRIMARY KEY,
           page_id     TEXT NOT NULL,
@@ -261,6 +267,7 @@ export class Vault extends DurableObject<Env> {
   }
 
   revokeAgent(id: string): boolean {
+    this.sql.exec("DELETE FROM agent_bases WHERE agent = ?", id);
     return this.sql.exec("UPDATE agents SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
   }
 
@@ -317,6 +324,20 @@ export class Vault extends DurableObject<Env> {
       bodyVersionsAt: (pageId, ms) => this.sql.exec<{ n: number }>(
         `SELECT count(*) AS n FROM ops WHERE entity = 'page' AND id = ? AND json_extract(fields, '$.body') IS NOT NULL
            AND substr(hlc, 1, 16) = ?`, pageId, String(Math.floor(ms)).padStart(16, "0")).one().n,
+      bodyOf: (pageId, hlc) => {
+        const rows = this.sql.exec<{ fields: string }>(
+          "SELECT fields FROM ops WHERE entity = 'page' AND id = ? AND hlc = ? AND json_extract(fields, '$.body') IS NOT NULL", pageId, hlc).toArray();
+        const body = rows.length ? (JSON.parse(rows[0].fields) as { body?: unknown }).body : null;
+        return typeof body === "string" ? body : null;
+      },
+      // One row per agent and page (the latest version it was handed), gone when the token is revoked.
+      handedOut: (pageId, hlc) => {
+        this.sql.exec(
+          "INSERT INTO agent_bases (agent, page, hlc) VALUES (?, ?, ?) ON CONFLICT(agent, page) DO UPDATE SET hlc = excluded.hlc",
+          agent.id, pageId, hlc);
+      },
+      lastHanded: (pageId) =>
+        this.sql.exec<{ hlc: string }>("SELECT hlc FROM agent_bases WHERE agent = ? AND page = ?", agent.id, pageId).toArray()[0]?.hlc ?? null,
     };
     try {
       return { status: 200, result: await runTool(ctx, tool, args) };

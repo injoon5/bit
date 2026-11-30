@@ -227,185 +227,24 @@ extension UITextField {
     }
 }
 
-/// A collection inside a page on iPhone (`bit-view`, M4): its title, then up
-/// to six rows in the block's view, compact; a tap opens the row (or the
-/// collection), the title opens the collection.
-final class EmbeddedCollectionView: UIView, EmbedView, UIScrollViewDelegate {
-    let collectionId: String
-    let view: String?
-    var embedKey: String { "\(collectionId)|\(view ?? "")" }
-    var sideMargins: (left: CGFloat, right: CGFloat) = (20, 20) { didSet { setNeedsLayout() } }
-    private var placedAtMargin = false
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { EdgeFade.update(scrollView) }
-    var onHeightChange: (() -> Void)?
-    var onOpen: ((String) -> Void)?
-    private var observation: StoreObservation?
-    private var snap: CollectionSnapshot?
-    private var rows: [CollectionRow] = []
-    private var columns: [PropDef] = []
-    private var kind: CollectionView.Kind = .table
-    private let title = UIButton(type: .system)
-    private let stack = UIStackView()
-    private let scroll = UIScrollView()
-    static let maxRows = 6
-
-    init(collectionId: String, view: String?) {
-        self.collectionId = collectionId
-        self.view = view
-        super.init(frame: .zero)
-        var c = UIButton.Configuration.plain()
-        c.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-        c.imagePlacement = .trailing
-        c.imagePadding = 4
-        c.contentInsets = .zero
-        c.baseForegroundColor = .label
-        title.configuration = c
-        title.contentHorizontalAlignment = .leading
-        title.addAction(UIAction { [weak self] _ in guard let self else { return }; self.onOpen?(self.collectionId) }, for: .primaryActionTriggered)
-        addSubview(title)
-        scroll.showsHorizontalScrollIndicator = false
-        scroll.delegate = self
-        scroll.addSubview(stack)
-        addSubview(scroll)
-        observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
-        // Thumbnails arrive after the first build.
-        thumbnails = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
-            let src = note.userInfo?["src"] as? String
-            MainActor.assumeIsolated {
-                guard let self, self.kind == .gallery, self.rows.contains(where: { $0.firstImage == src }) else { return }
-                self.build()
-            }
-        }
-    }
-
-    private var thumbnails: NSObjectProtocol?
-
-    isolated deinit {
-        if let thumbnails { NotificationCenter.default.removeObserver(thumbnails) }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    private func apply(_ s: CollectionSnapshot?) {
-        snap = s
-        guard let s else { rows = []; return }
-        let v = CollectionView.resolve(view, in: s.views)
-        kind = v.kind
-        rows = Array(CollectionQuery.apply(v, schema: s.schema, rows: s.rows).prefix(Self.maxRows))
-        columns = v.columns(s.schema)
-        // A calendar block (2-3): the coming dated rows (today on), as a short list, date first.
-        if v.kind == .calendar, let date = CollectionQuery.calendarDate(v, schema: s.schema) {
-            rows = CollectionQuery.datedList(v, schema: s.schema, rows: s.rows, from: DailyNotes.today(), limit: Self.maxRows).map(\.row)
-            kind = .list
-            columns = [date] + columns.filter { $0.key != date.key }
-        }
-        let more = s.rows.count > rows.count ? "  \(s.rows.count) pages" : ""
-        title.configuration?.attributedTitle = AttributedString(s.page.displayTitle + more, attributes: AttributeContainer([
-            .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)]))
-        build()
-        onHeightChange?()
-    }
-
-    private func build() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        stack.axis = kind == .gallery ? .horizontal : .vertical
-        stack.spacing = kind == .gallery ? 12 : 0
-        for r in rows {
-            let meta = CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false)
-            if kind == .gallery {
-                // The same tiles as the collection's gallery, smaller.
-                let card = CardCell(frame: CGRect(x: 0, y: 0, width: Self.tileWidth, height: CardCell.height(width: Self.tileWidth)))
-                card.configure(r, meta: meta)
-                card.widthAnchor.constraint(equalToConstant: Self.tileWidth).isActive = true
-                card.heightAnchor.constraint(equalToConstant: CardCell.height(width: Self.tileWidth)).isActive = true
-                let id = r.id
-                card.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tileTapped(_:))))
-                card.accessibilityIdentifier = id
-                stack.addArrangedSubview(card)
-                continue
-            }
-            let b = UIButton(type: .system)
-            var c = kind == .gallery ? UIButton.Configuration.gray() : UIButton.Configuration.plain()
-            c.title = r.displayTitle
-            c.subtitle = meta.isEmpty ? (kind == .gallery ? r.preview : nil) : meta
-            c.titleAlignment = .leading
-            c.baseForegroundColor = .label
-            c.titleLineBreakMode = .byTruncatingTail
-            c.subtitleLineBreakMode = .byTruncatingTail
-            c.attributedTitle = AttributedString(r.displayTitle, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .body)]))
-            if kind == .gallery {
-                c.cornerStyle = .large
-                c.contentInsets = .init(top: 12, leading: 12, bottom: 12, trailing: 12)
-                if let src = r.firstImage, let cg = Attachments.cachedImage(src, maxPixel: 400) {
-                    c.image = UIImage(cgImage: cg).preparingThumbnail(of: CGSize(width: 136, height: 90))
-                    c.imagePlacement = .top
-                    c.imagePadding = 8
-                } else if let src = r.firstImage { Attachments.request(src, maxPixel: 400) }
-            } else {
-                c.image = UIImage(systemName: r.symbol)
-                c.imagePadding = 10
-                c.imageColorTransformer = .init { _ in .secondaryLabel }
-                c.contentInsets = .init(top: 8, leading: 0, bottom: 8, trailing: 0)
-            }
-            b.configuration = c
-            b.contentHorizontalAlignment = .leading
-            if kind == .gallery { b.contentVerticalAlignment = .bottom }
-            let id = r.id
-            b.addAction(UIAction { [weak self] _ in self?.onOpen?(id) }, for: .primaryActionTriggered)
-            if kind == .gallery { b.widthAnchor.constraint(equalToConstant: 160).isActive = true; b.heightAnchor.constraint(equalToConstant: 150).isActive = true }
-            stack.addArrangedSubview(b)
-            if kind != .gallery, r.id != rows.last?.id {
-                let line = UIView()
-                line.backgroundColor = .separator
-                line.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)).isActive = true
-                stack.addArrangedSubview(line)
-            }
-        }
-        setNeedsLayout()
-    }
-
-    static let tileWidth: CGFloat = 148
-
-    @objc private func tileTapped(_ g: UITapGestureRecognizer) {
-        if let id = g.view?.accessibilityIdentifier { onOpen?(id) }
-    }
-
-    func fittingHeight(width: CGFloat) -> CGFloat {
-        if rows.isEmpty { return 60 }
-        return kind == .gallery ? 32 + CardCell.height(width: Self.tileWidth) : 30 + CGFloat(rows.count) * 46
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let m = sideMargins
-        title.frame = CGRect(x: m.left, y: 0, width: bounds.width - m.left - m.right, height: 26)
-        if kind == .gallery {
-            // Tiles run edge to edge, starting on the text's margin (like the M3 table grid).
-            scroll.frame = CGRect(x: 0, y: 30, width: bounds.width, height: bounds.height - 30)
-            scroll.contentInset = UIEdgeInsets(top: 0, left: m.left, bottom: 0, right: m.right)
-            if !placedAtMargin || scroll.contentOffset.x < -m.left { scroll.contentOffset.x = -m.left; placedAtMargin = true }
-        } else {
-            scroll.frame = CGRect(x: m.left, y: 30, width: bounds.width - m.left - m.right, height: bounds.height - 30)
-            scroll.contentInset = .zero
-        }
-        let size = stack.systemLayoutSizeFitting(CGSize(width: kind == .gallery ? 0 : bounds.width - m.left - m.right, height: 0),
-                                                 withHorizontalFittingPriority: kind == .gallery ? .fittingSizeLevel : .required,
-                                                 verticalFittingPriority: .fittingSizeLevel)
-        stack.frame = CGRect(x: 0, y: 0, width: kind == .gallery ? size.width : scroll.bounds.width,
-                             height: kind == .gallery ? CardCell.height(width: Self.tileWidth) : size.height)
-        scroll.contentSize = stack.frame.size
-        if kind == .gallery { EdgeFade.update(scroll) } else { scroll.layer.mask = nil }
-    }
-}
-
 /// Multi-select values as tags (your note): rounded tinted pills, like the
 /// Mac's token fields, drawn into one image (light and dark variants) so the
 /// value can stay the stock menu button it is.
 enum TagPills {
+    /// Rows share tags, and a table or block draws the same pills again on
+    /// every refresh: two renders each cost ~0.5 ms (M6-9 bench).
+    private static let cache = NSCache<NSString, UIImage>()
+
     static func image(_ tags: [String], font: UIFont = .systemFont(ofSize: 14), maxWidth: CGFloat) -> UIImage? {
         guard !tags.isEmpty else { return nil }
+        let key = "\(tags.joined(separator: "\u{1}"))|\(maxWidth)|\(font.pointSize)|\(UITraitCollection.current.displayScale)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let image = render(tags, font: font, maxWidth: maxWidth)
+        if let image { cache.setObject(image, forKey: key) }
+        return image
+    }
+
+    private static func render(_ tags: [String], font: UIFont, maxWidth: CGFloat) -> UIImage? {
         let asset = UIImageAsset()
         var base: UIImage?
         for style in [UIUserInterfaceStyle.light, .dark] {

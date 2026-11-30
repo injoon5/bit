@@ -12,6 +12,11 @@ public protocol EmbedView: AnyObject {
     var sideMargins: (left: CGFloat, right: CGFloat) { get set }
     var onHeightChange: (() -> Void)? { get set }
     func fittingHeight(width: CGFloat) -> CGFloat
+    /// Around a value field's resign in the view: the text view refuses the
+    /// focus UIKit hands it then (as for tables, M4-1).
+    var onFieldResigning: ((Bool) -> Void)? { get set }
+    /// Asks the text view to scroll a rect (in the view's coordinates) into view.
+    var onReveal: ((CGRect) -> Void)? { get set }
 }
 
 /// The iPhone editor: a stock `UITextView` on TextKit 2 with live preview.
@@ -290,7 +295,8 @@ public final class BitTextView: UITextView {
     /// Taps and presses on a table belong to the table; scrolling still passes through.
     override public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g.view === self, !(g is UIPanGestureRecognizer),
-           tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) }) {
+           tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) })
+            || embedViews.contains(where: { $0.frame.contains(g.location(in: self)) }) {
             return false
         }
         return super.gestureRecognizerShouldBegin(g)
@@ -319,6 +325,11 @@ public final class BitTextView: UITextView {
             v.onHeightChange = { [weak self, weak v] in
                 guard let self, let v else { return }
                 self.embedMeasured(key, height: v.fittingHeight(width: width))
+            }
+            v.onFieldResigning = { [weak self] on in self?.refusesFocus = on }
+            v.onReveal = { [weak self, weak v] rect in
+                guard let self, let v else { return }
+                self.scrollRectToVisible(v.convert(rect, to: self), animated: true)
             }
             if embedHeights[key] == nil { v.onHeightChange?() }
             // Edge to edge; the view lines its content up with the text itself.

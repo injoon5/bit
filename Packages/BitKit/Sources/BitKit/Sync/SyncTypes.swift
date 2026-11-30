@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Hybrid logical clock (PLAN §4). Its string form sorts in causal order, so
@@ -130,7 +131,7 @@ public enum ServerMessage: Sendable, Decodable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "ack": self = .ack(try c.decode([SyncAck].self, forKey: .acks))
-        case "ops": self = .ops(try c.decode([SyncOp].self, forKey: .ops), head: try c.decode(Int.self, forKey: .head))
+        case "ops": self = .ops(SyncOp.reading(try c.decode([Readable<SyncOp>].self, forKey: .ops)), head: try c.decode(Int.self, forKey: .head))
         case "reset": self = .reset(floor: try c.decode(Int.self, forKey: .floor))
         default: self = .error((try? c.decode(String.self, forKey: .error)) ?? "unknown")
         }
@@ -151,6 +152,69 @@ public struct SyncSnapshot: Codable, Sendable {
 
     public var entities: [Entity]
     public var seq: Int
+    /// Entities this version couldn't read, as they came: applied as unreadable ops, so they're
+    /// parked and the rest bootstraps.
+    public var unreadable: [JSONValue] = []
+
+    private enum CodingKeys: String, CodingKey { case entities, seq }
+
+    public init(entities: [Entity], seq: Int) {
+        self.entities = entities
+        self.seq = seq
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(Int.self, forKey: .seq)
+        entities = []
+        for item in try c.decode([Readable<Entity>].self, forKey: .entities) {
+            switch item {
+            case .value(let e): entities.append(e)
+            case .raw(let raw): unreadable.append(raw)
+            }
+        }
+    }
+}
+
+/// One element of a list from the server or a nearby device: read, or kept as it came. One
+/// this version can't read is parked by the store (never dropped) and never stops the rest.
+enum Readable<T: Decodable & Sendable>: Decodable, Sendable {
+    case value(T)
+    case raw(JSONValue)
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let v = try? c.decode(T.self) { self = .value(v) } else { self = .raw(try c.decode(JSONValue.self)) }
+    }
+}
+
+extension SyncOp {
+    /// The entity of an op that couldn't be read: the store parks it as it came.
+    static let unreadableEntity = "_unreadable"
+
+    /// An op (or snapshot entity) that couldn't be read. Its server seq still counts, so the
+    /// log moves on past it.
+    init(unreadable raw: JSONValue) {
+        var fields: [String: JSONValue] = [:]
+        if case .object(let o) = raw { fields = o }
+        let text = String(decoding: (try? JSONEncoder.sorted.encode(raw)) ?? Data(), as: UTF8.self)
+        let opId = fields["opId"].flatMap { if case .string(let s) = $0 { s } else { nil } } ?? "unreadable-" + SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        self.init(opId: opId, entity: Self.unreadableEntity, id: "", fields: ["raw": raw], hlc: HLC(wallMs: 0, counter: 0, node: "unreadable"), device: "")
+        if case .number(let n)? = fields["seq"], n >= 0, n < 1e15 { seq = Int(n) }
+    }
+
+    static func reading(_ items: [Readable<SyncOp>]) -> [SyncOp] {
+        items.map { switch $0 { case .value(let op): op; case .raw(let raw): SyncOp(unreadable: raw) } }
+    }
+}
+
+extension JSONEncoder {
+    /// Keys sorted: the same value always encodes to the same text.
+    static var sorted: JSONEncoder {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return e
+    }
 }
 
 /// Client-side bookkeeping for the op log, independent of the transport.

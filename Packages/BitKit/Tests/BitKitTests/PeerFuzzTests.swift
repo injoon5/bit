@@ -436,6 +436,8 @@ struct Fuzz {
 
         // 4. No outbox rows left.
         for s in stores { #expect(s.outboxCount == 0, "\(s.deviceId) outbox \(s.outboxCount); \(ctx())") }
+        // Nothing the fuzz makes is an op a device can't apply.
+        for s in stores { #expect(s.parkedCount == 0, "\(s.deviceId) parked \(s.parkedCount) ops; \(ctx())") }
 
         // 1. Field by field, every store and the server.
         let livePages = snap.filter { $0.value.entity == "page" && !$0.value.deleted }

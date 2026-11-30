@@ -50,7 +50,7 @@ extension PeerFrame: Codable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "hello": self = .hello(try c.decode(PeerHello.self, forKey: .hello))
-        case "ops": self = .ops(try c.decode([SyncOp].self, forKey: .ops), upTo: try c.decode(Int64.self, forKey: .upTo))
+        case "ops": self = .ops(SyncOp.reading(try c.decode([Readable<SyncOp>].self, forKey: .ops)), upTo: try c.decode(Int64.self, forKey: .upTo))
         case "ack": self = .ack(upTo: try c.decode(Int64.self, forKey: .upTo), seq: try c.decodeIfPresent(Int.self, forKey: .seq))
         case "blobGet": self = .blobGet(sha: try c.decode(String.self, forKey: .sha))
         case "blob": self = .blob(sha: try c.decode(String.self, forKey: .sha), mime: try c.decode(String.self, forKey: .mime),

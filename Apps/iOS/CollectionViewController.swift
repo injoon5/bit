@@ -429,36 +429,44 @@ final class CollectionViewController: UICollectionViewController {
             toolbarItems = [sort, filter, item, .flexibleSpace(), add]
         }
 
-        // Views (M6-1): New View, then this view's Rename, Duplicate, Reorder, Delete.
+        // Views (M6-1): New View, and this view's own submenu (Rename, Duplicate, Reorder, Delete).
         let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
-        var views: [UIMenuElement] = [
+        var edits = CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
+        if snap.views.count > 1 {
+            edits.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
+        }
+        let views = UIMenu(options: .displayInline, children: [
             UIMenu(title: "New View", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
                    children: CollectionSupport.uiMenu(CollectionSupport.newViewMenu(ctx)).children),
-        ]
-        views += CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
-        if snap.views.count > 1 {
-            views.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
-        }
-        views += CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children
-        // The view, the collection's properties and template, then the page's own
-        // menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in Page,
-        // Share, Print, Revert To, Move to Trash), with Turn into Page and CSV.
-        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIMenu(title: view.title, options: .displayInline, children: views),
+            UIMenu(title: view.title, image: UIImage(systemName: view.kind.symbol), children: [
+                UIMenu(options: .displayInline, children: edits),
+                UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children),
+            ]),
+        ])
+        // The collection's properties (Add Property first) and row template (M6-4: New starts a row from it).
+        let properties = UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: [
             UIMenu(options: .displayInline, children: [
                 UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
                        children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
-                UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
-                    CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
-                } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
-                    UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
-                }),
-            ] + CollectionSupport.uiMenu(
-                // Row template (M6-4): New starts a row from it.
-                CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
+            ]),
+            UIMenu(options: .displayInline, children: snap.schema.map { def in
+                CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
+            } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
+                UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
+            }),
+        ])
+        let templateItems = CollectionSupport.uiMenu(
+            CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children
+        let template: UIMenuElement = templateItems.count == 1 ? templateItems[0]
+            : UIMenu(title: "Row Template", image: UIImage(systemName: "doc.badge.gearshape"), children: templateItems)
+        // The views, then the page's own menu as the editor has it (parity-5: Pin, Move, Duplicate,
+        // Find in Page, Share, Print, Revert To, Move to Trash), with the properties, the template,
+        // Turn into Page and CSV in its sections; submenus keep it within the screen.
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            views,
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self, let s = App.store.summary(self.collectionId) else { return completion([]) }
-                completion(self.pageMenu(s).children)
+                completion(self.pageMenu(s, properties: [properties, template]).children)
             },
         ]))
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
@@ -467,18 +475,19 @@ final class CollectionViewController: UICollectionViewController {
     }
 
     /// The page's own sections of ⋯ (`PageActions`, as in the editor).
-    private func pageMenu(_ s: PageSummary) -> UIMenu {
+    private func pageMenu(_ s: PageSummary, properties: [UIMenuElement]) -> UIMenu {
         PageActions.menu(for: s, from: self, sourceView: nil,
                          onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() },
-                      UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() }],
-            output: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
-                     UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
-                         guard let self else { return }
-                         session?.save()
-                         PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
-                     },
-                     PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
+            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() }]
+                + properties
+                + [UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() }],
+            exports: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
+                      UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                          guard let self else { return }
+                          session?.save()
+                          PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
+                      }],
+            output: [PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
                                             text: { [weak self] in self?.textView.text ?? "" })])
     }
 

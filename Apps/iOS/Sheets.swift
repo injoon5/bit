@@ -8,12 +8,12 @@ import BitTextKit
 /// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
 /// four inline sections, destructive last: the page (Open, Pin, New Subpage,
 /// Move, Duplicate, Icon), what the screen adds (`content`), sharing (Open on <Device>
-/// while one is near, Share, Export, and the screen's `output`), then Move to
-/// Trash, which Undo takes back.
+/// while one is near, Share, Export (a submenu with the screen's `exports`), and
+/// the screen's `output`), then Move to Trash, which Undo takes back.
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
                      open: (() -> Void)? = nil, onDeleted: @escaping () -> Void,
-                     content: [UIMenuElement] = [], output: [UIMenuElement] = []) -> UIMenu {
+                     content: [UIMenuElement] = [], exports: [UIMenuElement] = [], output: [UIMenuElement] = []) -> UIMenu {
         var top: [UIMenuElement] = []
         if let open {
             top.append(UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in open() })
@@ -64,13 +64,17 @@ enum PageActions {
             nav.sheetPresentationController?.detents = [.medium(), .large()]
             vc.present(nav, animated: true)
         })
+        let markdown = UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
+            ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
+        }
+        // A screen with more ways out (a collection: CSV, Print) folds them into one Export submenu.
+        let export: UIMenuElement = exports.isEmpty ? markdown
+            : UIMenu(title: "Export", image: UIImage(systemName: "arrow.down.doc"), children: [markdown] + exports)
         let share = UIMenu(options: .displayInline, children: NearbyPresence.menuItems(pageId: s.id, from: vc) + [
             UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
                 ShareExport.share(s, from: vc, sourceView: sourceView)
             },
-            UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
-                ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
-            },
+            export,
         ] + copyLink(s) + output)
         // Undo (shake, three fingers, ⌘Z) brings it back; no confirmation.
         let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in

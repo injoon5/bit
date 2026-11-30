@@ -4,7 +4,8 @@ import BitKit
 /// The screen on top as one `NSUserActivity` per scene (M9-5): Handoff to the
 /// Mac and the scene's state restoration (M5-27) share it, so there is one
 /// activity, not two. Type `dev.ij5.bit.page`, ids only: `page` (a page, a
-/// collection or a saved search) or `place` (`journal`, `tasks`), and for a
+/// collection or a saved search) or `place` (`:journal`, `:tasks`, as the Mac
+/// writes them), and for a
 /// page in the editor `line`, where you are in it (the caret's line while
 /// writing, else the first line on screen). The Library itself is no place:
 /// the activity resigns there.
@@ -73,7 +74,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
 
     private func info() -> [String: Any] {
         guard let place else { return [:] }
-        var info: [String: Any] = place.pageId.map { ["page": $0] } ?? ["place": place == .journal ? "journal" : "tasks"]
+        var info: [String: Any] = place.pageId.map { ["page": $0] } ?? ["place": place.id]
         if let editor = nav?.topViewController as? EditorViewController, editor.isViewLoaded {
             info["line"] = editor.textView.currentLine
         }
@@ -111,13 +112,13 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     /// names: a place that still exists here, and the line in it.
     static func target(_ activity: NSUserActivity?) -> (place: Place, line: Int?)? {
         guard let activity, activity.activityType == type, let info = activity.userInfo else { return nil }
-        switch info["place"] as? String {
-        case "journal": return (.journal, nil)
-        case "tasks": return (.tasks, nil)
-        default:
-            guard let id = info["page"] as? String, let place = target(page: id) else { return nil }
-            return (place, (info["line"] as? NSNumber)?.intValue)
+        // `place` is `Place.id` (`:journal`, `:tasks`), as the Mac writes it; a
+        // restoration activity from before M9 has it without the colon.
+        if let p = info["place"] as? String {
+            return Place(id: p.hasPrefix(":") ? p : ":" + p).map { ($0, nil) }
         }
+        guard let id = info["page"] as? String, let place = target(page: id) else { return nil }
+        return (place, (info["line"] as? NSNumber)?.intValue)
     }
 
     /// A page an `open` signal names, if it is here and not in the Trash.

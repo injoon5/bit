@@ -6,8 +6,9 @@ import BitTextKit
 /// (tools/README.md); each logs `BITCHECK <name>:` lines:
 /// - `handoff`: the place activity (M9-5) as the top screen changes (a page,
 ///   Tasks, the Library), then a continued activity from "the Mac" for the
-///   long note at line 120, then for the page already on top at line 40:
-///   which screen is on top and which line is at its top
+///   long note at line 120, then for the page already on top at line 40,
+///   then Journal (`:journal`, the Mac's form) and Tasks (`tasks`, an old
+///   restoration activity's): which screen is on top and which line is at its top
 @MainActor
 enum M9Show {
     static let shows: Set<String> = ["handoff"]
@@ -56,6 +57,13 @@ enum M9Show {
         delegate.scene(scene, continue: incoming)
         try? await Task.sleep(for: .milliseconds(600))
         log("same page: line on top \(editor?.textView.currentLine ?? -1) depth \(nav.viewControllers.count)")
+        // Journal as the Mac sends it (`Place.id`), and as an old restoration activity has it.
+        for place in [":journal", "tasks"] {
+            incoming.userInfo = ["place": place]
+            delegate.scene(scene, continue: incoming)
+            try? await Task.sleep(for: .milliseconds(600))
+            log("place \(place): top \(String(describing: type(of: nav.topViewController!))) depth \(nav.viewControllers.count)")
+        }
         // A page that doesn't exist here (not synced yet): nothing happens.
         incoming.userInfo = ["page": "nope"]
         delegate.scene(scene, continue: incoming)

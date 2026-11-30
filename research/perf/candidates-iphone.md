@@ -28,9 +28,41 @@
 - **Behavior:** unchanged, and the menu was checked on the Simulator. The options are now read when the menu opens
   rather than when the cell was last configured.
 
+**0b. The task box image was drawn for every row of Due today and Tasks.** Fixed in `93bc6a2`.
+
+- **Before:** two `UIGraphicsImageRenderer` images (light and dark) per row, from `BitLook.taskBox`. That was ~65 ms in
+  the today trace.
+- **Fix:** the asset is cached per look and size.
+- **After, today's note on the 5,000-page vault (272 due, 45 shown):**
+  - `viewDidLoad` 195–214 → 142–155 ms;
+  - first frame 737–788 → 665–691 ms;
+  - second open 594–613 → 546–557 ms.
+
 ## Ranked
 
-### 1. Scrolling any page redraws every visible paragraph on each step, and bit's paragraphs cost about 2.7× a stock text view's
+### 1. Opening today's note in a big vault takes 0.55–0.7 s, every time
+
+**Size:** intermediate. **Risk:** low.
+
+- **Numbers:**
+  - `editoropen` of today on the 5,000-page vault: 665–691 ms to the first frame (after 0b), 546–557 ms on a second
+    open. The sample page takes 83–91 ms.
+  - Cold launch to today is 2.31–2.32 s, against 1.70–1.80 s to the sample page on the same vault. It is 6.9 s the first
+    time, when today's note is made.
+- **What it means:** the page people open most is the slowest one once the vault has many dated tasks.
+- **Hot frames, launch to today:**
+  - `PageFooterModel.init` → `Store.observeAgenda` → `ValueConcurrentObserver.syncStart`, a synchronous first fetch on
+    the main thread: about 190 ms in the trace;
+  - `PageFooterView.show` → `agendaRow`, 45 rows: about 160 ms, including the task boxes fixed in 0b;
+  - `EditorViewController.layoutFooter` (the footer's fitting height, Auto Layout): about 240 ms.
+  - perf-a saw the same footer cost 1.4 s on the Mac.
+- **Proposed fix:**
+  - start the agenda observation asynchronously, so the page draws first and the footer follows a frame later, below
+    the text and out of view on most pages;
+  - make the agenda query select only the task fields (shared);
+  - give the footer's rows a fixed height, or use a list, so its height doesn't need a fitting pass over 45 stacks.
+
+### 2. Scrolling any page redraws every visible paragraph on each step, and bit's paragraphs cost about 2.7× a stock text view's
 
 **Size:** intermediate (a), hard (b). **Risk:** medium (clipped drawing at a paragraph's edge).
 
@@ -73,7 +105,7 @@
   - **(b)** Find out whether UIKit's per-step redraw can be avoided, for example whether the fragment views are being
     reconfigured because a fragment's frame or surface changes. That is a deeper TextKit 2 investigation.
 
-### 2. A cell edit in a big collection takes a third of a second to show
+### 3. A cell edit in a big collection takes a third of a second to show
 
 **Shared.** **Size:** hard. **Risk:** medium (observation semantics).
 
@@ -91,7 +123,7 @@
   - constant regions, or `.tracking` with an async fetch, so the writer doesn't wait on readers;
   - and a row fetch that selects only the row fields.
 
-### 3. Opening a 5,000-row collection takes 250–570 ms
+### 4. Opening a 5,000-row collection takes 250–570 ms
 
 **Shared + iPhone.** **Size:** intermediate. **Risk:** low.
 
@@ -108,7 +140,7 @@
   - On the iPhone, `CollectionViewController.apply` reloads the whole collection view on every snapshot. A diffable or
     reconfigure-only update would make refreshes after edits cheaper too (relayout 2–5 ms today, small).
 
-### 4. The first page you open after launch takes about 200 ms longer than the next one
+### 5. The first page you open after launch takes about 200 ms longer than the next one
 
 **Size:** intermediate. **Risk:** low.
 
@@ -135,7 +167,7 @@
     make a `PageFooterView`;
   - measure what's left with a device trace.
 
-### 5. Library search on 5,000 pages: 31–71 ms per query, and up to 433 ms to open the field
+### 6. Library search on 5,000 pages: 31–71 ms per query, and up to 433 ms to open the field
 
 **Mostly shared.** **Size:** easy. **Risk:** low.
 
@@ -158,7 +190,7 @@
     every activation.
   - Running the search off the main thread is intermediate.
 
-### 6. Cold launch: 1.4 s to the Library, 1.85 s to a long page (Simulator)
+### 7. Cold launch: 1.4 s to the Library, 1.85 s to a long page (Simulator)
 
 **Size:** unknown until measured on a phone. **Risk:** low.
 
@@ -171,17 +203,17 @@
 - **Proposed fix:** measure launch on a device with Instruments' App Launch template (not the owner's phone). There is
   nothing to fix on the Simulator's numbers.
 
-### 7. The image page's first scroll
+### 8. The image page's first scroll
 
 **Size:** easy. **Risk:** low.
 
 - **Numbers:** 0–12 height changes (≤ 8 pt) on the first sweep, against ~30 on the Mac. `Attachments.prepared`
   (crop, scale, round) is about 1 % on the main thread.
 - **Proposed fix:**
-  - nothing beyond 1;
+  - nothing beyond 2;
   - prepare images off the main thread when a decode lands, if a device trace shows `prepared` higher.
 
-### 8. App size, 60 MB
+### 9. App size, 60 MB
 
 **Size:** easy to intermediate. **Risk:** decision.
 
@@ -201,8 +233,3 @@
 - **IME:** correct, with no restyles while composing.
 - **Keystrokes in the search field:** ≤ 4 ms.
 
-### Not measured here
-
-- The iPhone footer's "Due today" with ~200 agenda rows on the 5,000-page vault. perf-a measured 1.4 s of Auto Layout
-  in the Mac's `PageFooterView.fittingHeight`; the iPhone's `PageFooterView` may do the same. Measure with
-  `-BitSeedPages 5000 -BitPage today`.

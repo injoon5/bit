@@ -54,6 +54,18 @@ The Simulator's Core Animation and dyld aren't the phone's, so treat absolute nu
 The first focus after the first open (keyboard and bar) takes 511–725 ms to its frame, then 137–171 ms. Most of that is
 the system keyboard.
 
+## Today's note on the 5,000-page vault
+
+- **What it holds:** 272 tasks due, 45 rows shown in Due today.
+- **Measured late,** on `19a81f1` (the hooks build plus the Tags-menu fix, which doesn't touch this path).
+- **Raw files:** `before-today-open-*` and `vault-launch-*`.
+
+| | Result |
+|---|---|
+| `editoropen` (by its title), first editor: viewDidLoad / first frame | 195–214 / 737–788 ms |
+| Second editor: viewDidLoad / first frame | 177–193 / 594–613 ms |
+| Cold launch to today / to the sample page, same vault | 2,306–2,323 / 1,699–1,802 ms (6,935 ms the first time, while today's note is made) |
+
 ## Cold launch (`launch`, process start to the first screen's first frame)
 
 | First screen | Time | Footprint then |

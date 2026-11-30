@@ -20,6 +20,7 @@ What reading the code showed for them is in [handoff-rendering-iphone.md](handof
 | `4333153` | perf-a's `-BitSeedPages N` (the shared 5,000-page vault), cherry-picked so both platforms measure the same vault |
 | `bd575dd` | iPhone audit benches (below) and tools/README |
 | `19a81f1` | Fix: a select or Tags cell's menu lists its options when it opens (the 5,000-row table) |
+| `93bc6a2` | Fix: the task box image is drawn once per look and size (Due today, Tasks) |
 | (docs) | This report, [baseline-iphone.md](baseline-iphone.md), [candidates-iphone.md](candidates-iphone.md), the handoff note, raw JSON in [bench-iphone/](bench-iphone/) |
 
 ## New benches (`-BitBench …`, tools/README)
@@ -59,6 +60,7 @@ The 20k-word page from the Library is `-BitBench editoropen -BitPage long`.
 | Opening the search field (5,000 pages): call / frame | 32–112 / 129–433 ms |
 | Memory: launch / after 50 pages / peak (`vmmap`) | 37 / 41–51 / 93 MB, flat across the 50 |
 | App size | 60 MB: binary 31, fonts 27 (18 of them print-only), assets 2.3 |
+| Today's note on the 5,000-page vault (272 due): first frame, first / second open | 737–788 / 594–613 ms (launch to it 2.31–2.32 s) |
 
 ## Fixed, with before and after
 
@@ -81,6 +83,18 @@ The table configured each row's Tags menu by reading every tag in the store.
 - **Mac:** unaffected. The change is in the iOS branch of `CollectionSupport.optionsMenu`. perf-a confirmed the Mac's
   Tags token field never calls it while scrolling.
 
+### The task box image is drawn once per look and size
+
+Due today and Tasks drew two images (light and dark) for every row.
+
+| Today's note on the 5,000-page vault (272 due, 45 shown) | Before (`19a81f1`) | After (`93bc6a2`) |
+|---|---|---|
+| First open: viewDidLoad / first frame | 195–214 / 737–788 ms | **142–155 / 665–691 ms** |
+| Second open: viewDidLoad / first frame | 177–193 / 594–613 ms | **127–146 / 546–557 ms** |
+
+The boxes look the same: a screenshot of Due today was checked on the Simulator. The rest of the footer cost is
+candidate 1.
+
 No other fix met the phase-1 bar (small, clearly safe, measured). Every other item is ranked in the candidates.
 
 ## Candidates
@@ -88,18 +102,22 @@ No other fix met the phase-1 bar (small, clearly safe, measured). Every other it
 The ranked list, with hot frames, root causes, sizes and risks, is in [candidates-iphone.md](candidates-iphone.md).
 The top five:
 
-1. **Scrolling redraws every visible paragraph on every step**, and bit's enlarged `renderingSurfaceBounds` makes each
+1. **Opening today's note in a big vault takes 0.55–0.7 s, every time.**
+   - The footer's agenda is fetched synchronously on the main thread, and its 45 rows go through an Auto Layout fitting
+     pass.
+   - Cold launch to today takes 2.3 s, against 1.7 s for the sample page.
+2. **Scrolling redraws every visible paragraph on every step**, and bit's enlarged `renderingSurfaceBounds` makes each
    redraw bigger.
    - The 20k-word page is 9.7–10.2 ms p50 per step, with 63–66 % over budget.
    - Plain surfaces measured 7.45 ms; a stock text view is 3.6 ms.
-2. **Cell edit round trip: 0.3–0.45 s at 5,000 rows** (shared). Observation fetches run synchronously on the GRDB
+3. **Cell edit round trip: 0.3–0.45 s at 5,000 rows** (shared). Observation fetches run synchronously on the GRDB
    writer.
-3. **Opening a 5,000-row collection: 250–570 ms** (shared + iPhone). Full `Page` decodes for every row, and a full
+4. **Opening a 5,000-row collection: 250–570 ms** (shared + iPhone). Full `Page` decodes for every row, and a full
    reload on every snapshot.
-4. **The first page opened after launch is ~200 ms slower than later ones.** The prewarm misses the store, session and
+5. **The first page opened after launch is ~200 ms slower than later ones.** The prewarm misses the store, session and
    footer path.
-5. **Search on 5,000 pages: 31–71 ms per query, up to 433 ms to open the field** (mostly shared). It decodes every
-   summary per query, and makes snippets for 400 rows to keep 50.
+
+Next is search on 5,000 pages (6), at 31–71 ms per query and up to 433 ms to open the field (mostly shared).
 
 ## Process notes
 
@@ -114,4 +132,5 @@ The top five:
   - Their JSON is kept as `bench-iphone/exp-*.json`.
 - **Locks:** `bench` was shared with perf-a in turns: perf-b 23:25–23:51 and 00:08–00:15, perf-a 00:15–01:33, perf-b
   01:33–02:24. Every compile held `build`.
-- **Not measured:** the iPhone footer's "Due today" on the vault (perf-a found 1.4 s on the Mac).
+- **Late measurements:** the today-footer check and its fix were measured at 03:00–03:07, between other agents' builds,
+  holding `bench`. A scratch Mac app of `fable-render` was running then; it was idle.

@@ -197,6 +197,8 @@ extension Store {
                 }
             }
             if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
+            let moved = Set(ops.filter { $0.entity == "page" && $0.fields["parentId"] != nil }.map(\.id))
+            if !moved.isEmpty { result.rehomed += try self.breakLoops(moved, db: db) }
             try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
             if let lastSeq { try Self.setMeta(Self.lastSeqKey, String(lastSeq), db: db) }
             return result
@@ -472,6 +474,32 @@ extension Store {
             try Self.commit(&page, old: old, tx: tx)
         }
         return orphans.map(\.id)
+    }
+
+    /// Two devices moved pages under each other at once (A into B here, B into A there): each
+    /// move was fine where it was made, together they loop, and the pages fall out of every tree
+    /// (M9-c, found by the fuzz). The move that closed the loop (newest `parentId` clock) is
+    /// undone to the top level as a local edit; every device picks the same page.
+    private nonisolated func breakLoops(_ moved: Set<String>, db: Database) throws -> [String] {
+        var broken: [String] = []
+        for start in moved.sorted() {
+            var chain: [Page] = []
+            var seen = Set<String>()
+            var cur = try Page.fetchOne(db, key: start)
+            while let p = cur, seen.insert(p.id).inserted {
+                chain.append(p)
+                cur = try p.parentId.flatMap { try Page.fetchOne(db, key: $0) }
+            }
+            guard let back = cur, let at = chain.firstIndex(where: { $0.id == back.id }) else { continue }
+            let loop = chain[at...]
+            guard let last = loop.max(by: { ($0.clocks["parentId"] ?? "", $0.id) < ($1.clocks["parentId"] ?? "", $1.id) }) else { continue }
+            var page = last
+            page.parentId = nil
+            if page.kind == .note || page.kind == .collection { page.sortKey = try Self.endOfTopLevel(excluding: page.id, db: db) }
+            try Self.commit(&page, old: last, tx: try self.tx(db))
+            broken.append(page.id)
+        }
+        return broken
     }
 
     /// A conflict's losing version from another device (M3): kept once, by uid.

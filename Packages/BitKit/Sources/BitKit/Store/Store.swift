@@ -512,10 +512,11 @@ public actor Store {
         FractionalIndex.between(try siblingKeys(parentId: nil, excluding: id, db: db).last?.key, nil)
     }
 
-    /// The page and all its descendants (ids), trashed or not.
+    /// The page and all its descendants (ids), trashed or not. (`UNION`: it ends even if moves
+    /// made on two devices at once left a loop, which sync breaks, M9-c.)
     static func subtree(_ id: String, db: Database) throws -> [String] {
         try String.fetchAll(db, sql: """
-            WITH RECURSIVE t(id) AS (SELECT ? UNION ALL SELECT page.id FROM page JOIN t ON page.parentId = t.id)
+            WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT page.id FROM page JOIN t ON page.parentId = t.id)
             SELECT id FROM t
             """, arguments: [id])
     }

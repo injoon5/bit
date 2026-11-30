@@ -17,12 +17,13 @@ enum PageHost {
                      openPage: @escaping (String) -> Void, openDate: @escaping (String) -> Void) {
         // A pasted or dropped `.md` file becomes a page (M6-7): a subpage of a
         // note, a row of a collection, top level from a daily note; its link goes in the text.
-        textView.importMarkdownFile = { provider in
+        textView.callbacks.importMarkdownFiles = { urls in
             let id = pageId()
             let kind = id.flatMap { App.store.summary($0)?.kind }
             let parent = kind == .note || kind == .collection ? id : nil
-            guard let page = await MarkdownImportPicker.importProviders([provider], parentId: parent).first else { return nil }
-            return PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title) + "\n"
+            return await MarkdownImportPicker.importFiles(urls, parentId: parent).map { page in
+                PageLink.markdown(id: page.id, title: page.title.isEmpty ? PageText.untitled : page.title)
+            }
         }
         textView.callbacks.openPage = openPage
         textView.callbacks.openDate = openDate

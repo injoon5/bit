@@ -195,17 +195,26 @@ final class EditorViewController: UIViewController {
         textView.titleAccessoryHeight = properties.fittingHeight
     }
 
-    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9).
+    /// ⋯ ▸ Revert To: the page's kept versions, newest first (M2-9). Picking
+    /// one shows what restoring it changes, with Cancel and Restore (M7-6).
     private func revertMenu(_ pageId: String) -> UIMenu {
         let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
         let children: [UIMenuElement] = revisions.isEmpty
             ? [UIAction(title: RevisionLabels.noneTitle, attributes: .disabled) { _ in }]
             : revisions.map { r in
                 UIAction(title: RevisionLabels.title(r), subtitle: RevisionLabels.detail(r)) { [weak self] _ in
-                    Task { await self?.session?.revert(to: r.id) }
+                    self?.showRevision(r)
                 }
             }
         return UIMenu(title: "Revert To", image: UIImage(systemName: "clock.arrow.circlepath"), children: children)
+    }
+
+    func showRevision(_ r: Revision) {
+        session?.save()
+        let lines = r.body.components(separatedBy: "\n").map(RevisionSheet.Line.same)
+        RevisionSheet.present(r, lines: lines, from: self) { [weak self] in
+            Task { await self?.session?.revert(to: r.id) }
+        }
     }
 
     private func configureItems(_ page: Page) {

@@ -51,9 +51,6 @@ public final class BitTextView: UITextView {
     private let proxy = DelegateProxy()
     private let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
-    /// A markdown file pasted or dropped (M6-7): the app makes it a page and
-    /// returns the text to put in its place (the page's link); nil inserts it as usual.
-    public var importMarkdownFile: (@MainActor (NSItemProvider) async -> String?)?
     private var isApplying = false
     private var lastCaret = 0
 
@@ -618,7 +615,9 @@ public final class BitTextView: UITextView {
 
     override public func paste(_ sender: Any?) {
         // `.md` files: through the paste delegate, which makes them pages (M6-7).
-        if importMarkdownFile != nil, UIPasteboard.general.itemProviders.contains(where: PasteHandler.isMarkdownFile) { return super.paste(sender) }
+        if callbacks.importMarkdownFiles != nil, UIPasteboard.general.itemProviders.contains(where: PasteHandler.isMarkdownFile) {
+            return super.paste(sender)
+        }
         if insertPastedAttachments() { return }
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         insertText(Self.cleanPastedText(s))
@@ -762,7 +761,8 @@ public final class BitTextView: UITextView {
     /// A tap recognizer that only begins on a link, date chip, checkbox or
     /// attachment. The text view's own taps wait for it to fail, so those taps
     /// don't move the caret or bring up the keyboard.
-    /// Pastes and drops of `.md` files (M6-7); everything else as UIKit does it.
+    /// Pastes and drops of `.md` files (M6-7) go through the shared
+    /// `callbacks.importMarkdownFiles`, as on the Mac; everything else as UIKit does it.
     private final class PasteHandler: NSObject, UITextPasteDelegate {
         weak var owner: BitTextView?
 
@@ -774,13 +774,37 @@ public final class BitTextView: UITextView {
 
         func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
                                               transform item: any UITextPasteItem) {
-            guard let owner, let importer = owner.importMarkdownFile, Self.isMarkdownFile(item.itemProvider) else { return item.setDefaultResult() }
+            guard let owner, let importer = owner.callbacks.importMarkdownFiles, Self.isMarkdownFile(item.itemProvider) else {
+                return item.setDefaultResult()
+            }
             let provider = item.itemProvider
-            // The link goes on a line of its own.
+            // The links go on lines of their own.
             let at = owner.selectedRange.location
             let midLine = at > 0 && (owner.text as NSString).character(at: at - 1) != 0x0A
             Task { @MainActor in
-                if let text = await importer(provider) { item.setResult(string: (midLine ? "\n" : "") + text) } else { item.setDefaultResult() }
+                guard let url = await Self.copy(provider) else { return item.setDefaultResult() }
+                let links = await importer([url])
+                if links.isEmpty { return item.setDefaultResult() }
+                item.setResult(string: (midLine ? "\n" : "") + links.joined(separator: "\n") + "\n")
+            }
+        }
+
+        /// The provider's file, copied to a temporary folder under its own name
+        /// (the provider's file goes away when its callback returns).
+        private static func copy(_ provider: NSItemProvider) async -> URL? {
+            let type = provider.registeredContentTypes.first { $0.conforms(to: .plainText) || $0.preferredFilenameExtension == "md" } ?? .plainText
+            let suggested = provider.suggestedName
+            return await withCheckedContinuation { (c: CheckedContinuation<URL?, Never>) in
+                _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
+                    guard let url else { return c.resume(returning: nil) }
+                    let name = suggested.map { $0.lowercased().hasSuffix(".md") ? $0 : $0 + ".md" } ?? url.lastPathComponent
+                    let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent(name)
+                    do {
+                        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: url, to: copy)
+                        c.resume(returning: copy)
+                    } catch { c.resume(returning: nil) }
+                }
             }
         }
     }

@@ -602,7 +602,8 @@ import UIKit
 
     private func refresh(source src: String) {
         guard !isComposing() else { arrivedSources.insert(src); return }
-        for (n, b) in blocks.attachments.enumerated() where b.sources.contains(src) { restyle(lines: blocks.lines(of: .attachments(n)), selection: styledSelection) }
+        // A decode that arrived changes the drawing, not the size: the caption under it stays as styled.
+        for b in blocks.attachments where b.sources.contains(src) { restyle(lines: b.lines, selection: styledSelection) }
     }
 
     private func lines(showing latex: String) -> IndexSet {

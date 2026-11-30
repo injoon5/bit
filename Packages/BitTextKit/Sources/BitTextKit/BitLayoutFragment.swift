@@ -318,8 +318,11 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     /// the heading's first character, on the heading's baseline.
     private func drawHangingMarker(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         guard let first = textLineFragments.first else { return }
+        // The longest range: the short lookup may stop early where other attributes change
+        // (a link or bold inside the heading's first word), which would move the marker.
         var range = NSRange()
-        guard let marker = text.attribute(.bitHangingMarker, at: 0, effectiveRange: &range) as? NSAttributedString,
+        guard let marker = text.attribute(.bitHangingMarker, at: 0, longestEffectiveRange: &range,
+                                          in: NSRange(location: 0, length: text.length)) as? NSAttributedString,
               marker.length > 0,
               let font = marker.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont,
               let color = marker.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? PlatformColor

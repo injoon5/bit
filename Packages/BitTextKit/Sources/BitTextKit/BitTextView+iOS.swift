@@ -938,8 +938,11 @@ public final class BitTextView: UITextView {
         guard !engine.document.lines.isEmpty, let charRange = characterRange(at: point) else { return nil }
         let index = offset(from: beginningOfDocument, to: charRange.start)
         guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
+        // The longest range within the line: the short lookup stops where other attributes
+        // change (bold inside the link), and the menu would lift only part of the link.
         var range = NSRange()
-        guard let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: &range) as? String,
+        let line = (engine.storage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0))
+        guard let link = engine.storage.attribute(.bitLink, at: index, longestEffectiveRange: &range, in: line) as? String,
               let t = PageLink.target(link) else { return nil }
         return (t.heading.map { .heading(page: t.id, heading: $0) } ?? .page(t.id), t.id, t.heading, range)
     }

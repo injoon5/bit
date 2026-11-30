@@ -1,0 +1,10 @@
+start: rows match the model yes; selected A1; rows … Spikes |   Tree A |     A1 |     A2 |   Tree B |   Tree C |     C1
+rename A1: rows match the model yes; selected A1 renamed; rows … Spikes |   Tree A |     A1 renamed |     A2 |   Tree B |   Tree C |     C1
+new A3 under A: rows match the model yes; selected A1 renamed; rows … Spikes |   Tree A |     A1 renamed |     A2 |     A3 |   Tree B |   Tree C |     C1
+A3 first in A: rows match the model yes; selected A1 renamed; rows … Spikes |   Tree A |     A3 |     A1 renamed |     A2 |   Tree B |   Tree C |     C1
+A2 to the top level: rows match the model yes; selected A1 renamed; rows   A2 |   Essays |   Reading list |   Projects |   도쿄 여행 |   Bookshelf |   Winter reading |   Spikes |   Tree A |     A3 |     A1 renamed |   Tree B |   Tree C |     C1
+B (closed) into A: rows match the model yes; selected A1 renamed; rows   A2 |   Essays |   Reading list |   Projects |   도쿄 여행 |   Bookshelf |   Winter reading |   Spikes |   Tree A |     A3 |     Tree B |     A1 renamed |   Tree C |     C1
+new B2 under closed B: rows match the model yes; selected A1 renamed; rows   A2 |   Essays |   Reading list |   Projects |   도쿄 여행 |   Bookshelf |   Winter reading |   Spikes |   Tree A |     A3 |     Tree B |     A1 renamed |   Tree C |     C1
+A3 to the Trash: rows match the model yes; selected A1 renamed; rows   A2 |   Essays |   Reading list |   Projects |   도쿄 여행 |   Bookshelf |   Winter reading |   Spikes |   Tree A |     Tree B |     A1 renamed |   Tree C |     C1
+A (open, its child selected) into C: rows match the model yes; selected A1 renamed; rows   A2 |   Essays |   Reading list |   Projects |   도쿄 여행 |   Bookshelf |   Winter reading |   Spikes |   Tree C |     Tree A |       Tree B |       A1 renamed |     C1
+done

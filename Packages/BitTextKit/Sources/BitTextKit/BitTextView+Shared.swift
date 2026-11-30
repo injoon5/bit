@@ -52,6 +52,7 @@ extension BitTextView {
             #if os(macOS)
             self?.needsLayout = true
             #else
+            self?.linesMayHaveMoved = true
             self?.setNeedsLayout()
             #endif
         }
@@ -225,6 +226,9 @@ extension BitTextView {
     /// Lines were restyled. What is in the viewport is laid out again by the viewport's own
     /// layout; what is outside it would stay an estimate, so the idle layout takes it up again.
     func layoutInvalidated(_ range: Range<Int>) {
+        #if os(iOS)
+        linesMayHaveMoved = true
+        #endif
         guard automaticFullLayout, !isLoading, let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
         if let viewport = tlm.textViewportLayoutController.viewportRange {
             let start = cm.offset(from: cm.documentRange.location, to: viewport.location)
@@ -238,6 +242,9 @@ extension BitTextView {
 
     /// A new width rewraps everything: lay it all out again.
     func widthDidChange() {
+        #if os(iOS)
+        linesMayHaveMoved = true
+        #endif
         if automaticFullLayout, !isLoading, engine.storage.length > 0, fullLayout.isComplete {
             fullLayout.start(textLayoutManager)
         }

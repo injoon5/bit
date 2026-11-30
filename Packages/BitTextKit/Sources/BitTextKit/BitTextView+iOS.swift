@@ -129,7 +129,18 @@ public final class BitTextView: UITextView {
         layoutPasses += 1
         let w = columnWidth
         if w > 0, abs(engine.containerWidth - w) > 0.5 { columnWidthDidChange(w) }
+        // The views over the text go to their lines in the pass that moved the lines (as on
+        // the Mac): frames only, nothing measured or restyled inside a layout pass. Only after
+        // something that can move a line (an edit, a restyle, a new width): a scroll lays the
+        // viewport out on every step and moves nothing against the text, so it doesn't pay for this.
+        if linesMayHaveMoved, overlayLayoutPending, !Self.rendersAsBefore {
+            linesMayHaveMoved = false
+            placeOverlays()
+        }
     }
+
+    /// Set by what can move lines; the next layout pass places the views over the text.
+    var linesMayHaveMoved = false
 
     private var isInLayoutPass = false
     /// How often the view was laid out and how often its viewport was (checks).
@@ -224,6 +235,7 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func textDidChange() {
+        linesMayHaveMoved = true
         if !isResizingImage { deselectImage() }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
@@ -264,10 +276,21 @@ public final class BitTextView: UITextView {
     }
 
     func layoutOverlays() {
+        linesMayHaveMoved = false
         layoutImageSelection()
         layoutTitleAccessory(titleAccessory)
         layoutEmbeds()
         layoutTables()
+    }
+
+    /// Moves the views that exist to their lines, as the lines are now. No view is made,
+    /// measured or updated here (it runs inside a layout pass); a view whose block isn't the
+    /// one it was paired with is left for the full pass.
+    private func placeOverlays() {
+        layoutImageSelection()
+        layoutTitleAccessory(titleAccessory)
+        placeEmbeds()
+        placeTables()
     }
 
     // MARK: - Tables (D8)
@@ -302,8 +325,7 @@ public final class BitTextView: UITextView {
         for old in tableGrids where !grids.contains(where: { $0 === old }) { old.removeFromSuperview() }
         tableGrids = grids
         tableGridIDs = ids
-        for (n, block) in tables.enumerated() {
-            let grid = grids[n]
+        for grid in grids {
             grid.onChange = { [weak self, weak grid] t in
                 guard let self, let grid, let n = self.tableGrids.firstIndex(where: { $0 === grid }) else { return }
                 self.replaceTable(at: n, with: t)
@@ -325,12 +347,20 @@ public final class BitTextView: UITextView {
                     self.replaceTable(at: n, with: t)
                 }
             }
+            grid.margins = (textContainerInset.left, textContainerInset.right)
+        }
+        placeTables()
+    }
+
+    private func placeTables() {
+        let tables = engine.tables
+        guard !tables.isEmpty, textLayoutManager != nil, tableGrids.count == tables.count else { return }
+        for (n, block) in tables.enumerated() where tableGridIDs[n] != nil && tableGridIDs[n] == engine.blockID(at: block.range.lowerBound) {
             // As tall as the line it sits on, read from the line.
             guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
             let height = engine.reservedHeight(at: block.range.lowerBound) ?? engine.theme.tableHeight(rows: block.table.rows.count)
             let frame = CGRect(x: 0, y: textContainerInset.top + f.minY, width: bounds.width, height: height)
-            if grid.frame != frame { grid.frame = frame }
-            grid.margins = (textContainerInset.left, textContainerInset.right)
+            if tableGrids[n].frame != frame { tableGrids[n].frame = frame }
         }
     }
 
@@ -436,9 +466,13 @@ public final class BitTextView: UITextView {
 
     private func layoutEmbeds() {
         syncEmbeds()
+        placeEmbeds()
+    }
+
+    private func placeEmbeds() {
         let blocks = engine.embeds
-        guard !blocks.isEmpty, textLayoutManager != nil else { return }
-        for (n, block) in blocks.enumerated() where n < embedViews.count {
+        guard !blocks.isEmpty, textLayoutManager != nil, embedViews.count == blocks.count else { return }
+        for (n, block) in blocks.enumerated() where embedViewIDs[n] != nil && embedViewIDs[n] == engine.blockID(at: block.range.lowerBound) {
             // Edge to edge; the view lines its content up with the text itself.
             guard let frame = embedFrame(block, x: 0, width: bounds.width) else { continue }
             if embedViews[n].frame != frame { embedViews[n].frame = frame }
@@ -1238,6 +1272,7 @@ public final class BitTextView: UITextView {
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         composing = true
+        linesMayHaveMoved = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
         markedTextDidChange()
     }

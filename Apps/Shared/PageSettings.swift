@@ -14,8 +14,9 @@ enum PageSettings {
     }
 }
 
-/// Settings ▸ General (Mac): the font and width a page shows in when it has
-/// none of its own. A device preference, never written into pages.
+/// Settings ▸ General (Mac), Settings ▸ Pages (iPhone): the font and width a
+/// page shows in when it has none of its own. A device preference, never
+/// written into pages.
 enum PageDefaults {
     static let fontKey = "BitDefaultFont"
     static let widthKey = "BitDefaultWidth"

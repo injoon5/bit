@@ -399,7 +399,7 @@ final class JournalDayCell: UICollectionViewCell {
         let key = page?.font ?? ""
         guard key != fontKey else { return }
         fontKey = key
-        textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro)
+        textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font)
     }
 
     func focusAtEnd() {

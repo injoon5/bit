@@ -171,8 +171,9 @@ final class EditorViewController: UIViewController {
         updateProperties(page)
         if (page.font, page.width) != lastSettings {
             lastSettings = (page.font, page.width)
-            setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro,
-                     width: page.width.flatMap(PageWidth.init(rawValue:)) ?? .standard)
+            // A page without its own Aa settings: Settings ▸ Pages (parity-9).
+            setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font,
+                     width: page.width.flatMap(PageWidth.init(rawValue:)) ?? PageDefaults.width)
         }
     }
 

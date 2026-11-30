@@ -176,7 +176,7 @@ final class CollectionViewController: UICollectionViewController {
         guard let page else { return }
         guard (page.font, page.width) != lastSettings else { return }
         lastSettings = (page.font, page.width)
-        textView.setPage(font: page.font.flatMap(PageFont.init(rawValue:)) ?? .sfPro)
+        textView.setPage(font: page.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font)
         textHeightMayHaveChanged()
     }
 

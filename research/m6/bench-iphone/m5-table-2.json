@@ -1,9 +1,0 @@
-{
-  "collection" : {
-    "openToAppearedMs" : 375,
-    "rows" : 500,
-    "textHeightRelayoutMs" : 1.7,
-    "view" : "table"
-  },
-  "platform" : "iOS 27.3 iPhone"
-}

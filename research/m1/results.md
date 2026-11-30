@@ -4,10 +4,6 @@ Machine: macOS 27.3, Xcode 27.3 beta 2, Swift 6.4.4, GRDB 7.12.0. The Mac was un
 iOS: iPhone 17 Simulator (iOS 27.3) **and a physical iPhone 17** (iOS 27.3, free provisioning profile).
 
 Raw data:
-- [bench-mac-release.json](bench-mac-release.json)
-- [bench-ios-sim-release.json](bench-ios-sim-release.json)
-- [bench-iphone17-device-release.json](bench-iphone17-device-release.json)
-- [real-ime-mac.json](real-ime-mac.json) and [real-clicks-mac.json](real-clicks-mac.json)
 - Typst on device: [typst-device-ny.pdf](typst-device-ny.pdf), [typst-device-sf.pdf](typst-device-sf.pdf)
 - Screenshots: [screenshots/](screenshots/)
 

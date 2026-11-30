@@ -3,7 +3,7 @@
 Machine: macOS 27.3, Xcode 27.3 beta 2, Swift 6.4.4, wrangler 4.169.0. iPhone 17 Simulator (iOS 27.3); physical iPhone 17 for the follow-up checks.
 Branch `m2` (from `m1`). Decisions M2-1…M2-29 are in PLAN §15c.
 
-Raw data: [bench-mac-release.json](bench-mac-release.json). Screenshots: [screenshots/before](screenshots/before) and [screenshots/after](screenshots/after).
+Screenshots: [screenshots/before](screenshots/before) and [screenshots/after](screenshots/after).
 
 ## How to rerun
 

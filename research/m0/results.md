@@ -4,7 +4,7 @@ Machine: macOS 27.3 (26C5047e), Xcode 27.3 beta 2, Swift 6.4.4, Rust 1.100.1, wr
 iOS: iPhone 17 Simulator, iOS 27.3. No physical device (device builds need a Development Team).
 The Mac was locked with the display asleep for this whole session. That shaped three measurements (see "Not yet verified").
 
-Raw data: [bench-mac-release.json](bench-mac-release.json), [bench-mac-debug-caret.json](bench-mac-debug-caret.json), [bench-ios-sim-release.json](bench-ios-sim-release.json). Screenshots: [screenshots/](screenshots/). PDFs: [pdf/](pdf/).
+Screenshots: [screenshots/](screenshots/). PDFs: [pdf/](pdf/).
 
 ## How to rerun
 

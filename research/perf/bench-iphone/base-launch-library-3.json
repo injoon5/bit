@@ -1,8 +1,0 @@
-{
-  "launch" : {
-    "footprintMB" : 27.399999999999999,
-    "processStartToFirstFrameMs" : 1417.9000000000001,
-    "screen" : "LibraryViewController"
-  },
-  "platform" : "iOS 27.3 iPhone"
-}

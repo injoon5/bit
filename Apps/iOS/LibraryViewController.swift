@@ -25,6 +25,7 @@ final class LibraryViewController: UICollectionViewController {
     private var searches: [SavedSearch] = []
     private var todayTasks = (done: 0, total: 0)
     private var observations: [StoreObservation] = []
+    private var treeFeed: PageFeed.Subscription?
     private var agendaObservation: StoreObservation?
     private var expanded = Set(UserDefaults.standard.stringArray(forKey: "BitLibraryExpanded") ?? [])
     private lazy var results = SearchResultsViewController { [weak self] id in self?.open(id, animated: true) }
@@ -48,10 +49,11 @@ final class LibraryViewController: UICollectionViewController {
         collectionView.dragInteractionEnabled = true
         collectionView.dragDelegate = self
         collectionView.dropDelegate = self
-        observations.append(App.store.observeSummaries { [weak self] s in
-            self?.tree = PageTree(s)
+        // The app's shared tree (search and completion read it too).
+        treeFeed = PageFeed.shared.subscribe { [weak self] tree in
+            self?.tree = tree
             self?.applySnapshot()
-        })
+        }
         observations.append(App.store.observeSearches { [weak self] s in
             self?.searches = s
             self?.applySnapshot()

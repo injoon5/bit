@@ -280,17 +280,27 @@ extension MacBench {
         QuickOpenController.shared.show(for: wc, query: "")
         await frames(3)
         var quickOpen: [String: Any] = [:]
+        // perKeyMs: the main thread's part (the title matches shown); toAllResultsMs: until the
+        // full-text hits are shown too (the store's search runs off the main thread).
+        var completed = false
+        QuickOpenController.shared.searchCompleted = { completed = true }
         for q in ["lantern", "등불", "ㄷㅂ", "#travel"] {
-            var perKey: [Double] = []
+            var perKey: [Double] = [], toAll: [Double] = []
             for end in 1...q.count {
+                completed = false
                 let t0 = CACurrentMediaTime()
                 QuickOpenController.shared.setQueryForBench(String(q.prefix(end)))
                 NSApp.windows.forEach { $0.displayIfNeeded() }
                 perKey.append((CACurrentMediaTime() - t0) * 1000)
+                while !completed, CACurrentMediaTime() - t0 < 2 { try? await Task.sleep(for: .milliseconds(1)) }
+                NSApp.windows.forEach { $0.displayIfNeeded() }
+                toAll.append((CACurrentMediaTime() - t0) * 1000)
                 await Task.yield()
             }
-            quickOpen[q] = ["perKeyMs": perKey.map(round1), "maxMs": round1(perKey.max() ?? 0)]
+            quickOpen[q] = ["perKeyMs": perKey.map(round1), "maxMs": round1(perKey.max() ?? 0),
+                            "toAllResultsMs": toAll.map(round1), "toAllResultsMaxMs": round1(toAll.max() ?? 0)]
         }
+        QuickOpenController.shared.searchCompleted = nil
         let s0 = CACurrentMediaTime()
         QuickOpenController.shared.show(for: wc, query: "")
         out["quickOpenShowMs"] = round1((CACurrentMediaTime() - s0) * 1000)

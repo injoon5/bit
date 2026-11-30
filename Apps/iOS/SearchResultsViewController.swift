@@ -16,6 +16,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     private static let saveItem = "save:"
     private static let tagPrefix = "tag:"
     private var tree = PageTree([])
+    private let runner = PageSearch.Runner()
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
 
     init(onOpen: @escaping (String) -> Void) {
@@ -68,9 +69,10 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     private var debounce: Timer?
     private var lastQuery: String?
 
-    /// The tree is read once per search session, not per keystroke.
+    /// The tree is the Library's (the app's shared one), read once per search
+    /// session, not per keystroke.
     func willPresentSearchController(_ searchController: UISearchController) {
-        tree = PageTree(App.store.summaries())
+        tree = PageFeed.shared.tree
         lastQuery = nil
     }
 
@@ -81,6 +83,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         // the dismiss animation (the hitch you saw). Do nothing until it's gone.
         dismissing = true
         debounce?.invalidate()
+        runner.cancel()
     }
 
     func didDismissSearchController(_ searchController: UISearchController) {
@@ -96,7 +99,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         lastQuery = q
         debounce?.invalidate()
         if q.isEmpty || tree.all.isEmpty {
-            if tree.all.isEmpty { tree = PageTree(App.store.summaries()) }
+            if tree.all.isEmpty { tree = PageFeed.shared.tree }
             run(q)
         } else {
             // Typing doesn't wait on full-text search: run it when the keys pause.
@@ -106,12 +109,27 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         }
     }
 
-    func run(_ q: String) {
+    /// Shows `q`'s results: the title matches at once, the full-text hits when
+    /// the store's search (off the main thread) returns; `completed` then.
+    func run(_ q: String, completed: (() -> Void)? = nil) {
         // Tags (M6-6): `#` alone lists them all; `#ta` the ones starting so, above the pages.
         let tagQuery = q.hasPrefix("#") && !q.contains(" ") ? String(q.dropFirst()).lowercased() : nil
         tags = tagQuery.map { prefix in App.store.allTags().filter { prefix.isEmpty || $0.tag.lowercased().hasPrefix(prefix) && $0.tag.lowercased() != prefix } } ?? []
-        results = q == "#" ? [] : PageSearch.results(query: q, tree: tree) { [tree] in Array(RecentPages.ids.compactMap { tree.all[$0] }.prefix(15)) }
         canSave = !q.isEmpty && q != "#"
+        guard q != "#" else {
+            runner.cancel()
+            show([], for: q, complete: true)
+            completed?()
+            return
+        }
+        runner.run(q, tree: tree, whenEmpty: { [tree] in Array(RecentPages.ids.compactMap { tree.all[$0] }.prefix(15)) }) { [weak self] results, complete in
+            self?.show(results, for: q, complete: complete)
+            if complete { completed?() }
+        }
+    }
+
+    private func show(_ results: [SearchResult], for q: String, complete: Bool) {
+        self.results = results
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0, 1])
         let tagItems = tags.map { Self.tagPrefix + $0.id }
@@ -120,15 +138,17 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         snap.reconfigureItems(results.map(\.id) + tagItems)
         dataSource.apply(snap, animatingDifferences: false)
         shownQuery = q
+        shownComplete = complete
         setNeedsUpdateContentUnavailableConfiguration()
     }
 
-    /// The query the list shows results for.
+    /// The query the list shows results for, and whether they're all in.
     private var shownQuery = ""
+    private var shownComplete = true
 
     /// Nothing found: the stock search empty state, naming the query.
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
-        guard results.isEmpty, tags.isEmpty, !shownQuery.isEmpty else { contentUnavailableConfiguration = nil; return }
+        guard results.isEmpty, tags.isEmpty, !shownQuery.isEmpty, shownComplete else { contentUnavailableConfiguration = nil; return }
         var c = UIContentUnavailableConfiguration.search()
         c.text = shownQuery == "#" ? "No Tags" : "No Results for “\(shownQuery)”"
         c.secondaryText = shownQuery == "#" ? "Tags you write with # in your pages show here." : "Check the spelling or try a new search."

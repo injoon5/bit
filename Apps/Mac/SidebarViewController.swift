@@ -24,6 +24,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     var outlineView: NSOutlineView { outline }
     private var tree = PageTree([])
     private var observations: [StoreObservation] = []
+    private var treeFeed: PageFeed.Subscription?
     private var todayLeft = 0
     /// Overdue and today's open tasks (the Tasks row's count).
     private var tasksDue = 0
@@ -88,10 +89,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline
         view = scroll
 
-        observations.append(App.store.observeSummaries { [weak self] summaries in
-            self?.tree = PageTree(summaries)
+        // The app's shared tree (Open Quickly and completion read it too).
+        treeFeed = PageFeed.shared.subscribe { [weak self] tree in
+            self?.tree = tree
             self?.reload()
-        })
+        }
         startAgendaObservation()
     }
 

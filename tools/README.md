@@ -40,7 +40,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitDatabase <path>` | A separate store (a relative path goes to tmp/). Its sync token lives in its own `meta` table, not the Keychain |
 | `-BitServer <url>` | The sync server (also read as a `BitServer` default), e.g. `http://127.0.0.1:8787` for `wrangler dev` |
 | `-BitDevSignIn YES` | Signs in without a browser (wrangler dev only) |
-| `-BitSyncLog YES` | Sync's log on stderr, and in `<database>.synclog` next to a scratch store |
+| `-BitSyncLog YES` | Sync's log on stderr, and in `<database>.synclog` next to a scratch store (Nearby's too: `peers:` and `peer <device>:` lines) |
 | `-BitSharePage "<title>[:snapshot\|live\|off]"` | Shares a page on a scratch vault without clicks (prints `BITSHARE`) |
 
 **Seeding** (`App.prepare`)
@@ -84,6 +84,7 @@ are given, the first in this order wins: `-BitShow cursors|hits`,
 | `-BitShow search\|journal\|tasks\|undo` | iPhone: the Library's search, the journal, Tasks; `undo` checks page and text undo without gestures (logs `BITCHECK undo:`) |
 | `-BitShow views\|tablegroups\|gallerygroups\|filters\|pagelink\|searches\|savedsearch\|import\|pastemd` | iPhone, M6 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M6.swift`): the Bookshelf's named views (a grouped list), the table or gallery grouped by Status, the filter sheet, a row's page link, the Library's saved searches and one's results, two `.md` files with front matter imported, a `.md` file pasted into a page (logs `BITCHECK pastemd:`) |
 | `-BitShow photos\|gallerymove\|gallerydrop\|headings\|headingcomplete\|revert` | iPhone, M7 on a `-BitSeed` store (`Apps/iOS/LaunchHooks+M7.swift`): "Photos" (made once: 12 sections of a captioned image, some at a width, and a captioned gallery of three; later launches reach it with `-BitPage Photos`, the `pagescroll` bench page) opened; image moves without gestures, then two undos (logs `BITCHECK gallerymove:`); the drop bar a drag shows; "Trip plan" and "Heading links" (made once) opened, or with `[[Trip plan#d` typed; the sample page's Revert To sheet with an older version kept |
+| `-BitShow nearby\|handoff` | Mac, M9 (`Apps/Mac/LaunchHooks+M9.swift`): with a device connected (two scratch instances signed in to the same `wrangler dev` vault, `-BitSyncLog YES`), logs the sidebar menu and File menu's Open on <Device> items and sends that device an `open` for the open page at line 2 (`BITCHECK nearby:`; the other instance logs `peers: open`); the window's Handoff activity (`BITCHECK handoff:`) |
 | `-BitShow blockundo\|headinglink\|pagelinkhash\|agents` | iPhone, M8 (`Apps/iOS/LaunchHooks+M8.swift`): on "Table undo" (made once) types, edits a table cell as the table sheet does, then undoes and redoes twice (logs `BITCHECK blockundo:`, with any text UIKit rewrote); "Heading test" (made once) opened at a heading far down, then a same-page heading link followed (logs the offset and whether the keyboard came up); the page-link picker's rows for `C#`; Settings open (its Agents row needs `-BitServer http://127.0.0.1:8787 -BitDevSignIn YES`) |
 | `-BitQuery <text>` | What `quickopen`, `completion` (default `\n[[wr`) and iPhone `search` (default `sync`) type |
 | `-BitSnapshot <png>` | Draws the window into a PNG once laid out (after any `-BitShow`) |
@@ -128,3 +129,17 @@ shared import fixtures against `wrangler dev` (never a deployed Worker): `cd Ser
 --port 8787` (`.dev.vars`: `DEV_AUTH=1`, `ACCESS_TEAM_DOMAIN=`, `ACCESS_AUD=`), then `node test/agent-api.mjs`.
 The fixtures' comparison needs a vault that hasn't imported them yet (a fresh `--persist-to`). The
 two-engine test: `cd Packages/BitKit && BIT_WRANGLER=http://127.0.0.1:8787 swift test --filter AgentRemoteTests`.
+
+## Nearby (M9)
+
+A scratch store (`-BitDatabase`) advertises and browses `_bit-peer-test._tcp`, never the real
+`_bit-peer._tcp`, so a test instance never sees your devices. Two scratch instances on two stores,
+both `-BitServer http://127.0.0.1:8787 -BitDevSignIn YES -BitSyncLog YES -BitBackground YES`, find
+each other once both are signed in (the first to sign in looks again when it becomes active or within
+five minutes; relaunching it is quicker). Edit one through its agent socket
+(`bit --database <a> append_daily "…"`) and watch the other's store or log. Stop `wrangler dev` to
+see the peer path alone.
+
+The convergence fuzz: `cd Packages/BitKit && swift test --filter PeerFuzzTests` (40 seeds);
+`BIT_FUZZ_SEEDS=7` or `1-200` for others, `BIT_FUZZ_NO_PEERS=1` for server sync alone,
+`BIT_FUZZ_WATCH=<token>`, `BIT_FUZZ_WATCHPAGE=<id suffix>`, `BIT_FUZZ_WATCHHLC=<clock>` to trace a failure.

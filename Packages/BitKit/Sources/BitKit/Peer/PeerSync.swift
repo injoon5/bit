@@ -122,6 +122,7 @@ public actor PeerSync {
     public func start() {
         guard !running else { return }
         running = true
+        log?("peers: started as \(config.hello.device) on \(config.serviceType)")
         startListener(advertise: true)
         startBrowser()
         observeChanges()

@@ -44,7 +44,7 @@ enum Nearby {
         static let shared = FileMenuDelegate()
         func menuNeedsUpdate(_ menu: NSMenu) {
             for item in menu.items where item.tag == fileMenuTag { menu.removeItem(item) }
-            guard let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController,
+            guard let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController ?? AppDelegate.shared.windows.first,
                   let id = wc.targetPageId,
                   let anchor = menu.items.firstIndex(where: { $0.action == #selector(MainWindowController.openInSplitView(_:)) }) else { return }
             let line = id == wc.pageId ? caretLine(wc.editor.textView) : nil
@@ -104,6 +104,7 @@ enum Nearby {
     /// At launch: incoming `open` signals, sleep and wake.
     static func install() {
         PeerController.shared.onOpen = { page, line in
+            SyncController.shared.logHandler?("peers: open \(page) line \(line.map(String.init) ?? "-")")
             // `-BitBackground YES` (tests): never take focus from the person using the Mac.
             open(.page(page), line: line, activate: !LaunchOptions.current.background)
         }

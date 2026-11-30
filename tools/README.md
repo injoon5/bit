@@ -44,6 +44,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitDevSignIn YES` | Signs in without a browser (wrangler dev only) |
 | `-BitSyncLog YES` | Sync's log on stderr, and in `<database>.synclog` next to a scratch store (Nearby's too: `peers:` and `peer <device>:` lines) |
 | `-BitSharePage "<title>[:snapshot\|live\|off]"` | Shares a page on a scratch vault without clicks (prints `BITSHARE`) |
+| `-BitSoak YES` | Mac, scratch stores only: the agent socket also takes `soak.move {id, parent, index}`, `soak.trash {id}`, `soak.restore {id}`, `soak.deleteForever {id}` and `soak.peers {on}` (Nearby off or on), for `research/perf/soak/soak.py` |
 
 **Seeding** (`App.prepare`)
 

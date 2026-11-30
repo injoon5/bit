@@ -79,6 +79,9 @@ nonisolated struct LaunchOptions: Sendable {
     var inputSource: String?
     /// `-BitTripTextKit1 YES` (Mac): the TextKit 1 guard self-test.
     var tripTextKit1: Bool
+    /// `-BitSoak YES` (Mac, scratch stores only): the agent socket also takes the soak's
+    /// `soak.*` methods (move, trash, restore, delete for good, peers on or off).
+    var soak: Bool
 
     // Benchmarks and exports
     /// `-BitBench open,scroll,…`.
@@ -130,6 +133,7 @@ nonisolated struct LaunchOptions: Sendable {
         images = d.string(forKey: "BitImages")
         inputSource = d.string(forKey: "BitInputSource")
         tripTextKit1 = d.bool(forKey: "BitTripTextKit1")
+        soak = d.bool(forKey: "BitSoak")
         bench = Set((d.string(forKey: "BitBench") ?? "").split(separator: ",").map(String.init))
         quitAfterBench = d.bool(forKey: "BitQuitAfterBench")
         exportPDF = d.string(forKey: "BitExportPDF")

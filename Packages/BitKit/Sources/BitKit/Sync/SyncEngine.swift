@@ -194,7 +194,7 @@ public actor SyncEngine {
             if !fresh.isEmpty || store.lastSeq != state.lastSeq {
                 let r = try await store.applyRemote(fresh, lastSeq: state.lastSeq)
                 if !fresh.isEmpty {
-                    log?("received \(fresh.count) ops lastSeq=\(state.lastSeq) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count) parked=\(r.parked)")
+                    log?("received \(fresh.count) ops lastSeq=\(state.lastSeq) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count) rehomed=\(r.rehomed.count) parked=\(r.parked)")
                 }
             }
             if state.hasGap { return .reconnect }   // a missed broadcast: ask again with ?since=

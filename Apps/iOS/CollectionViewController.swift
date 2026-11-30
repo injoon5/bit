@@ -470,9 +470,7 @@ final class CollectionViewController: UICollectionViewController {
     private func pageMenu(_ s: PageSummary) -> UIMenu {
         PageActions.menu(for: s, from: self, sourceView: nil,
                          onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
-                          self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
-                      },
+            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() },
                       UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() }],
             output: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
                      UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
@@ -482,6 +480,11 @@ final class CollectionViewController: UICollectionViewController {
                      },
                      PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
                                             text: { [weak self] in self?.textView.text ?? "" })])
+    }
+
+    /// ⋯ ▸ Find in Page: the stock find navigator over the page's text.
+    func findInPage() {
+        textView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
     /// ⋯ ▸ Turn into Page: the same page, in the editor.

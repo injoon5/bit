@@ -102,12 +102,26 @@ enum LaunchHooks {
         case "journal": library.openJournal(animated: false)
         case "tasks": library.openTasks(animated: false)
         case "undo": Task { await checkUndo(library) }
+        case "collectionfind": Task { await checkCollectionFind(library) }
         case let m6 where M6Show.shows.contains(m6): Task { await M6Show.run(m6, library: library) }
         case let m7 where M7Show.shows.contains(m7): Task { await M7Show.run(m7, library: library) }
         case let m8 where M8Show.shows.contains(m8): Task { await M8Show.run(m8, library: library) }
         case let m9 where M9Show.shows.contains(m9): Task { await M9Show.run(m9, library: library) }
         default: break
         }
+    }
+
+    /// `-BitShow collectionfind` (parity-5): a collection page's ⋯ ▸ Find in Page, without
+    /// gestures; logs whether the find navigator shows (`BITCHECK collectionfind:`).
+    private static func checkCollectionFind(_ library: LibraryViewController) async {
+        func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK collectionfind: \(s)\n".utf8)) }
+        guard let c = App.store.summaries().first(where: { $0.kind == .collection }) else { return log("no collection") }
+        let vc = CollectionViewController(collectionId: c.id)
+        library.navigationController?.pushViewController(vc, animated: false)
+        try? await Task.sleep(for: .milliseconds(800))
+        vc.findInPage()
+        try? await Task.sleep(for: .milliseconds(800))
+        log("\(c.displayTitle): navigator visible \(vc.textView.findInteraction?.isFindNavigatorVisible ?? false)")
     }
 
     /// `-BitShow undo`: the Library's undo path without gestures. Trashes a

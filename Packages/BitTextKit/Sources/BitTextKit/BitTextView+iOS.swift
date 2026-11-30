@@ -51,6 +51,7 @@ public final class BitTextView: UITextView {
     private let proxy = DelegateProxy()
     private let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
+    private let linkMenuHandler = LinkMenuHandler()
     private var isApplying = false
     private var lastCaret = 0
 
@@ -65,6 +66,8 @@ public final class BitTextView: UITextView {
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
+        linkMenuHandler.owner = self
+        addInteraction(UIContextMenuInteraction(delegate: linkMenuHandler))
         pasteHandler.owner = self
         pasteDelegate = pasteHandler
         configure()
@@ -680,6 +683,59 @@ public final class BitTextView: UITextView {
 
     /// One prepared generator for the checkbox tap.
     private static let taskHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    // MARK: - Link previews (M7-2)
+
+    /// Touch and hold a page link: the app's menu for it (a preview of the
+    /// page, Open, Copy Link). `link` is the target after `p:` (an id, or
+    /// `id#Heading` for a heading link). Committing the preview opens the link.
+    public var linkMenu: ((_ link: String) -> UIContextMenuConfiguration?)?
+
+    /// The page link drawn at `point` (only on its glyphs) and its range.
+    fileprivate func pageLink(at point: CGPoint) -> (link: String, range: NSRange)? {
+        guard !engine.document.lines.isEmpty, let charRange = characterRange(at: point) else { return nil }
+        let index = offset(from: beginningOfDocument, to: charRange.start)
+        guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
+        var range = NSRange()
+        guard let link = engine.storage.attribute(.bitLink, at: index, effectiveRange: &range) as? String, link.hasPrefix("p:") else { return nil }
+        return (String(link.dropFirst(2)), range)
+    }
+
+    /// The lines a link's text covers, for the menu's lifted preview.
+    fileprivate func linkPreview(_ range: NSRange) -> UITargetedPreview? {
+        guard let r = textRange(range.location..<NSMaxRange(range)) else { return nil }
+        let rects = selectionRects(for: r).map(\.rect).filter { $0.width > 1 && !$0.isNull }
+        guard !rects.isEmpty else { return nil }
+        let params = UIPreviewParameters(textLineRects: rects.map { NSValue(cgRect: $0.insetBy(dx: -3, dy: -1)) })
+        params.backgroundColor = backgroundColor
+        return UITargetedPreview(view: self, parameters: params)
+    }
+
+    private final class LinkMenuHandler: NSObject, UIContextMenuInteractionDelegate {
+        weak var owner: BitTextView?
+        private var current: (link: String, range: NSRange)?
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            guard let owner, let make = owner.linkMenu, owner.markedTextRange == nil,
+                  let hit = owner.pageLink(at: location) else { return nil }
+            current = hit
+            return make(hit.link)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    configuration: UIContextMenuConfiguration,
+                                    highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+            current.flatMap { owner?.linkPreview($0.range) }
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+                                    animator: any UIContextMenuInteractionCommitAnimating) {
+            guard let link = current?.link else { return }
+            animator.preferredCommitStyle = .pop
+            animator.addCompletion { [weak owner] in owner?.callbacks.openPage?(link) }
+        }
+    }
 
     // MARK: - Marked text (IME)
 

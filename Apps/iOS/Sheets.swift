@@ -105,7 +105,11 @@ final class PagePreviewController: UIViewController {
         tv.isSelectable = false
         tv.load(App.store.page(pageId)?.body ?? "")
         if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) { tv.setPage(font: font) }
+        tv.textContainerInset.bottom = 16
         view = tv
+        // A short page gets a short preview (up to the usual 420 pt), not a card of blank space.
+        let fit = tv.sizeThatFits(CGSize(width: preferredContentSize.width, height: .greatestFiniteMagnitude)).height
+        preferredContentSize.height = min(420, max(120, ceil(fit)))
     }
 }
 

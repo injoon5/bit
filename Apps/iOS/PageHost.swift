@@ -26,6 +26,22 @@ enum PageHost {
             }
         }
         textView.callbacks.openPage = openPage
+        // Touch and hold a link (M7-2): the page's start, read-only; Open, Copy Link.
+        textView.linkMenu = { link in
+            let id = String(link.prefix { $0 != "#" })
+            guard App.store.summary(id) != nil else { return nil }
+            return UIContextMenuConfiguration(identifier: link as NSString, previewProvider: {
+                PagePreviewController(pageId: id)
+            }, actionProvider: { _ in
+                UIMenu(children: [
+                    UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in openPage(link) },
+                    UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+                        let title = App.store.summary(id)?.displayTitle ?? PageText.untitled
+                        UIPasteboard.general.string = PageLink.markdown(id: id, title: title)
+                    },
+                ])
+            })
+        }
         textView.callbacks.openDate = openDate
         // An inline #tag: the Library's search for it (M6-6).
         textView.callbacks.openTag = { [weak screen] tag in

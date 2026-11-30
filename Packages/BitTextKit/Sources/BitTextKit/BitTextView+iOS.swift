@@ -1165,6 +1165,25 @@ public final class BitTextView: UITextView {
         compositionDidEnd(force: false)
     }
 
+    // MARK: - Where you are (M9-5)
+
+    /// The line to pick up at on another device: the caret's while the text
+    /// is being edited, otherwise the first line on screen (0-based).
+    public var currentLine: Int {
+        let lines = engine.document.lines
+        guard !lines.isEmpty else { return 0 }
+        let offset: Int
+        if isFirstResponder {
+            offset = selectedRange.location
+        } else {
+            // Past the margin `revealLine` leaves above a line, so the two round-trip.
+            let top = CGPoint(x: textOrigin.x, y: contentOffset.y + adjustedContentInset.top + EditorMetrics.textMargin + 1)
+            guard let p = closestPosition(to: top) else { return 0 }
+            offset = self.offset(from: beginningOfDocument, to: p)
+        }
+        return engine.document.lineIndex(containing: min(max(0, offset), engine.storage.length))
+    }
+
     // MARK: - Shims for BitTextView+Shared
 
     var textSelection: NSRange {

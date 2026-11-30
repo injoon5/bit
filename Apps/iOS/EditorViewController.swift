@@ -22,6 +22,9 @@ final class EditorViewController: UIViewController {
     var startNewTask = false
     /// Opened from a heading link (M7-1): the caret at that heading's start.
     var startHeading: String?
+    /// Handoff, restoration or an `open` from a nearby device (M9-5): that
+    /// line near the top, the keyboard down.
+    var startRevealLine: Int?
     private let properties = PropertiesGridView()
     /// Subpages under the text (M5-11): the drill-in is the page itself.
     private lazy var subpages = PageChildrenListView(pageId: pageId)
@@ -85,7 +88,12 @@ final class EditorViewController: UIViewController {
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
         properties.onOpenPage = { [weak self] id in self?.openPage(id) }
         textView.titleAccessory = properties
-        textView.callbacks.textChanged = { [weak self] in self?.session?.textChanged() }
+        textView.callbacks.textChanged = { [weak self] in
+            self?.session?.textChanged()
+            self?.userActivity?.needsSave = true
+        }
+        // Where you are moves on a scroll too (Handoff reads it when asked, M9-5).
+        textView.panGestureRecognizer.addTarget(self, action: #selector(textPanned(_:)))
         PageHost.wire(textView, in: self, pageId: { [weak self] in self?.pageId }, openPage: { [weak self] id in self?.openPage(id) },
                       openDate: { [weak self] iso in self?.openDay(iso) })
 
@@ -115,6 +123,21 @@ final class EditorViewController: UIViewController {
             startHeading = nil
             textView.revealHeading(heading)
         }
+        if let line = startRevealLine {
+            startRevealLine = nil
+            textView.revealLine(line)
+        }
+    }
+
+    @objc private func textPanned(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .ended { userActivity?.needsSave = true }
+    }
+
+    /// The shared place activity (M9-5), before it goes out: UIKit empties
+    /// its `userInfo` first, so the page goes in again with the line.
+    override func updateUserActivityState(_ activity: NSUserActivity) {
+        super.updateUserActivityState(activity)
+        activity.addUserInfoEntries(from: isViewLoaded ? ["page": pageId, "line": textView.currentLine] : ["page": pageId])
     }
 
     override func viewWillDisappear(_ animated: Bool) {

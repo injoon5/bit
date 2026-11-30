@@ -2,8 +2,9 @@
 import AppKit
 import BitKit
 
-/// A collection's rows on the Mac (M4, D9): a quiet toolbar (the view
-/// switcher, Sort and Filter as stock pull-down menus, New), then one of
+/// A collection's rows on the Mac (M4, D9): a quiet toolbar (the named
+/// views' switcher with its menu, M6-1; Group, Sort as stock pull-downs;
+/// Filter, a stock `NSPredicateEditor` in a popover, M6-3; New), then one of
 ///
 /// - **Table:** a stock `NSTableView` in the M3 table look (booktabs rules,
 ///   semibold header, header click sorts, columns resize). One row per child
@@ -15,6 +16,9 @@ import BitKit
 ///   (the M3 blob thumbnails) or its first lines.
 /// - **Calendar:** a drawn month grid (`CalendarGridView`) by a date property,
 ///   with the month's name and back / Today / forward in the toolbar.
+///
+/// Grouped (M6-2), the table, list and gallery show a header per group (its
+/// name, row count, fold and New); folds are per device.
 ///
 /// The same view shows a whole collection page (under its text) and a
 /// ` ```bit-view ``` ` block inside any page (`embedded`, a fixed view, a
@@ -31,8 +35,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// `bit-view` blocks: the view the block names, at most `maxRows` rows.
     public var fixedViewId: String? { didSet { if fixedViewId != oldValue { reload() } } }
     public var maxRows: Int? { didSet { if maxRows != oldValue { reload() } } }
-    /// `bit-view` blocks: the switcher rewrites the block's `view=`; Remove deletes the block.
-    public var onChangeView: ((CollectionView.Kind) -> Void)?
+    /// `bit-view` blocks: the switcher rewrites the block's `view=` (a view's id); Remove deletes the block.
+    public var onChangeView: ((String) -> Void)?
     public var onRemove: (() -> Void)?
     public var theme: EditorTheme { didSet { if theme != oldValue { reload() } } }
 
@@ -40,7 +44,23 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The snapshot's collection, for the value cells' writes.
     private var context: CollectionContext?
     private var rows: [CollectionRow] = []
+    /// What the table and list show: rows, with a header per group when grouped (M6-2).
+    private var items: [Item] = []
+    /// The gallery's sections (one, untitled, when not grouped).
+    private var sections: [Section] = []
     private var current = CollectionView(kind: .table)
+
+    enum Item: Equatable {
+        case header(CollectionGroup, folded: Bool)
+        case row(CollectionRow)
+        var row: CollectionRow? { if case .row(let r) = self { r } else { nil } }
+    }
+
+    struct Section: Equatable {
+        var group: CollectionGroup?
+        var folded: Bool
+        var rows: [CollectionRow]
+    }
     private var columns: [PropDef] = []
     private var observation: StoreObservation?
 
@@ -48,8 +68,17 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     let titleLabel = LinkButton()
     private var collectionTitle = ""
     let switcher = NSSegmentedControl()
+    /// The views the switcher shows (the rest are in `viewsButton`'s menu, M6-1).
+    private var switcherViews: [String] = []
+    private var switcherFit: (key: String, width: CGFloat)?
+    /// The views' menu: those that don't fit, New View, Rename, Duplicate, Delete, Move.
+    let viewsButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    let groupButton = BarPopUpButton(frame: .zero, pullsDown: true)
     let sortButton = BarPopUpButton(frame: .zero, pullsDown: true)
-    let filterButton = BarPopUpButton(frame: .zero, pullsDown: true)
+    let filterButton = NSButton()
+    private var filterPopover: NSPopover?
+    /// The open filter editor (checks read it).
+    public private(set) weak var filterEditor: FilterEditorController?
     let newButton = NSButton()
     let more = LinkButton()
     private let empty = NSTextField(labelWithString: "No pages yet")
@@ -131,19 +160,18 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         titleLabel.target = self
         titleLabel.action = #selector(openCollection)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        switcher.segmentCount = CollectionView.Kind.allCases.count
-        for (i, kind) in CollectionView.Kind.allCases.enumerated() {
-            switcher.setImage(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: kind.title), forSegment: i)
-            switcher.setToolTip(kind.title, forSegment: i)
-        }
         // A stock view switcher (Finder's): regular size, the system's widths and selection animation (your note).
+        // One segment per named view (M6-1): its kind's symbol and its name.
         switcher.trackingMode = .selectOne
         switcher.segmentStyle = .automatic
         switcher.target = self
         switcher.action = #selector(switchView(_:))
         switcher.setAccessibilityLabel("View")
-        for (button, symbol, label) in [(sortButton, "arrow.up.arrow.down", "Sort"), (filterButton, "line.3.horizontal.decrease", "Filter"),
-                                        (dateButton, "calendar", "Date")] {
+        switcher.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        switcher.menu = NSMenu()
+        switcher.menu?.delegate = self
+        for (button, symbol, label) in [(sortButton, "arrow.up.arrow.down", "Sort"), (groupButton, "rectangle.3.group", "Group"),
+                                        (dateButton, "calendar", "Date"), (viewsButton, "chevron.down", "Views")] {
             button.isBordered = false
             button.controlSize = .small
             button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -156,6 +184,21 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             button.contentTintColor = .secondaryLabelColor
             button.setAccessibilityLabel(label)
         }
+        viewsButton.item(at: 0)?.title = ""
+        viewsButton.toolTip = "Views"
+        groupButton.toolTip = "Group rows by a property"
+        // Filter: a stock predicate editor in a popover (Finder's smart folders, M6-3).
+        filterButton.isBordered = false
+        filterButton.controlSize = .small
+        filterButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        filterButton.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: "Filter")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        filterButton.imagePosition = .imageLeading
+        filterButton.title = "Filter"
+        filterButton.contentTintColor = .secondaryLabelColor
+        filterButton.target = self
+        filterButton.action = #selector(showFilters(_:))
+        filterButton.toolTip = "Show only rows that match"
         newButton.title = "New"
         newButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         newButton.imagePosition = .imageLeading
@@ -167,11 +210,12 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         dateButton.toolTip = "The date property the calendar uses"
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for v in [titleLabel, switcher, spacer, dateButton, sortButton, filterButton, newButton] {
+        for v in [titleLabel, switcher, viewsButton, spacer, dateButton, groupButton, sortButton, filterButton, newButton] {
             bar.addArrangedSubview(v)
         }
-        for v in [sortButton, filterButton, dateButton] { bar.setCustomSpacing(0, after: v) }
-        bar.setCustomSpacing(6, after: filterButton)
+        for v in [groupButton, sortButton, dateButton] { bar.setCustomSpacing(0, after: v) }
+        bar.setCustomSpacing(2, after: switcher)
+        bar.setCustomSpacing(12, after: filterButton)
         bar.orientation = .horizontal
         bar.spacing = 6
         bar.alignment = .centerY
@@ -218,6 +262,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.allowsColumnReordering = false
         table.allowsColumnResizing = true
+        table.floatsGroupRows = false
         table.headerView = QuietHeaderView()
         table.headerView?.menu = NSMenu()
         table.headerView?.menu?.delegate = self
@@ -248,6 +293,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         list.delegate = self
         list.style = .inset
         list.headerView = nil
+        list.floatsGroupRows = false
         list.backgroundColor = .clear
         list.rowHeight = Self.listRowHeight
         list.addTableColumn(NSTableColumn(identifier: .init("list")))
@@ -274,6 +320,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         gallery.isSelectable = true
         gallery.backgroundColors = [.clear]
         gallery.register(GalleryCard.self, forItemWithIdentifier: GalleryCard.id)
+        gallery.register(GroupHeaderView.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader, withIdentifier: GroupHeaderView.galleryId)
         gallery.setAccessibilityLabel("Collection gallery")
         gallery.menu = rowMenu()
         galleryScroll.documentView = gallery
@@ -299,28 +346,31 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             return
         }
         current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
-        rows = CollectionQuery.apply(current, schema: snap.schema, rows: snap.rows)
+        rows = CollectionSupport.rows(snap, view: current)
         columns = current.columns(snap.schema)
+        buildItems(snap)
         collectionTitle = snap.page.displayTitle
         titleLabel.title = collectionTitle
         titleLabel.toolTip = "Open \(collectionTitle)"
         titleLabel.isHidden = fixedViewId == nil
         configureCalendar(snap)
-        // Only when it differs (a change from elsewhere): setting it again under its own click cut its animation short.
-        let segment = CollectionView.Kind.allCases.firstIndex(of: current.kind) ?? 0
-        if switcher.selectedSegment != segment { switcher.selectedSegment = segment }
-        filterButton.item(at: 0)?.title = CollectionSupport.filterTitle(current)
+        configureSwitcher(snap, width: switcherFit?.width ?? bounds.width)
+        filterButton.title = CollectionSupport.filterTitle(current)
         filterButton.contentTintColor = current.filters.isEmpty ? .secondaryLabelColor : .controlAccentColor
         sortButton.contentTintColor = current.sort == nil ? .secondaryLabelColor : .controlAccentColor
+        let groupDef = CollectionQuery.groupDef(current, schema: snap.schema)
+        groupButton.item(at: 0)?.title = groupDef?.name ?? "Group"
+        groupButton.contentTintColor = groupDef == nil ? .secondaryLabelColor : .controlAccentColor
+        groupButton.isHidden = current.kind == .calendar || !snap.schema.contains(where: CollectionQuery.canGroup(by:))
         configuring = true
         configureColumns()
         configuring = false
         table.reloadData()
         list.reloadData()
         gallery.reloadData()
-        let hidden = shownRows < rows.count
+        let hidden = shownRowCount < rows.count
         more.isHidden = !hidden
-        more.title = hidden ? "\(rows.count - shownRows) more in \(collectionTitle) →" : ""
+        more.title = hidden ? "\(rows.count - shownRowCount) more in \(collectionTitle) →" : ""
         empty.isHidden = !rows.isEmpty
         empty.stringValue = (snap.rows.isEmpty) ? "No pages yet. Click New to add one." : "No pages match the filters."
         if current.kind == .calendar {
@@ -334,7 +384,81 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         onHeightChange?()
     }
 
-    private var shownRows: Int { current.kind == .calendar ? rows.count : min(rows.count, maxRows ?? .max) }
+    /// Table and list rows shown (headers included); a block shows at most `maxRows` pages.
+    private var shownRows: Int { items.count }
+    /// Pages shown (not headers).
+    private var shownRowCount: Int {
+        current.kind == .calendar ? rows.count : current.kind == .gallery ? sections.reduce(0) { $0 + $1.rows.count } : items.filter { $0.row != nil }.count
+    }
+
+    /// Items and sections for the view: grouped with headers (folded groups
+    /// show only their header), capped at `maxRows` pages for a block.
+    private func buildItems(_ snap: CollectionSnapshot) {
+        let cap = maxRows ?? .max
+        var left = cap
+        func take(_ rows: [CollectionRow]) -> [CollectionRow] {
+            let n = max(0, min(left, rows.count))
+            left -= n
+            return Array(rows.prefix(n))
+        }
+        guard let groups = CollectionQuery.groups(current, schema: snap.schema, rows: rows) else {
+            let shown = take(rows)
+            items = shown.map(Item.row)
+            sections = [Section(group: nil, folded: false, rows: shown)]
+            return
+        }
+        let folded = CollectionSupport.foldedGroups(current, in: collectionId)
+        items = []
+        sections = []
+        for g in groups where left > 0 {
+            let isFolded = folded.contains(g.id)
+            let shown = isFolded ? [] : take(g.rows)
+            items.append(.header(g, folded: isFolded))
+            items += shown.map(Item.row)
+            sections.append(Section(group: g, folded: isFolded, rows: shown))
+        }
+    }
+
+    /// One segment per view that fits in `width` (the current one always
+    /// among them); the others are in the views menu (M6-1).
+    private func configureSwitcher(_ snap: CollectionSnapshot, width: CGFloat) {
+        let views = snap.views
+        let key = views.map { "\($0.id)\u{0}\($0.title)\u{0}\($0.kind.rawValue)" }.joined(separator: "\u{1}") + "\u{2}" + current.id
+        func show(_ shown: [CollectionView]) {
+            switcher.segmentCount = shown.count
+            for (i, v) in shown.enumerated() {
+                switcher.setImage(NSImage(systemSymbolName: v.kind.symbol, accessibilityDescription: nil), forSegment: i)
+                switcher.setLabel(v.title, forSegment: i)
+                switcher.setToolTip("\(v.title) (\(v.kind.title))", forSegment: i)
+                switcher.setWidth(0, forSegment: i)
+            }
+            switcherViews = shown.map(\.id)
+        }
+        // Room for the switcher: the bar less what else it holds (an estimate; the switcher shrinks last).
+        let others: CGFloat = 330 + (titleLabel.isHidden ? 0 : min(200, titleLabel.intrinsicContentSize.width + 8))
+        let budget = max(120, width - others)
+        if switcherFit?.key == key, abs((switcherFit?.width ?? 0) - width) < 1, switcher.segmentCount == switcherViews.count {
+            selectSegment()
+            return
+        }
+        var n = views.count
+        while true {
+            var shown = Array(views.prefix(n))
+            if !shown.contains(where: { $0.id == current.id }), let cur = views.first(where: { $0.id == current.id }) { shown[shown.count - 1] = cur }
+            show(shown)
+            if n <= 1 || switcher.fittingSize.width <= budget { break }
+            n -= 1
+        }
+        switcherFit = (key, width)
+        selectSegment()
+        viewsButton.toolTip = views.count > switcherViews.count ? "\(views.count - switcherViews.count) more views" : "Views"
+    }
+
+    private func selectSegment() {
+        // Only when it differs (a change from elsewhere): setting it again under its own click cut its animation short.
+        let segment = switcherViews.firstIndex(of: current.id) ?? -1
+        if switcher.selectedSegment != segment { switcher.selectedSegment = segment }
+    }
 
     private var isCalendar: Bool { current.kind == .calendar }
 
@@ -412,18 +536,31 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         case _ where rows.isEmpty: return h + 44
         // The table's top rule sits just under the bar (your note: the gap was far too tall).
         case .table: h += Self.tableGap - 6 + theme.tableRowHeight * CGFloat(n + 1) + theme.tableMargin + 1
-        case .list: h += Self.listRowHeight * CGFloat(n) + 12
-        case .gallery:
-            let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
-            h += CGFloat((n + perRow - 1) / perRow) * (Self.card.height + 12) + 4
+        case .list: h += listHeight + 12
+        case .gallery: h += galleryHeight(width) + 4
         }
-        if n < rows.count { h += 26 }
+        if shownRowCount < rows.count { h += 26 }
         return h.rounded(.up)
+    }
+
+    static let listHeaderHeight: CGFloat = 32
+    static let galleryHeaderHeight: CGFloat = 32
+
+    private var listHeight: CGFloat {
+        items.reduce(0) { h, item in h + (item.row == nil ? Self.listHeaderHeight : Self.listRowHeight) }
+    }
+
+    private func galleryHeight(_ width: CGFloat) -> CGFloat {
+        let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
+        return sections.reduce(0) { h, s in
+            h + (s.group == nil ? 0 : Self.galleryHeaderHeight) + CGFloat((s.rows.count + perRow - 1) / perRow) * (Self.card.height + 12)
+        }
     }
 
     public override func layout() {
         super.layout()
         let w = bounds.width
+        if let snap, switcherFit.map({ abs($0.width - w) >= 1 }) ?? true { configureSwitcher(snap, width: w) }
         bar.frame = CGRect(x: 0, y: 0, width: w, height: Self.barHeight)
         let top = Self.barHeight + 6
         let n = shownRows
@@ -459,7 +596,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             addProperty.frame = CGRect(x: min(w - s.width, contentWidth + 4), y: ruleTop + (h - s.height) / 2, width: s.width, height: s.height)
             contentBottom = rules.frame.maxY + theme.tableMargin
         case .list:
-            listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: Self.listRowHeight * CGFloat(n) + 8)
+            listScroll.frame = CGRect(x: -8, y: top, width: w + 16, height: listHeight + 8)
             contentBottom = listScroll.frame.maxY
         case .calendar:
             let hh = Self.calendarHeaderHeight
@@ -476,8 +613,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             if let flow = gallery.collectionViewLayout as? NSCollectionViewFlowLayout {
                 let itemWidth = ((w - 12 * CGFloat(perRow - 1)) / CGFloat(perRow)).rounded(.down)
                 if abs(flow.itemSize.width - itemWidth) > 0.5 { flow.itemSize = CGSize(width: itemWidth, height: Self.card.height) }
+                let header = sections.first?.group == nil ? NSSize.zero : NSSize(width: w, height: Self.galleryHeaderHeight)
+                if flow.headerReferenceSize != header { flow.headerReferenceSize = header }
             }
-            let height = CGFloat((n + perRow - 1) / perRow) * (Self.card.height + 12)
+            let height = galleryHeight(w)
             galleryScroll.frame = CGRect(x: 0, y: top, width: w, height: height)
             gallery.frame = CGRect(x: 0, y: 0, width: w, height: height)
             contentBottom = galleryScroll.frame.maxY
@@ -489,11 +628,70 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     // MARK: - Actions
 
     @objc private func switchView(_ sender: NSSegmentedControl) {
-        guard let snap, sender.selectedSegment >= 0 else { return }
-        let kind = CollectionView.Kind.allCases[sender.selectedSegment]
-        // A block in a page: its own text says which view it shows.
-        if fixedViewId != nil { onChangeView?(kind); return }
-        CollectionSupport.switchView(to: kind, in: snap.context)
+        guard sender.selectedSegment >= 0, sender.selectedSegment < switcherViews.count else { return }
+        switchTo(switcherViews[sender.selectedSegment])
+    }
+
+    /// Shows a view (a segment, the views menu). A block in a page: its own text says which view it shows.
+    private func switchTo(_ id: String) {
+        guard let snap else { return }
+        if fixedViewId != nil { onChangeView?(id); return }
+        CollectionSupport.switchView(toId: id, in: snap.context)
+        reload()
+    }
+
+    /// The bar's items and the switcher's segments, for checks (`-BitShow collectionbar`).
+    public func barReport() -> [String] {
+        var out = bar.arrangedSubviews.map { v in "\(type(of: v)) hidden=\(v.isHidden) frame=\(v.frame.integral)" }
+        out.append("segments: " + (0..<switcher.segmentCount).map { switcher.label(forSegment: $0) ?? "?" }.joined(separator: " | ")
+                   + " selected=\(switcher.selectedSegment) bar=\(bar.frame.integral)")
+        out.append("items: " + items.map { if case .header(let g, let f) = $0 { "[\(g.title) \(g.rows.count)\(f ? " folded" : "")]" } else { "row" } }.joined(separator: " "))
+        return out
+    }
+
+    /// Shows the view with this name (checks: `-BitShow filters:<view>`).
+    public func showView(titled title: String) {
+        if let v = snap?.views.first(where: { $0.title == title }) { switchTo(v.id) }
+    }
+
+    /// View ▸ Filter Rows…: the filter popover.
+    public func showFilters() { showFilters(filterButton) }
+
+    /// The app's View ▸ Collection View and Group By menus (M6-1, M6-2): the same items as the pane's own.
+    public enum MenuKind { case views, group }
+
+    public func fillMenu(_ menu: NSMenu, _ kind: MenuKind) {
+        guard let snap else { return }
+        var items: [CollectionSupport.MenuItem]
+        switch kind {
+        case .views:
+            items = snap.views.map { v in .init(v.title, symbol: v.kind.symbol, checked: v.id == current.id) { [weak self] in self?.switchTo(v.id) } }
+            items.append(.separator)
+            items += viewsMenu(snap, overflow: false)
+        case .group:
+            items = current.kind == .calendar ? [] : CollectionSupport.groupMenu(snap.context, view: current)
+        }
+        let built = CollectionSupport.nsMenu(items)
+        for item in built.items { built.removeItem(item); menu.addItem(item) }
+    }
+
+    /// Filter: the predicate editor in a popover under the button (M6-3).
+    @objc private func showFilters(_ sender: NSButton) {
+        guard let snap else { return }
+        if let p = filterPopover, p.isShown { p.close(); return }
+        let editor = FilterEditorController(context: snap.context, view: current)
+        filterEditor = editor
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        filterPopover = popover
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+
+    /// A group's header: fold or unfold (per device).
+    private func toggleFold(_ group: CollectionGroup) {
+        let folded = CollectionSupport.foldedGroups(current, in: collectionId).contains(group.id)
+        CollectionSupport.setFolded(!folded, group: group.id, view: current, in: collectionId)
         reload()
     }
 
@@ -505,12 +703,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         newRow(dated: nil)
     }
 
-    /// New, or a day in the calendar: a row with the active filters' values
-    /// (so it stays visible) and, from a day, that date.
-    private func newRow(dated iso: String?) {
+    /// New, or a day in the calendar, or a group's +: a row with the active
+    /// filters' values (so it stays visible), from a day that date, in a
+    /// group its value; the row template (M6-4) fills the rest.
+    private func newRow(dated iso: String?, group: CollectionGroup? = nil) {
         let id = collectionId
         guard let store = CollectionSupport.store else { return }
-        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: iso) } ?? [:]
+        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: iso, group: group, day: CollectionSupport.day($0)) } ?? [:]
         Task { @MainActor [weak self] in
             do {
                 let page = try await store.addRow(to: id, props: starting)
@@ -549,8 +748,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     @objc private func listClicked(_ g: NSClickGestureRecognizer) {
         let r = list.row(at: g.location(in: list))
-        guard r >= 0, r < rows.count else { return }
-        onOpen?(rows[r].id)
+        guard r >= 0, r < items.count else { return }
+        switch items[r] {
+        case .row(let row): onOpen?(row.id)
+        case .header(let group, _): toggleFold(group)
+        }
     }
 
     @objc private func openRow(_ sender: NSButton) {
@@ -584,14 +786,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     /// The row under the right-click in whichever view shows.
     private func clickedRowId() -> String? {
-        let i: Int
         if current.kind == .gallery {
             let p = gallery.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
-            i = gallery.indexPathForItem(at: p)?.item ?? -1
-        } else {
-            i = current.kind == .list ? list.clickedRow : table.clickedRow
+            guard let path = gallery.indexPathForItem(at: p), path.section < sections.count, path.item < sections[path.section].rows.count else { return nil }
+            return sections[path.section].rows[path.item].id
         }
-        return i >= 0 && i < rows.count ? rows[i].id : nil
+        let i = current.kind == .list ? list.clickedRow : table.clickedRow
+        return i >= 0 && i < items.count ? items[i].row?.id : nil
     }
 
     private func fillRowMenu(_ menu: NSMenu) {
@@ -611,6 +812,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     @objc private func menuCopyRowLink() {
         guard let id = menuRow, let r = rows.first(where: { $0.id == id }) else { return }
+        // (rows: every page the view shows, grouped or not)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(PageLink.markdown(id: id, title: r.displayTitle), forType: .string)
     }
@@ -629,10 +831,13 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         guard let snap else { return }
         var items: [CollectionSupport.MenuItem] = []
         if menu === bar.menu {
-            items = [.init("Open \(collectionTitle)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }]
+            items = [.init("Open \(collectionTitle)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }, .separator]
+            // The row template (M6-4): New starts a row from it.
+            items += CollectionSupport.templateMenu(snap.context, hasTemplate: snap.hasTemplate) { [weak self] id in self?.onOpen?(id) }
             if let remove = onRemove { items += [.init("", inline: true), .init("Remove from Page", symbol: "trash", destructive: true) { remove() }] }
         } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap.context, view: current) }
-        else if menu === filterButton.menu { items = CollectionSupport.filterMenu(snap.context, view: current) }
+        else if menu === groupButton.menu { items = CollectionSupport.groupMenu(snap.context, view: current) }
+        else if menu === viewsButton.menu || menu === switcher.menu { items = viewsMenu(snap, overflow: menu === viewsButton.menu) }
         else if menu === dateButton.menu {
             // Several date properties: which one places rows on the calendar (the view's own `dateKey`).
             let chosen = CollectionQuery.calendarDate(current, schema: snap.schema)?.key
@@ -653,15 +858,67 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             items += [.separator] + CollectionSupport.addPropertyMenu(snap.context, ask: ask).map { var m = $0; m.title = "Add \($0.title) Property"; return m }
         }
         let built = CollectionSupport.nsMenu(items)
-        let keepTitle = (menu === sortButton.menu || menu === filterButton.menu || menu === dateButton.menu) ? menu.items.first : nil
+        let keepTitle = (menu === sortButton.menu || menu === groupButton.menu || menu === dateButton.menu || menu === viewsButton.menu) ? menu.items.first : nil
         menu.removeAllItems()
         if let keepTitle { menu.addItem(keepTitle) }       // a pull-down's first item is its title
         for item in built.items { built.removeItem(item); menu.addItem(item) }
     }
 
+    /// The views' menu (M6-1): the views that don't fit in the switcher, then
+    /// New View, and Rename, Duplicate, Delete and Move for the current one.
+    private func viewsMenu(_ snap: CollectionSnapshot, overflow: Bool) -> [CollectionSupport.MenuItem] {
+        let ctx = snap.context, view = current
+        var items: [CollectionSupport.MenuItem] = []
+        let hidden = snap.views.filter { !switcherViews.contains($0.id) }
+        if overflow, !hidden.isEmpty {
+            items += hidden.map { v in .init(v.title, symbol: v.kind.symbol, checked: v.id == view.id) { [weak self] in self?.switchTo(v.id) } }
+            items.append(.separator)
+        }
+        let isBlock = fixedViewId != nil
+        items.append(.init("New View", symbol: "plus", children: CollectionView.Kind.allCases.map { kind in
+            .init(kind.title, symbol: kind.symbol) { [weak self] in
+                let (views, new) = CollectionViews.adding(kind, to: ctx.views)
+                CollectionSupport.saveViews(views, in: ctx)
+                if isBlock { self?.onChangeView?(new.id) } else { CollectionSupport.setCurrentViewId(new.id, for: ctx.pageId) }
+            }
+        }))
+        items += CollectionSupport.viewMenu(view, in: ctx, ask: ask)
+        if let i = snap.views.firstIndex(where: { $0.id == view.id }), snap.views.count > 1 {
+            items.append(.separator)
+            items.append(.init("Move View Left", action: i > 0 ? { CollectionSupport.moveView(from: i, to: i - 1, in: ctx) } : nil))
+            items.append(.init("Move View Right", action: i + 1 < snap.views.count ? { CollectionSupport.moveView(from: i, to: i + 1, in: ctx) } : nil))
+        }
+        return items
+    }
+
     // MARK: - Table and list
 
     public func numberOfRows(in tableView: NSTableView) -> Int { shownRows }
+
+    public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        if row < items.count, case .header = items[row] { return true }
+        return false
+    }
+
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard tableView === list else { return tableView.rowHeight }
+        if row < items.count, case .header = items[row] { return Self.listHeaderHeight }
+        return Self.listRowHeight
+    }
+
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        guard row < items.count, case .header = items[row] else { return nil }
+        return tableView.makeView(withIdentifier: PlainGroupRowView.id, owner: self) as? PlainGroupRowView ?? PlainGroupRowView()
+    }
+
+    private func headerCell(_ tableView: NSTableView, _ group: CollectionGroup, folded: Bool) -> NSView {
+        let cell = reuse(tableView, "group") { GroupHeaderView() }
+        cell.configure(group, folded: folded, font: tableView === table ? BitFonts.font(theme.font, size: theme.tableFontSize, weight: .semibold) : nil,
+                       leading: tableView === table ? 0 : 6, canAdd: true)
+        cell.onFold = { [weak self] in self?.toggleFold(group) }
+        cell.onNew = { [weak self] in self?.newRow(dated: nil, group: group) }
+        return cell
+    }
 
     public func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
         guard !configuring, tableView === table, let snap, let d = tableView.sortDescriptors.first, let key = d.key else { return }
@@ -671,8 +928,12 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < rows.count else { return nil }
-        let r = rows[row]
+        guard row < items.count else { return nil }
+        let r: CollectionRow
+        switch items[row] {
+        case .header(let g, let folded): return tableColumn == nil ? headerCell(tableView, g, folded: folded) : nil
+        case .row(let row): r = row
+        }
         if tableView === list { return listCell(r) }
         guard let key = tableColumn?.identifier.rawValue, let context else { return nil }
         let padding = TableLook.padding(theme)
@@ -705,16 +966,35 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         return cell
     }
 
-    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { tableView === list }
+    public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { tableView === list && row < items.count && items[row].row != nil }
 
     // MARK: - Gallery
 
-    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { shownRows }
+    public func numberOfSections(in collectionView: NSCollectionView) -> Int { sections.count }
+
+    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        section < sections.count ? sections[section].rows.count : 0
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+                               at indexPath: IndexPath) -> NSView {
+        let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: GroupHeaderView.galleryId, for: indexPath)
+        if let h = header as? GroupHeaderView, indexPath.section < sections.count, let g = sections[indexPath.section].group {
+            h.configure(g, folded: sections[indexPath.section].folded, font: nil, leading: 0, canAdd: true)
+            h.onFold = { [weak self] in self?.toggleFold(g) }
+            h.onNew = { [weak self] in self?.newRow(dated: nil, group: g) }
+        }
+        return header
+    }
+
+    private func galleryRow(_ indexPath: IndexPath) -> CollectionRow? {
+        guard indexPath.section < sections.count, indexPath.item < sections[indexPath.section].rows.count else { return nil }
+        return sections[indexPath.section].rows[indexPath.item]
+    }
 
     public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: GalleryCard.id, for: indexPath)
-        if let card = item as? GalleryCard, indexPath.item < rows.count {
-            let r = rows[indexPath.item]
+        if let card = item as? GalleryCard, let r = galleryRow(indexPath) {
             card.configure(r, meta: CollectionSupport.metaLine(r, columns: columns, max: 2, checkedAsName: false))
         }
         return item
@@ -722,18 +1002,99 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     public func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         collectionView.deselectItems(at: indexPaths)
-        guard let i = indexPaths.first?.item, i < rows.count else { return }
-        onOpen?(rows[i].id)
+        guard let path = indexPaths.first, let r = galleryRow(path) else { return }
+        onOpen?(r.id)
     }
 
     @objc private func thumbnailLoaded(_ note: Notification) {
         guard current.kind == .gallery, let src = note.userInfo?["src"] as? String else { return }
-        let paths = rows.prefix(shownRows).enumerated().filter { $0.element.firstImage == src }.map { IndexPath(item: $0.offset, section: 0) }
+        let paths = sections.enumerated().flatMap { s, section in
+            section.rows.enumerated().filter { $0.element.firstImage == src }.map { IndexPath(item: $0.offset, section: s) }
+        }
         if !paths.isEmpty { gallery.reloadItems(at: Set(paths)) }
     }
 }
 
 // MARK: - Pieces
+
+/// A group's header (M6-2): a disclosure triangle, the group's name and row
+/// count, and + for a new row in the group. The whole header folds it.
+final class GroupHeaderView: NSView, NSCollectionViewElement {
+    static let galleryId = NSUserInterfaceItemIdentifier("group-header")
+    var onFold: (() -> Void)?
+    var onNew: (() -> Void)?
+    private let disclosure = NSButton()
+    private let title = NSTextField(labelWithString: "")
+    private let count = NSTextField(labelWithString: "")
+    private let add = HoverButton(symbol: "plus", help: "New Page in This Group")
+    private var leading: CGFloat = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        disclosure.bezelStyle = .disclosure
+        disclosure.setButtonType(.pushOnPushOff)
+        disclosure.title = ""
+        disclosure.target = self
+        disclosure.action = #selector(fold)
+        disclosure.controlSize = .small
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        count.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        count.textColor = .tertiaryLabelColor
+        add.target = self
+        add.action = #selector(newRow)
+        for v in [disclosure, title, count, add] as [NSView] { addSubview(v) }
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(fold)))
+        setAccessibilityRole(.group)
+    }
+
+    convenience init() { self.init(frame: .zero) }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    func configure(_ group: CollectionGroup, folded: Bool, font: NSFont?, leading: CGFloat, canAdd: Bool) {
+        title.stringValue = group.title
+        title.font = font ?? .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.textColor = group.value == nil && group.id == "none" ? .secondaryLabelColor : .labelColor
+        count.stringValue = "\(group.rows.count)"
+        disclosure.state = folded ? .off : .on
+        disclosure.setAccessibilityLabel(folded ? "Show \(group.title)" : "Hide \(group.title)")
+        add.isHidden = !canAdd
+        self.leading = leading
+        setAccessibilityLabel("\(group.title), \(group.rows.count)")
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let d = disclosure.fittingSize
+        disclosure.frame = CGRect(x: leading, y: ((h - d.height) / 2).rounded(), width: d.width, height: d.height)
+        title.sizeToFit()
+        let maxTitle = max(40, bounds.width - disclosure.frame.maxX - 80)
+        title.frame = CGRect(x: disclosure.frame.maxX + 2, y: ((h - title.frame.height) / 2).rounded(), width: min(title.frame.width, maxTitle), height: title.frame.height)
+        count.sizeToFit()
+        count.frame.origin = CGPoint(x: title.frame.maxX + 6, y: ((h - count.frame.height) / 2).rounded())
+        let a = add.fittingSize
+        add.frame = CGRect(x: count.frame.maxX + 6, y: ((h - a.height) / 2).rounded(), width: a.width, height: a.height)
+    }
+
+    @objc private func fold() { onFold?() }
+    @objc private func newRow() { onNew?() }
+}
+
+/// A group row that draws nothing of its own (the header view is the look).
+final class PlainGroupRowView: NSTableRowView {
+    static let id = NSUserInterfaceItemIdentifier("group-row")
+    override init(frame: NSRect) { super.init(frame: frame); identifier = Self.id }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func drawBackground(in dirtyRect: NSRect) {}
+    override func drawSelection(in dirtyRect: NSRect) {}
+}
 
 /// A toolbar pull-down (Sort, Filter, Date) whose click area is the whole
 /// bar height and a little either side of its label, not just the glyphs:

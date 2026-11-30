@@ -172,6 +172,9 @@ public enum CollectionSupport {
     /// A page id's current title (page-link values show it, M6-5).
     public static func title(of id: String) -> String? { store?.summary(id)?.title }
 
+    /// Opens a page from a value (a page link's token). Set by the app.
+    nonisolated(unsafe) public static var openPage: @MainActor (String) -> Void = { _ in }
+
     // MARK: - Writes
 
     /// Runs a write on the store; a failure is logged (the views show what the store has).

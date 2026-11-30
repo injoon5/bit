@@ -6,7 +6,8 @@ import BitKit
 /// (a collection table's cells, a page's properties grid). It writes its
 /// own edits: typed text as `PropValue.parse` reads it, a cleared value by
 /// the clear rule (`onLoosePage`: a loose page keeps the property), new
-/// options into the collection's schema.
+/// options into the collection's schema. A page link (M6-5) is a token
+/// field of pages, completed by title; a token's menu opens its page.
 final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegate {
     private var control: NSView?
     private var padding: CGFloat = 8
@@ -35,6 +36,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             kind = def.type
         }
         switch control {
+        case let field as NSTokenField where def.type == .page:
+            field.font = font
+            field.objectValue = (value?.pageRefs ?? []).map(PageToken.init)
         case let field as NSTokenField:
             field.font = font
             field.objectValue = value?.strings ?? []
@@ -45,7 +49,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             field.textColor = def.type == .url ? .linkColor : .labelColor
         case let popup as NSPopUpButton:
             // The menu is rebuilt only when the options change (it was most of a row's cost while scrolling).
-            let options = def.choices(value)
+            let options = CollectionSupport.choices(def, value: value)
             if popupOptions != options || popup.font != font {
                 popupOptions = options
                 popup.font = font
@@ -86,12 +90,13 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             b.isBordered = false
             b.alignment = .left
             return b
-        case .multiSelect:
+        case .multiSelect, .page:
             let f = NSTokenField()
             f.isBordered = false
             f.drawsBackground = false
             f.focusRingType = .none
-            f.tokenStyle = .squared
+            f.tokenStyle = type == .page ? .rounded : .squared
+            if type == .page { f.placeholderString = "" }
             f.cell?.wraps = false
             f.cell?.isScrollable = true
             f.delegate = self
@@ -158,6 +163,14 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     /// Text, number, URL and multi-select fields: written when editing ends.
     func controlTextDidEndEditing(_ obj: Notification) {
         guard let def, let field = obj.object as? NSTextField else { return }
+        if def.type == .page, let tokens = field as? NSTokenField {
+            // Tokens are pages; a title nothing has is dropped.
+            let refs = (tokens.objectValue as? [Any] ?? []).compactMap { ($0 as? PageToken)?.ref ?? ($0 as? String).flatMap(Self.page(titled:)) }
+            let new: PropValue? = refs.isEmpty ? PropValue.cleared(.page, onLoosePage: onLoosePage) : .pages(refs)
+            if new != value { set(new) }
+            tokens.objectValue = refs.map(PageToken.init)
+            return
+        }
         let text = ((field as? NSTokenField)?.objectValue as? [String])?.joined(separator: ",") ?? field.stringValue
         switch CollectionSupport.commit(text, def: def, old: value, onLoosePage: onLoosePage, row: rowId) {
         case .invalid: field.stringValue = value?.display ?? ""
@@ -168,8 +181,59 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
 
     func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String, indexOfToken tokenIndex: Int,
                     indexOfSelectedItem selectedIndex: UnsafeMutablePointer<Int>?) -> [Any]? {
-        def?.options.filter { $0.localizedCaseInsensitiveContains(substring) }
+        guard let def else { return nil }
+        if def.type == .page {
+            // Pages by title, as `[[` completes them: the best matches first.
+            let pages = (CollectionSupport.store?.summaries() ?? []).filter { $0.kind == .note || $0.kind == .collection || $0.kind == .daily }
+            let scored = pages.compactMap { s in FuzzyMatch.score(substring, s.displayTitle).map { (s.displayTitle, $0) } }
+            var seen = Set<String>()
+            return scored.sorted { $0.1 > $1.1 }.map(\.0).filter { seen.insert($0).inserted }.prefix(12).map { $0 }
+        }
+        return CollectionSupport.choices(def, value: value).filter { $0.localizedCaseInsensitiveContains(substring) }
     }
+
+    // A page link's tokens (M6-5): pages, shown by their current title.
+
+    func tokenField(_ tokenField: NSTokenField, representedObjectForEditing editingString: String) -> Any? {
+        guard def?.type == .page else { return editingString }
+        return Self.page(titled: editingString).map(PageToken.init) ?? editingString
+    }
+
+    func tokenField(_ tokenField: NSTokenField, displayStringForRepresentedObject representedObject: Any) -> String? {
+        guard let t = representedObject as? PageToken else { return representedObject as? String }
+        return CollectionSupport.title(of: t.ref.id).map { $0.isEmpty ? PageText.untitled : $0 } ?? t.ref.title
+    }
+
+    func tokenField(_ tokenField: NSTokenField, editingStringForRepresentedObject representedObject: Any) -> String? {
+        (representedObject as? PageToken).map { CollectionSupport.title(of: $0.ref.id) ?? $0.ref.title } ?? representedObject as? String
+    }
+
+    func tokenField(_ tokenField: NSTokenField, hasMenuForRepresentedObject representedObject: Any) -> Bool { representedObject is PageToken }
+
+    func tokenField(_ tokenField: NSTokenField, menuForRepresentedObject representedObject: Any) -> NSMenu? {
+        guard let t = representedObject as? PageToken else { return nil }
+        let menu = NSMenu()
+        let title = CollectionSupport.title(of: t.ref.id) ?? t.ref.title
+        menu.addItem(MenuClosure.item("Open “\(title.isEmpty ? PageText.untitled : title)”") { CollectionSupport.openPage(t.ref.id) })
+        return menu
+    }
+
+    /// The live page with this title (any case), the newest first.
+    static func page(titled title: String) -> PageRef? {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, let s = CollectionSupport.store?.summaries().first(where: {
+            ($0.kind == .note || $0.kind == .collection || $0.kind == .daily) && $0.displayTitle.caseInsensitiveCompare(t) == .orderedSame
+        }) else { return nil }
+        return PageRef(id: s.id, title: s.title)
+    }
+}
+
+/// A page link's token: the page (its id and the title it was linked with).
+nonisolated final class PageToken: NSObject, Sendable {
+    let ref: PageRef
+    init(_ ref: PageRef) { self.ref = ref }
+    override func isEqual(_ object: Any?) -> Bool { (object as? PageToken)?.ref.id == ref.id }
+    override var hash: Int { ref.id.hashValue }
 }
 
 /// A stock graphical date picker with Clear; ISO dates in, ISO dates out.

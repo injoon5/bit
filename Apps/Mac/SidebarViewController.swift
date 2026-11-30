@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
 /// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
 ///
-/// Today, Tasks, Journal (the stream), Pinned, Pages (the tree: drag to
+/// Today, Tasks, Journal (the stream), Pinned, Searches (saved searches,
+/// M6-8, like Mail's Smart Mailboxes), Pages (the tree: drag to
 /// reorder or nest, rename inline, context menu). Like Finder: Return
 /// renames, Delete or ⌘⌫ moves to the Trash, typing selects, the section
 /// headers collapse; a page dragged out is a Markdown file (Finder, Mail) or
@@ -141,6 +142,19 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 return i
             }
             rows.append(pinned)
+        }
+        let saved = tree.all.values.filter { $0.kind == .search }.sorted { ($0.sortKey, $0.id) < ($1.sortKey, $1.id) }
+        if !saved.isEmpty {
+            let searches = item("searches", .section)
+            searches.title = "Searches"
+            searches.children = saved.map { s in
+                let i = item("search:" + s.id, .page)
+                i.summary = s
+                i.title = s.displayTitle
+                i.children = []
+                return i
+            }
+            rows.append(searches)
         }
         let pages = item("pages", .section)
         pages.title = "Pages"
@@ -370,7 +384,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// A page dragged: moved inside the tree (the private type), a Markdown
     /// file for Finder and Mail (a file promise), a link for a bit page (`.string`).
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
-        guard let i = item as? Item, i.kind == .page, let id = i.pageId, let s = i.summary else { return nil }
+        guard let i = item as? Item, i.kind == .page, let id = i.pageId, let s = i.summary, s.kind != .search else { return nil }
         let p = PageDragItem(fileType: (UTType("net.daringfireball.markdown") ?? .plainText).identifier, delegate: self)
         p.pageId = id
         p.movable = !i.key.hasPrefix("pin:")
@@ -410,7 +424,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                      proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         if info.draggingSource as? NSOutlineView !== outline, !Self.droppedTextFiles(info).isEmpty {
             // Files become pages: on a page (its subpages) or in Pages.
-            guard let target = item as? Item, (target.kind == .section && target.key == "pages") || (target.kind == .page && !target.key.hasPrefix("pin:")) else { return [] }
+            guard let target = item as? Item, (target.kind == .section && target.key == "pages")
+                    || (target.kind == .page && !target.key.hasPrefix("pin:") && target.summary?.kind != .search) else { return [] }
             return .copy
         }
         guard let id = info.draggingPasteboard.string(forType: Self.pasteType),
@@ -418,7 +433,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         // Into the Pages section (top level) or onto/into a page of the tree.
         if target.kind == .section && target.key != "pages" { return [] }
         if target.kind == .page {
-            guard !target.key.hasPrefix("pin:"), let tid = target.pageId else { return [] }
+            guard !target.key.hasPrefix("pin:"), target.summary?.kind != .search, let tid = target.pageId else { return [] }
             if tid == id || tree.ancestors(of: tid).contains(where: { $0.id == id }) { return [] }
         } else if target.kind != .section {
             return []
@@ -447,20 +462,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return true
     }
 
-    /// Text files dropped on the tree: a page each, titled by the file (or
-    /// its first line, when that is a `# ` heading), the text as it is.
+    /// Text files dropped on the tree: a page each (M6-7): front matter
+    /// becomes properties, `title:` or the file's name the title when the
+    /// text has no heading first; into a collection, rows.
     private func importFiles(_ urls: [URL], parent: String?) {
         Task { @MainActor in
-            var last: String?
-            for url in urls {
-                guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
-                let clean = PageText.nfc(text.replacingOccurrences(of: "\r\n", with: "\n"))
-                let name = url.deletingPathExtension().lastPathComponent
-                let body = clean.hasPrefix("# ") ? clean : "# \(name)\n\n" + clean
-                if let page = try? await App.store.createPage(body: body, parentId: parent) { last = page.id }
-            }
+            let ids = await MarkdownImport.run(urls, parent: parent)
             if let parent { expand(parent) }
-            if let last { onOpen?(.page(last)) }
+            if let last = ids.last { onOpen?(.page(last)) }
         }
     }
 
@@ -486,6 +495,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func fill(_ menu: NSMenu, for id: String) {
         guard let summary = tree.all[id] else { clickedPageId = nil; return }
         clickedPageId = id
+        if summary.kind == .search {
+            // A saved search (M6-8): open, its name and query, pin, trash. Each is also in the File menu.
+            menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Rename…", action: #selector(rename(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Edit Query…", action: #selector(MainWindowController.editSearchQuery(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: summary.pinned ? "Unpin" : "Pin", action: #selector(togglePin(_:)), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashPage(_:)), keyEquivalent: "")
+            return
+        }
         // Three groups (HIG): open and new; the page itself; the Trash. Each
         // command is also in the File menu, under the same name.
         menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")

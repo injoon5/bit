@@ -3,14 +3,21 @@ import BitKit
 
 /// ⌘O Open Quickly (PLAN §10): a Spotlight-style panel built from stock parts,
 /// an `NSSearchField` and an `NSTableView`. Empty query = recently opened.
-/// ↩ opens here, ⌘↩ in a new window, esc closes.
+/// ↩ opens here, ⌘↩ in a new window, esc closes. `#` alone lists every tag
+/// with its page count (M6-6; picking one searches it); the last row saves
+/// the query as a saved search (M6-8, also ⌘S).
 final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = QuickOpenController()
 
     private var panel: KeyPanel?
     private let field = NSTextField()
     private let table = NSTableView()
-    private var results: [SearchResult] = []
+    private enum Row {
+        case page(SearchResult)
+        case tag(TagCount)
+        case save(String)
+    }
+    private var results: [Row] = []
     private weak var target: MainWindowController?
     private var tree = PageTree([])
 
@@ -42,6 +49,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     private func makePanel() -> KeyPanel {
         let panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.fieldHeight),
                              styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: true)
+        panel.onSave = { [weak self] in self?.saveSearch() }
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = true
         panel.hasShadow = true
@@ -140,13 +148,22 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     private func search() {
         let q = field.stringValue.trimmingCharacters(in: .whitespaces)
+        // `#` or `#pre` (M6-6): the tags (with their page counts) it starts, until one is typed whole.
+        var tags: [TagCount] = []
+        if q.hasPrefix("#"), !q.contains(" ") {
+            let prefix = String(q.dropFirst()).lowercased()
+            let all = App.store.allTags()
+            if !all.contains(where: { $0.id == prefix }) { tags = all.filter { prefix.isEmpty || $0.id.hasPrefix(prefix) } }
+        }
         // Empty: recently opened, then the newest day and the pinned pages.
-        results = PageSearch.results(query: q, tree: tree) { [tree] in
+        let pages = q == "#" ? [] : PageSearch.results(query: q, tree: tree) { [tree] in
             let recents = RecentPages.ids.compactMap { tree.all[$0] }
             let fill = tree.journal.prefix(1) + tree.pinned
             var seen = Set<String>()
             return Array((recents + fill).filter { seen.insert($0.id).inserted }.prefix(20))
         }
+        results = tags.map(Row.tag) + pages.map(Row.page)
+        if !q.isEmpty, q != "#" { results.append(.save(q)) }
         table.reloadData()
         if !results.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
         fitToResults()
@@ -198,9 +215,28 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     @objc private func openSelected(_ sender: Any?) { open(newWindow: false) }
 
+    /// Save Search (⌘S, or its row): the query becomes a saved search in the sidebar.
+    private func saveSearch() {
+        let q = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, q != "#" else { NSSound.beep(); return }
+        close()
+        let wc = target ?? AppDelegate.shared.newWindow(nil)
+        wc.saveSearch(q)
+    }
+
     private func open(newWindow: Bool) {
         guard results.indices.contains(table.selectedRow) else { return }
-        let id = results[table.selectedRow].id
+        let id: String
+        switch results[table.selectedRow] {
+        case .tag(let t):
+            // A tag: search for it (its pages, inline or in a Tags property).
+            field.stringValue = "#" + t.tag
+            field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
+            search()
+            return
+        case .save: saveSearch(); return
+        case .page(let r): id = r.id
+        }
         close()
         if newWindow || target == nil {
             AppDelegate.shared.newWindow(.page(id))
@@ -219,8 +255,19 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("spot"), owner: self) as? CompletionCell ?? CompletionCell(style: .spotlight)
         cell.identifier = .init("spot")
-        let r = results[row]
-        let path = tree.locationLabel(of: r.summary)
+        let r: SearchResult
+        switch results[row] {
+        case .tag(let t):
+            cell.configure(CompletionItem(title: "#" + t.tag, subtitle: t.count == 1 ? "1 page" : "\(t.count) pages", symbol: "number",
+                                          tint: nil, action: .create(title: t.tag)))
+            return cell
+        case .save(let q):
+            cell.configure(CompletionItem(title: "Save Search", subtitle: "“\(q)” in the sidebar’s Searches", symbol: "magnifyingglass.circle",
+                                          tint: nil, action: .create(title: q)))
+            return cell
+        case .page(let result): r = result
+        }
+        let path = r.summary.kind == .search ? "Saved Search" : tree.locationLabel(of: r.summary)
         let subtitle = r.snippet.isEmpty ? path : (path.isEmpty ? r.snippet : "\(path) — \(r.snippet)")
         cell.configure(CompletionItem(title: r.summary.displayTitle, subtitle: subtitle, symbol: r.summary.symbol,
                                       tint: r.summary.tint, action: .page(id: r.id, title: r.summary.displayTitle)))
@@ -230,7 +277,13 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: Self.rowRadius) }
 }
 
-/// A borderless panel that can take key focus (for the search field).
+/// A borderless panel that can take key focus (for the search field); ⌘S saves the search.
 final class KeyPanel: NSPanel {
+    var onSave: (() -> Void)?
     override var canBecomeKey: Bool { true }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command, event.charactersIgnoringModifiers == "s", let onSave { onSave(); return true }
+        return super.performKeyEquivalent(with: event)
+    }
 }

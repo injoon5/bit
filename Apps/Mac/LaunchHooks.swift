@@ -107,6 +107,11 @@ enum LaunchHooks {
                 // `-BitShow settings:<pane>` draws the Settings window instead.
                 let target = what?.hasPrefix("settings:") == true ? AppDelegate.shared.settingsWindowController?.window : wc.window
                 if let window = target { snapshot(window, to: path) }
+                // A popover or panel over it (the filter editor, Open Quickly) goes to `<png>-popover.png`.
+                for w in NSApp.windows where w.isVisible && w !== target && w !== AppDelegate.shared.settingsWindowController?.window
+                    && (w is NSPanel || String(describing: type(of: w)).contains("Popover")) {
+                    snapshot(w, to: path.replacingOccurrences(of: ".png", with: "-popover.png"))
+                }
                 if let w = AppDelegate.shared.settingsWindowController?.window, target === w {
                     benchLog("settings window \(w.frame) content \(w.contentLayoutRect) preferred \(w.contentViewController?.preferredContentSize ?? .zero)")
                 }
@@ -186,6 +191,28 @@ enum LaunchHooks {
                 benchLog("menu \(top.title): " + m.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.keyEquivalent.isEmpty ? "" : "[\(Self.keyName($0))]") + ($0.isEnabled ? "" : "(off)") + ($0.state == .on ? "✓" : "") }.joined(separator: ", "))
             }
         case "quickopen": QuickOpenController.shared.show(for: wc, query: options.query ?? "")
+        case _ where what.hasPrefix("view:"):
+            // M6-1: the open collection shows the view with this name.
+            wc.editor.collectionPaneForMenus?.showView(titled: String(what.dropFirst(5)))
+        case "filters", _ where what.hasPrefix("filters:"):
+            // M6-3: the open collection's filter editor (`filters:<view>`: that view's).
+            let pane = wc.editor.collectionPaneForMenus
+            if what.hasPrefix("filters:") { pane?.showView(titled: String(what.dropFirst(8))) }
+            pane?.showFilters()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                for line in pane?.filterEditor?.report() ?? ["no editor"] { benchLog("filters: \(line)") }
+            }
+        case "collectionbar":
+            // M6-1: the switcher and the bar as laid out (segmented controls don't draw in -BitSnapshot).
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let pane = wc.editor.collectionPaneForMenus else { benchLog("collectionbar: no pane"); return }
+                for line in pane.barReport() { benchLog("collectionbar: \(line)") }
+            }
+        case "template":
+            // M6-4: the open collection's row template, opened like a page.
+            if let id = wc.pageId, let t = App.store.rowTemplate(of: id) { wc.open(t.id) }
         case "icon": if let pageId = wc.pageId { wc.sidebar.showIconPicker(for: pageId) }
         case "trash":
             // Scratch stores only (-BitSeed): put two sample pages in the Trash first.

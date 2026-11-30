@@ -480,6 +480,8 @@ import UIKit
         /// A task's checkbox: toggle the task on this line.
         case task(line: Int)
         case attachment(String)
+        /// An inline `#tag` (M6-6): the tag, without `#`.
+        case tag(String)
     }
 
     /// The target on the character at `index`: a page link, a date chip, or
@@ -493,6 +495,9 @@ import UIKit
         if let date = storage.attribute(.bitDate, at: index, effectiveRange: nil) as? String { return .date(date) }
         let i = document.lineIndex(containing: index)
         let line = document.lines[i]
+        if let tag = line.style.runs.first(where: { $0.style.contains(.tag) && $0.range.contains(index - line.start) })?.payload {
+            return .tag(tag)
+        }
         if let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
            marker.range.contains(index - line.start) {
             return .task(line: i)

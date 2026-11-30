@@ -1,12 +1,14 @@
 import AppKit
 import BitKit
 
-/// The window's right side: a page (the editor), the journal stream or Tasks.
+/// The window's right side: a page (the editor), the journal stream, Tasks
+/// or a saved search's results (M6-8: a page of kind `search`).
 /// One child shows at a time; the others keep their state but stop observing.
 final class ContentController: NSViewController {
     let editor: EditorViewController
     let journal = JournalViewController()
     let tasks = TasksViewController()
+    let search = SearchResultsViewController()
     /// What shows (nil until the first page opens: the empty editor).
     private(set) var place: Place?
 
@@ -20,7 +22,7 @@ final class ContentController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        for child in [editor, journal, tasks] as [NSViewController] {
+        for child in [editor, journal, tasks, search] as [NSViewController] {
             addChild(child)
             child.view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child.view)
@@ -47,14 +49,17 @@ final class ContentController: NSViewController {
         let before = self.place
         self.place = place
         if child(before) !== child(place) {
-            switch before {
-            case .journal?: journal.saveNow(); journal.stop()
-            case .tasks?: tasks.stop()
-            case .page?, nil: editor.close()
+            switch child(before) {
+            case journal: journal.saveNow(); journal.stop()
+            case tasks: tasks.stop()
+            case search: search.stop()
+            default: editor.close()
             }
             apply()
         }
-        if case .page(let id) = place { editor.show(pageId: id) }
+        if case .page(let id) = place {
+            if child(place) === search { search.show(searchId: id) } else { editor.show(pageId: id) }
+        }
     }
 
     /// The window is closing: everything saves and stops observing.
@@ -62,6 +67,7 @@ final class ContentController: NSViewController {
         journal.saveNow()
         journal.stop()
         tasks.stop()
+        search.stop()
         editor.close()
     }
 
@@ -69,7 +75,8 @@ final class ContentController: NSViewController {
         switch place {
         case .journal?: journal
         case .tasks?: tasks
-        case .page?, nil: editor
+        case .page(let id)?: App.store.summary(id)?.kind == .search ? search : editor
+        case nil: editor
         }
     }
 
@@ -78,6 +85,7 @@ final class ContentController: NSViewController {
         editor.view.isHidden = shown !== editor
         journal.view.isHidden = shown !== journal
         tasks.view.isHidden = shown !== tasks
+        search.view.isHidden = shown !== search
         switch place {
         case .journal?: journal.start()
         case .tasks?: tasks.start()

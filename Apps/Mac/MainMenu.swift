@@ -74,6 +74,7 @@ enum MainMenu {
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(.separator())
         file.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renamePage(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Edit Query…", action: #selector(MainWindowController.editSearchQuery(_:)), keyEquivalent: "")
         let move = file.addItem(withTitle: "Move To", action: nil, keyEquivalent: "")
         move.submenu = NSMenu(title: "Move To")
         move.submenu?.delegate = MoveToMenuDelegate.shared
@@ -87,6 +88,7 @@ enum MainMenu {
         file.addItem(.separator())
         file.addItem(withTitle: "Share…", action: #selector(MainWindowController.sharePage(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Copy Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Import Markdown…", action: #selector(MainWindowController.importMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export Collection as CSV…", action: #selector(EditorViewController.exportCSV(_:)), keyEquivalent: "")
@@ -195,6 +197,8 @@ enum MainMenu {
         format.addItem(.separator())
         format.addItem(withTitle: "Add Property", action: #selector(EditorViewController.addProperty(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Turn into Collection", action: #selector(EditorViewController.toggleCollection(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Edit Row Template…", action: #selector(EditorViewController.editRowTemplate(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Remove Row Template", action: #selector(EditorViewController.removeRowTemplate(_:)), keyEquivalent: "")
         format.addItem(.separator())
         let font = NSMenu(title: "Font")
         font.addItem(withTitle: PageFont.sfPro.title, action: #selector(EditorViewController.useSFPro(_:)), keyEquivalent: "")
@@ -221,6 +225,15 @@ enum MainMenu {
         view.addItem(.separator())
         view.addItem(withTitle: "Focus Mode", action: #selector(MainWindowController.toggleFocusMode(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Word Count", action: #selector(EditorViewController.toggleWordCount(_:)), keyEquivalent: "")
+        view.addItem(.separator())
+        // A collection page's views, grouping and filters (M6-1 … M6-3), filled from the open collection.
+        for (title, kind) in [("Collection View", CollectionMenuDelegate.Kind.views), ("Group By", .group)] {
+            let item = view.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            sub.delegate = CollectionMenuDelegate.delegate(kind)
+            item.submenu = sub
+        }
+        view.addItem(withTitle: "Filter Rows…", action: #selector(EditorViewController.showCollectionFilters(_:)), keyEquivalent: "")
         view.addItem(.separator())
         // AppKit retitles it (Exit Full Screen) and adds the fn-F twin as a hidden item.
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
@@ -267,6 +280,26 @@ enum MenuKeys {
 
 /// View: Show Toolbar / Hide Toolbar follows the window (AppKit retitles the
 /// sidebar item itself, but not this one).
+/// View ▸ Collection View and Group By: the open collection's (M6-1, M6-2).
+final class CollectionMenuDelegate: NSObject, NSMenuDelegate {
+    enum Kind { case views, group }
+    let kind: Kind
+    private init(_ kind: Kind) { self.kind = kind }
+    private static let views = CollectionMenuDelegate(.views)
+    private static let group = CollectionMenuDelegate(.group)
+    static func delegate(_ kind: Kind) -> CollectionMenuDelegate { kind == .views ? views : group }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController
+        guard let pane = wc?.editor.collectionPaneForMenus else {
+            menu.addItem(withTitle: "No Collection", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        pane.fillMenu(menu, kind == .views ? .views : .group)
+    }
+}
+
 final class ViewMenuDelegate: NSObject, NSMenuDelegate {
     static let shared = ViewMenuDelegate()
 

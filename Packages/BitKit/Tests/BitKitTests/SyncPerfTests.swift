@@ -12,7 +12,7 @@ struct SyncPerfTests {
     static let pages = Int(ProcessInfo.processInfo.environment["BIT_PERF_PAGES"] ?? "") ?? 5_000
 
     static func report(_ name: String, _ ms: Double, _ extra: String = "") {
-        print("SYNCPERF \(name) \(String(format: "%.0f", ms)) ms \(extra)")
+        FileHandle.standardError.write(Data("SYNCPERF \(name) \(String(format: "%.0f", ms)) ms \(extra)\n".utf8))
     }
 
     static func mb(_ bytes: UInt64) -> String { String(format: "%.1f MB", Double(bytes) / 1_048_576) }
@@ -20,9 +20,14 @@ struct SyncPerfTests {
     /// A source store with `pages` pages of a few lines each (and its outbox of ops).
     static func source(_ clock: SimClock) async throws -> Store {
         let a = try Store.sim("aaaa0001", clock: clock)
+        // Under 50 folders, as a real vault is (one parent of 5,000 grows sort keys to ~800 characters).
+        var folders: [String] = []
+        for f in 0..<50 { folders.append(try await a.createPage(title: "Folder \(f)").id) }
         for i in 0..<pages {
             clock.advance(3)
-            _ = try await a.createPage(body: "# Page \(i)\nA paragraph of text for page \(i), with a few words.\n오늘의 기록 \(i).\n- [ ] Task \(i)\n")
+            if i % 1_000 == 0 { report("seed.progress", 0, "\(i)") }
+            _ = try await a.createPage(body: "# Page \(i)\nA paragraph of text for page \(i), with a few words.\n오늘의 기록 \(i).\n- [ ] Task \(i)\n",
+                                       parentId: folders[i % folders.count])
         }
         return a
     }
@@ -100,6 +105,6 @@ struct SyncPerfTests {
         Self.report("peer.exchange1000", (CACurrentMediaTime() - t4) * 1000,
                     "rounds=\(frames) opsSent=\(peer.aToB.sentOpCount) footprintGrowth=\(Self.mb(physFootprint() &- f2))")
         #expect(b.page(changed.first!.id)?.body == "# \(changed.first!.title)\nChanged while apart.\n")
-        print("SYNCPERF footprint.end \(Self.mb(physFootprint()))")
+        Self.report("footprint.end", 0, Self.mb(physFootprint()))
     }
 }

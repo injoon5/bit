@@ -50,6 +50,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         self.engine = engine
         super.init(frame: .zero, textContainer: container)
         wireEngine()
+        // The caret on an image's line shows its source and keeps the image, under it.
+        engine.keepsRevealedBlocks = true
         configure()
         installFallbackGuard()
         delegate = self
@@ -238,7 +240,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard viewport.contains(location) else {
             // Nothing of it is on screen. It draws when it comes into the viewport.
             if range.lowerBound < engine.storage.length,
-               let drawing = engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil) as? AttachmentDrawing {
+               let drawing = (engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil)
+                              ?? engine.storage.attribute(.bitAttachmentsBelow, at: range.lowerBound, effectiveRange: nil)) as? AttachmentDrawing {
                 staleSources.formUnion(drawing.sources)
             }
             return true
@@ -269,8 +272,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard !staleSources.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager,
               let viewport = tlm.textViewportLayoutController.viewportRange else { return }
         for run in engine.attachmentRuns where !staleSources.isDisjoint(with: run.sources) {
-            guard let location = cm.location(cm.documentRange.location, offsetBy: run.range.lowerBound), viewport.contains(location),
-                  let frame = fragmentFrame(at: run.range.lowerBound) else { continue }
+            guard let at = engine.drawn(run)?.location,
+                  let location = cm.location(cm.documentRange.location, offsetBy: at), viewport.contains(location),
+                  let frame = fragmentFrame(at: at) else { continue }
             fragmentViews(showing: frame).forEach { $0.needsDisplay = true }
             staleSources.subtract(run.sources)
         }

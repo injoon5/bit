@@ -18,8 +18,8 @@ where that matters, the proof is the logged geometry instead.
 | D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
 | E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
 | H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), this commit (the measurement) |
-| G, layout stays exact after edits | **Done, proven on the Mac**; shared code, unseen on the iPhone | this commit |
-| F | Not started | |
+| G, layout stays exact after edits | **Done, proven on the Mac**; shared code, unseen on the iPhone | `1e72c0a` |
+| F, the caret on an image keeps the image | **Done on the Mac** for images, galleries and file chips. Off on the iPhone until it is seen there. Formulas and "images as layers" not done | this commit |
 
 ## B: an embed reserves the height of the view it shows
 
@@ -287,6 +287,48 @@ screen" never triggers a whole-document layout because some line far above was r
 
 **Cost.** Two offset lookups per restyle. Typing p50 2.6 / 2.2–2.3 / 3.0–3.2 ms; long note scroll p99 0.96 ms, 0
 height changes; image page first scroll 0 height changes; journal open 56–62 ms. Every check passes.
+
+## F: the caret on an image's line keeps the image
+
+**Before.** Putting the caret on an image's line showed its source *instead of* the image: on the stock page the
+line went from 432 pt to its source's height, the page from 966 pt to 576, and back when the caret left. That jump
+is also what made bug 2 so easy to hit.
+
+**Now (Mac).** The source shows and the run stays drawn, under its last source line
+(`captures/reveal-source-kept.png`):
+
+| The caret goes onto the image's line | Before F | With F |
+|---|---|---|
+| The image | gone | drawn, under its source |
+| The page's height | 966 to 576 (390 pt shorter) | 966 to 1008 (42 pt taller: the source's two wrapped lines) |
+
+**How.** This is the fragment margin the spike found. The run's last source line carries the run's record
+(`.bitAttachmentsBelow`), and its fragment returns the run's height as its `bottomMargin` and draws the run in that
+room. The line itself keeps its own height, so the caret is a normal caret and the text is ordinary text. Clicks,
+the resize handle, the drop target and Quick Look find the run through the same record (`EditorEngine.drawn`,
+`BitTextView.drawnOrigin`), wherever it is drawn. A decode or a fade step redraws it there too.
+
+**Proof.** `-BitShow reveal` now also requires, with the caret on the line, that the image has a drawn rect and
+that the page grew by less than 80 pt (a blob's source can wrap to three lines); every variant passes, and so do
+`embedswitch`, `blockheights`, `overlaylag`, `blockviews`, `decode`, `decode:scroll` and `layoutrepair`. Both apps
+build.
+
+**A cost found and removed.** The first version let every fragment answer `bottomMargin`, and the next let the
+layout delegate read each paragraph's attributes to pick the fragment class. Typing p50 stayed at 2.6–2.7 ms, but
+the structural edits' p95 went from about 6.6 to 7.6–7.8 ms: an edit that lays the whole page out again (opening
+a code fence) makes a fragment per paragraph, and reading a thousand paragraphs' attributes is about 1 ms. Now the
+delegate looks at a paragraph only while the caret is in a run (`hasRunBelow`); otherwise it hands out the plain
+fragment, which overrides nothing about layout. Typing p50 2.6 / 2.3 / 3.1–3.2 ms, structural p95 6.5–6.8 ms
+(four of five runs; the fifth ran under load and was high across the board).
+
+**Not done.**
+- **The iPhone.** `keepsRevealedBlocks` is false there: it behaves as before. Turning it on is one line, once
+  someone has put the caret on an image line in the Simulator and looked at the selection handles and the margin.
+- **Display formulas** still swap to their source. The same mechanism applies; a formula's source is several lines,
+  so where the formula goes (under the closing `$$`) wants a look first.
+- **Images as layers.** With C, a decode and a fade no longer restyle or lay out, which was the reason for them.
+  What layers would still buy is the first draw of a large image off the main thread's draw pass; that belongs
+  with the image pipeline item on the Opus list.
 
 ## H: Nanum next to New York, measured over the cuts that exist
 

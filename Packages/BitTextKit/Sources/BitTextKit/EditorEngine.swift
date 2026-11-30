@@ -395,11 +395,40 @@ import UIKit
         return style.minimumLineHeight
     }
 
-    /// An attachment run as it is drawn now (nil while it shows as its source): where each
-    /// attachment is, in its line's coordinates.
-    func drawing(of run: AttachmentRun) -> AttachmentDrawing? {
+    /// Whether an attachment run stays drawn while the caret is in it and its source shows:
+    /// under its last source line, in room that line's fragment reserves. Then putting the
+    /// caret on an image moves the page by one line, not by the image's height. (The Mac;
+    /// the iPhone until it has been seen there.)
+    var keepsRevealedBlocks = false
+
+    /// An attachment run as it is drawn now: its record, the start of the line whose
+    /// fragment draws it, and whether it is drawn under that line's text (its source shows)
+    /// or over the line (its source is hidden). Nil when it isn't drawn.
+    struct DrawnRun {
+        var drawing: AttachmentDrawing
+        var location: Int
+        var below: Bool
+    }
+
+    func drawn(_ run: AttachmentRun) -> DrawnRun? {
         guard run.range.lowerBound < storage.length else { return nil }
-        return storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? AttachmentDrawing
+        if let d = storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) as? AttachmentDrawing {
+            return DrawnRun(drawing: d, location: run.range.lowerBound, below: false)
+        }
+        guard run.lines.upperBound - 1 < document.lines.count else { return nil }
+        let last = document.lines[run.lines.upperBound - 1].start
+        guard last < storage.length, let d = storage.attribute(.bitAttachmentsBelow, at: last, effectiveRange: nil) as? AttachmentDrawing else { return nil }
+        return DrawnRun(drawing: d, location: last, below: true)
+    }
+
+    /// The run a revealed line keeps drawn under itself: the last source line of the run the caret is in.
+    private func revealedBelow(line i: Int, selection: Range<Int>?) -> AttachmentDrawing? {
+        guard keepsRevealedBlocks, case .attachments(let n)? = blocks.block(ofLine: i), revealedAttachments(selection) == .attachments(n) else { return nil }
+        let run = blocks.attachments[n]
+        guard i == run.lines.upperBound - 1 else { return nil }
+        let layout = layout(of: run)
+        requestDecodes(for: run, rects: layout.rects)
+        return AttachmentDrawing(sources: run.sources, widths: run.widths, rects: layout.rects, height: layout.height)
     }
 
     private var lastShown: [Range<Int>] = []
@@ -507,7 +536,7 @@ import UIKit
 
     /// Lays a run out for the column as it is now: where each attachment goes (its first
     /// line fragment's coordinates), and the run's height. Only styling calls this; what is
-    /// on screen is read back with `drawing(of:)`.
+    /// on screen is read back with `drawn(_:)`.
     private func layout(of run: AttachmentRun) -> (rects: [CGRect], height: CGFloat) {
         AttachmentLayout.layout(run.sources.map { Attachments.describe($0) }, widths: run.widths, width: containerWidth, maxHeight: attachmentMaxHeight)
     }
@@ -519,17 +548,16 @@ import UIKit
         }
     }
 
-    /// The attachment under a point in the run's first line fragment coordinates, if any.
-    func attachment(in run: AttachmentRun, at point: CGPoint) -> String? {
-        guard let drawing = drawing(of: run) else { return nil }
-        return drawing.rects.firstIndex { $0.contains(point) }.flatMap { $0 < drawing.sources.count ? drawing.sources[$0] : nil }
+    /// The attachment under a point in the run's own coordinates (where its rects are), if any.
+    func attachment(in drawing: AttachmentDrawing, at point: CGPoint) -> String? {
+        drawing.rects.firstIndex { $0.contains(point) }.flatMap { $0 < drawing.sources.count ? drawing.sources[$0] : nil }
     }
 
     /// How far a caption line's image ends short of the column's right edge
     /// (a caption centers under its image; a gallery fills the column).
     private func captionTail(line i: Int) -> CGFloat {
         guard let run = blocks.attachments.first(where: { $0.caption == i }), run.sources.count == 1,
-              revealedAttachments(styledSelection).map({ blocks.lines(of: $0).contains(i) }) != true,
+              keepsRevealedBlocks || revealedAttachments(styledSelection).map({ blocks.lines(of: $0).contains(i) }) != true,
               let r = layout(of: run).rects.first else { return 0 }
         return max(0, containerWidth - r.maxX)
     }
@@ -693,14 +721,13 @@ import UIKit
     /// now), or a view that can't redraw a fragment, is restyled, which lays it out again.
     private func refresh(source src: String) {
         for b in blocks.attachments where b.sources.contains(src) {
-            // Shown as its source (the caret is in it): nothing of the image is drawn.
-            guard b.range.lowerBound < storage.length,
-                  storage.attribute(.bitAttachments, at: b.range.lowerBound, effectiveRange: nil) != nil else { continue }
+            // Not drawn (it shows as its source, and this editor doesn't keep it under that): nothing to do.
+            guard let drawn = drawn(b) else { continue }
             let layout = layout(of: b)
             requestDecodes(for: b, rects: layout.rects)
             // The same shape as it is drawn with: only the pixels changed.
-            let same = drawing(of: b).map { $0.rects == layout.rects && abs($0.height - layout.height) < 0.5 } ?? false
-            if same, onRedraw?(b.range) == true { continue }
+            let same = drawn.drawing.rects == layout.rects && abs(drawn.drawing.height - layout.height) < 0.5
+            if same, onRedraw?(drawn.location..<max(drawn.location + 1, b.range.upperBound)) == true { continue }
             // A restyle waits for the commit while composing (a redraw doesn't need to).
             guard !isComposing() else { arrivedSources.insert(src); continue }
             // The caption under it stays as styled unless the shape changed (it centers under the image).
@@ -760,12 +787,13 @@ import UIKit
         if isComposing() { stats.restylesWhileComposing += 1 }   // must stay 0
         var touchedOverlay = false
         let index = blocks
+        layoutDelegate.hasRunBelow = keepsRevealedBlocks && revealedAttachments(selection) != nil
         storage.beginEditing()
         for i in lines where i < document.lines.count {
             if index.isOverlay(line: i) { touchedOverlay = true }
             let line = document.lines[i]
             styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
-                         captionTail: line.style.isCaption ? captionTail(line: i) : 0)
+                         captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection))
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }

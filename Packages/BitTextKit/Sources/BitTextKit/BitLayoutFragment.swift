@@ -13,19 +13,38 @@ import UIKit
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
     nonisolated(unsafe) var showsSpelling = false
+    /// Whether some line keeps an attachment run drawn under itself right now (the caret is in
+    /// a run). Only then is a paragraph looked at before its fragment is made: reading every
+    /// paragraph's attributes here cost about 1 ms on an edit that lays the whole page out again.
+    nonisolated(unsafe) var hasRunBelow = false
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,
                                        in textElement: NSTextElement) -> NSTextLayoutFragment {
-        BitLayoutFragment(textElement: textElement, range: textElement.elementRange)
+        // A line that keeps an attachment run drawn under itself gets the fragment that makes
+        // the room. Every other line gets the plain one, which overrides nothing about layout.
+        if hasRunBelow, let text = (textElement as? NSTextParagraph)?.attributedString, text.length > 0,
+           let below = text.attribute(.bitAttachmentsBelow, at: 0, effectiveRange: nil) as? AttachmentDrawing {
+            let fragment = BitBlockBelowFragment(textElement: textElement, range: textElement.elementRange)
+            fragment.below = below
+            return fragment
+        }
+        return BitLayoutFragment(textElement: textElement, range: textElement.elementRange)
     }
+}
+
+/// The fragment of a line that shows as source (the caret is on it) and keeps its attachment
+/// run drawn under itself: it reserves the run's height below its own lines, so the line keeps
+/// its height (and the caret its own), and the run doesn't vanish when its source appears.
+nonisolated final class BitBlockBelowFragment: BitLayoutFragment {
+    override var bottomMargin: CGFloat { below.map { $0.height } ?? super.bottomMargin }
 }
 
 /// Draws what attributes alone can't: rounded chips behind dates and inline
 /// code, the code block background, the quote bar, bullets and checkboxes in
 /// place of hidden list markers, hanging heading markers, spelling marks,
 /// formulas and attachments. Text itself is drawn by `super`.
-nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
+nonisolated class BitLayoutFragment: NSTextLayoutFragment {
 
     static let overdraw: CGFloat = 14
 
@@ -44,6 +63,9 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     }
 
     private var layoutDelegate: BitTextLayoutDelegate? { textLayoutManager?.delegate as? BitTextLayoutDelegate }
+
+    /// An attachment run drawn in the room under this line's text (`BitBlockBelowFragment`).
+    fileprivate(set) var below: AttachmentDrawing?
 
     override var renderingSurfaceBounds: CGRect {
         // Allow drawing across the whole container width (code block
@@ -184,13 +206,17 @@ nonisolated final class BitLayoutFragment: NSTextLayoutFragment {
     // MARK: - Attachments (M3)
 
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
-        guard text.length > 0, let drawing = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing else { return }
+        guard text.length > 0 else { return }
+        // Over the line's whole height (its source is hidden), or in the room under the line (its source shows).
+        let inPlace = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing
+        guard let drawing = inPlace ?? below else { return }
+        let top = inPlace != nil ? point.y : point.y + layoutFragmentFrame.height - drawing.height
         Self.attachmentDrawCount += 1
         let sources = drawing.sources
         let infos = sources.map { Attachments.describe($0) }
         // Where the line's styling put them: the same rects its height was reserved for.
         let rects = drawing.rects
-        let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: point.y)
+        let origin = CGPoint(x: point.x - layoutFragmentFrame.minX, y: top)
         for (i, src) in sources.enumerated() where i < rects.count {
             let r = rects[i].offsetBy(dx: origin.x, dy: origin.y)
             let info = infos[i]

@@ -102,7 +102,9 @@ final class MarkdownStyler {
 
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
     /// `captionTail`: on a caption line, how far the image above it ends short of the column's right edge (it centers under the image).
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil, captionTail: CGFloat = 0) {
+    /// `below`: an attachment run this line (the last of its source lines) keeps drawn under itself.
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil, captionTail: CGFloat = 0,
+               below: AttachmentDrawing? = nil) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
@@ -235,6 +237,7 @@ final class MarkdownStyler {
         if let (range, kern) = indentKern(for: style, ctx: ctx, line: line, storage: storage) {
             storage.addAttribute(.kern, value: kern, range: range)
         }
+        if let below { storage.addAttribute(.bitAttachmentsBelow, value: below, range: full) }
     }
 
     // MARK: - Dividers and footnotes (M4, your note: they only showed in print)

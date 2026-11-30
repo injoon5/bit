@@ -128,13 +128,20 @@ extension BitTextView {
     /// Where an attachment is drawn, in view coordinates (Quick Look zooms from it).
     public func attachmentRect(_ src: String) -> CGRect? {
         for run in engine.attachmentRuns {
-            guard let i = run.sources.firstIndex(of: src), let rects = engine.drawing(of: run)?.rects,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            guard rects.indices.contains(i) else { return nil }
-            let origin = textOrigin
-            return rects[i].offsetBy(dx: origin.x, dy: origin.y + f.minY)
+            guard let i = run.sources.firstIndex(of: src), let (origin, drawing) = drawnOrigin(of: run) else { continue }
+            guard drawing.rects.indices.contains(i) else { return nil }
+            return drawing.rects[i].offsetBy(dx: origin.x, dy: origin.y)
         }
         return nil
+    }
+
+    /// Where a run is drawn right now: the origin of its rects in view coordinates, and its
+    /// record. Over its first line when its source is hidden; under its last source line
+    /// when the caret is in it (where the editor keeps it drawn). Nil when it isn't drawn.
+    func drawnOrigin(of run: EditorEngine.AttachmentRun) -> (origin: CGPoint, drawing: AttachmentDrawing)? {
+        guard let drawn = engine.drawn(run), let f = fragmentFrame(at: drawn.location) else { return nil }
+        let origin = textOrigin
+        return (CGPoint(x: origin.x, y: origin.y + (drawn.below ? f.maxY - drawn.drawing.height : f.minY)), drawn.drawing)
     }
 
     /// Focuses the text with the caret at the end of line `n` (the last line
@@ -325,13 +332,11 @@ extension BitTextView {
 
     /// The attachment (image or file chip) under a point in view coordinates.
     func attachment(at point: CGPoint) -> String? {
-        let origin = textOrigin
         for run in engine.attachmentRuns {
-            guard engine.storage.attribute(.bitAttachments, at: run.range.lowerBound, effectiveRange: nil) != nil,
-                  let f = fragmentFrame(at: run.range.lowerBound) else { continue }
-            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y - f.minY)
-            guard local.y >= 0, local.y <= f.height else { continue }
-            if let src = engine.attachment(in: run, at: local) { return src }
+            guard let (origin, drawing) = drawnOrigin(of: run) else { continue }
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            guard local.y >= 0, local.y <= drawing.height else { continue }
+            if let src = engine.attachment(in: drawing, at: local) { return src }
         }
         return nil
     }

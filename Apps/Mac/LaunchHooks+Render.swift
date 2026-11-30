@@ -6,15 +6,16 @@ import BitKit
 /// No system events: the caret is set directly and clicks are sent in-process.
 ///
 /// - `-BitShow reveal[:long|:short|:small|:keys]`: on "Photos and files" (the demo's, or made here),
-///   the caret goes onto the single image's line (its source shows) and away again (a click
+///   the caret goes onto the single image's line (its source shows, and the image stays drawn
+///   under it: the page may grow by that one line only) and away again (a click
 ///   on the first paragraph; `:keys` sets the selection instead). After each step it logs the
 ///   text view's geometry (`BITCHECK reveal:`): the frame against what the text uses, how far
 ///   the viewport reaches, where the blocks below the image are, and whether AppKit's own
 ///   fragment views have anything drawn in them (the bug was layout right, views empty). `:long` appends 60 lines
 ///   first (a page taller than the window); `:short` makes the window 420 pt tall; `:small` sets the
 ///   image at 360 pt, so the page is shorter than the window in both states. With
-///   `-BitSnapshot <png>`, the hidden state goes to `<png>` and the state after a 4 pt window
-///   resize to `<png>-resized.png`.
+///   `-BitSnapshot <png>`, the hidden state goes to `<png>`, the state with the source showing to
+///   `<png>-source.png` and the state after a 4 pt window resize to `<png>-resized.png`.
 /// - `-BitShow embedswitch` on a `-BitSeed YES` store: a page with two embeds of the Bookshelf;
 ///   the first goes through every view and back, then the window narrows and widens. Each time
 ///   the reserved line is compared with what the pane needs, and the text under it with the
@@ -238,6 +239,7 @@ enum RevealCheck {
         }
         var failures = 0
         if !log("open") { failures += 1 }
+        let openHeight = tv.frame.height
         tv.window?.makeFirstResponder(tv)
         if variant == "keys" {
             tv.setSelectedRange(NSRange(location: imageEnd, length: 0))
@@ -248,6 +250,15 @@ enum RevealCheck {
         }
         await RenderChecks.settle(wc, 700)
         if !log("revealed") { failures += 1 }
+        // Its source shows and the image stays, under it: the page grew by the source's line, no more.
+        let source = (tv.string as NSString).substring(with: NSRange(location: imageLine, length: imageEnd - imageLine))
+        let grew = tv.frame.height - openHeight
+        let kept = tv.attachmentSources().first.flatMap { tv.attachmentRect($0) }
+        // (A blob's source is long: it can wrap to a second or third line.)
+        let keptOK = kept != nil && grew > 0 && grew < 80
+        if !keptOK { failures += 1 }
+        if let path = LaunchOptions.current.snapshot, let w = wc.window { LaunchHooks.snapshot(w, to: path.replacingOccurrences(of: ".png", with: "-source.png")) }
+        benchLog("BITCHECK reveal: with the caret on its line (\(source.prefix(18))…): the image is \(kept.map { "drawn at \(Int($0.minY)) to \(Int($0.maxY))" } ?? "not drawn"), the page \(Int(grew)) pt taller \(keptOK ? "ok" : "WRONG")")
         if variant == "keys" || away == nil {
             tv.setSelectedRange(NSRange(location: firstParagraph + 4, length: 0))
         } else if let away {

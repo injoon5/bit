@@ -148,6 +148,14 @@ final class PeerController {
         Task { await sync.open(page: page, line: line, on: peer.device) }
     }
 
+    /// The iPhone leaving the foreground (M9-1): the last writes to connected
+    /// devices now, waiting for their acks (up to `timeout`), before `setActive(false)`.
+    @discardableResult
+    func flush(timeout: Duration) async -> Bool {
+        guard let sync, !peers.isEmpty else { return true }
+        return await sync.flush(timeout: timeout)
+    }
+
     /// An attachment from a connected device (the server may not have it yet).
     func fetchBlob(_ sha: String) async -> Bool {
         guard let sync, !peers.isEmpty else { return false }

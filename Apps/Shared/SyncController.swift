@@ -136,10 +136,16 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         }
         Task {
             await PageSession.writesFinished()
+            // Nearby devices get the last writes too (M9-1), alongside the server.
+            async let peers = PeerController.shared.flush(timeout: .seconds(3))
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
+            _ = await peers
             // Live share pages go up before the app sleeps (10-3), not on the next launch.
             await ShareService.shared.flushNow()
-            if self.inBackground { await engine.stop() }
+            if self.inBackground {
+                await engine.stop()
+                PeerController.shared.setActive(false)
+            }
             UIApplication.shared.endBackgroundTask(task)
         }
     }

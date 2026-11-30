@@ -12,15 +12,15 @@ import Testing
         return try Store(url: dir.appendingPathComponent("bit.sqlite"), device: device, nowMs: nil)
     }
 
-    private func sync(_ s: Store, key: Data) -> PeerSync {
+    private func sync(_ s: Store, key: Data, pushDelay: Duration = .milliseconds(20)) -> PeerSync {
         PeerSync(store: s, config: .init(serviceType: PeerSync.testServiceType, vault: "test-vault", key: key,
                                          hello: PeerHello(device: s.deviceId, serverDevice: nil, name: s.deviceId)),
-                 pushDelay: .milliseconds(20))
+                 pushDelay: pushDelay)
     }
 
-    private func pair(keyA: Data, keyB: Data) async throws -> (Store, Store, PeerSync, PeerSync) {
+    private func pair(keyA: Data, keyB: Data, pushDelay: Duration = .milliseconds(20)) async throws -> (Store, Store, PeerSync, PeerSync) {
         let a = try store("a0000001"), b = try store("b0000002")
-        let pa = sync(a, key: keyA), pb = sync(b, key: keyB)
+        let pa = sync(a, key: keyA, pushDelay: pushDelay), pb = sync(b, key: keyB)
         let port = try #require(await pb.startLoopback())
         await pa.dialLoopback(port)
         return (a, b, pa, pb)
@@ -37,6 +37,18 @@ import Testing
         }
         #expect(got?.body == "# Over the air\nhello")
         #expect(await pa.peers.map(\.device) == ["b0000002"])
+        await pa.stop(); await pb.stop()
+    }
+
+    /// The iPhone leaving the foreground (M9-1): a write made just before is
+    /// on the other device once `flush` returns, without waiting `pushDelay`.
+    @Test func flushDeliversBeforeStop() async throws {
+        let key = Data((0..<32).map { UInt8($0) })
+        let (a, b, pa, pb) = try await pair(keyA: key, keyB: key, pushDelay: .seconds(30))
+        for _ in 0..<300 where await pa.peers.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let page = try await a.createPage(body: "# Leaving\nlast words")
+        #expect(await pa.flush(timeout: .seconds(5)))
+        #expect(b.page(page.id)?.body == "# Leaving\nlast words")
         await pa.stop(); await pb.stop()
     }
 

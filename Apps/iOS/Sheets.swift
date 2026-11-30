@@ -7,8 +7,9 @@ import BitTextKit
 /// One page menu everywhere a page shows (B4, B6): the Library rows and
 /// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
 /// four inline sections, destructive last: the page (Open, Pin, New Subpage,
-/// Move, Icon), what the screen adds (`content`), sharing (Share, Export,
-/// and the screen's `output`), then Move to Trash, which Undo takes back.
+/// Move, Icon), what the screen adds (`content`), sharing (Open on <Device>
+/// while one is near, Share, Export, and the screen's `output`), then Move to
+/// Trash, which Undo takes back.
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
                      open: (() -> Void)? = nil, onDeleted: @escaping () -> Void,
@@ -54,7 +55,7 @@ enum PageActions {
             nav.sheetPresentationController?.detents = [.medium(), .large()]
             vc.present(nav, animated: true)
         })
-        let share = UIMenu(options: .displayInline, children: [
+        let share = UIMenu(options: .displayInline, children: NearbyPresence.menuItems(pageId: s.id, from: vc) + [
             UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
                 ShareExport.share(s, from: vc, sourceView: sourceView)
             },

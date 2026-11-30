@@ -482,17 +482,18 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
-    func open(_ place: Place, animated: Bool) {
+    func open(_ place: Place, animated: Bool, line: Int? = nil) {
         switch place {
-        case .page(let id): open(id, animated: animated)
+        case .page(let id): open(id, animated: animated, line: line)
         case .journal: openJournal(animated: animated)
         case .tasks: openTasks(animated: animated)
         }
     }
 
-    func open(_ id: String, animated: Bool) {
+    func open(_ id: String, animated: Bool, line: Int? = nil) {
         guard let nav = navigationController else { return }
         let editor = PageRouter.controller(for: id)
+        (editor as? EditorViewController)?.startRevealLine = line
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
         nav.pushViewController(editor, animated: animated)
     }

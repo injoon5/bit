@@ -429,6 +429,24 @@ public actor PeerSync {
         }
     }
 
+    /// Sends what's left now, without the `pushDelay`, and waits (up to
+    /// `timeout`) until every connected device has acknowledged it: the iPhone
+    /// leaving the foreground (M9-1), before `stop()`. True if all settled.
+    public func flush(timeout: Duration) async -> Bool {
+        pushTask?.cancel(); pushTask = nil
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            var settled = true
+            for link in links.values {
+                await link.session.push()
+                if await !link.session.isSettled { settled = false }
+            }
+            if settled { return true }
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     // MARK: - Framing
 
     static func write(_ c: NWConnection, _ frame: PeerFrame) async -> Bool {

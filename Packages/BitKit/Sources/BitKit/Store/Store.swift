@@ -24,8 +24,12 @@ public actor Store {
     /// Milliseconds since 1970 for HLCs (a test can make the clock deterministic).
     nonisolated let nowMs: @Sendable () -> UInt64
     /// Yields after every local write (the sync engine sends the outbox).
-    nonisolated let localChanges: AsyncStream<Void>
-    nonisolated let localChangesContinuation: AsyncStream<Void>.Continuation
+    /// Each read is a stream of its own: the engine's loop is cancelled on
+    /// every `stop()`, and cancelling an `AsyncStream`'s consumer finishes the
+    /// stream for good, so one shared stream went quiet after the iPhone's
+    /// first trip to the background.
+    nonisolated var localChanges: AsyncStream<Void> { localChangesContinuation.stream() }
+    nonisolated let localChangesContinuation = LocalChanges()
 
     public init(url: URL) throws {
         try self.init(url: url, device: nil, nowMs: nil)
@@ -56,7 +60,6 @@ public actor Store {
         // A clock that went backwards (or a restore) must not reorder our own edits.
         if let last, let hlc = HLC(last) { c.receive(hlc, now: now()) }
         clock = Mutex(c)
-        (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
     /// Opens an existing database for reading only (the `bit` command line
@@ -71,7 +74,6 @@ public actor Store {
         deviceId = device
         nowMs = { UInt64(Date().timeIntervalSince1970 * 1000) }
         clock = Mutex(HybridClock(node: device))
-        (localChanges, localChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
     /// The database file this store opened.
@@ -917,5 +919,22 @@ extension Store {
                 ORDER BY trashedAt DESC
                 """).map { TrashedPage(summary: try PageSummary(row: $0), trashedAt: $0["trashedAt"]) }
         }, onChange: onChange)
+    }
+}
+
+/// Local writes, to every listener (`Store.localChanges`).
+final class LocalChanges: Sendable {
+    private let continuations = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+
+    func stream() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        continuations.withLock { $0[id] = continuation }
+        continuation.onTermination = { [weak self] _ in _ = self?.continuations.withLock { $0.removeValue(forKey: id) } }
+        return stream
+    }
+
+    func yield() {
+        for c in continuations.withLock({ Array($0.values) }) { c.yield() }
     }
 }

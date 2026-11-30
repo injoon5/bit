@@ -132,4 +132,7 @@ public actor PeerSession {
     }
 
     public var isClosed: Bool { closed }
+
+    /// Nothing sent is waiting for its ack (or the connection is gone).
+    public var isSettled: Bool { closed || !inFlight }
 }

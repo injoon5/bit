@@ -26,7 +26,22 @@ extension BitTextView {
     @discardableResult
     public func revealHeading(_ name: String) -> Bool {
         guard let h = PageHeadings.find(name, in: headings) else { return false }
-        let caret = NSRange(location: h.location, length: 0)
+        reveal(caret: h.location, line: h.line)
+        return true
+    }
+
+    /// Scrolls line `n` (0-based; the last line when there are fewer) near the
+    /// top, the caret at its start as for a heading link: where Handoff, the
+    /// scene's restoration and an `open` signal from a nearby device left off (M9-5).
+    public func revealLine(_ n: Int) {
+        let lines = engine.document.lines
+        guard !lines.isEmpty else { return }
+        let line = min(max(0, n), lines.count - 1)
+        reveal(caret: lines[line].start, line: line)
+    }
+
+    private func reveal(caret location: Int, line: Int) {
+        let caret = NSRange(location: location, length: 0)
         _ = finishLayout(before: caret)
         #if os(macOS)
         focusText()
@@ -34,8 +49,8 @@ extension BitTextView {
         #else
         if isFirstResponder { textSelection = caret }
         #endif
-        let lineStart = engine.document.lines[h.line].start
-        guard let r = rect(for: NSRange(location: lineStart, length: 0)) else { return true }
+        let lineStart = engine.document.lines[line].start
+        guard let r = rect(for: NSRange(location: lineStart, length: 0)) else { return }
         #if os(macOS)
         scroll(CGPoint(x: visibleRect.minX, y: max(0, r.minY - 2 * EditorMetrics.textMargin)))
         #else
@@ -43,7 +58,6 @@ extension BitTextView {
         let bottom = max(top, contentSize.height + adjustedContentInset.bottom - bounds.height)
         setContentOffset(CGPoint(x: contentOffset.x, y: min(bottom, max(top, r.minY - adjustedContentInset.top - EditorMetrics.textMargin))), animated: false)
         #endif
-        return true
     }
 
     // MARK: - Images (M7-3, M7-4)

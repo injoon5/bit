@@ -1,0 +1,133 @@
+sync 1796020232.831 connected since=37
+sync 1796020274.968 peers: dialing db9e1cbd
+sync 1796020275.010 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796020275.028 peer db9e1cbd: sent 37 ops up to 37
+sync 1796020275.044 peer db9e1cbd: applied 37 ops up to 57 merged=0 conflicts=0
+sync 1796020296.678 peer db9e1cbd: sent 2 ops up to 39
+sync 1796020297.271 pushed 2 ops
+sync 1796020297.280 acked 2 ops, last round trip 11.0 ms
+sync 1796020388.938 peer db9e1cbd: applied 1 ops up to 60 merged=0 conflicts=0
+sync 1796020707.523 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796020707.599 peers: dialing db9e1cbd
+sync 1796020707.670 connected since=39
+sync 1796020716.781 received 1 ops lastSeq=40 merged=0 conflicts=0 recovered=0
+sync 1796020717.302 peers: dialing db9e1cbd
+sync 1796020717.375 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796020738.996 peers: lost iPhone 17
+sync 1796020742.795 peers: dialing db9e1cbd
+sync 1796020742.826 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796020768.214 peer db9e1cbd: applied 2 ops up to 61 merged=0 conflicts=0
+sync 1796020768.710 received 1 ops lastSeq=41 merged=0 conflicts=0 recovered=0
+sync 1796020798.329 disconnected; retry in 0.9 s
+sync 1796020799.272 disconnected; retry in 2.0 s
+sync 1796020801.353 disconnected; retry in 4.6 s
+sync 1796020806.003 disconnected; retry in 8.8 s
+sync 1796020807.936 disconnected; retry in 15.7 s
+sync 1796020808.532 disconnected; retry in 36.2 s
+sync 1796020809.083 peer db9e1cbd: sent 1 ops up to 42
+sync 1796020830.259 peer db9e1cbd: applied 1 ops up to 63 merged=0 conflicts=0
+sync 1796020837.656 peer db9e1cbd: applied 2 ops up to 64 merged=0 conflicts=0
+sync 1796020847.099 disconnected; retry in 69.7 s
+sync 1796020851.936 peer db9e1cbd: sent 1 ops up to 45
+sync 1796020852.517 blob upload failed: Error Domain=NSURLErrorDomain Code=-1004 "Could not connect to the server." UserInfo={_kCFStreamErrorCodeKey=61, NSUnderlyingError=0x7c3e93b420 {Error Domain=kCFErrorDomainCFNetwork Code=-1004 "(null)" UserInfo={_NSURLErrorNWPathKey=satisfied (Path is satisfied), viable, interface: lo0, _kCFStreamErrorCodeKey=61, _kCFStreamErrorDomainKey=1}}, _NSURLErrorFailingURLSessionTaskErrorKey=LocalUploadTask <930A0359-0875-4BAB-9180-07389E33870E>.<22>, _NSURLErrorRelatedURLSessionTaskErrorKey=(
+sync 1796020921.377 disconnected; retry in 67.0 s
+sync 1796020973.839 disconnected; retry in 54.1 s
+sync 1796020978.895 disconnected; retry in 57.8 s
+sync 1796021011.680 peers: open 01a22b2f-53d2-713a-9aaa-efaefb6affe9 line 0
+sync 1796021040.220 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796021040.285 peers: dialing db9e1cbd
+sync 1796021040.302 disconnected; retry in 1.1 s
+sync 1796021040.322 peers: connected to iPhone 17 (db9e1cbd)
+bench: BITCHECK nearby: sidebar menu: Open in New Tab, Open in New Window, Open in Split View, Open on iPhone 17, New Subpage, |, Rename…, Move To ▸ (20), Duplicate, Pin, Icon & Color…, Copy Link, Share, Export as Markdown…, |, Move to Trash
+bench: BITCHECK nearby: File menu: ["Open on iPhone 17"]
+bench: BITCHECK nearby: sent open 01a22b2e-ac3c-7dc9-8821-ec728225d452 line 2 to iPhone 17
+sync 1796021041.402 disconnected; retry in 2.1 s
+sync 1796021043.587 disconnected; retry in 4.4 s
+sync 1796021048.089 disconnected; retry in 6.7 s
+sync 1796021055.226 disconnected; retry in 14.4 s
+sync 1796021070.564 connected since=41
+sync 1796021070.576 pushed 2 ops
+sync 1796021070.579 acked 2 ops, last round trip 2.7 ms
+sync 1796021070.607 uploaded blob 6d9cb1ec (83178 bytes)
+sync 1796021129.413 received 2 ops lastSeq=45 merged=0 conflicts=0 recovered=0
+sync 1796021147.323 peers: lost iPhone 17
+sync 1796021149.688 pushed 2 ops
+sync 1796021149.690 acked 2 ops, last round trip 2.5 ms
+sync 1796021153.619 peers: dialing db9e1cbd
+sync 1796021153.642 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796021153.643 peer db9e1cbd: sent 3 ops up to 47
+sync 1796021153.645 peer db9e1cbd: applied 3 ops up to 67 merged=0 conflicts=0
+sync 1796021188.348 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796021188.387 peers: dialing db9e1cbd
+sync 1796021188.398 connected since=47
+sync 1796021188.406 received 1 ops lastSeq=48 merged=0 conflicts=0 recovered=0
+sync 1796021188.408 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796021188.408 peer db9e1cbd: sent 2 ops up to 48
+sync 1796021188.410 peer db9e1cbd: applied 2 ops up to 68 merged=0 conflicts=0
+sync 1796021223.549 peer db9e1cbd: sent 1 ops up to 49
+sync 1796021224.100 pushed 1 ops
+sync 1796021224.103 acked 1 ops, last round trip 3.5 ms
+sync 1796021234.332 disconnected; retry in 1.1 s
+sync 1796021235.444 disconnected; retry in 2.2 s
+sync 1796021288.003 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796021288.064 disconnected; retry in 1.1 s
+sync 1796021289.190 disconnected; retry in 1.7 s
+sync 1796021291.002 disconnected; retry in 4.6 s
+sync 1796021295.689 disconnected; retry in 9.4 s
+sync 1796021305.450 disconnected; retry in 17.5 s
+sync 1796021307.754 peers: dialing db9e1cbd
+sync 1796021307.779 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796021307.780 peer db9e1cbd: sent 3 ops up to 51
+sync 1796021307.804 peer db9e1cbd: applied 2 ops up to 70 merged=1 conflicts=1
+sync 1796021309.018 peer db9e1cbd: sent 1 ops up to 52
+sync 1796021309.018 peer db9e1cbd: applied 1 ops up to 73 merged=0 conflicts=0
+sync 1796021324.668 connected since=49
+sync 1796021324.688 pushed 3 ops
+sync 1796021324.690 acked 3 ops, last round trip 2.4 ms
+sync 1796021338.923 received 1 ops lastSeq=53 merged=0 conflicts=0 recovered=0
+sync 1796021385.736 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796021385.854 connected since=53
+sync 1796021390.901 pushed 2 ops
+sync 1796021390.904 acked 2 ops, last round trip 3.9 ms
+sync 1796021420.467 peers: started as 8ca70d37 on _bit-peer-test._tcp
+sync 1796021420.926 peers: dialing db9e1cbd
+sync 1796021420.943 connected since=55
+sync 1796021420.964 received 1 ops lastSeq=56 merged=0 conflicts=0 recovered=0
+sync 1796021420.975 peers: connected to iPhone 17 (db9e1cbd)
+sync 1796021420.976 peer db9e1cbd: sent 4 ops up to 55
+sync 1796021420.982 peer db9e1cbd: applied 4 ops up to 77 merged=0 conflicts=0
+sync 1796021469.269 peer db9e1cbd: applied 2 ops up to 78 merged=0 conflicts=0
+sync 1796021469.858 received 1 ops lastSeq=57 merged=0 conflicts=0 recovered=0
+sync 1796021554.955 peer db9e1cbd: applied 3 ops up to 79 merged=0 conflicts=0
+sync 1796021554.981 received 1 ops lastSeq=58 merged=0 conflicts=0 recovered=0
+sync 1796021653.467 peer db9e1cbd: applied 1 ops up to 80 merged=0 conflicts=0
+sync 1796021653.661 received 1 ops lastSeq=59 merged=0 conflicts=0 recovered=0
+sync 1796021687.165 peer db9e1cbd: applied 3 ops up to 81 merged=0 conflicts=0
+sync 1796021687.801 received 1 ops lastSeq=60 merged=0 conflicts=0 recovered=0
+sync 1796021701.368 peer db9e1cbd: applied 3 ops up to 82 merged=0 conflicts=0
+sync 1796021701.953 received 1 ops lastSeq=61 merged=0 conflicts=0 recovered=0
+sync 1796021715.685 peer db9e1cbd: sent 3 ops up to 61
+sync 1796021716.204 pushed 1 ops
+sync 1796021716.206 acked 1 ops, last round trip 3.1 ms
+sync 1796021736.496 peer db9e1cbd: applied 1 ops up to 84 merged=0 conflicts=0
+sync 1796021737.077 received 1 ops lastSeq=63 merged=0 conflicts=0 recovered=0
+sync 1796021739.188 peer db9e1cbd: applied 1 ops up to 85 merged=0 conflicts=0
+sync 1796021739.777 received 1 ops lastSeq=64 merged=0 conflicts=0 recovered=0
+sync 1796021748.278 peer db9e1cbd: sent 3 ops up to 66
+sync 1796021748.867 pushed 3 ops
+sync 1796021748.869 acked 3 ops, last round trip 4.1 ms
+sync 1796021755.911 peer db9e1cbd: applied 1 ops up to 89 merged=0 conflicts=0
+sync 1796021756.173 peer db9e1cbd: sent 1 ops up to 67
+sync 1796021756.507 received 1 ops lastSeq=68 merged=0 conflicts=0 recovered=0
+sync 1796021799.059 received 2 ops lastSeq=70 merged=0 conflicts=0 recovered=0
+sync 1796021799.332 peer db9e1cbd: sent 2 ops up to 69
+sync 1796021799.342 peer db9e1cbd: applied 2 ops up to 91 merged=0 conflicts=0
+sync 1796021822.900 peer db9e1cbd: applied 1 ops up to 92 merged=0 conflicts=0
+sync 1796021823.299 peer db9e1cbd: sent 1 ops up to 70
+sync 1796021823.469 received 1 ops lastSeq=71 merged=0 conflicts=0 recovered=0
+sync 1796021825.330 peer db9e1cbd: applied 1 ops up to 93 merged=0 conflicts=0
+sync 1796021825.594 peer db9e1cbd: sent 1 ops up to 71
+sync 1796021825.868 received 1 ops lastSeq=72 merged=0 conflicts=0 recovered=0
+sync 1796021828.033 peer db9e1cbd: applied 1 ops up to 94 merged=0 conflicts=0
+sync 1796021828.298 peer db9e1cbd: sent 1 ops up to 72
+sync 1796021828.582 received 1 ops lastSeq=73 merged=0 conflicts=0 recovered=0

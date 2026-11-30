@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyAccessJWT } from "./access";
+import { prepareImport, runTool, TOOLS, ToolError, type AgentContext, type PageRec } from "./agent";
+import { mcp } from "./mcp";
 import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
 /**
@@ -24,6 +26,13 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
  *   PUT    /api/share/<slug>         a share page (M4): {pageId, html, blobs: [sha]}; images are copied under the share
  *   DELETE /api/share/<slug>         turns it off: the page and its copied images go
  *   GET    /s/<slug>                 public, no Access, noindex: the page; /s/<slug>/b/<sha>: its images
+ *
+ * Agent API (M8, feature `agents`):
+ *   POST   /api/agents               mint an agent token (device token): {name, scope: read|write} → {id, token} (shown once)
+ *   GET    /api/agents               list: {agents: [{id, name, scope, createdAt, lastUsed}]}
+ *   DELETE /api/agents/<id>          revoke (refused at once)
+ *   POST   /api/agent/<tool>         one tool call, JSON in and out (Bearer agent token)
+ *   POST   /mcp                      MCP, Streamable HTTP, stateless JSON-RPC (Bearer agent token)
  *
  * WebSocket protocol (JSON):
  *   client → server  {type: "push", ops: Op[]}
@@ -75,6 +84,27 @@ function randomToken(): string {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+export interface AgentInfo {
+  id: string;
+  name: string;
+  scope: "read" | "write";
+  createdAt: number;
+  lastUsed: number | null;
+}
+
+export type AgentReply =
+  | { status: number; result: unknown; error?: undefined }
+  | { status: number; error: { code: string; message: string; [k: string]: unknown }; result?: undefined };
+
+const AGENT_WRITES_PER_MINUTE = 60;
+const STATUS: Record<string, number> = { not_found: 404, ambiguous: 409, read_only: 403, invalid: 400, conflict: 409 };
+
+/** An agent's device id in ops (M8-2): `agent-<name>`, as a slug the HLC format allows. */
+export function agentDevice(name: string): string {
+  const slug = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return "agent-" + (slug || "agent");
+}
+
 export class Vault extends DurableObject<Env> {
   private sql: SqlStorage;
 
@@ -113,6 +143,18 @@ export class Vault extends DurableObject<Env> {
           acked_seq   INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS agents (
+          id            TEXT PRIMARY KEY,
+          name          TEXT NOT NULL,
+          scope         TEXT NOT NULL,
+          token_hash    TEXT NOT NULL UNIQUE,
+          created_by    TEXT NOT NULL,
+          created_at    INTEGER NOT NULL,
+          last_used     INTEGER,
+          revoked_at    INTEGER,
+          window_start  INTEGER NOT NULL DEFAULT 0,
+          window_writes INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS shares (
           slug        TEXT PRIMARY KEY,
           page_id     TEXT NOT NULL,
@@ -164,6 +206,128 @@ export class Vault extends DurableObject<Env> {
       try { ws.close(4001, "revoked"); } catch { /* already closing */ }
     }
     return changed > 0;
+  }
+
+  // MARK: - Agent tokens (M8-3; RPC from the Worker)
+
+  /**
+   * An agent token: minted by a signed-in device, shown once, stored hashed.
+   * Agents aren't devices: they never hold back compaction and can't use
+   * the sync routes; a device token can't call the agent API.
+   */
+  async mintAgent(name: string, scope: string, createdBy: string): Promise<{ id: string; token: string; name: string; scope: string }> {
+    const clean = name.normalize("NFC").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40) || "Agent";
+    const token = "bit_agent_" + randomToken();
+    const id = crypto.randomUUID().toLowerCase();
+    this.sql.exec(
+      "INSERT INTO agents (id, name, scope, token_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id, clean, scope === "write" ? "write" : "read", await sha256(token), createdBy, Date.now(),
+    );
+    return { id, token, name: clean, scope: scope === "write" ? "write" : "read" };
+  }
+
+  listAgents(): AgentInfo[] {
+    return this.sql
+      .exec<{ id: string; name: string; scope: string; created_at: number; last_used: number | null }>(
+        "SELECT id, name, scope, created_at, last_used FROM agents WHERE revoked_at IS NULL ORDER BY created_at")
+      .toArray()
+      .map((r) => ({ id: r.id, name: r.name, scope: r.scope === "write" ? "write" : "read", createdAt: r.created_at, lastUsed: r.last_used }));
+  }
+
+  revokeAgent(id: string): boolean {
+    return this.sql.exec("UPDATE agents SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
+  }
+
+  /** The agent a token belongs to, or null (unknown, revoked). */
+  async authenticateAgent(token: string): Promise<{ id: string; name: string; scope: string } | null> {
+    if (!token.startsWith("bit_agent_") || token.length > 200) return null;
+    const rows = this.sql
+      .exec<{ id: string; name: string; scope: string; last_used: number | null }>(
+        "SELECT id, name, scope, last_used FROM agents WHERE token_hash = ? AND revoked_at IS NULL", await sha256(token))
+      .toArray();
+    if (!rows.length) return null;
+    const now = Date.now();
+    if (!rows[0].last_used || now - rows[0].last_used > 60_000) this.sql.exec("UPDATE agents SET last_used = ? WHERE id = ?", now, rows[0].id);
+    return { id: rows[0].id, name: rows[0].name, scope: rows[0].scope };
+  }
+
+  /**
+   * One tool call (M8-4). Auth, the rate limit, the reads and the writes all
+   * happen here, in the object's single thread, so a call sees one snapshot
+   * and its ops are sequenced together. Returns `{result}` or `{error}`.
+   */
+  async agentCall(token: string, tool: string, args: Record<string, unknown>, today: string): Promise<AgentReply> {
+    const agent = await this.authenticateAgent(token);
+    if (!agent) return { status: 401, error: { code: "unauthorized", message: "This agent token isn't valid (revoked?)" } };
+    const writes = (TOOLS.find((t) => t.name === tool)?.writes ?? false) && !(tool === "import" && args.dryRun === true);
+    if (writes && agent.scope === "write" && !this.allowWrite(agent.id)) {
+      return { status: 429, error: { code: "rate_limited", message: `At most ${AGENT_WRITES_PER_MINUTE} writes a minute per token: try again shortly` } };
+    }
+    const device = agentDevice(agent.name);
+    const pages = new Map<string, PageRec>();
+    for (const r of this.sql.exec<{ id: string; fields: string; clocks: string }>(
+      "SELECT id, fields, clocks FROM entities WHERE entity = 'page' AND deleted = 0")) {
+      pages.set(r.id, { id: r.id, f: JSON.parse(r.fields), clocks: JSON.parse(r.clocks) });
+    }
+    const ctx: AgentContext = {
+      name: agent.name, device, canWrite: agent.scope === "write", pages, today,
+      hlc: (after) => this.agentClock(device, after),
+      write: (ops) => {
+        const { acks, fresh } = this.append(ops, device);
+        const bad = acks.find((a) => a.error);
+        if (bad) throw new ToolError("invalid", `The server refused an op: ${bad.error}`);
+        this.broadcast(fresh, null);
+      },
+      bodyAt: (pageId, ms) => {
+        const rows = this.sql.exec<{ fields: string }>(
+          `SELECT fields FROM ops WHERE entity = 'page' AND id = ? AND json_extract(fields, '$.body') IS NOT NULL
+             AND CAST(substr(hlc, 1, 16) AS INTEGER) <= ? ORDER BY hlc DESC LIMIT 1`, pageId, Math.floor(ms)).toArray();
+        if (!rows.length) return null;
+        const body = (JSON.parse(rows[0].fields) as { body?: unknown }).body;
+        return typeof body === "string" ? body : null;
+      },
+    };
+    try {
+      return { status: 200, result: await runTool(ctx, tool, args) };
+    } catch (e) {
+      if (e instanceof ToolError) {
+        return { status: STATUS[e.code], error: { code: e.code, message: e.message, ...(e.data && typeof e.data === "object" ? e.data : {}) } };
+      }
+      throw e;
+    }
+  }
+
+  /** 60 writes a minute per token (a fixed one-minute window). */
+  private allowWrite(id: string): boolean {
+    const now = Date.now();
+    const row = this.sql.exec<{ window_start: number; window_writes: number }>("SELECT window_start, window_writes FROM agents WHERE id = ?", id).one();
+    if (now - row.window_start >= 60_000) {
+      this.sql.exec("UPDATE agents SET window_start = ?, window_writes = 1 WHERE id = ?", now, id);
+      return true;
+    }
+    if (row.window_writes >= AGENT_WRITES_PER_MINUTE) return false;
+    this.sql.exec("UPDATE agents SET window_writes = window_writes + 1 WHERE id = ?", id);
+    return true;
+  }
+
+  /**
+   * An HLC for an agent's write: the Worker's clock, after the Vault's last
+   * agent clock and after every clock of the fields it is about to replace
+   * (a device clock running ahead must not make the agent's edit lose).
+   */
+  private agentClock(device: string, after: Record<string, string>[]): string {
+    const last = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'agentClock'").toArray()[0]?.value ?? "0:0";
+    const [lw, lc] = last.split(":").map(Number);
+    let max = "";
+    for (const clocks of after) for (const c of Object.values(clocks)) if (c > max) max = c;
+    const mw = max ? Number(max.slice(0, 16)) : 0;
+    const mc = max ? parseInt(max.slice(17, max.indexOf("-", 17)), 16) || 0 : 0;
+    const wall = Math.max(Date.now(), lw, mw);
+    let counter = 0;
+    if (wall === lw) counter = Math.max(counter, lc + 1);
+    if (wall === mw) counter = Math.max(counter, mc + 1);
+    this.sql.exec("INSERT INTO meta (key, value) VALUES ('agentClock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `${wall}:${counter}`);
+    return `${String(wall).padStart(16, "0")}-${counter.toString(16).padStart(4, "0")}-${device}`;
   }
 
   // MARK: - Shares (M4)
@@ -307,12 +471,16 @@ export class Vault extends DurableObject<Env> {
 
     const { acks, fresh } = this.append(msg.ops, device);
     ws.send(JSON.stringify({ type: "ack", acks }));
-    if (fresh.length > 0) {
-      const payload = JSON.stringify({ type: "ops", ops: fresh, head: this.head() });
-      for (const other of this.ctx.getWebSockets()) {
-        if (other !== ws) {
-          try { other.send(payload); } catch { /* closing socket; it will catch up with ?since= */ }
-        }
+    this.broadcast(fresh, ws);
+  }
+
+  /** New ops to every connected device but `except` (the sender, which got its acks). */
+  private broadcast(fresh: SeqOp[], except: WebSocket | null) {
+    if (fresh.length === 0) return;
+    const payload = JSON.stringify({ type: "ops", ops: fresh, head: this.head() });
+    for (const other of this.ctx.getWebSockets()) {
+      if (other !== except) {
+        try { other.send(payload); } catch { /* closing socket; it will catch up with ?since= */ }
       }
     }
   }
@@ -687,6 +855,67 @@ async function servePublicShare(request: Request, env: Env, slug: string, sha: s
   return new Response(request.method === "HEAD" ? null : object.body, { headers });
 }
 
+/** Today in the agent's time zone (Cloudflare's guess from its address), for `append_daily` without a date. */
+function today(request: Request): string {
+  const tz = (request as Request & { cf?: { timezone?: string } }).cf?.timezone;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+const MAX_AGENT_REQUEST = 80 * 1024 * 1024;
+
+/**
+ * `POST /api/agent/<tool>` and `POST /mcp` (M8-4). The Vault checks the
+ * token on every call; the Worker only stores an import's attachments in R2
+ * first, so the Vault's call carries hashes, not megabytes of base64.
+ */
+async function agentAPI(request: Request, env: Env, url: URL): Promise<Response> {
+  const token = bearer(request);
+  const unauthorized = () => Response.json({ error: { code: "unauthorized", message: "Authorization: Bearer <agent token> (Settings ▸ Agents)" } },
+    { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="bit"' } });
+  if (!token) return unauthorized();
+  // A browser page must not drive the API (DNS rebinding): only same-origin or no Origin.
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return new Response("forbidden origin", { status: 403 });
+  if (Number(request.headers.get("Content-Length") ?? "0") > MAX_AGENT_REQUEST) return new Response("too large", { status: 413 });
+  const stub = vault(env);
+  const day = today(request);
+  const call = async (tool: string, args: Record<string, unknown>): Promise<AgentReply> => {
+    if (tool === "import") {
+      try {
+        args = await prepareImport(args, env.BLOBS ? async (sha, data, mime) => {
+          if (!(await env.BLOBS.head(sha))) await env.BLOBS.put(sha, data, { httpMetadata: { contentType: mime } });
+        } : null);
+      } catch (e) {
+        if (e instanceof ToolError) return { status: 400, error: { code: e.code, message: e.message } };
+        throw e;
+      }
+    }
+    return stub.agentCall(token, tool, args, day);
+  };
+
+  if (url.pathname === "/mcp") {
+    if (!(await stub.authenticateAgent(token))) return unauthorized();
+    return mcp(request, call);
+  }
+  const tool = url.pathname.slice("/api/agent/".length);
+  if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { Allow: "POST" } });
+  let args: unknown = {};
+  const text = await request.text();
+  if (text.trim()) {
+    try { args = JSON.parse(text); } catch { return Response.json({ error: { code: "invalid", message: "The body isn't JSON" } }, { status: 400 }); }
+  }
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return Response.json({ error: { code: "invalid", message: "The body is a JSON object of arguments" } }, { status: 400 });
+  }
+  const r = await call(tool, args as Record<string, unknown>);
+  if (r.status === 401) return unauthorized();
+  return Response.json(r.error ? { error: r.error } : r.result, { status: r.status, headers: { "Cache-Control": "no-store" } });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -694,6 +923,9 @@ export default {
     if (url.pathname === "/api/auth/device" && request.method === "GET") return signIn(request, env, url);
     const shared = url.pathname.match(/^\/s\/([A-Za-z0-9-]{3,64})(?:\/b\/([0-9a-f]{64}))?\/?$/);
     if (shared && SLUG.test(shared[1])) return servePublicShare(request, env, shared[1], shared[2]);
+
+    // The agent API (M8-4): its own tokens, never a device's.
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/api/agent/")) return agentAPI(request, env, url);
 
     if (!url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
     const stub = vault(env);
@@ -721,6 +953,22 @@ export default {
     if (blob) return blobs(request, env, blob[1]);
     const shareRoute = url.pathname.match(/^\/api\/share\/([A-Za-z0-9-]{3,64})$/);
     if (shareRoute && SLUG.test(shareRoute[1])) return share(request, env, shareRoute[1]);
+    if (url.pathname === "/api/agents") {
+      if (request.method === "GET") return Response.json({ agents: await stub.listAgents() });
+      if (request.method === "POST") {
+        let body: { name?: unknown; scope?: unknown };
+        try { body = await request.json(); } catch { return new Response("bad json", { status: 400 }); }
+        if (typeof body.name !== "string" || !body.name.trim()) return new Response("name required", { status: 400 });
+        if (body.scope !== "read" && body.scope !== "write") return new Response("scope is read or write", { status: 400 });
+        const minted = await stub.mintAgent(body.name, body.scope, device);
+        return Response.json(minted, { status: 201, headers: { "Cache-Control": "no-store" } });
+      }
+      return new Response("method not allowed", { status: 405 });
+    }
+    const agentRoute = url.pathname.match(/^\/api\/agents\/([0-9a-f-]{36})$/);
+    if (agentRoute && request.method === "DELETE") {
+      return (await stub.revokeAgent(agentRoute[1])) ? new Response(null, { status: 204 }) : new Response("not found", { status: 404 });
+    }
     if (url.pathname === "/api/stats" && request.method === "GET") return Response.json({ ...(await stub.stats()), backups: await stub.backups() });
     // A backup now (a device token is enough; it only writes a copy).
     if (url.pathname === "/api/backup" && request.method === "POST") return Response.json({ key: await stub.backup(true) });

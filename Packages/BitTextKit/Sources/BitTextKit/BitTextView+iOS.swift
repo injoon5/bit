@@ -67,9 +67,6 @@ public final class BitTextView: UITextView {
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
-        linkMenuHandler.owner = self
-        addInteraction(UIContextMenuInteraction(delegate: linkMenuHandler))
-        imageDrag.install(on: self)
         pasteHandler.owner = self
         pasteDelegate = pasteHandler
         configure()
@@ -571,6 +568,7 @@ public final class BitTextView: UITextView {
         undoObservers.forEach { NotificationCenter.default.removeObserver($0) }
         undoObservers = []
         guard window != nil else { return }
+        installTouchInteractions()
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let manager = (note.object as AnyObject?).map(ObjectIdentifier.init)
@@ -865,6 +863,21 @@ public final class BitTextView: UITextView {
     }
 
     // MARK: - Link previews (M7-2)
+
+    private var installedTouchInteractions = false
+
+    /// The link menu (M7-2) and the image drag (M7-4), once the view is on
+    /// screen and after the first frame: making them isn't part of opening a page.
+    private func installTouchInteractions() {
+        guard !installedTouchInteractions else { return }
+        installedTouchInteractions = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            linkMenuHandler.owner = self
+            addInteraction(UIContextMenuInteraction(delegate: linkMenuHandler))
+            imageDrag.install(on: self)
+        }
+    }
 
     /// Touch and hold a page link: the app's menu for it (a preview of the
     /// page, at the heading for a heading link; Open, Copy Link). Committing

@@ -1,0 +1,34 @@
+{
+  "open" : {
+    "blankDays" : 0,
+    "days" : 367,
+    "toFirstFrameMs" : 173.5,
+    "toFirstLayoutMs" : 118.90000000000001,
+    "visibleDays" : 4
+  },
+  "platform" : "iOS 27.3 iPhone",
+  "stepWork" : {
+    "droppedFrames" : 0,
+    "droppedPct" : 0,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 6222,
+    "maxMs" : 6.9199999999999999,
+    "over8msSteps" : 0,
+    "p50Ms" : 0.16,
+    "p95Ms" : 4.75,
+    "p99Ms" : 5.7999999999999998,
+    "stepPt" : 24
+  },
+  "sweep" : {
+    "contentHeight" : 75368,
+    "droppedFrames" : 63,
+    "droppedPct" : 1.7,
+    "expectedMs" : 16.670000000000002,
+    "frames" : 3738,
+    "maxMs" : 39.5,
+    "p50Ms" : 16.670000000000002,
+    "p95Ms" : 16.670000000000002,
+    "p99Ms" : 33.329999999999998,
+    "stepPt" : 40
+  }
+}

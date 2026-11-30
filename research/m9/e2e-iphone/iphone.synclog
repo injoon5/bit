@@ -1,0 +1,128 @@
+sync 1796020716.207 peers: started as db9e1cbd on _bit-peer-test._tcp
+sync 1796020716.518 connected since=39
+sync 1796020716.772 pushed 1 ops
+sync 1796020716.777 acked 1 ops, last round trip 8.5 ms
+sync 1796020717.374 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796020717.374 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796020741.817 peers: started as db9e1cbd on _bit-peer-test._tcp
+sync 1796020741.897 connected since=40
+sync 1796020742.826 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796020768.096 peer 8ca70d37: sent 2 ops up to 61
+sync 1796020768.669 pushed 1 ops
+sync 1796020768.703 acked 1 ops, last round trip 35.1 ms
+sync 1796020798.424 disconnected; retry in 1.1 s
+sync 1796020799.603 disconnected; retry in 2.1 s
+sync 1796020801.858 disconnected; retry in 4.3 s
+sync 1796020806.396 disconnected; retry in 9.2 s
+sync 1796020809.193 peer 8ca70d37: applied 1 ops up to 42 merged=0 conflicts=0
+sync 1796020816.009 disconnected; retry in 16.3 s
+sync 1796020830.150 peer 8ca70d37: sent 1 ops up to 63
+sync 1796020832.328 disconnected; retry in 27.9 s
+sync 1796020837.645 peer 8ca70d37: sent 2 ops up to 64
+sync 1796020852.067 peer 8ca70d37: applied 1 ops up to 45 merged=0 conflicts=0
+sync 1796020862.031 disconnected; retry in 67.1 s
+sync 1796020940.916 disconnected; retry in 55.4 s
+sync 1796021000.212 disconnected; retry in 57.7 s
+sync 1796021035.447 peers: lost Injoon’s MacBook Pro
+sync 1796021040.323 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796021061.699 disconnected; retry in 63.0 s
+sync 1796021128.767 connected since=41
+sync 1796021128.808 received 2 ops lastSeq=43 merged=0 conflicts=0 recovered=0
+sync 1796021129.390 pushed 2 ops
+sync 1796021129.397 acked 2 ops, last round trip 10.2 ms
+sync 1796021129.417 uploaded blob 6d9cb1ec (83178 bytes)
+sync 1796021152.629 peers: started as db9e1cbd on _bit-peer-test._tcp
+sync 1796021152.660 connected since=45
+sync 1796021152.728 received 2 ops lastSeq=47 merged=0 conflicts=0 recovered=0
+sync 1796021153.642 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796021153.643 peer 8ca70d37: sent 3 ops up to 67
+sync 1796021153.644 peer 8ca70d37: applied 3 ops up to 47 merged=0 conflicts=0
+sync 1796021168.292 peers: lost Injoon’s MacBook Pro
+sync 1796021186.101 pushed 1 ops
+sync 1796021186.104 acked 1 ops, last round trip 3.4 ms
+sync 1796021188.408 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796021188.409 peer 8ca70d37: sent 2 ops up to 68
+sync 1796021188.411 peer 8ca70d37: applied 2 ops up to 48 merged=0 conflicts=0
+sync 1796021223.570 peer 8ca70d37: applied 1 ops up to 49 merged=0 conflicts=0
+sync 1796021224.108 received 1 ops lastSeq=49 merged=0 conflicts=0 recovered=0
+sync 1796021234.395 disconnected; retry in 0.8 s
+sync 1796021235.281 disconnected; retry in 1.9 s
+sync 1796021237.268 disconnected; retry in 4.2 s
+sync 1796021237.362 peers: lost Injoon’s MacBook Pro
+sync 1796021241.603 disconnected; retry in 7.6 s
+sync 1796021249.695 disconnected; retry in 15.6 s
+sync 1796021265.316 disconnected; retry in 37.0 s
+sync 1796021306.719 peers: started as db9e1cbd on _bit-peer-test._tcp
+sync 1796021306.731 disconnected; retry in 0.9 s
+sync 1796021307.694 disconnected; retry in 1.9 s
+sync 1796021307.779 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796021307.800 peer 8ca70d37: sent 2 ops up to 70
+sync 1796021309.016 peer 8ca70d37: applied 3 ops up to 51 merged=1 conflicts=1
+sync 1796021309.017 peer 8ca70d37: sent 1 ops up to 73
+sync 1796021309.018 peer 8ca70d37: applied 1 ops up to 52 merged=0 conflicts=0
+sync 1796021309.693 disconnected; retry in 3.7 s
+sync 1796021313.406 disconnected; retry in 7.8 s
+sync 1796021321.696 disconnected; retry in 16.2 s
+sync 1796021338.891 connected since=49
+sync 1796021338.919 received 3 ops lastSeq=52 merged=0 conflicts=0 recovered=0
+sync 1796021338.920 pushed 1 ops
+sync 1796021338.921 acked 1 ops, last round trip 1.3 ms
+sync 1796021350.399 peers: lost Injoon’s MacBook Pro
+sync 1796021350.399 disconnected; retry in 1.0 s
+sync 1796021351.395 disconnected; retry in 1.7 s
+sync 1796021353.132 disconnected; retry in 3.4 s
+sync 1796021356.694 disconnected; retry in 8.0 s
+sync 1796021365.014 disconnected; retry in 16.6 s
+sync 1796021381.993 disconnected; retry in 37.2 s
+sync 1796021403.846 peers: started as db9e1cbd on _bit-peer-test._tcp
+sync 1796021403.964 connected since=53
+sync 1796021404.096 received 2 ops lastSeq=55 merged=1 conflicts=1 recovered=0
+sync 1796021404.101 pushed 1 ops
+sync 1796021404.102 acked 1 ops, last round trip 4.8 ms
+sync 1796021420.975 peers: connected to Injoon’s MacBook Pro (8ca70d37)
+sync 1796021420.980 peer 8ca70d37: sent 4 ops up to 77
+sync 1796021420.984 peer 8ca70d37: applied 4 ops up to 55 merged=0 conflicts=0
+sync 1796021469.259 peer 8ca70d37: sent 2 ops up to 78
+sync 1796021469.847 pushed 1 ops
+sync 1796021469.857 acked 1 ops, last round trip 21.9 ms
+sync 1796021551.321 peer 8ca70d37: sent 3 ops up to 79
+sync 1796021552.107 pushed 1 ops
+sync 1796021552.461 acked 1 ops, last round trip 573.0 ms
+sync 1796021653.003 peer 8ca70d37: sent 1 ops up to 80
+sync 1796021653.600 pushed 1 ops
+sync 1796021653.654 acked 1 ops, last round trip 63.4 ms
+sync 1796021687.115 peer 8ca70d37: sent 3 ops up to 81
+sync 1796021687.724 pushed 1 ops
+sync 1796021687.801 acked 1 ops, last round trip 97.9 ms
+sync 1796021701.350 peer 8ca70d37: sent 3 ops up to 82
+sync 1796021701.946 pushed 1 ops
+sync 1796021701.950 acked 1 ops, last round trip 4.6 ms
+sync 1796021715.688 peer 8ca70d37: applied 3 ops up to 61 merged=0 conflicts=0
+sync 1796021716.207 received 1 ops lastSeq=62 merged=0 conflicts=0 recovered=0
+sync 1796021736.476 peer 8ca70d37: sent 1 ops up to 84
+sync 1796021737.069 pushed 1 ops
+sync 1796021737.074 acked 1 ops, last round trip 5.5 ms
+sync 1796021739.184 peer 8ca70d37: sent 1 ops up to 85
+sync 1796021739.773 pushed 1 ops
+sync 1796021739.775 acked 1 ops, last round trip 2.3 ms
+sync 1796021748.289 peer 8ca70d37: applied 3 ops up to 66 merged=0 conflicts=0
+sync 1796021748.871 received 3 ops lastSeq=67 merged=0 conflicts=0 recovered=0
+sync 1796021755.902 peer 8ca70d37: sent 1 ops up to 89
+sync 1796021756.175 peer 8ca70d37: applied 1 ops up to 67 merged=0 conflicts=0
+sync 1796021756.503 pushed 1 ops
+sync 1796021756.505 acked 1 ops, last round trip 2.0 ms
+sync 1796021799.070 received 2 ops lastSeq=70 merged=0 conflicts=0 recovered=0
+sync 1796021799.330 peer 8ca70d37: sent 2 ops up to 91
+sync 1796021799.334 peer 8ca70d37: applied 2 ops up to 69 merged=0 conflicts=0
+sync 1796021822.877 peer 8ca70d37: sent 1 ops up to 92
+sync 1796021823.301 peer 8ca70d37: applied 1 ops up to 70 merged=0 conflicts=0
+sync 1796021823.464 pushed 1 ops
+sync 1796021823.467 acked 1 ops, last round trip 3.0 ms
+sync 1796021825.325 peer 8ca70d37: sent 1 ops up to 93
+sync 1796021825.596 peer 8ca70d37: applied 1 ops up to 71 merged=0 conflicts=0
+sync 1796021825.864 pushed 1 ops
+sync 1796021825.866 acked 1 ops, last round trip 1.6 ms
+sync 1796021828.029 peer 8ca70d37: sent 1 ops up to 94
+sync 1796021828.300 peer 8ca70d37: applied 1 ops up to 72 merged=0 conflicts=0
+sync 1796021828.578 pushed 1 ops
+sync 1796021828.580 acked 1 ops, last round trip 1.8 ms

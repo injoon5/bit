@@ -31,6 +31,13 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bit-peer._tcp</string>
+		<string>_bit-peer-test._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>bit syncs your notes directly with your Mac when they're near each other.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>dev.ij5.bit.page</string>

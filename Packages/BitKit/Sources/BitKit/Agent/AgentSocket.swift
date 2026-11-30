@@ -217,12 +217,21 @@ public final class AgentSocketServer: @unchecked Sendable {
             if buffer.count > Self.maxLine { close() }
         }
 
+        /// Writes all of `data`. An accepted socket is non-blocking (it inherits the listener's
+        /// flag), so a full buffer waits for room instead of dropping the rest of a long answer.
         static func writeAll(_ fd: Int32, _ data: Data) {
             data.withUnsafeBytes { raw in
                 var offset = 0
                 while offset < raw.count {
                     let n = write(fd, raw.baseAddress! + offset, raw.count - offset)
-                    if n <= 0 { if errno == EINTR { continue }; return }
+                    if n <= 0 {
+                        if errno == EINTR { continue }
+                        if errno == EAGAIN || errno == EWOULDBLOCK {
+                            var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                            if poll(&p, 1, 10_000) > 0, p.revents & Int16(POLLOUT) != 0 { continue }
+                        }
+                        return
+                    }
                     offset += n
                 }
             }

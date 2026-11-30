@@ -226,6 +226,38 @@ import Testing
         #expect(store.outbox().last?.device == "agent-claude-code")
     }
 
+    /// An answer bigger than the socket's buffer (an import's report, a big vault's tree) is
+    /// written whole: accepted sockets are non-blocking (they inherit it from the listener), and a
+    /// write that would block used to drop the rest, so the client waited forever (perf audit:
+    /// `bit import` of 1,000 files never returned).
+    @Test func socketWritesLargeAnswersWhole() async throws {
+        var fds: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        let (writer, reader) = (fds[0], fds[1])
+        _ = fcntl(writer, F_SETFL, fcntl(writer, F_GETFL) | O_NONBLOCK)
+        let big = Data(repeating: 0x61, count: 2 * 1024 * 1024)
+        let sent = Task.detached {
+            AgentSocketServer.Connection.writeAll(writer, big)
+            close(writer)
+        }
+        // The reader starts late, so the writer fills the buffer first.
+        try await Task.sleep(for: .milliseconds(200))
+        let received: Int = await Task.detached {
+            var total = 0
+            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let n = read(reader, &chunk, chunk.count)
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { break }
+                total += n
+            }
+            close(reader)
+            return total
+        }.value
+        await sent.value
+        #expect(received == big.count)
+    }
+
     /// M8-2: an agent's ops say who wrote them and never merge into yours
     /// (or yours into its); seen again from the server, one is ours, not a
     /// remote edit.

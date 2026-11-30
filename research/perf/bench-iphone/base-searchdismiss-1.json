@@ -1,0 +1,41 @@
+{
+  "platform" : "iOS 27.3 iPhone",
+  "searchDismiss" : [
+    {
+      "deactivateCallMs" : 110.59999999999999,
+      "droppedFrames" : 0,
+      "droppedPct" : 0,
+      "expectedMs" : 16.670000000000002,
+      "frames" : 29,
+      "maxMs" : 23.620000000000001,
+      "p50Ms" : 16.670000000000002,
+      "p95Ms" : 16.670000000000002,
+      "p99Ms" : 23.620000000000001,
+      "run" : 1
+    },
+    {
+      "deactivateCallMs" : 1.5,
+      "droppedFrames" : 2,
+      "droppedPct" : 4.7999999999999998,
+      "expectedMs" : 16.670000000000002,
+      "frames" : 40,
+      "maxMs" : 50.390000000000001,
+      "p50Ms" : 16.670000000000002,
+      "p95Ms" : 16.670000000000002,
+      "p99Ms" : 50.390000000000001,
+      "run" : 2
+    },
+    {
+      "deactivateCallMs" : 3.8999999999999999,
+      "droppedFrames" : 0,
+      "droppedPct" : 0,
+      "expectedMs" : 16.670000000000002,
+      "frames" : 40,
+      "maxMs" : 16.670000000000002,
+      "p50Ms" : 16.670000000000002,
+      "p95Ms" : 16.670000000000002,
+      "p99Ms" : 16.670000000000002,
+      "run" : 3
+    }
+  ]
+}

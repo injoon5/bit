@@ -1,0 +1,34 @@
+{
+  "firstSweepDown" : {
+    "afterOpenMs" : 300,
+    "droppedFrames" : 49,
+    "droppedPct" : 16.800000000000001,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 242,
+    "heightChanges" : 12,
+    "heightMax" : 6606,
+    "heightMin" : 6510,
+    "knobMovedBackwardFrames" : 1,
+    "maxHeightJumpPt" : 8,
+    "maxMs" : 21.390000000000001,
+    "p50Ms" : 7.5499999999999998,
+    "p95Ms" : 16.809999999999999,
+    "p99Ms" : 20.329999999999998
+  },
+  "font" : "sfPro",
+  "pageScroll" : {
+    "contentHeight" : 6606,
+    "droppedFrames" : 225,
+    "droppedPct" : 13.4,
+    "expectedMs" : 8.3300000000000001,
+    "frames" : 1452,
+    "maxMs" : 29.859999999999999,
+    "over8msSteps" : 587,
+    "p50Ms" : 7.5499999999999998,
+    "p95Ms" : 16.18,
+    "p99Ms" : 19.530000000000001
+  },
+  "platform" : "iOS 27.3 iPhone",
+  "textKit1Fallbacks" : 0,
+  "textKit2" : true
+}

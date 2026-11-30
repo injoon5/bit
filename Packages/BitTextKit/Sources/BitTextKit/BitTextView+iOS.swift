@@ -213,6 +213,7 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func textDidChange() {
+        if !isResizingImage { deselectImage() }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
@@ -220,6 +221,7 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func selectionDidChange() {
+        if tapHandler.lastTouchWasTap() { deselectImage() }
         defer { lastCaret = selectedRange.location }
         let before = lastCaret
         snapCaret(from: before)
@@ -248,6 +250,7 @@ public final class BitTextView: UITextView {
     }
 
     func layoutOverlays() {
+        layoutImageSelection()
         layoutTitleAccessory(titleAccessory)
         layoutEmbeds()
         layoutTables()
@@ -306,6 +309,10 @@ public final class BitTextView: UITextView {
 
     /// Taps and presses on a table belong to the table; scrolling still passes through.
     override public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === panGestureRecognizer, let handle = imageHandle.superview == nil ? nil : imageHandle,
+           handle.frame.contains(g.location(in: self)) {
+            return false
+        }
         if g.view === self, !(g is UIPanGestureRecognizer),
            tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) })
             || embedViews.contains(where: { $0.frame.contains(g.location(in: self)) }) {
@@ -675,7 +682,12 @@ public final class BitTextView: UITextView {
         }
     }
 
-    fileprivate func handleTap(_ target: EditorEngine.Target) {
+    fileprivate func handleTap(_ target: EditorEngine.Target, at point: CGPoint) {
+        // An image (M7-3): the first tap selects it, a tap on the selected one opens it.
+        if case .attachment(let src) = target, let hit = imageHit(at: point), hit.source == src, selectedImage?.line != hit.line {
+            return selectImage(hit)
+        }
+        deselectImage()
         let wasEditing = isFirstResponder
         guard open(target), case .task = target else { return }
         undoManager?.setActionName("Toggle Task")
@@ -686,6 +698,171 @@ public final class BitTextView: UITextView {
 
     /// One prepared generator for the checkbox tap.
     private static let taskHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    // MARK: - Selected image: width and caption (M7-3)
+
+    /// The image a tap selected: an outline, a corner handle that resizes a
+    /// single image (snapping to 25 / 50 / 75 / 100 % of the column and its own
+    /// width, a light tap on each snap), and its edit menu (Open, Add Caption,
+    /// Reset Size). A tap on it again opens it; a tap elsewhere or an edit lets go.
+    private(set) var selectedImage: ImageHit?
+    private let imageOutline = UIView()
+    private let imageHandle = UIView()
+    private var isResizingImage = false
+    private var resizeStart: CGRect = .zero
+    private var resizeWidth: CGFloat = 0
+    private static let snapHaptic = UIImpactFeedbackGenerator(style: .light)
+    private lazy var imageMenu = UIEditMenuInteraction(delegate: imageMenuDelegate)
+    private let imageMenuDelegate = ImageMenuDelegate()
+
+    private func selectImage(_ hit: ImageHit) {
+        if imageOutline.superview == nil { setUpImageSelection() }
+        selectedImage = hit
+        addSubview(imageOutline)
+        if !hit.inGallery { addSubview(imageHandle) } else { imageHandle.removeFromSuperview() }
+        placeImageSelection(hit.rect)
+        showImageMenu()
+    }
+
+    private func showImageMenu() {
+        guard let hit = selectedImage else { return }
+        imageMenuDelegate.targetRect = hit.rect
+        imageMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: "bit-image", sourcePoint: CGPoint(x: hit.rect.midX, y: hit.rect.minY)))
+    }
+
+    private func deselectImage() {
+        guard selectedImage != nil else { return }
+        selectedImage = nil
+        imageOutline.removeFromSuperview()
+        imageHandle.removeFromSuperview()
+        imageMenu.dismissMenu()
+    }
+
+    private func setUpImageSelection() {
+        imageOutline.isUserInteractionEnabled = false
+        imageOutline.layer.borderColor = tintColor.cgColor
+        imageOutline.layer.borderWidth = 2.5
+        imageOutline.layer.cornerRadius = 10
+        imageOutline.layer.cornerCurve = .continuous
+        // A 44 pt target around a 14 pt knob.
+        imageHandle.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        let knob = UIView(frame: CGRect(x: 15, y: 15, width: 14, height: 14))
+        knob.backgroundColor = tintColor
+        knob.layer.cornerRadius = 7
+        knob.layer.borderColor = UIColor.white.cgColor
+        knob.layer.borderWidth = 2
+        knob.isUserInteractionEnabled = false
+        imageHandle.addSubview(knob)
+        imageHandle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(resizeImage(_:))))
+        let reset = UITapGestureRecognizer(target: self, action: #selector(resetImageSize))
+        reset.numberOfTapsRequired = 2
+        imageHandle.addGestureRecognizer(reset)
+        imageMenuDelegate.owner = self
+        addInteraction(imageMenu)
+    }
+
+    private func placeImageSelection(_ rect: CGRect) {
+        imageOutline.frame = rect.insetBy(dx: -3, dy: -3)
+        imageHandle.center = CGPoint(x: rect.maxX, y: rect.maxY)
+    }
+
+    /// After a layout pass the image may sit elsewhere: follow it by its line.
+    private func layoutImageSelection() {
+        guard let sel = selectedImage, !isResizingImage else { return }
+        guard let hit = allImageHits().first(where: { $0.line == sel.line && $0.source == sel.source }) else { return deselectImage() }
+        selectedImage = hit
+        placeImageSelection(hit.rect)
+    }
+
+    @objc private func resizeImage(_ g: UIPanGestureRecognizer) {
+        guard let hit = selectedImage else { return }
+        switch g.state {
+        case .began:
+            isResizingImage = true
+            resizeStart = hit.rect
+            resizeWidth = hit.rect.width
+            imageMenu.dismissMenu()
+            Self.snapHaptic.prepare()
+        case .changed:
+            let raw = resizeStart.width + g.translation(in: self).x
+            let w = ImageWidth.snap(raw, column: hit.columnWidth, original: hit.naturalWidth)
+            if w != resizeWidth, ImageWidth.snaps(column: hit.columnWidth, original: hit.naturalWidth).contains(w) {
+                Self.snapHaptic.impactOccurred()
+                Self.snapHaptic.prepare()
+            }
+            resizeWidth = w
+            let h = resizeStart.height * w / max(1, resizeStart.width)
+            placeImageSelection(CGRect(x: resizeStart.minX, y: resizeStart.minY, width: w, height: h))
+        case .ended:
+            isResizingImage = false
+            setImageWidthKeepingUndo(hit, width: ImageWidth.stored(resizeWidth, original: hit.naturalWidth, column: hit.columnWidth))
+            showImageMenu()
+        default:
+            isResizingImage = false
+            placeImageSelection(hit.rect)
+        }
+    }
+
+    @objc private func resetImageSize() {
+        guard let hit = selectedImage, hit.width != nil else { return }
+        setImageWidthKeepingUndo(hit, width: nil)
+    }
+
+    /// The model's width edit, through UIKit's `replace` (one undo step that
+    /// keeps the text's earlier steps; `setImageWidth` edits the storage
+    /// directly, which drops them on iPhone). The image stays selected.
+    private func setImageWidthKeepingUndo(_ hit: ImageHit, width: Int?) {
+        guard let edit = EditCommands.setImageWidth(text: engine.storage.string as NSString, document: engine.document, line: hit.line, width: width),
+              let range = textRange(edit.range) else { return placeImageSelection(hit.rect) }
+        let sel = Self.shiftedSelection(selectedRange, afterReplacing: NSRange(location: edit.range.lowerBound, length: edit.range.count),
+                                        withLength: (edit.replacement as NSString).length)
+        let offset = contentOffset
+        isResizingImage = true
+        isApplying = true
+        replace(range, withText: edit.replacement)
+        isApplying = false
+        undoManager?.setActionName(width == nil ? "Reset Image Size" : "Resize Image")
+        selectedRange = sel
+        setContentOffset(offset, animated: false)
+        textDidChange()
+        isResizingImage = false
+        layoutIfNeeded()
+        if let fresh = allImageHits().first(where: { $0.line == hit.line }) {
+            selectedImage = fresh
+            placeImageSelection(fresh.rect)
+        }
+    }
+
+    fileprivate func imageMenuElements() -> [UIMenuElement] {
+        guard let hit = selectedImage else { return [] }
+        var items: [UIMenuElement] = [
+            UIAction(title: "Open") { [weak self] _ in
+                self?.deselectImage()
+                _ = self?.open(.attachment(hit.source))
+            },
+        ]
+        let hasCaption = EditCommands.imageRun(document: engine.document, line: hit.line)?.caption != nil
+        items.append(UIAction(title: hasCaption ? "Edit Caption" : "Add Caption") { [weak self] _ in
+            self?.deselectImage()
+            self?.addCaption(toImageAt: hit.line)
+        })
+        if hit.width != nil, !hit.inGallery {
+            items.append(UIAction(title: "Reset Size") { [weak self] _ in self?.resetImageSize() })
+        }
+        return items
+    }
+
+    private final class ImageMenuDelegate: NSObject, UIEditMenuInteractionDelegate {
+        weak var owner: BitTextView?
+        var targetRect: CGRect = .zero
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                                 suggestedActions: [UIMenuElement]) -> UIMenu? {
+            UIMenu(children: owner?.imageMenuElements() ?? [])
+        }
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+            targetRect
+        }
+    }
 
     // MARK: - Link previews (M7-2)
 
@@ -1060,9 +1237,9 @@ public final class BitTextView: UITextView {
         }
 
         @objc private func tapped() {
-            guard let target = pending else { return }
+            guard let target = pending, let view else { return }
             pending = nil
-            view?.handleTap(target)
+            view.handleTap(target, at: recognizer.location(in: view))
         }
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

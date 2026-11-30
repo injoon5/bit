@@ -106,7 +106,7 @@ final class RevisionSheet: UIViewController, UITextViewDelegate {
         }
         func appendRun(_ run: ParagraphDiff.Run) {
             let attrs = switch run.kind { case .same: plain; case .removed: removed; case .added: added }
-            for line in run.lines { append(line, attrs) }
+            for line in run.lines { append(readable(line), attrs) }
         }
         // The model's folds, walked with the runs they come from (a folded run
         // gives its head lines, the fold, then its tail lines).
@@ -132,6 +132,15 @@ final class RevisionSheet: UIViewController, UITextViewDelegate {
             k += parts
         }
         return out
+    }
+
+    /// The line as written, less what only the app reads: a link's `|p:<id>`
+    /// and an image's `(blob:<sha>)` (`[[Title]]`, `![name]` stay).
+    static func readable(_ line: String) -> String {
+        guard line.contains("|p:") || line.contains("](blob:") else { return line }
+        return line
+            .replacingOccurrences(of: #"\|p:[^\]|]+\]\]"#, with: "]]", options: .regularExpression)
+            .replacingOccurrences(of: #"\]\(blob:[^)]*\)"#, with: "]", options: .regularExpression)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {

@@ -77,7 +77,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     func show(_ pane: SettingsPane, animate: Bool = true) {
         guard let window else { return }
         self.pane = pane
-        UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPaneKey)
+        // A scratch launch (screenshots, checks) doesn't change which pane your Settings opens on.
+        if !LaunchOptions.current.isScratch { UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPaneKey) }
         let host = hosts[pane] ?? {
             let h = NSHostingController(rootView: SettingsPaneView(pane: pane, onEditTemplate: onEditTemplate))
             h.sizingOptions = [.preferredContentSize]

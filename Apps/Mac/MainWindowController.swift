@@ -84,8 +84,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         splitViewController.splitView.autosaveName = "BitSplit"
         window.contentViewController = splitViewController
         window.setContentSize(NSSize(width: 1180, height: 820))
-        if !window.setFrameUsingName("BitMainWindow") { window.center() }
-        window.setFrameAutosaveName(AppDelegate.shared.windows.isEmpty ? "BitMainWindow" : "")
+        if let size = LaunchOptions.current.windowSize, AppDelegate.shared.windows.isEmpty {
+            // A test launch at a set size (screenshots): the saved frame is neither read nor written.
+            window.setContentSize(size)
+            window.center()
+        } else {
+            if !window.setFrameUsingName("BitMainWindow") { window.center() }
+            window.setFrameAutosaveName(AppDelegate.shared.windows.isEmpty ? "BitMainWindow" : "")
+        }
 
         let toolbar = NSToolbar(identifier: "BitMainToolbar")
         toolbar.delegate = self

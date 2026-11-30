@@ -65,6 +65,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitFont ny\|sf` | The editor font (Mac: for pages without their own; iPhone: every editor until its page's settings change); also the `-BitExportPDF` face |
 | `-BitAppearance dark\|light` | Dark or light, whatever the system uses |
 | `-BitBackground YES` | Mac: launches without activating, so checks run while you use the Mac (the typing benchmark uses it) |
+| `-BitWindowSize <w>x<h>` | Mac: the first window's content size, e.g. `760x820`; the saved window frame is neither read nor written (screenshots at a width) |
 | `-BitNoWindow YES` | Mac: no window at launch (what the `bit` tool passes when it starts the app for a write); clicking the Dock icon opens today's note |
 | `-BitCollectionKind table\|list\|gallery\|calendar` | The view every collection shows |
 | `-BitCollectionGroup <property>` | iPhone `collection` bench: the view is grouped by that column (left out: not grouped) |

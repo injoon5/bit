@@ -90,6 +90,16 @@ final class PageChildrenView: NSView {
         if fittingHeight != before { onHeightChange?() }
     }
 
+    /// What shows, for the launch checks: "Title (count)" per row, indented by depth.
+    var report: String {
+        shown.isEmpty ? "none" : shown.map { String(repeating: "  ", count: $0.depth) + $0.summary.displayTitle + ($0.count > 0 ? " (\($0.count))" : "") }
+            .joined(separator: ", ") + " frame=\(frame.integral)"
+    }
+
+    func expandFirst() {
+        if let id = shown.first(where: \.expandable)?.summary.id { toggle(id) }
+    }
+
     private func toggle(_ id: String) {
         if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
         rebuild()

@@ -196,6 +196,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.scrollRangeToVisible(textView.selectedRange())
     }
 
+    /// The subpage rows as shown (`-BitShow subpages`).
+    var subpagesReport: String { subpages.report }
+    func expandFirstSubpage() { subpages.expandFirst() }
+
     func focusEnd() {
         view.window?.makeFirstResponder(textView)
         let end = (textView.string as NSString).length

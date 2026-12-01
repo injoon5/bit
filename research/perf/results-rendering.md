@@ -12,37 +12,32 @@ where that matters, the proof is the logged geometry instead.
 | Step | State | Commit |
 |---|---|---|
 | Checks (`-BitShow reveal`, `embedswitch`, `blockheights`) | Done | `5a6380e` |
-| B, embed height | **Done, proven on the Mac.** Built for iPhone, not run there (the Simulator was perf-b's all night) | `907e6c6` |
+| B, embed height | **Done, proven on the Mac and the iPhone** | `907e6c6` |
 | A, image reveal | **Done, proven on the Mac** (the bug is Mac-only). Cause found; it is not the audit's | `e2d672e` |
-| C, redraw without restyle | **Done on the Mac.** The iPhone keeps restyling (no redraw path verified there yet) | `7b39598` |
-| D, overlays in the same pass | **Done on the Mac** for placement. Views for blocks outside the viewport still exist; the iPhone keeps the next-turn placement | `1a313c9` |
-| E, one owner for block geometry | **Done, proven on the Mac**; the shared part runs on the iPhone unseen. Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
+| C, redraw without restyle | **Done on both** (the iPhone: `fable-2`) | `7b39598`, iPhone below |
+| D, overlays in the same pass | **Done on both** for placement (the iPhone: `fable-2`). Views for blocks outside the viewport still exist | `1a313c9`, iPhone below |
+| E, one owner for block geometry | **Done, proven on the Mac and the iPhone.** Heights still come from the paragraph style (the margin route is F's) | `8b68dec` |
 | H, Nanum next to New York | **Done: perf-a's choice stands**, by measurement. No code change beyond its commit | `65de258` (perf-a's), `850c6b0` (the measurement) |
-| G, layout stays exact after edits | **Done, proven on the Mac**; shared code, unseen on the iPhone | `1e72c0a` |
-| F, the caret on an image keeps the image | **Done on the Mac** for images, galleries and file chips. Off on the iPhone until it is seen there. Formulas and "images as layers" not done | `dbc9cd5` |
+| G, layout stays exact after edits | **Done, proven on the Mac and the iPhone** | `1e72c0a` |
+| F, the caret on an image keeps the image | **Done on both** for images, galleries and file chips (the iPhone: `fable-2`). Formulas and "images as layers" not done | `dbc9cd5`, iPhone below |
 
 ## What is left
 
-**Nothing here has run on an iPhone.** The Simulator was held by other agents the whole night. Every commit
-builds for it, and what the iPhone runs differs by step:
+**The iPhone half is done** (branch `fable-2`): B, E and G verified there, C, D and F made and proven there. It is
+the section "The iPhone half" at the end of this file.
 
-| Step | What the iPhone runs now | To verify there |
-|---|---|---|
-| B | The fix (measure on every pass, the width read when measuring) | Rotate with a gallery embed; switch an embed's view |
-| A | Nothing (a Mac-only bug) | Nothing |
-| C | The time-based fade and the caret-move skip; a decode still restyles, as before | Find the call that redraws a fragment's view without a layout, then return true from `redrawFragments` |
-| D | The next-turn placement, as before | Place overlays in `layoutSubviews` after `super`; watch for a layout loop |
-| E | All of it (the block record, block numbers, views paired by number, frames from the line) | A table edited while a table is added above; an embed switched; image taps, the resize handle, Quick Look's zoom |
-| G | All of it | A sync merge on a long page, then scroll |
-| H | perf-a's mapping | Body, bold and a title in Korean and English, light and dark |
-| F | Off (`keepsRevealedBlocks` false) | Turn it on; the caret on an image's line, the selection handles, a gallery |
-
-**Not seen in a real window.** Every capture is an in-app snapshot (the print path), and that path can't show
-bug 2 at all. Screen Time shielded the window until 07:00; at 07:02 `tools/shot.sh` found no window on screen for
-either build, because the Mac's screen was locked. So A's proof is the logged geometry of AppKit's own views, run
-side by side at 07:02 on the editor before the fixes (built from `5a6380e` in a scratch worktree) and on the head:
-content view 576 under a 790 pt text view with 4 paragraphs clipped, against none clipped. One look at the unlocked
-screen is owed: `-BitShow reveal:small`, then `tools/shot.sh <pid> out.png`.
+**Seen in a real window now** (2026-12-01, 08:28, the screen unlocked; `tools/shot.sh` on the scratch build's own
+window, `fable-2`). The night's captures were all in-app snapshots (the print path), which can't show bug 2, because
+Screen Time shielded the window and then the screen was locked.
+- `captures/reveal-small-window.png`: after `-BitShow reveal:small` (the caret onto the image and away again, on a
+  page shorter than the window), everything under the image is drawn: the gallery's line, the gallery, the text
+  after it. Before A that part of the window was blank.
+- `captures/embed-switch-window.png`: after `-BitShow embedswitch` (14 steps), the gallery's two rows end above
+  "Between the two." and the table sits under it.
+- **One thing only the real window showed, not fixed:** a red dot at the left edge under the first embed, where its
+  hidden text ends (it reads as a spelling mark on zero-width text). Clearing the embed's spelling marks on every
+  overlay pass, as tables do for their pipes, did not remove it (tried and taken out again), and the system's
+  results are already filtered to prose. The cause isn't found; it wants a look with the design review.
 
 **The older self-checks give the same output before and after** (the same two builds): the table self-test
 (`-BitShow tabletest`: a cell edit and Tab, undo, sort, insert row, Tab past the end, ⌘↩, ⌥⌘→), line for line, and
@@ -533,3 +528,129 @@ What does apply:
 **What doesn't change.** A, B, D, E, F, G and H. Paper's editor never has to keep a view and a line in step, so it
 has no answer to the family this track exists for. The `topMargin` / `bottomMargin` idea for fragments that own
 their height is still mine to test; nothing in these pages speaks to it.
+
+## The iPhone half
+
+Branch `fable-2`, 2026-12-01, on the iPhone 17 Simulator (iOS 27.3), Release, scratch stores. The Mac's checks have
+iPhone counterparts now (`Apps/iOS/LaunchHooks+Render.swift`, the same `-BitShow` names, no gestures; they log to
+stderr and to `tmp/bitcheck.log` in the app's container). `-BitRenderBefore YES` runs the same build with C, D and F
+as they were, so every "before" below is the same binary, minutes apart.
+
+### How UIKit shows the text (`-BitShow surfaces`)
+
+- **The views.** The text view holds a `_UITextContainerView`, that holds a `_UITextLayoutCanvasView`, and that holds
+  one `_UITextLayoutFragmentView` per fragment in the viewport. The same shape as AppKit's.
+- **Who lays the viewport out.** Never the text view's own `layoutSubviews`. A scroll's viewport layout runs in the
+  canvas view's `layoutSubviews`, which comes after the text view's. An edit's runs at once, inside the edit, before
+  any layout pass.
+- **What draws one fragment again** (the single image's fragment, counting draws and layouts):
+
+| Asked with | Fragments drawn | Viewport laid out |
+|---|---|---|
+| `setNeedsDisplay` on the text view | all 3 with attachments | no |
+| `invalidateRenderingAttributes(for:)` | none | no |
+| `setNeedsDisplay` on the fragment's own view | that one | no |
+| `setNeedsDisplay` on that view's layer | that one | no |
+| `invalidateLayout(for:)` | all 3 | yes |
+
+So the iPhone has what the Mac lacks, a public call that draws without laying out (`setNeedsDisplay` on the text
+view), but it draws every fragment on screen. The fragment's own view draws just the one. Rendering attributes
+don't redraw here either.
+
+### B, E and G hold there
+
+| Check | Result |
+|---|---|
+| `embedswitch` (B): two embeds, the first through gallery, list, table, calendar and back, undo, redo, then the editor at 300 pt and back | 13 of 13 steps: each view as tall as it needs, the text under it below it. At 300 pt the list needs 554 pt (452 at full width) and gets it |
+| `blockviews` (E): a table and an embed typed in above an embed, a table and an embed, then removed | The three earlier blocks kept their very views, each as tall as its line, both ways. A view switch makes a new view on the iPhone (one per kind); the other two kept theirs |
+| `layoutrepair` (G), the 20,000-word note, a change touching a line near the top and one near the end | With the repair: 75,359 pt, 61,935 right after, 75,359 again 2.5 s later, **0** height changes scrolling to the end. Without (`layoutrepair:off`): it stays 61,935, and the scroll has **175** height changes, the largest 17,859 pt |
+
+Nothing needed changing for these three.
+
+### C on the iPhone: an image that arrives is drawn again, not restyled
+
+`redrawFragments` is one function for both platforms now (`BitTextView+Shared.swift`). Each platform only finds its
+fragment views (`fragmentViews(showing:)`): on the iPhone by the class's name (`_UIText…Fragment…`) and by where
+they are, as on the Mac. If none is found, the engine restyles, as before.
+
+| `-BitShow decode -BitDelayImages 1.5` (four images arriving late and fading in) | Before | After |
+|---|---|---|
+| Restyles | 70 | **0** |
+| Viewport layouts | 21 | **0** |
+| Image fragments drawn | 63 | 37 (the fades' frames) |
+| Still fading, or still a skeleton, a second later | 0 | 0 |
+| 200 caret moves through plain text: restyles | 0 | 0 |
+| `decode:scroll`: a photo that arrives off screen, restyles | 38 | **0**; none on screen stale when scrolled back |
+
+### D on the iPhone: the views over the text move with their lines
+
+The Mac's hook (place the views when the text view's layout pass ends) works for an edit on the iPhone too,
+because the edit has laid the viewport out by then. It is not run on a scroll: a scroll lays the viewport out on
+every step and moves nothing against the text, and the first version, which placed the views on every pass, made
+each scroll step of a page with two embeds slower (p50 1.9 to 3.8 ms in the first bench round). Now the pass
+places them only after something that can move a line: an edit, a restyle, a new width, the idle layout finishing.
+
+| `-BitShow overlaylag`: a table and an embed under the edit | Before: off their lines in the frame that shows the edit | After |
+|---|---|---|
+| A new line above | 15 pt, 15 pt | 0, 0 |
+| A second one | 15, 15 | 0, 0 |
+| Both deleted | 30, 30 | 0, 0 |
+| Layout passes for the three edits; in a second at rest | 5; 0 | 5; 0 |
+
+A turn later they were on their lines in every case, before and after.
+
+### F on the iPhone: the caret on an image's line keeps the image
+
+One line (`keepsRevealedBlocks`). `-BitShow reveal`, the caret set on the single image's line while editing:
+
+| | Before | After |
+|---|---|---|
+| The image | gone | drawn under its source, at its size |
+| The page | 734 to 546 pt (188 shorter) | 734 to 803 pt (69 taller: the source's three lines) |
+| The caret | on the source's last line | the same line, 8 pt above the image |
+| The image at 200 pt (`reveal:small`) | | 626 to 695 pt |
+| The caret away again | back to 734 | back to 734, the image where it was |
+
+Seen in the Simulator (`captures/reveal-iphone-source-kept.png`): the source in three lines, the caret after it, the
+image under it. A tap on the image there selects it: the outline and the resize handle sit on it and the menu
+(Open, Add Caption) comes up, so taps, the handle and the viewer read the same record as on the Mac.
+
+### Benches, the same build with and without C, D and F
+
+Three rounds, the two modes alternated (`-BitRenderBefore YES` and without), launched through agent-device,
+holding `bench`. Step work is the main thread's time per 24 pt scroll step; compare it with 8.33 ms.
+
+| | Before | With C, D and F |
+|---|---|---|
+| Photos (48 images), scroll: p50 / p99, steps over 8.33 ms of 1,476 | 6.9–7.3 / 16.7–20.7 ms, 496–580 | 7.1–7.3 / 19.0–21.4 ms, 510–584 |
+| Photos, first scroll (0.3 s after opening): p50 / p99, steps over | 6.9–7.4 / 17.3–20.1 ms, 498–594 | 7.0–7.3 / 17.5–21.0 ms, 510–587 |
+| Photos, first downward sweep: height changes | 0 | 0 |
+| Big embeds (two embeds of a 500-row collection), scroll: p50 / p99 (36 steps) | 6.9–7.4 / 26–46 ms | 6.6–7.4 / 28–35 ms |
+| The 20,000-word note, scroll: p50 / p99, steps over of 18,660 (one run each) | 8.9 / 24.1 ms, 10,435 | 9.2 / 25.1 ms, 11,052 |
+| Opening the sample page: the first editor's first frame, the second's | 122–176, 67–96 ms | 138–198, 88–101 ms |
+| Opening Photos | 280–310, 100–105 ms | 249–275, 100–109 ms |
+| Opening Big embeds | 228–242, 145–170 ms | 242–252, 136–155 ms |
+| Journal (366 days): first layout / first frame | 103–135 / 149–203 ms | 110–126 / 166–189 ms |
+| Journal, step work: p50 / p99, steps over | 0.15 / 5.7–5.8 ms, 2 | 0.15 / 5.6–5.7 ms, 0–2 |
+| Journal, display-link sweep: frames dropped | 162–179 | 142–171 |
+
+- **Scrolling and the journal are the same** within the spread of the rounds. Nothing in C, D or F runs on a scroll
+  step of a page whose images have arrived.
+- **The image page's first sweep has no height changes in either mode** here (the audit's baseline saw 0–12). On the
+  iPhone the restyles an arrival caused are the measure: 70 to 0.
+- **The long note differs by the order of the runs, not by the mode.** "Before" first: 8.9 against 9.2 ms. "After"
+  first: 9.4 against 9.7 ms. Whichever runs second is about 0.3 ms slower. Its scroll step runs the same code in
+  both modes (no images, no blocks).
+- **Opening Big embeds: the first editor's first frame was about 12 ms later** in each of the three rounds. D gave
+  the two embeds their frames in the pass before the page's first frame, so their rows were laid out before it
+  instead of a turn after it. Fixed in `4b51c38`: the in-pass placement waits until a page's first overlay pass has
+  run. Three more rounds on that build: first frame 221–269 ms before, 234–252 with the changes; second open 151–169
+  against 138–167; the page's scroll p50 6.1–7.2 against 1.7–5.2 ms. `overlaylag` and every other check still pass.
+
+### Found on the way, not changed
+
+- **An editor asks for every image at two sizes as it opens**: styled once at the default column width before the
+  view has its own, then again at the real width. Five photos made ten loads. The first set is wasted work on every
+  open of a page with images. It belongs to the image pipeline item on the Opus list.
+- **`-BitDelayImages` on the Simulator**: ten late loads held every thread of the concurrency pool, and no task's
+  wait came back until they had arrived (the Mac's note, sooner). The iPhone's `decode:scroll` uses two photos.

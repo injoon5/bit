@@ -68,6 +68,8 @@ public final class BitTextView: UITextView {
         self.engine = engine
         super.init(frame: .zero, textContainer: container)
         wireEngine()
+        // The caret on an image's line shows its source and keeps the image, under it.
+        engine.keepsRevealedBlocks = !Self.rendersAsBefore
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
@@ -123,16 +125,43 @@ public final class BitTextView: UITextView {
     }
 
     override public func layoutSubviews() {
+        isInLayoutPass = true
         super.layoutSubviews()
+        isInLayoutPass = false
+        layoutPasses += 1
         let w = columnWidth
         if w > 0, abs(engine.containerWidth - w) > 0.5 { columnWidthDidChange(w) }
+        // The views over the text go to their lines in the pass that moved the lines (as on
+        // the Mac): frames only, nothing measured or restyled inside a layout pass. Only after
+        // something that can move a line (an edit, a restyle, a new width): a scroll lays the
+        // viewport out on every step and moves nothing against the text, so it doesn't pay for
+        // this. And not while a page is opening: its views get their first frames in the full
+        // pass, a turn after the first frame, so the first frame doesn't wait for them to lay
+        // their rows out (12 ms on a page with two embeds).
+        if linesMayHaveMoved, overlaysSettled, overlayLayoutPending, !Self.rendersAsBefore {
+            linesMayHaveMoved = false
+            placeOverlays()
+        }
     }
+
+    /// Set by what can move lines; the next layout pass places the views over the text.
+    var linesMayHaveMoved = false
+    /// Whether the full overlay pass has run since the text was loaded.
+    private var overlaysSettled = false
+
+    private var isInLayoutPass = false
+    /// How often the view was laid out and how often its viewport was (checks).
+    @_spi(Checks) public private(set) var layoutPasses = 0
+    @_spi(Checks) public private(set) var viewportLayouts = 0
+    /// Called at the end of every viewport layout, with whether it ran inside this view's own layout pass (checks).
+    @_spi(Checks) public var onViewportLayout: ((Bool) -> Void)?
 
     // MARK: - Text
 
     /// Replaces the whole text (opening a page) and goes to the top. Clears undo.
     public func load(_ text: String) {
         isLoading = true
+        overlaysSettled = false
         closeCompletion()
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
@@ -214,6 +243,7 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func textDidChange() {
+        linesMayHaveMoved = true
         if !isResizingImage { deselectImage() }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
@@ -237,6 +267,9 @@ public final class BitTextView: UITextView {
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        viewportLayouts += 1
+        onViewportLayout?(isInLayoutPass)
+        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 
@@ -251,10 +284,22 @@ public final class BitTextView: UITextView {
     }
 
     func layoutOverlays() {
+        linesMayHaveMoved = false
+        overlaysSettled = true
         layoutImageSelection()
         layoutTitleAccessory(titleAccessory)
         layoutEmbeds()
         layoutTables()
+    }
+
+    /// Moves the views that exist to their lines, as the lines are now. No view is made,
+    /// measured or updated here (it runs inside a layout pass); a view whose block isn't the
+    /// one it was paired with is left for the full pass.
+    private func placeOverlays() {
+        layoutImageSelection()
+        layoutTitleAccessory(titleAccessory)
+        placeEmbeds()
+        placeTables()
     }
 
     // MARK: - Tables (D8)
@@ -289,8 +334,7 @@ public final class BitTextView: UITextView {
         for old in tableGrids where !grids.contains(where: { $0 === old }) { old.removeFromSuperview() }
         tableGrids = grids
         tableGridIDs = ids
-        for (n, block) in tables.enumerated() {
-            let grid = grids[n]
+        for grid in grids {
             grid.onChange = { [weak self, weak grid] t in
                 guard let self, let grid, let n = self.tableGrids.firstIndex(where: { $0 === grid }) else { return }
                 self.replaceTable(at: n, with: t)
@@ -312,12 +356,20 @@ public final class BitTextView: UITextView {
                     self.replaceTable(at: n, with: t)
                 }
             }
+            grid.margins = (textContainerInset.left, textContainerInset.right)
+        }
+        placeTables()
+    }
+
+    private func placeTables() {
+        let tables = engine.tables
+        guard !tables.isEmpty, textLayoutManager != nil, tableGrids.count == tables.count else { return }
+        for (n, block) in tables.enumerated() where tableGridIDs[n] != nil && tableGridIDs[n] == engine.blockID(at: block.range.lowerBound) {
             // As tall as the line it sits on, read from the line.
             guard let f = fragmentFrame(at: block.range.lowerBound) else { continue }
             let height = engine.reservedHeight(at: block.range.lowerBound) ?? engine.theme.tableHeight(rows: block.table.rows.count)
             let frame = CGRect(x: 0, y: textContainerInset.top + f.minY, width: bounds.width, height: height)
-            if grid.frame != frame { grid.frame = frame }
-            grid.margins = (textContainerInset.left, textContainerInset.right)
+            if tableGrids[n].frame != frame { tableGrids[n].frame = frame }
         }
     }
 
@@ -423,9 +475,13 @@ public final class BitTextView: UITextView {
 
     private func layoutEmbeds() {
         syncEmbeds()
+        placeEmbeds()
+    }
+
+    private func placeEmbeds() {
         let blocks = engine.embeds
-        guard !blocks.isEmpty, textLayoutManager != nil else { return }
-        for (n, block) in blocks.enumerated() where n < embedViews.count {
+        guard !blocks.isEmpty, textLayoutManager != nil, embedViews.count == blocks.count else { return }
+        for (n, block) in blocks.enumerated() where embedViewIDs[n] != nil && embedViewIDs[n] == engine.blockID(at: block.range.lowerBound) {
             // Edge to edge; the view lines its content up with the text itself.
             guard let frame = embedFrame(block, x: 0, width: bounds.width) else { continue }
             if embedViews[n].frame != frame { embedViews[n].frame = frame }
@@ -1225,6 +1281,7 @@ public final class BitTextView: UITextView {
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         composing = true
+        linesMayHaveMoved = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
         markedTextDidChange()
     }
@@ -1270,10 +1327,40 @@ public final class BitTextView: UITextView {
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
 
-    /// Draws these lines' fragments again without laying them out. Not yet on iPhone: UIKit
-    /// keeps each fragment in a view of its own too, but which call makes one draw again
-    /// hasn't been verified there, so the engine restyles instead (as it always did).
-    func redrawFragments(in range: Range<Int>) -> Bool { false }
+    /// Images that arrived while their lines were outside the viewport: their fragments
+    /// draw again when they come into it.
+    var staleSources: Set<String> = []
+
+    /// UIKit's views for the fragment with this layout frame (container coordinates), for
+    /// `redrawFragments(in:)`. UIKit shows each fragment in a view of its own too, inside
+    /// views it adds to the text view; they are found by their class's name and by where
+    /// they are (centered on the fragment: its frame plus the room it may draw over). If
+    /// UIKit ever shows fragments another way, none is found and the engine restyles instead.
+    func fragmentViews(showing frame: CGRect) -> [UIView] {
+        let rect = frame.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+        var out: [UIView] = []
+        func search(_ parent: UIView, depth: Int) {
+            for view in parent.subviews {
+                let name = NSStringFromClass(type(of: view))
+                guard name.hasPrefix("_UIText") else { continue }
+                if name.contains("Fragment") {
+                    let f = view.convert(view.bounds, to: self)
+                    if f.minY <= rect.minY + 0.5, f.maxY >= rect.maxY - 0.5, abs(f.midY - rect.midY) < 1 { out.append(view) }
+                } else if depth < 3 {
+                    search(view, depth: depth + 1)
+                }
+            }
+        }
+        search(self, depth: 0)
+        return out
+    }
+
+    func markForRedraw(_ view: UIView) { view.setNeedsDisplay() }
+
+    /// UIKit's views for the fragment of the line that starts at `location` (checks).
+    @_spi(Checks) public func checkFragmentViews(at location: Int) -> [UIView] {
+        fragmentFrame(at: location).map { fragmentViews(showing: $0) } ?? []
+    }
 
     /// With no text, the caret takes the view's own font: give it the title's.
     func matchEmptyCaret(_ attributes: [NSAttributedString.Key: Any]) {

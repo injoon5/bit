@@ -264,9 +264,12 @@ final class EditorViewController: UIViewController {
         configureDayBar(page)
     }
 
-    /// A daily note steps through days from the bottom toolbar (previous,
-    /// Today, next), so the navigation bar keeps two trailing items like
-    /// every page (B1: at most three).
+    /// A daily note steps through days from the bottom toolbar, so the
+    /// navigation bar keeps two trailing items like every page (B1: at most
+    /// three). The arrows sit together at the trailing edge in one glass group
+    /// (the owner's note: both on the right), Today before them as its own
+    /// pill on another day; the leading side stays empty, and the arrows don't
+    /// move when Today shows or hides.
     private func configureDayBar(_ page: Page) {
         guard let date = page.dailyDate else {
             toolbarItems = nil
@@ -285,7 +288,8 @@ final class EditorViewController: UIViewController {
             self?.openDay(today, replace: true)
         })
         todayItem.isHidden = date == today
-        toolbarItems = [prev, .flexibleSpace(), todayItem, .flexibleSpace(), next]
+        // A fixed space splits the bar's glass: Today alone, then previous and next sharing one.
+        toolbarItems = [.flexibleSpace(), todayItem, .fixedSpace(0), prev, next]
         if view.window != nil { navigationController?.setToolbarHidden(false, animated: false) }
     }
 

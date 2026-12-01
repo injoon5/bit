@@ -112,7 +112,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             f.focusRingType = .none
             f.lineBreakMode = .byTruncatingTail
             f.cell?.usesSingleLineMode = true
-            f.cell?.isScrollable = true
+            // Not scrollable, so a long value ends in "…" at rest (S-33); a single-line
+            // field still scrolls its text while it's being edited.
+            f.cell?.isScrollable = false
             f.placeholderString = ""
             f.delegate = self
             return f

@@ -92,7 +92,12 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.register(CardCell.self, forCellWithReuseIdentifier: CardCell.id)
         collectionView.register(CalendarMonthCell.self, forCellWithReuseIdentifier: CalendarMonthCell.id)
         collectionView.register(GroupHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: GroupHeaderView.id)
+        // The table layout's supplementary kinds, once (S-26: they were registered on every prepare).
+        collectionView.register(TableHeaderRow.self, forSupplementaryViewOfKind: TableGridLayout.header, withReuseIdentifier: TableHeaderRow.id)
+        collectionView.register(GroupHeaderView.self, forSupplementaryViewOfKind: TableGridLayout.groupHeader, withReuseIdentifier: GroupHeaderView.id)
         tableLayout.owner = self
+        // The fades are layers in the background color: resolved again when light and dark switch (S-27).
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.updateFades() }
         tabs.addAction(UIAction { [weak self] _ in
             guard let self, self.tabs.selectedSegmentIndex >= 0, self.tabs.selectedSegmentIndex < self.tabIds.count else { return }
             let id = self.tabIds[self.tabs.selectedSegmentIndex]
@@ -204,7 +209,7 @@ final class CollectionViewController: UICollectionViewController {
         let showsBar = textView.isFirstResponder && keyboardOverlap > 120
         let barSpace: CGFloat = showsBar ? FormattingBar.height + 4 : 0
         // The toolbar's inset is the system's; the keyboard's covers it.
-        collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace
+        collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace + calendarBottom
         setBarVisible(showsBar)
         DispatchQueue.main.async { self.revealCaret() }
     }
@@ -215,6 +220,10 @@ final class CollectionViewController: UICollectionViewController {
         guard !caret.isNull, !caret.isInfinite else { return }
         collectionView.scrollRectToVisible(collectionView.convert(caret, from: textView).insetBy(dx: 0, dy: -16), animated: true)
     }
+
+    /// The calendar's day rows and New Page end 12 pt clear of the floating
+    /// toolbar (whose height the safe area already holds; D-28).
+    private var calendarBottom: CGFloat { current.kind == .calendar ? 12 : 0 }
 
     private func setBarVisible(_ show: Bool) {
         if show && !barHost.isMade {
@@ -267,6 +276,7 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
         if layoutKind != current.kind {
             layoutKind = current.kind
+            if keyboardOverlap == 0 { collectionView.contentInset.bottom = calendarBottom }
             collectionView.setCollectionViewLayout(layout(for: current.kind), animated: false)
             // A new view starts at its left edge (the list/gallery left a stale sideways offset).
             collectionView.contentOffset.x = -collectionView.adjustedContentInset.left
@@ -733,11 +743,6 @@ final class CollectionViewController: UICollectionViewController {
         }
     }
 
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        updateFades()
-    }
-
     private func updateFades() {
         guard let cv = collectionView else { return }
         let b = cv.bounds
@@ -875,6 +880,8 @@ final class CollectionViewController: UICollectionViewController {
             return v
         }
         let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: TableHeaderRow.id, for: ip) as! TableHeaderRow
+        // Opaque: pinned under the tabs, the rows scroll under it.
+        v.backgroundColor = .systemBackground
         v.configure(columns: columns, widths: tableLayout.widths, sort: current.sort,
                     onTap: { [weak self] key in self?.headerTapped(key) }, menu: { [weak self] key in self?.headerMenu(key) })
         return v
@@ -898,6 +905,7 @@ extension CollectionViewController: CollectionTableOwner {
     var tableColumns: [PropDef] { columns }
     var sectionRowCounts: [Int] { sections.map(\.shown.count) }
     var collectionContext: CollectionContext? { snap?.context }
+    var columnHeaderPin: CGFloat { Self.tabBarHeight }
 
     func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void) { CollectionSupport.ask(prompt, from: self, done: done) }
 
@@ -919,6 +927,9 @@ extension CollectionViewController: CollectionTableOwner {
     var sectionRowCounts: [Int] { get }
     /// Whether each section has a group header row.
     var isGrouped: Bool { get }
+    /// How far under the top of the visible area the column header pins
+    /// once scrolled past: the view tabs' height (S-21).
+    var columnHeaderPin: CGFloat { get }
 }
 
 // MARK: - Table layout
@@ -950,11 +961,34 @@ final class TableGridLayout: UICollectionViewLayout {
     /// Where the column header starts (the fades cover from here down).
     var rowsTop: CGFloat { headerHeight }
 
+    /// A vertical scroll moves only the pinned column header (S-21): its
+    /// invalidation says so, and `prepare` then places that one view.
+    private final class Context: UICollectionViewLayoutInvalidationContext {
+        var pinOnly = false
+    }
+    override class var invalidationContextClass: AnyClass { Context.self }
+    private var needsPrepare = true
+
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        if (context as? Context)?.pinOnly != true { needsPrepare = true }
+        super.invalidateLayout(with: context)
+    }
+
+    /// The column header's y: at its place under the count, or pinned under
+    /// the view tabs once that has scrolled past.
+    private func columnHeaderY(offset: CGFloat) -> CGFloat {
+        guard let cv = collectionView else { return headerHeight }
+        return max(headerHeight, offset + cv.safeAreaInsets.top + (owner?.columnHeaderPin ?? 0))
+    }
+
     override func prepare() {
         super.prepare()
         guard let cv = collectionView, let owner else { return }
-        collectionView?.register(TableHeaderRow.self, forSupplementaryViewOfKind: Self.header, withReuseIdentifier: TableHeaderRow.id)
-        collectionView?.register(GroupHeaderView.self, forSupplementaryViewOfKind: Self.groupHeader, withReuseIdentifier: GroupHeaderView.id)
+        guard needsPrepare else {
+            columnHeader?.frame.origin.y = columnHeaderY(offset: cv.contentOffset.y)
+            return
+        }
+        needsPrepare = false
         // Fill the screen when the columns are narrower than it.
         widths = CollectionCells.tableWidths(owner.tableColumns, available: cv.bounds.width - 2 * margin)
         let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
@@ -963,7 +997,9 @@ final class TableGridLayout: UICollectionViewLayout {
         header.zIndex = 2
         top = header
         let columns = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.header, with: IndexPath(item: 0, section: 1))
-        columns.frame = CGRect(x: margin, y: headerHeight, width: tableWidth, height: rowHeight)
+        columns.frame = CGRect(x: margin, y: columnHeaderY(offset: cv.contentOffset.y), width: tableWidth, height: rowHeight)
+        // Over the rows and the group headers that scroll under it.
+        columns.zIndex = 5
         columnHeader = columns
         items = []
         cells = [:]
@@ -1024,7 +1060,19 @@ final class TableGridLayout: UICollectionViewLayout {
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         guard let cv = collectionView else { return false }
-        return newBounds.width != cv.bounds.width || newBounds.minX != cv.bounds.minX
+        if newBounds.width != cv.bounds.width || newBounds.minX != cv.bounds.minX { return true }
+        // Vertically: only while the column header is (or was) pinned.
+        guard let columnHeader else { return false }
+        return abs(columnHeaderY(offset: newBounds.minY) - columnHeader.frame.minY) > 0.01
+    }
+
+    override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forBoundsChange: newBounds)
+        guard let cv = collectionView, let c = context as? Context,
+              newBounds.width == cv.bounds.width, newBounds.minX == cv.bounds.minX else { return context }
+        c.pinOnly = true
+        c.invalidateSupplementaryElements(ofKind: Self.header, at: [IndexPath(item: 0, section: 1)])
+        return c
     }
 }
 

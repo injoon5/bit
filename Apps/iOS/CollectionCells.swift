@@ -263,8 +263,8 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             let b = v as! UIButton
             let text = CollectionSupport.text(value)
             var c = UIButton.Configuration.plain()
-            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: max(20, b.bounds.width)) {
-                c.image = pills          // tags as pills (your note)
+            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], font: .systemFont(ofSize: 16), maxWidth: max(20, b.bounds.width)) {
+                c.image = pills          // tags as pills (D-24)
             } else {
                 c.title = text.isEmpty ? "—" : text
             }
@@ -294,12 +294,14 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             b.accessibilityLabel = "\(def.name), \(text.isEmpty ? "empty" : text)"
         case .date:
             var c = UIButton.Configuration.plain()
-            c.title = value?.display.isEmpty == false ? value!.display : "—"
+            // In words ("Oct 2"); the date sheet edits the ISO date (D-26).
+            let iso = value?.display ?? ""
+            c.title = iso.isEmpty ? "—" : ValueDates.words(iso)
             c.baseForegroundColor = value?.isEmpty == false ? .label : .tertiaryLabel
             c.titleLineBreakMode = .byTruncatingTail
             c.contentInsets = .zero
             (v as? UIButton)?.configuration = c
-            v.accessibilityLabel = "\(def.name), \(value?.display ?? "empty")"
+            v.accessibilityLabel = "\(def.name), \(iso.isEmpty ? "empty" : ValueDates.words(iso))"
         default:
             let f = v as! UITextField
             if !f.isFirstResponder { f.text = value?.formatted ?? "" }

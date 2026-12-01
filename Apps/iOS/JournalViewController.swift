@@ -329,6 +329,10 @@ final class JournalDayCell: UICollectionViewCell {
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward",
                                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)))
     private let rule = UIView()
+    /// Today, while it has no text (D-31): a prompt on its first line, over the
+    /// text (touches go through to it), gone with the first character or the
+    /// first composing keystroke. Other blank days show nothing.
+    private let prompt = UILabel()
     private var fontKey: String?
     var showsRule = true { didSet { rule.isHidden = !showsRule } }
 
@@ -364,9 +368,17 @@ final class JournalDayCell: UICollectionViewCell {
         chevron.tintColor = .tertiaryLabel
         chevron.isUserInteractionEnabled = false
         textView.addSubview(chevron)
+        prompt.text = "Write about today"
+        prompt.textColor = .tertiaryLabel
+        prompt.isUserInteractionEnabled = false
+        prompt.isHidden = true
+        prompt.isAccessibilityElement = false
+        prompt.font = BitFonts.font(textView.theme.font, size: BitLook.bodySize)
+        textView.addSubview(prompt)
         textView.callbacks.textChanged = { [weak self] in
             guard let self else { return }
             self.session?.textChanged()
+            self.updatePrompt()
             self.setNeedsLayout()
             self.owner?.dayTextChanged(self)
         }
@@ -378,6 +390,7 @@ final class JournalDayCell: UICollectionViewCell {
 
     func configure(_ day: JournalDay) {
         iso = day.iso
+        defer { updatePrompt() }
         guard let id = day.pageId else {
             session?.close()
             session = nil
@@ -400,6 +413,21 @@ final class JournalDayCell: UICollectionViewCell {
         guard key != fontKey else { return }
         fontKey = key
         textView.setPage(font: page?.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font)
+        prompt.font = BitFonts.font(textView.theme.font, size: BitLook.bodySize)
+    }
+
+    /// Whether today shows its prompt: nothing after the title line, and nothing being composed.
+    private var showsPrompt: Bool {
+        guard iso == DailyNotes.today(), textView.markedTextRange == nil else { return false }
+        let text = textView.text as NSString
+        let nl = text.range(of: "\n").location
+        guard nl != NSNotFound else { return true }
+        return text.substring(from: nl + 1).allSatisfy(\.isWhitespace)
+    }
+
+    private func updatePrompt() {
+        let show = showsPrompt
+        if prompt.isHidden == show { prompt.isHidden = !show; if show { setNeedsLayout() } }
     }
 
     func focusAtEnd() {
@@ -415,6 +443,7 @@ final class JournalDayCell: UICollectionViewCell {
         session?.close()
         session = nil
         iso = nil
+        prompt.isHidden = true
     }
 
     /// The title button covers the first line; the chevron sits after its text.
@@ -444,6 +473,18 @@ final class JournalDayCell: UICollectionViewCell {
         chevron.frame = CGRect(x: min(lineEnd + 8, textView.bounds.width - inset.right - size.width),
                                y: lineRect.midY - size.height / 2, width: size.width, height: size.height)
         chevron.isHidden = session == nil
+        placePrompt(after: end)
+    }
+
+    /// The prompt at the first line after the title, where typing starts.
+    private func placePrompt(after titleEnd: Int) {
+        guard !prompt.isHidden else { return }
+        let n = (textView.text as NSString).length
+        guard titleEnd < n, let p = textView.positionAt(titleEnd + 1) else { prompt.frame = .zero; return }
+        let caret = textView.caretRect(for: p)
+        guard !caret.isNull, !caret.isInfinite else { return }
+        let inset = textView.textContainerInset
+        prompt.frame = CGRect(x: inset.left, y: caret.minY, width: textView.bounds.width - inset.left - inset.right, height: caret.height)
     }
 }
 

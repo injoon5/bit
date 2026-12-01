@@ -2,16 +2,18 @@ import UIKit
 import SwiftUI
 import BitKit
 
-/// The Library home (D18 A, Q-A): Today, Pinned, Recent cards, Pages tree.
+/// The Library home (D18 A, Q-A): Today, Searches, Recent cards, Pages (the
+/// pinned pages first, then the tree).
 /// Stock inset-grouped lists, an orthogonal card row, outline disclosure,
 /// context menus and swipe actions; the toolbar search field is quick open.
 final class LibraryViewController: UICollectionViewController {
 
-    nonisolated private enum Section: Hashable, Sendable { case today, pinned, searches, recent, pages }
+    nonisolated private enum Section: Hashable, Sendable { case today, searches, recent, pages }
     nonisolated private enum Item: Hashable, Sendable {
         case today
         case tasks
         case journal
+        /// A pinned page, at the top of Pages (its subpages under it as `.page`).
         case pinned(String)
         /// A saved search (M6-8).
         case search(String)
@@ -56,6 +58,7 @@ final class LibraryViewController: UICollectionViewController {
         }
         observations.append(App.store.observeSearches { [weak self] s in
             self?.searches = s
+            self?.results.savedQueries = Set(s.map(\.query))
             self?.applySnapshot()
         })
         observations.append(App.store.observeRecent(limit: 10) { [weak self] r in
@@ -86,6 +89,24 @@ final class LibraryViewController: UICollectionViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(false, animated: animated)
+        refreshRecentDates()
+    }
+
+    /// A Recent card's "5 minutes ago" is written when the card is configured:
+    /// again on every return to the Library and once a minute while it shows (S-18).
+    private var recentClock: Timer?
+
+    private func refreshRecentDates() {
+        var snap = dataSource.snapshot()
+        guard snap.sectionIdentifiers.contains(.recent) else { return }
+        snap.reconfigureItems(snap.itemIdentifiers(inSection: .recent))
+        dataSource.apply(snap, animatingDifferences: false)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        recentClock?.invalidate()
+        recentClock = nil
     }
 
     /// First responder once something here can be undone, so shake, the
@@ -100,6 +121,11 @@ final class LibraryViewController: UICollectionViewController {
     /// Back from a page trashed with its ⋯ menu: Undo works here at once.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        recentClock?.invalidate()
+        recentClock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRecentDates() }
+        }
+        recentClock?.tolerance = 5
         if canBecomeFirstResponder, navigationItem.searchController?.isActive != true { becomeFirstResponder() }
     }
 
@@ -253,7 +279,8 @@ final class LibraryViewController: UICollectionViewController {
                 s.interGroupSpacing = 10
                 // Line the cards up with the inset-grouped lists (their layout margin).
                 let margin = self.collectionView.directionalLayoutMargins
-                s.contentInsets = .init(top: 4, leading: margin.leading, bottom: 18, trailing: margin.trailing)
+                // No top inset: the cards start as far under "Recent" as the lists do under their headers (the owner's note).
+                s.contentInsets = .init(top: 0, leading: margin.leading, bottom: 18, trailing: margin.trailing)
                 let header = NSCollectionLayoutBoundarySupplementaryItem(
                     layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)),
                     elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
@@ -272,7 +299,7 @@ final class LibraryViewController: UICollectionViewController {
     // MARK: - Cells
 
     private func configureDataSource() {
-        let todayCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
+        let todayCell = UICollectionView.CellRegistration<FadingListCell, Item> { [weak self] cell, _, _ in
             guard let self else { return }
             // M0-16 ("today2"): Today + the date, the tasks-left ring and count, a chevron.
             var content = UIListContentConfiguration.subtitleCell()
@@ -283,7 +310,7 @@ final class LibraryViewController: UICollectionViewController {
             content.textToSecondaryTextVerticalPadding = 1
             content.directionalLayoutMargins.top = 11
             content.directionalLayoutMargins.bottom = 11
-            cell.contentConfiguration = content
+            cell.contentConfiguration = content.oneFadingLine
             let left = todayTasks.total - todayTasks.done
             var accessories: [UICellAccessory] = []
             if todayTasks.total > 0 {
@@ -295,22 +322,22 @@ final class LibraryViewController: UICollectionViewController {
             cell.accessibilityValue = todayTasks.total == 0 ? nil : (left == 1 ? "1 task left" : "\(left) tasks left")
         }
         // Tasks (5-3): every open task and dated row, grouped.
-        let tasksCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
+        let tasksCell = UICollectionView.CellRegistration<FadingListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
             content.text = Place.tasks.title
             content.image = UIImage(systemName: Place.tasks.symbol!)
-            cell.contentConfiguration = content
+            cell.contentConfiguration = content.oneFadingLine
             cell.accessories = [.disclosureIndicator()]
         }
         // Journal (5-1): one row for the stream; its days aren't listed (your note).
-        let journalCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
+        let journalCell = UICollectionView.CellRegistration<FadingListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
             content.text = Place.journal.title
             content.image = UIImage(systemName: Place.journal.symbol!)
-            cell.contentConfiguration = content
+            cell.contentConfiguration = content.oneFadingLine
             cell.accessories = [.disclosureIndicator()]
         }
-        let pageCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+        let pageCell = UICollectionView.CellRegistration<FadingListCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
             let id: String
             switch item { case .pinned(let i), .page(let i): id = i; default: return }
@@ -319,14 +346,21 @@ final class LibraryViewController: UICollectionViewController {
             content.text = s.displayTitle
             content.image = UIImage(systemName: s.symbol)
             content.imageProperties.tintColor = s.tint
-            cell.contentConfiguration = content
-            let count = tree.childCount(of: id)
+            cell.contentConfiguration = content.oneFadingLine
+            let pinnedRow = if case .pinned = item { true } else { false }
+            // A pinned row shows its subpages only (a collection's rows aren't nodes).
+            let count = pinnedRow ? (tree.node(id)?.children.filter { !$0.summary.pinned }.count ?? 0) : tree.childCount(of: id)
             var accessories: [UICellAccessory] = []
             if count > 0 {
                 accessories.append(.label(text: "\(count)", options: .init(isHidden: false, reservedLayoutWidth: .actual)))
             }
+            // The pin at the row's trailing edge: a tap unpins (the owner's note).
+            if pinnedRow {
+                accessories.append(.customView(configuration: .init(customView: PinButton { [weak self] in self?.setPinned(id, false) },
+                                                                    placement: .trailing(), reservedLayoutWidth: .actual)))
+            }
             // Like folders in Notes (M0-15): a tap opens; only the chevron expands.
-            if case .page = item, count > 0, s.kind != .collection {
+            if count > 0, s.kind != .collection {
                 accessories.append(.outlineDisclosure(options: .init(style: .cell)))
             } else {
                 accessories.append(.disclosureIndicator())
@@ -334,14 +368,14 @@ final class LibraryViewController: UICollectionViewController {
             cell.accessories = accessories
         }
         // A saved search (M6-8): its name, the query beside it.
-        let searchCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+        let searchCell = UICollectionView.CellRegistration<FadingListCell, Item> { [weak self] cell, _, item in
             guard let self, case .search(let id) = item, let s = searches.first(where: { $0.id == id }) else { return }
             var content = UIListContentConfiguration.valueCell()
             content.text = s.name
             content.secondaryText = s.query
             content.image = UIImage(systemName: s.summary.icon ?? "magnifyingglass")
             content.imageProperties.tintColor = s.summary.tint
-            cell.contentConfiguration = content
+            cell.contentConfiguration = content.oneFadingLine
             cell.accessories = [.disclosureIndicator()]
         }
         let recentCell = UICollectionView.CellRegistration<RecentCardCell, Item> { [weak self] cell, _, item in
@@ -351,9 +385,9 @@ final class LibraryViewController: UICollectionViewController {
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, ip in
             guard let self, let section = dataSource.sectionIdentifier(for: ip.section) else { return }
             var content = UIListContentConfiguration.prominentInsetGroupedHeader()
-            content.text = switch section { case .pinned: "Pinned"; case .searches: "Searches"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
+            content.text = switch section { case .searches: "Searches"; case .recent: "Recent"; case .pages: "Pages"; case .today: "" }
             // The card row isn't a list section, so its header lacks the list's
-            // own inset: give it the same leading as Pinned and Pages (your note).
+            // own inset: give it the same leading as Searches and Pages (your note).
             if section == .recent {
                 content.directionalLayoutMargins.leading = 20
                 content.directionalLayoutMargins.trailing = 20
@@ -387,9 +421,11 @@ final class LibraryViewController: UICollectionViewController {
         }
         dataSource.sectionSnapshotHandlers.willExpandItem = { [weak self] item in
             if case .page(let id) = item { self?.setExpanded(id, true) }
+            if case .pinned(let id) = item { self?.setExpanded(id, true) }
         }
         dataSource.sectionSnapshotHandlers.willCollapseItem = { [weak self] item in
             if case .page(let id) = item { self?.setExpanded(id, false) }
+            if case .pinned(let id) = item { self?.setExpanded(id, false) }
         }
     }
 
@@ -405,10 +441,16 @@ final class LibraryViewController: UICollectionViewController {
         for change in pages.difference.insertions {
             guard case .insert(_, let item, _) = change, case .page(let id) = item else { continue }
             let parent = final.parent(of: item)
-            let siblings = parent.map { final.snapshot(of: $0, includingParent: false).rootItems } ?? final.rootItems
-            guard let index = siblings.firstIndex(of: item) else { continue }
             var parentId: String?
             if case .page(let p)? = parent { parentId = p }
+            if case .pinned(let p)? = parent { parentId = p }
+            // The rows shown are the tree's minus pinned pages (they lead Pages): the page goes
+            // before the shown page it was dropped above, among all its real siblings.
+            let shown = (parent.map { final.snapshot(of: $0, includingParent: false).rootItems } ?? final.rootItems)
+                .compactMap { item -> String? in if case .page(let i) = item { return i }; return nil }
+            guard let at = shown.firstIndex(of: id) else { continue }
+            let real = ((parentId.flatMap { tree.node($0)?.children } ?? tree.roots).map(\.id)).filter { $0 != id }
+            let index = at + 1 < shown.count ? (real.firstIndex(of: shown[at + 1]) ?? real.count) : real.count
             // Undoable ("Undo Move Page"); a refused move plays the error haptic.
             let move = PageUndo.move(id, toParent: parentId, index: index)
             becomeFirstResponder()
@@ -438,15 +480,24 @@ final class LibraryViewController: UICollectionViewController {
             return
         }
         pendingSnapshot = false
+        let animate = animateNextChange
+        animateNextChange = false
         var sections: [Section] = [.today]
-        if !tree.pinned.isEmpty { sections.append(.pinned) }
-        // Saved searches between Pinned and the pages (M6-8).
+        // Saved searches before the pages (M6-8).
         if !searches.isEmpty { sections.append(.searches) }
         if !recent.isEmpty { sections.append(.recent) }
-        sections.append(.pages)
-        var snap = NSDiffableDataSourceSnapshot<Section, Item>()
-        snap.appendSections(sections)
-        dataSource.apply(snap, animatingDifferences: false)
+        // An empty vault has no "Pages" header over nothing (S-17); New Page is in the toolbar.
+        if !tree.roots.isEmpty || !tree.pinned.isEmpty { sections.append(.pages) }
+        // Titles and icons change without identity changes: the rows there now, first.
+        var all = dataSource.snapshot()
+        all.reconfigureItems(all.itemIdentifiers)
+        dataSource.apply(all, animatingDifferences: false)
+        // The sections themselves only when they change (a reset would undo a row's slide).
+        if dataSource.snapshot().sectionIdentifiers != sections {
+            var snap = NSDiffableDataSourceSnapshot<Section, Item>()
+            snap.appendSections(sections)
+            dataSource.apply(snap, animatingDifferences: false)
+        }
 
         func apply(_ items: [Item], to section: Section) {
             var s = NSDiffableDataSourceSectionSnapshot<Item>()
@@ -454,21 +505,43 @@ final class LibraryViewController: UICollectionViewController {
             dataSource.apply(s, to: section, animatingDifferences: false)
         }
         apply([.today, .tasks, .journal], to: .today)
-        if sections.contains(.pinned) { apply(tree.pinned.map { .pinned($0.id) }, to: .pinned) }
         if sections.contains(.searches) { apply(searches.map { .search($0.id) }, to: .searches) }
         if sections.contains(.recent) { apply(recent.map { .recent($0.id) }, to: .recent) }
+        if sections.contains(.pages) { applyPages(animated: animate) }
+    }
+
+    /// Pages: the pinned pages first, in pin order, each with its subpages (the owner's
+    /// note: one list, as the Mac's sidebar), then the tree without them, so a pinned
+    /// page shows once.
+    private func applyPages(animated: Bool) {
         var pages = NSDiffableDataSourceSectionSnapshot<Item>()
         func add(_ nodes: [PageTree.Node], to parent: Item?) {
-            pages.append(nodes.map { .page($0.id) }, to: parent)
-            for n in nodes where !n.children.isEmpty { add(n.children, to: .page(n.id)) }
+            let shown = nodes.filter { !$0.summary.pinned }
+            pages.append(shown.map { .page($0.id) }, to: parent)
+            for n in shown where !n.children.isEmpty { add(n.children, to: .page(n.id)) }
+        }
+        for s in tree.pinned {
+            pages.append([.pinned(s.id)])
+            // A saved search's pinned row has no subpages; a collection's rows aren't nodes.
+            if s.kind != .search, let node = tree.node(s.id) { add(node.children, to: .pinned(s.id)) }
         }
         add(tree.roots, to: nil)
-        pages.expand(pages.items.filter { if case .page(let id) = $0 { return expanded.contains(id) }; return false })
-        dataSource.apply(pages, to: .pages, animatingDifferences: false)
-        // Titles and icons change without identity changes.
-        var all = dataSource.snapshot()
-        all.reconfigureItems(all.itemIdentifiers)
-        dataSource.apply(all, animatingDifferences: false)
+        pages.expand(pages.items.filter {
+            switch $0 { case .page(let id), .pinned(let id): expanded.contains(id); default: false }
+        })
+        dataSource.apply(pages, to: .pages, animatingDifferences: animated)
+    }
+
+    /// The next tree change animates (a pin toggled here): the row slides to its new place.
+    private var animateNextChange = false
+
+    /// Pins or unpins from the Library (the pin on a row, a swipe).
+    private func setPinned(_ id: String, _ on: Bool) {
+        animateNextChange = true
+        Haptics.tick()
+        Task { try? await App.store.setPinned(id, on) }
+        // If no change comes (it was already so), the next unrelated one doesn't animate.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.animateNextChange = false }
     }
 
     // MARK: - Selection
@@ -547,7 +620,7 @@ final class LibraryViewController: UICollectionViewController {
     private func cardPreview(at indexPath: IndexPath) -> UITargetedPreview? {
         guard let cell = collectionView.cellForItem(at: indexPath) as? RecentCardCell else { return nil }
         let params = UIPreviewParameters()
-        params.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 26)
+        params.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: RecentCardCell.cornerRadius)
         params.backgroundColor = .secondarySystemGroupedBackground
         let center = view.convert(CGPoint(x: cell.bounds.midX, y: cell.bounds.midY), from: cell)
         return UITargetedPreview(view: cell, parameters: params, target: UIPreviewTarget(container: view, center: center))
@@ -573,8 +646,8 @@ final class LibraryViewController: UICollectionViewController {
 
     private func leadingSwipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = pageId(at: ip), let s = tree.all[id] else { return nil }
-        let pin = UIContextualAction(style: .normal, title: s.pinned ? "Unpin" : "Pin") { _, _, done in
-            Task { try? await App.store.setPinned(id, !s.pinned) }
+        let pin = UIContextualAction(style: .normal, title: s.pinned ? "Unpin" : "Pin") { [weak self] _, _, done in
+            self?.setPinned(id, !s.pinned)
             done(true)
         }
         pin.image = UIImage(systemName: s.pinned ? "pin.slash.fill" : "pin.fill")
@@ -609,12 +682,16 @@ final class RecentCardCell: UICollectionViewCell {
     private let title = UILabel()
     private let preview = UILabel()
     private let date = UILabel()
+    /// The inset-grouped lists' rounding in iOS 27, which the cards match. No
+    /// public API reads it (S-19): a list cell's background configuration says
+    /// 0, the section's corners are drawn by the list itself.
+    static let cornerRadius: CGFloat = 26
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         var bg = UIBackgroundConfiguration.listCell()
         bg.backgroundColor = .secondarySystemGroupedBackground
-        bg.cornerRadius = 26   // the same rounding as the inset-grouped lists around it
+        bg.cornerRadius = Self.cornerRadius
         backgroundConfiguration = bg
         icon.preferredSymbolConfiguration = .init(textStyle: .title3)
         icon.contentMode = .left
@@ -650,6 +727,80 @@ final class RecentCardCell: UICollectionViewCell {
         date.text = r.updatedAt.formatted(.relative(presentation: .named))
         accessibilityLabel = "\(r.summary.displayTitle), edited \(date.text ?? "")"
         isAccessibilityElement = true
+    }
+}
+
+/// A Library row whose title, when too long for the row, fades out at its
+/// end instead of ending in an ellipsis (the owner's note), so what follows it
+/// (a count, the pin) stays clear.
+final class FadingListCell: UICollectionViewListCell {
+    private let fade = CAGradientLayer()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let text = (contentConfiguration as? UIListContentConfiguration)?.text,
+              let label = Self.label(in: contentView, text: text) else { return }
+        // The list's content view places its label in its own layout pass: run it first,
+        // so the label has its real width (measured before it, every title was masked away).
+        contentView.layoutIfNeeded()
+        let clipped = label.bounds.width > 0 && label.intrinsicContentSize.width > label.bounds.width + 0.5
+        guard clipped else { if label.layer.mask != nil { label.layer.mask = nil }; return }
+        let width = min(28, label.bounds.width / 3)
+        fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        if rtl { fade.startPoint = CGPoint(x: 1, y: 0.5); fade.endPoint = CGPoint(x: 0, y: 0.5) }
+        fade.locations = [0, NSNumber(value: Double(1 - width / max(1, label.bounds.width))), 1]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = label.bounds
+        CATransaction.commit()
+        if label.layer.mask !== fade { label.layer.mask = fade }
+    }
+
+    /// The configuration's title label (the list content view's own subview).
+    private static func label(in view: UIView, text: String) -> UILabel? {
+        for v in view.subviews {
+            if let l = v as? UILabel, l.text == text { return l }
+            if let l = label(in: v, text: text) { return l }
+        }
+        return nil
+    }
+}
+
+extension UIListContentConfiguration {
+    /// A Library row's title: one line, clipped, which `FadingListCell` fades out.
+    var oneFadingLine: Self {
+        var c = self
+        c.textProperties.numberOfLines = 1
+        c.textProperties.lineBreakMode = .byClipping
+        return c
+    }
+}
+
+/// The pin on a pinned row's trailing edge: `pin.fill` in `secondaryLabel`,
+/// a 44 pt target; a tap unpins.
+final class PinButton: UIButton {
+    init(unpin: @escaping () -> Void) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 28, height: 44))
+        var c = UIButton.Configuration.plain()
+        c.image = UIImage(systemName: "pin.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        c.baseForegroundColor = .secondaryLabel
+        c.contentInsets = .zero
+        configuration = c
+        accessibilityLabel = "Unpin"
+        addAction(UIAction { _ in unpin() }, for: .primaryActionTriggered)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: 28, height: 44) }
+
+    /// 44 pt wide for the finger, though it takes 28 in the row.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -8, dy: 0).contains(point)
     }
 }
 

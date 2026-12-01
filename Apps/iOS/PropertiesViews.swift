@@ -22,7 +22,14 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     /// A page-link value's page was tapped (M6-5).
     var onOpenPage: ((String) -> Void)?
     static let rowHeight: CGFloat = 34
-    static let labelWidth: CGFloat = 112
+    /// Each label and value takes taps over a 44 pt band (S-28): the rows stay
+    /// 34 pt, so the grid takes taps 5 pt above its first row and below its
+    /// last, and a tap goes to the row it is nearest.
+    static let hitOutset: CGFloat = 5
+    /// The label column: as wide as the longest name (S-29), at most 40 % of the grid.
+    private var labelWidth: CGFloat = 112
+    /// The values the views show, so a value change rebuilds only its own view (S-30).
+    private var shownValues: [PropValue?] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,10 +55,25 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     func update(page: Page, collection: Page?) {
         switch grid.update(page: page, collection: collection) {
         case .unchanged: return
-        // Don't rebuild under a field being edited: its value comes back as the same row.
-        case .values where values.contains(where: { $0.isFirstResponder }): return
-        default: rebuild()
+        case .values: updateValues()
+        case .rows: rebuild()
         }
+    }
+
+    /// Only values changed (the same properties in the same order): each
+    /// changed value's view is made again in place; the labels stay. A field
+    /// being edited keeps its text (its value comes back as the same row).
+    private func updateValues() {
+        guard values.count == items.count else { return rebuild() }
+        for (i, item) in items.enumerated() where i >= shownValues.count || shownValues[i] != item.value {
+            guard !values[i].isFirstResponder else { continue }
+            let v = valueView(item.def, item.value, index: i)
+            insertSubview(v, aboveSubview: values[i])
+            values[i].removeFromSuperview()
+            values[i] = v
+        }
+        shownValues = items.map(\.value)
+        setNeedsLayout()
     }
 
     /// Add Property (the page's … menu): New Property… opens the sheet; the
@@ -105,19 +127,63 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             addSubview(v)
             values.append(v)
         }
+        shownValues = items.map(\.value)
+        measuredLabels = nil
         setNeedsLayout()
         onHeightChange?()
     }
 
+    /// The longest label's width (its glyph, the gap and the name), measured once per rebuild.
+    private var measuredLabels: CGFloat?
+    /// The value column's width, and the width tags were last drawn for.
+    private var valueWidth: CGFloat { max(40, (bounds.width > 0 ? bounds.width : (window?.bounds.width ?? 390) - 40) - labelWidth) }
+    private var pillsWidth: CGFloat?
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = Self.rowHeight
+        if measuredLabels == nil {
+            measuredLabels = labels.map { ceil($0.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: h)).width) }.max() ?? 0
+        }
+        // The label, 12 pt, then the value; never past 40 % of the width.
+        labelWidth = min((measuredLabels ?? 0) + 12, (bounds.width * 0.4).rounded(.down))
+        // Tags were drawn for another width (before the first layout, or a new label column): again.
+        if let drawn = pillsWidth, abs(drawn - valueWidth) > 0.5 {
+            pillsWidth = nil
+            for (i, item) in items.enumerated() where item.def.type == .multiSelect && i < values.count {
+                let v = valueView(item.def, item.value, index: i)
+                insertSubview(v, aboveSubview: values[i])
+                values[i].removeFromSuperview()
+                values[i] = v
+            }
+        }
         for i in labels.indices {
-            labels[i].frame = CGRect(x: 0, y: CGFloat(i) * h, width: Self.labelWidth - 8, height: h)
-            values[i].frame = CGRect(x: Self.labelWidth, y: CGFloat(i) * h, width: bounds.width - Self.labelWidth, height: h)
+            labels[i].frame = CGRect(x: 0, y: CGFloat(i) * h, width: labelWidth - 8, height: h)
+            values[i].frame = CGRect(x: labelWidth, y: CGFloat(i) * h, width: bounds.width - labelWidth, height: h)
         }
         // The whole 30 pt under the grid takes the tap, not only the label's 24.
-        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h, width: Self.labelWidth + 60, height: 30)
+        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h, width: max(labelWidth, 112) + 60, height: 30)
+    }
+
+    // MARK: - 44 pt targets (S-28)
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: -Self.hitOutset).contains(point)
+    }
+
+    /// A tap in the rows goes to the nearest row's label or value (no gap
+    /// between them, 5 pt past the first and last row); Add Property below.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        let rowsHeight = CGFloat(labels.count) * Self.rowHeight
+        guard !labels.isEmpty, point.y < rowsHeight else {
+            return super.hitTest(point, with: event)
+        }
+        let row = min(labels.count - 1, max(0, Int(floor(point.y / Self.rowHeight))))
+        let target: UIView = point.x < labelWidth ? labels[row] : values[row]
+        // Inside the target's own rect, at the touch's x, so a field places its caret there.
+        let local = CGPoint(x: min(max(point.x - target.frame.minX, 0), target.bounds.width - 1), y: target.bounds.midY)
+        return target.hitTest(local, with: event) ?? target
     }
 
     private func labelMenu(_ i: Int) -> UIMenu {
@@ -152,9 +218,10 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         case .select, .multiSelect:
             let text = value?.display ?? ""
             let b = button(text, empty: text.isEmpty)
-            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: UIScreen.main.bounds.width - 160) {
+            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], font: font, maxWidth: valueWidth) {
                 b.configuration?.attributedTitle = nil
-                b.configuration?.image = pills          // tags as pills (your note)
+                b.configuration?.image = pills          // tags as pills (D-24)
+                pillsWidth = valueWidth
             }
             b.showsMenuAsPrimaryAction = true
             b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.grid.set($0, def) }
@@ -179,8 +246,9 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             }
             return b
         case .date:
+            // In words ("Oct 2"); the sheet edits the ISO date (D-26).
             let text = value?.string ?? ""
-            let b = button(text, empty: text.isEmpty)
+            let b = button(text.isEmpty ? "" : ValueDates.words(text), empty: text.isEmpty)
             b.addAction(UIAction { [weak self] _ in
                 guard let host = self?.host else { return }
                 host.presentFitting(DateSheet(iso: value?.string) { iso in self?.grid.set(iso.map { .date($0) }, def) })
@@ -242,58 +310,105 @@ extension UITextField {
     }
 }
 
-/// Multi-select values as tags (your note): rounded tinted pills, like the
-/// Mac's token fields, drawn into one image (light and dark variants) so the
-/// value can stay the stock menu button it is.
+/// Multi-select values as tags (D-24): one pill, the same in the properties
+/// grid, the collection table and the embeds (and drawn the same on the
+/// Mac): the text at 0.92 of the cell's font size, medium, in the tint; the
+/// tint at 14 % behind it (22 % in dark); the font's line height plus 2 high,
+/// 7 pt each side, 6 pt continuous corners on all four, 4 pt apart. A pill that doesn't
+/// fit is left out whole and the row ends in "+2" in `secondaryLabel` (the
+/// first is shortened if even it is too wide). Drawn into one image (light
+/// and dark variants) so the value can stay the stock menu button it is.
 enum TagPills {
     /// Rows share tags, and a table or block draws the same pills again on
     /// every refresh: two renders each cost ~0.5 ms (M6-9 bench).
     private static let cache = NSCache<NSString, UIImage>()
+    static let padding: CGFloat = 7
+    static let gap: CGFloat = 4
+    static let radius: CGFloat = 6
+    /// A clear point around the drawing: the button's image view clips at its
+    /// bounds, which cut the first pill's left corners flat (the owner's note).
+    static let edge: CGFloat = 1
 
-    static func image(_ tags: [String], font: UIFont = .systemFont(ofSize: 14), maxWidth: CGFloat) -> UIImage? {
-        guard !tags.isEmpty else { return nil }
-        let key = "\(tags.joined(separator: "\u{1}"))|\(maxWidth)|\(font.pointSize)|\(UITraitCollection.current.displayScale)" as NSString
+    /// `font` is the cell's font (the pills take 0.92 of its size).
+    static func image(_ tags: [String], font: UIFont, maxWidth: CGFloat) -> UIImage? {
+        guard !tags.isEmpty, maxWidth > 0 else { return nil }
+        let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
+        let key = "\(tags.joined(separator: "\u{1}"))|\(maxWidth)|\(font.pointSize)|\(scale)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        let image = render(tags, font: font, maxWidth: maxWidth)
+        let image = render(tags, font: font, maxWidth: maxWidth, scale: scale)
         if let image { cache.setObject(image, forKey: key) }
         return image
     }
 
-    private static func render(_ tags: [String], font: UIFont, maxWidth: CGFloat) -> UIImage? {
+    /// Which pills fit in `maxWidth` (each whole), and the "+N" for the rest.
+    static func layout(_ widths: [CGFloat], maxWidth: CGFloat, moreWidth: (Int) -> CGFloat) -> (shown: Int, more: Int) {
+        var x: CGFloat = 0
+        for (i, w) in widths.enumerated() {
+            let rest = widths.count - i - 1
+            // Room for this pill, and for "+N" after it if any are left.
+            let need = x + w + (rest > 0 ? gap + moreWidth(rest) : 0)
+            if need > maxWidth { return (i, widths.count - i) }
+            x += w + gap
+        }
+        return (widths.count, 0)
+    }
+
+    private static func render(_ tags: [String], font cellFont: UIFont, maxWidth fullWidth: CGFloat, scale: CGFloat) -> UIImage? {
+        let maxWidth = fullWidth - 2 * edge
+        let font = UIFont.systemFont(ofSize: (cellFont.pointSize * 0.92).rounded(.toNearestOrEven), weight: .medium)
+        let h = ceil(font.lineHeight) + 2
+        let moreFont = UIFont.systemFont(ofSize: font.pointSize)
+        func moreText(_ n: Int) -> String { "+\(n)" }
+        func moreWidth(_ n: Int) -> CGFloat { ceil((moreText(n) as NSString).size(withAttributes: [.font: moreFont]).width) }
+        let widths = tags.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 2 * padding }
+        var (shown, more) = layout(widths, maxWidth: maxWidth, moreWidth: moreWidth)
+        // Not even the first fits: it is shortened to what is left beside "+N".
+        let shortenFirst = shown == 0
+        if shortenFirst { shown = 1; more = tags.count - 1 }
+        var rects: [CGRect] = []
+        var x: CGFloat = edge
+        for i in 0..<shown {
+            var w = widths[i]
+            if shortenFirst { w = max(2 * padding + 8, min(w, maxWidth - (more > 0 ? gap + moreWidth(more) : 0))) }
+            rects.append(CGRect(x: x, y: edge, width: w, height: h))
+            x += w + gap
+        }
+        let moreRect = more > 0 ? CGRect(x: x, y: edge, width: moreWidth(more), height: h) : nil
+        let width = (moreRect?.maxX ?? max(edge + 1, x - gap)) + edge
+        let size = CGSize(width: ceil(min(fullWidth, width)), height: h + 2 * edge)
+
         let asset = UIImageAsset()
         var base: UIImage?
         for style in [UIUserInterfaceStyle.light, .dark] {
-            let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
-            let traits = UITraitCollection(traitsFrom: [UITraitCollection(userInterfaceStyle: style), UITraitCollection(displayScale: scale)])
-            let text = UIColor.label.resolvedColor(with: traits)
-            let fill = UIColor.tintColor.resolvedColor(with: traits).withAlphaComponent(style == .dark ? 0.32 : 0.14)
-            let padX: CGFloat = 7, gap: CGFloat = 5, h = ceil(font.lineHeight) + 4
-            // A 1 pt margin all round: the button clipped the first pill's left edge flat.
-            let edge: CGFloat = 1
-            var x: CGFloat = edge
-            var pills: [(NSAttributedString, CGRect)] = []
-            for tag in tags {
-                let s = NSAttributedString(string: tag, attributes: [.font: font, .foregroundColor: text])
-                let w = ceil(s.size().width) + 2 * padX
-                if x + w > maxWidth, !pills.isEmpty { break }          // the rest is clipped, like a token field
-                pills.append((s, CGRect(x: x, y: edge, width: min(w, maxWidth - x), height: h)))
-                x += w + gap
+            let traits = UITraitCollection { t in
+                t.userInterfaceStyle = style
+                t.displayScale = scale
             }
-            let size = CGSize(width: max(1, min(maxWidth, x - gap + edge)), height: h + 2 * edge)
+            let tint = UIColor.tintColor.resolvedColor(with: traits)
+            let fill = tint.withAlphaComponent(style == .dark ? 0.22 : 0.14)
+            let secondary = UIColor.secondaryLabel.resolvedColor(with: traits)
             let format = UIGraphicsImageRendererFormat(for: traits)
             format.scale = scale
             let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                for (s, r) in pills {
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = .byTruncatingTail
+                for (i, r) in rects.enumerated() {
                     fill.setFill()
-                    UIBezierPath(roundedRect: r, cornerRadius: 5).fill()
-                    s.draw(with: r.insetBy(dx: padX, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                    UIBezierPath(roundedRect: r, cornerRadius: radius).fill()   // continuous by default in UIKit
+                    let text = NSAttributedString(string: tags[i], attributes: [.font: font, .foregroundColor: tint, .paragraphStyle: style])
+                    let textRect = CGRect(x: r.minX + padding, y: r.minY + (r.height - font.lineHeight) / 2,
+                                          width: r.width - 2 * padding, height: font.lineHeight)
+                    text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                }
+                if let moreRect {
+                    let text = NSAttributedString(string: moreText(more), attributes: [.font: moreFont, .foregroundColor: secondary])
+                    text.draw(at: CGPoint(x: moreRect.minX, y: moreRect.minY + (moreRect.height - moreFont.lineHeight) / 2))
                 }
             }
             asset.register(image.withRenderingMode(.alwaysOriginal), with: traits)
             if base == nil { base = image }
         }
-        let scale = UITraitCollection.current.displayScale > 0 ? UITraitCollection.current.displayScale : 3
-        return asset.image(with: UITraitCollection(traitsFrom: [UITraitCollection.current, UITraitCollection(displayScale: scale)]))
+        return asset.image(with: UITraitCollection.current.modifyingTraits { $0.displayScale = scale })
     }
 }
 

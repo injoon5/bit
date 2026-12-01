@@ -30,7 +30,7 @@ enum PageActions {
                     Task { try? await App.store.setPinned(s.id, !s.pinned) }
                 },
                 UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
-                    vc.presentSheet(IconPickerSheet(pageId: s.id), grabber: false)
+                    IconPickerSheet.present(pageId: s.id, from: vc)
                 },
             ]
             let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
@@ -67,7 +67,7 @@ enum PageActions {
             quick.append(duplicate)
         }
         top.append(UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
-            vc.presentSheet(IconPickerSheet(pageId: s.id), grabber: false)
+            IconPickerSheet.present(pageId: s.id, from: vc)
         })
         let markdown = UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
             ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)

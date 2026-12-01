@@ -67,11 +67,11 @@ extension Store {
                           !blocked.contains(where: { $0.overlaps(range) }),
                           !taken.contains(where: { $0.overlaps(range) }) else { continue }
                     taken.append(range)
-                    let plain = PageText.plain(lineUnits, line.style)
+                    let plain = PageText.plain(lineUnits, line.style, readable: true)
                     let context = plain.trimmingCharacters(in: .whitespaces)
                     // The context has no markers and no leading spaces.
                     let lead = plain.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }.reduce(0) { $0 + $1.utf16.count }
-                    let start = PageText.plain(Array(lineUnits[..<range.lowerBound]), line.style).utf16.count - lead
+                    let start = PageText.plain(Array(lineUnits[..<range.lowerBound]), line.style, readable: true).utf16.count - lead
                     let length = context.utf16.count
                     let lower = max(0, min(start, length))
                     out.append(Mention(source: source, line: n, context: context, text: ns.substring(with: r), range: range,

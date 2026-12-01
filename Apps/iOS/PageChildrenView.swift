@@ -105,7 +105,13 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
 /// A row of the dotted list: the editor's bullet, the title in the body
 /// type, a count of subpages and a chevron that expands in place (its own
 /// 44 pt target). The whole row highlights on touch, like a list row.
-final class OutlineRowView: UIControl {
+///
+/// A button, not a bare `UIControl`: the rows sit in the text view, whose tap
+/// recognizers (the caret's, and the one that opens a link from anywhere on
+/// its lines) take a tap on a bare control and cancel its touches. UIKit gives
+/// a single tap on a button to the button, as it does the footer's, and a
+/// button sends `.primaryActionTriggered` for it.
+final class OutlineRowView: UIButton {
     private(set) var pageId: String?
     var onToggle: (() -> Void)?
     private let dot = BulletDotView()

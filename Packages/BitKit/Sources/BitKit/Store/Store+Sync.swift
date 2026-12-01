@@ -203,7 +203,7 @@ extension Store {
             guard op.entity == "page" || op.entity == "revision", let hlc = HLC(op.hlc) else {
                 // (Throws on the fast path, so the batch goes again op by op and nothing is half done.)
                 guard isolated else { throw ParkReason.unreadable }
-                try Self.park(op, source: source, error: op.entity == SyncOp.unreadableEntity ? "unreadable" : "unknown entity or clock", db: db)
+                try Self.park(op, source: source, error: op.entity == SyncOp.unreadableEntity ? Self.unreadable : Self.unknownEntity, db: db)
                 result.parked += 1
                 continue
             }

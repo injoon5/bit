@@ -15,6 +15,9 @@ import GRDB
 /// already has (`claimDay`).
 extension Store {
 
+    static let unreadable = "unreadable"
+    static let unknownEntity = "unknown entity or clock"
+
     enum ParkReason: Error, CustomStringConvertible {
         case unreadable
         var description: String { "unreadable" }
@@ -44,7 +47,10 @@ extension Store {
     /// Parked ops this version can apply, tried again in order (the oldest 100 per batch). Ops it
     /// can't read stay parked for a later version or a repair.
     nonisolated func retryParked(db: Database, result: inout RemoteResult) throws {
-        let rows = try Row.fetchAll(db, sql: "SELECT opId, source, raw FROM parked_op ORDER BY at, opId LIMIT 100")
+        // (What this version can't read waits for a later one, and never crowds out what it can apply.)
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT opId, source, raw FROM parked_op WHERE error NOT IN (?, ?) ORDER BY at, opId LIMIT 100
+            """, arguments: [Self.unreadable, Self.unknownEntity])
         for row in rows {
             let raw: String = row["raw"], from: String = row["source"]
             guard let op = try? JSONDecoder().decode(SyncOp.self, from: Data(raw.utf8)),

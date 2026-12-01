@@ -23,6 +23,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private(set) lazy var linkPreview = LinkPreviewController(textView: textView)
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
+    /// Benches: today's agenda has reached the footer.
+    var footerHasAgenda: Bool { footerModel?.content.agenda?.isEmpty == false }
     private var wordCountTimer: Timer?
     private var defaultTheme = EditorViewController.themeFromDefaults()
     /// `-BitFont`: a launch's font wins over Settings ▸ General.

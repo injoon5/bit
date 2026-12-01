@@ -13,6 +13,8 @@ final class EditorViewController: UIViewController {
     private lazy var barHost = FormattingBarHost(screen: self, showsAttach: true) { [weak self] _ in .page(self?.session?.pageId) }
     private let footer = PageFooterView()
     private var footerModel: PageFooterModel?
+    /// Benches: today's agenda has reached the footer.
+    var footerHasAgenda: Bool { footerModel?.content.agenda?.isEmpty == false }
     private var contentObservation: NSKeyValueObservation?
     var startEditingTitle = false
     /// Opened from Tasks: the caret goes to the end of this line (0-based).

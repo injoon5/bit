@@ -67,6 +67,7 @@ public final class BitTextView: UITextView {
         let (container, engine) = Self.makeStack(theme: theme)
         self.engine = engine
         super.init(frame: .zero, textContainer: container)
+        _ = KeyboardFrame.observer
         wireEngine()
         proxy.owner = self
         delegate = proxy
@@ -218,16 +219,31 @@ public final class BitTextView: UITextView {
         let inset = scroller.adjustedContentInset
         let top = scroller.bounds.minY + inset.top
         var bottom = scroller.bounds.maxY - inset.bottom
-        if let window = scroller.window {
-            let keyboard = window.keyboardLayoutGuide.layoutFrame
-            if keyboard.minY < window.bounds.maxY - window.safeAreaInsets.bottom - 1 {
+        if let window = scroller.window, !KeyboardFrame.screen.isEmpty {
+            let keyboard = window.convert(KeyboardFrame.screen, from: window.screen.coordinateSpace)
+            if keyboard.minY < window.bounds.maxY - 1 {
                 bottom = min(bottom, scroller.convert(CGPoint(x: 0, y: keyboard.minY), from: window).y - 64)
             }
         }
-        guard bottom - top > rect.height, target.minY < top || target.maxY > bottom else { return }
+        guard bottom - top > rect.height else {
+            scroller.scrollRectToVisible(target.insetBy(dx: 0, dy: -24), animated: false)
+            return
+        }
+        guard target.minY < top || target.maxY > bottom else { return }
         let y = target.midY - (bottom - top) / 2 - inset.top
         let maxY = max(-inset.top, scroller.contentSize.height + inset.bottom - scroller.bounds.height)
         scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x, y: min(max(y, -inset.top), maxY)), animated: false)
+    }
+
+    /// The keyboard's frame in screen coordinates, from UIKit's notification (a
+    /// layout guide's frame isn't set until something lays it out).
+    @MainActor enum KeyboardFrame {
+        static var screen: CGRect = .zero
+        static let observer: NSObjectProtocol = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            MainActor.assumeIsolated { screen = end }
+        }
     }
 
     private func textRange(_ r: Range<Int>) -> UITextRange? {

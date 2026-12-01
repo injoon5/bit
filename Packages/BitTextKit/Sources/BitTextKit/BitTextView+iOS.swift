@@ -134,8 +134,11 @@ public final class BitTextView: UITextView {
         // The views over the text go to their lines in the pass that moved the lines (as on
         // the Mac): frames only, nothing measured or restyled inside a layout pass. Only after
         // something that can move a line (an edit, a restyle, a new width): a scroll lays the
-        // viewport out on every step and moves nothing against the text, so it doesn't pay for this.
-        if linesMayHaveMoved, overlayLayoutPending, !Self.rendersAsBefore {
+        // viewport out on every step and moves nothing against the text, so it doesn't pay for
+        // this. And not while a page is opening: its views get their first frames in the full
+        // pass, a turn after the first frame, so the first frame doesn't wait for them to lay
+        // their rows out (12 ms on a page with two embeds).
+        if linesMayHaveMoved, overlaysSettled, overlayLayoutPending, !Self.rendersAsBefore {
             linesMayHaveMoved = false
             placeOverlays()
         }
@@ -143,6 +146,8 @@ public final class BitTextView: UITextView {
 
     /// Set by what can move lines; the next layout pass places the views over the text.
     var linesMayHaveMoved = false
+    /// Whether the full overlay pass has run since the text was loaded.
+    private var overlaysSettled = false
 
     private var isInLayoutPass = false
     /// How often the view was laid out and how often its viewport was (checks).
@@ -156,6 +161,7 @@ public final class BitTextView: UITextView {
     /// Replaces the whole text (opening a page) and goes to the top. Clears undo.
     public func load(_ text: String) {
         isLoading = true
+        overlaysSettled = false
         closeCompletion()
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
@@ -279,6 +285,7 @@ public final class BitTextView: UITextView {
 
     func layoutOverlays() {
         linesMayHaveMoved = false
+        overlaysSettled = true
         layoutImageSelection()
         layoutTitleAccessory(titleAccessory)
         layoutEmbeds()

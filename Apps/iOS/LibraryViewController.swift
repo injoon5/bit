@@ -30,7 +30,7 @@ final class LibraryViewController: UICollectionViewController {
     private var treeFeed: PageFeed.Subscription?
     private var agendaObservation: StoreObservation?
     private var expanded = Set(UserDefaults.standard.stringArray(forKey: "BitLibraryExpanded") ?? [])
-    private lazy var results = SearchResultsViewController { [weak self] id in self?.open(id, animated: true) }
+    private lazy var results = SearchResultsViewController { [weak self] id in self?.open(id, animated: true, keepSearch: true) }
 
     init() {
         super.init(collectionViewLayout: UICollectionViewLayout())
@@ -566,11 +566,14 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
-    func open(_ id: String, animated: Bool, line: Int? = nil) {
+    /// `keepSearch`: a search result opens over the results, as in Notes and Mail. Ending the search
+    /// first played its dismiss animation (the Library showing for a moment) before the push, and
+    /// Back now returns to the results.
+    func open(_ id: String, animated: Bool, line: Int? = nil, keepSearch: Bool = false) {
         guard let nav = navigationController else { return }
         let editor = PageRouter.controller(for: id)
         (editor as? EditorViewController)?.startRevealLine = line
-        if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
+        if !keepSearch, navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
         nav.pushViewController(editor, animated: animated)
     }
 

@@ -265,7 +265,11 @@ final class CalendarMonthPage: UIView {
 /// One day of the month grid: the number in a 34 pt circle (today filled
 /// with the accent, the chosen day ringed), then a dot in the accent for each
 /// of the day's pages, three at most.
-final class CalendarDayView: UIControl {
+///
+/// A button, not a bare `UIControl`: UIKit gives a single tap on a button to
+/// the button, ahead of the tap recognizers around it, and a button sends
+/// `.primaryActionTriggered` for it; a bare control is sure of neither.
+final class CalendarDayView: UIButton {
     private(set) var iso: String?
     private let circle = UIView()
     private let number = UILabel()

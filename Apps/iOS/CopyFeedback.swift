@@ -9,7 +9,11 @@ import Symbols
 ///
 /// The link is what you came to this row for, so it is the control (before, it
 /// was gray text beside a 22 pt glyph).
-final class LinkCapsule: UIControl {
+///
+/// A button, not a bare `UIControl`: UIKit gives a single tap on a button to
+/// the button, ahead of the tap recognizers around it, and a button sends
+/// `.primaryActionTriggered` for it; a bare control is sure of neither.
+final class LinkCapsule: UIButton {
     /// What the capsule shows (`bit.ij5.dev/s/kyoto`).
     var link = "" { didSet { label.text = link } }
     /// Puts the link on the pasteboard.

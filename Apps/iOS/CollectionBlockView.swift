@@ -383,7 +383,11 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
 
 /// A list row in a block: the collection's list content (`CollectionCells.listContent`)
 /// and a disclosure chevron, highlighted while pressed like a list cell.
-final class BlockListRow: UIControl {
+///
+/// A button, not a bare `UIControl`: UIKit gives a single tap on a button to
+/// the button, ahead of the tap recognizers around it, and a button sends
+/// `.primaryActionTriggered` for it; a bare control is sure of neither.
+final class BlockListRow: UIButton {
     private(set) var rowId: String?
     private let content = UIListContentView(configuration: UIListContentConfiguration.subtitleCell())
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward",

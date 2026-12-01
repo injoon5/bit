@@ -1299,7 +1299,33 @@ private final class TitleCell: NSTableCellView {
 
     private var leading: CGFloat = 8
 
+    /// What the cell shows; a row that shows the same is not configured again (scrolling makes a screenful at once).
+    private struct Shown: Equatable {
+        var id, title, symbol: String
+        var iconColor: String?
+        var font: PageFont
+        var size, padding, leading: CGFloat
+    }
+    private var shown: Shown?
+    /// Row glyphs by symbol and point size: a symbol image with a configuration is made once, not per row.
+    private static var glyphs: [String: NSImage] = [:]
+
+    private static func glyph(_ symbol: String, size: CGFloat) -> NSImage? {
+        let key = "\(symbol) \(size)"
+        if let image = glyphs[key] { return image }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
+        if glyphs.count > 256 { glyphs.removeAll() }
+        glyphs[key] = image
+        return image
+    }
+
     func configure(_ r: CollectionRow, theme: EditorTheme, padding: CGFloat, leading: CGFloat) {
+        let now = Shown(id: r.id, title: r.title, symbol: r.symbol, iconColor: r.iconColor, font: theme.font,
+                        size: theme.tableFontSize, padding: padding, leading: leading)
+        guard now != shown else { return }
+        if now.padding != shown?.padding || now.leading != shown?.leading { needsLayout = true }
+        shown = now
         self.padding = padding
         self.leading = leading
         button.identifier = .init(r.id)
@@ -1308,11 +1334,9 @@ private final class TitleCell: NSTableCellView {
             .font: font, .foregroundColor: r.title.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
         ])
         showTitle()
-        button.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 2, weight: .regular))
+        button.image = Self.glyph(r.symbol, size: theme.tableFontSize - 2)
         button.contentTintColor = IconColor.platformColor(r.iconColor) ?? .tertiaryLabelColor
         button.setAccessibilityLabel("Open \(r.displayTitle)")
-        needsLayout = true
     }
 
     override func layout() {

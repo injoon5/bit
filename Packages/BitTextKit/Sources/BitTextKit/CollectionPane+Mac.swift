@@ -203,7 +203,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         filterButton.contentTintColor = .secondaryLabelColor
         filterButton.target = self
         filterButton.action = #selector(showFilters(_:))
-        filterButton.toolTip = "Show only rows that match"
+        filterButton.toolTip = Self.filterTip
         newButton.title = "New"
         newButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         newButton.imagePosition = .imageLeading
@@ -796,8 +796,18 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         popover.behavior = .transient
         popover.contentViewController = editor
         filterPopover = popover
+        // The button's tooltip would otherwise come up over the open popover; it's back once it closes.
+        filterButton.toolTip = nil
+        NotificationCenter.default.addObserver(self, selector: #selector(filterPopoverClosed(_:)), name: NSPopover.didCloseNotification, object: popover)
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
+
+    @objc private func filterPopoverClosed(_ note: Notification) {
+        NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: note.object)
+        filterButton.toolTip = Self.filterTip
+    }
+
+    static let filterTip = "Show only rows that match"
 
     /// A group's header: fold or unfold (per device).
     private func toggleFold(_ group: CollectionGroup) {

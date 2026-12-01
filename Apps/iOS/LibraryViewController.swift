@@ -86,6 +86,24 @@ final class LibraryViewController: UICollectionViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(false, animated: animated)
+        refreshRecentDates()
+    }
+
+    /// A Recent card's "5 minutes ago" is written when the card is configured:
+    /// again on every return to the Library and once a minute while it shows (S-18).
+    private var recentClock: Timer?
+
+    private func refreshRecentDates() {
+        var snap = dataSource.snapshot()
+        guard snap.sectionIdentifiers.contains(.recent) else { return }
+        snap.reconfigureItems(snap.itemIdentifiers(inSection: .recent))
+        dataSource.apply(snap, animatingDifferences: false)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        recentClock?.invalidate()
+        recentClock = nil
     }
 
     /// First responder once something here can be undone, so shake, the
@@ -100,6 +118,11 @@ final class LibraryViewController: UICollectionViewController {
     /// Back from a page trashed with its ⋯ menu: Undo works here at once.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        recentClock?.invalidate()
+        recentClock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRecentDates() }
+        }
+        recentClock?.tolerance = 5
         if canBecomeFirstResponder, navigationItem.searchController?.isActive != true { becomeFirstResponder() }
     }
 
@@ -443,7 +466,8 @@ final class LibraryViewController: UICollectionViewController {
         // Saved searches between Pinned and the pages (M6-8).
         if !searches.isEmpty { sections.append(.searches) }
         if !recent.isEmpty { sections.append(.recent) }
-        sections.append(.pages)
+        // An empty vault has no "Pages" header over nothing (S-17); New Page is in the toolbar.
+        if !tree.roots.isEmpty { sections.append(.pages) }
         var snap = NSDiffableDataSourceSnapshot<Section, Item>()
         snap.appendSections(sections)
         dataSource.apply(snap, animatingDifferences: false)
@@ -457,6 +481,14 @@ final class LibraryViewController: UICollectionViewController {
         if sections.contains(.pinned) { apply(tree.pinned.map { .pinned($0.id) }, to: .pinned) }
         if sections.contains(.searches) { apply(searches.map { .search($0.id) }, to: .searches) }
         if sections.contains(.recent) { apply(recent.map { .recent($0.id) }, to: .recent) }
+        if sections.contains(.pages) { applyPages() }
+        // Titles and icons change without identity changes.
+        var all = dataSource.snapshot()
+        all.reconfigureItems(all.itemIdentifiers)
+        dataSource.apply(all, animatingDifferences: false)
+    }
+
+    private func applyPages() {
         var pages = NSDiffableDataSourceSectionSnapshot<Item>()
         func add(_ nodes: [PageTree.Node], to parent: Item?) {
             pages.append(nodes.map { .page($0.id) }, to: parent)
@@ -465,10 +497,6 @@ final class LibraryViewController: UICollectionViewController {
         add(tree.roots, to: nil)
         pages.expand(pages.items.filter { if case .page(let id) = $0 { return expanded.contains(id) }; return false })
         dataSource.apply(pages, to: .pages, animatingDifferences: false)
-        // Titles and icons change without identity changes.
-        var all = dataSource.snapshot()
-        all.reconfigureItems(all.itemIdentifiers)
-        dataSource.apply(all, animatingDifferences: false)
     }
 
     // MARK: - Selection
@@ -547,7 +575,7 @@ final class LibraryViewController: UICollectionViewController {
     private func cardPreview(at indexPath: IndexPath) -> UITargetedPreview? {
         guard let cell = collectionView.cellForItem(at: indexPath) as? RecentCardCell else { return nil }
         let params = UIPreviewParameters()
-        params.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 26)
+        params.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: RecentCardCell.cornerRadius)
         params.backgroundColor = .secondarySystemGroupedBackground
         let center = view.convert(CGPoint(x: cell.bounds.midX, y: cell.bounds.midY), from: cell)
         return UITargetedPreview(view: cell, parameters: params, target: UIPreviewTarget(container: view, center: center))
@@ -609,12 +637,16 @@ final class RecentCardCell: UICollectionViewCell {
     private let title = UILabel()
     private let preview = UILabel()
     private let date = UILabel()
+    /// The inset-grouped lists' rounding in iOS 27, which the cards match. No
+    /// public API reads it (S-19): a list cell's background configuration says
+    /// 0, the section's corners are drawn by the list itself.
+    static let cornerRadius: CGFloat = 26
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         var bg = UIBackgroundConfiguration.listCell()
         bg.backgroundColor = .secondarySystemGroupedBackground
-        bg.cornerRadius = 26   // the same rounding as the inset-grouped lists around it
+        bg.cornerRadius = Self.cornerRadius
         backgroundConfiguration = bg
         icon.preferredSymbolConfiguration = .init(textStyle: .title3)
         icon.contentMode = .left

@@ -208,10 +208,7 @@ enum Examples {
         // MARK: Projects (three levels)
         try await store.updateBody(projects.id, body: """
             # Projects
-            Pages nest as deep as you like. Drag one onto another in the sidebar to make it a subpage.
-            - \(link(redesign))
-              - \(link(launch))
-            - Next year, maybe: a small zine, a typeface, a vegetable garden.
+            Pages nest as deep as you like: drag one onto another in the sidebar to make it a subpage.
             """)
         try await store.updateBody(redesign.id, body: """
             # Website redesign
@@ -239,13 +236,6 @@ enum Examples {
         try await store.updateBody(examples.id, body: """
             # Examples
             A short tour of bit, written as ordinary pages: change anything, or move the whole folder to the Trash when you're done.
-            - \(link(writing)): headings, emphasis, lists, tasks with dates, quotes, code, tables, math and footnotes
-            - \(link(links)): links between pages and to headings, backlinks, unlinked mentions
-            - \(link(photos)): images and a gallery
-            - \(link(trips)): a collection with properties and four views
-            - \(link(board)): the same collection inside a page
-            - \(link(jeju)): 한국어로 쓴 페이지, 띄어쓰기 없이도 초성으로도 찾는 검색
-            - \(link(projects)): pages inside pages, three levels deep
             The saved search Travel in the sidebar finds every page tagged #travel.
             """)
 

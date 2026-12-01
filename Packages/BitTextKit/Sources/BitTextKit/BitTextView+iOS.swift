@@ -903,7 +903,7 @@ public final class BitTextView: UITextView {
         if case .task = line.style.block,
            let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
            let r = textRange((line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)) {
-            if EditorMetrics.taskTapRect(slot: firstRect(for: r)).contains(point), engine.storage.length > line.start + marker.range.lowerBound,
+            if EditorMetrics.taskTapRect(slot: firstRect(for: r), size: engine.theme.bodySize).contains(point), engine.storage.length > line.start + marker.range.lowerBound,
                engine.storage.attribute(.bitDecoration, at: line.start + marker.range.lowerBound, effectiveRange: nil) != nil {
                 return .task(line: doc.lineIndex(containing: offset))
             }

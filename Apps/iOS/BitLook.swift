@@ -11,6 +11,8 @@ enum BitLook {
     static let bodyLineHeight: CGFloat = EditorTheme.iPhone.lineHeight(for: .paragraph, isTitle: false)
     /// The bullet's slot: the text after `- ` starts this far in.
     static let bulletSlot: CGFloat = EditorMetrics.bulletSlot(size: bodySize)
+    /// Where the bullet's dot is centered in its slot.
+    static let bulletCenterX: CGFloat = EditorMetrics.bulletCenterX(size: bodySize)
     /// The text's side margin in the editor.
     static let textMargin: CGFloat = EditorMetrics.textMargin
 
@@ -66,7 +68,7 @@ final class BulletDotView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         // Where the editor puts it in its slot; the cap height's middle is about the line's middle here.
-        let c = CGPoint(x: EditorMetrics.bulletCenterX(size: BitLook.bodySize), y: bounds.midY)
+        let c = CGPoint(x: BitLook.bulletCenterX, y: bounds.midY)
         ListMarks.drawBullet(center: c, size: BitLook.bodySize,
                              color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, in: ctx)
     }

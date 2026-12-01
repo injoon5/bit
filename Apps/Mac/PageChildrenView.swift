@@ -209,7 +209,9 @@ final class SubpageRowView: NSView {
         let size = label.fittingSize
         let lx = x + slot
         label.frame = NSRect(x: lx, y: ((b.height - size.height) / 2).rounded(), width: max(0, right - lx), height: size.height)
-        plus.frame = NSRect(x: x - 1, y: 0, width: bodySize * 0.6 + 2, height: b.height)
+        // The plus stands where a row's dot does.
+        let plusWidth = bodySize * 0.6 + 2
+        plus.frame = NSRect(x: (x + EditorMetrics.bulletCenterX(size: bodySize) - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {

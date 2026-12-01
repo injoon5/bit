@@ -93,7 +93,13 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         if length > 0, let block = text.attribute(.bitBlock, at: 0, effectiveRange: nil) as? String {
             drawBlock(block, text: text, at: point, in: context)
         }
-        if length > 0 { drawChips(text, at: point, in: context) }
+        if length > 0, let quote = text.attribute(.bitQuote, at: 0, effectiveRange: nil) as? QuoteDrawing {
+            drawQuote(quote, text: text, at: point, in: context)
+        }
+        if length > 0 {
+            drawChips(text, at: point, in: context)
+            drawDateChips(text, at: point, in: context)
+        }
         context.restoreGState()
 
         super.draw(at: point, in: context)
@@ -116,32 +122,90 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         let frame = layoutFragmentFrame
         switch BlockDecoration(rawValue: block) {
         case .code:
+            // One rounded block for the run: its first line carries the top corners, its last the
+            // bottom ones, and the background stops before the space after the block.
+            let edge = BlockEdge(rawValue: text.attribute(.bitBlockEdge, at: 0, effectiveRange: nil) as? Int ?? 0)
             let left = (style?.headIndent ?? 0) - EditorMetrics.codeInset
             let right = containerWidth + (style?.tailIndent ?? 0) + EditorMetrics.codeInset
             let rect = CGRect(x: point.x - frame.minX + left, y: point.y,
-                              width: right - left, height: frame.height)
+                              width: right - left, height: frame.height - (style?.paragraphSpacing ?? 0))
             context.setFillColor(resolve(.bitFill))
-            context.fill(rect)
-        case .quote:
-            let x = point.x - frame.minX + (style?.firstLineHeadIndent ?? 0) + 1
-            let rect = CGRect(x: x, y: point.y + 2, width: 3, height: frame.height - 4 - (style?.paragraphSpacing ?? 0))
-            context.setFillColor(resolve(.bitSeparator))
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+            context.addPath(Self.roundedRect(rect, top: edge.contains(.top) ? EditorMetrics.blockRadius : 0,
+                                             bottom: edge.contains(.bottom) ? EditorMetrics.blockRadius : 0))
             context.fillPath()
+        case .quote:
+            break   // drawn from `.bitQuote`
         case .rule:
-            // `---`: a hairline across the column, in the middle of the line.
+            // `---`: one device pixel across the column, on a pixel boundary, in the middle of the line.
             let spacing = style?.paragraphSpacing ?? 0
-            let y = (point.y + (frame.height - spacing) / 2).rounded() + 0.5
+            let scale = max(1, context.ctm.a.magnitude)
+            let hair = 1 / scale
+            let device = context.convertToDeviceSpace(CGPoint(x: point.x - frame.minX, y: point.y + (frame.height - spacing) / 2))
+            let y = context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
             context.setFillColor(resolve(.bitSeparator))
-            context.fill(CGRect(x: point.x - frame.minX, y: y, width: containerWidth, height: 1))
+            context.fill(CGRect(x: point.x - frame.minX, y: y, width: containerWidth, height: hair))
         case nil:
             break
         }
     }
 
+    /// A rectangle with its top corners and its bottom corners rounded separately (0: square).
+    static func roundedRect(_ r: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
+        let t = min(top, r.width / 2, r.height / 2), b = min(bottom, r.width / 2, r.height / 2)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: r.minX + t, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX - t, y: r.minY))
+        if t > 0 { path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + t), radius: t) }
+        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - b))
+        if b > 0 { path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX - b, y: r.maxY), radius: b) }
+        path.addLine(to: CGPoint(x: r.minX + b, y: r.maxY))
+        if b > 0 { path.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY - b), radius: b) }
+        path.addLine(to: CGPoint(x: r.minX, y: r.minY + t))
+        if t > 0 { path.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + t, y: r.minY), radius: t) }
+        path.closeSubpath()
+        return path
+    }
+
+    // MARK: - Quotes
+
+    /// A quote's bars: one for each `>`. A bar runs the whole height of its line, through the
+    /// space after it, when the next line is as deep, so a quote of several lines has one bar;
+    /// where its run starts or ends it stands in a little and is round.
+    private func drawQuote(_ quote: QuoteDrawing, text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard quote.showsBars else { return }
+        let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let frame = layoutFragmentFrame
+        let spacing = style?.paragraphSpacing ?? 0
+        let width = EditorMetrics.quoteBarWidth, inset = EditorMetrics.quoteBarInset
+        context.setFillColor(resolve(.bitTertiary))
+        for level in 0..<quote.depth {
+            let starts = level >= quote.before, ends = level >= quote.after
+            let top = point.y + (starts ? inset : 0)
+            let bottom = point.y + frame.height - (ends ? spacing + inset : 0)
+            guard bottom > top else { continue }
+            let rect = CGRect(x: point.x - frame.minX + CGFloat(level) * quote.slot, y: top, width: width, height: bottom - top)
+            context.addPath(Self.roundedRect(rect, top: starts ? width / 2 : 0, bottom: ends ? width / 2 : 0))
+        }
+        context.fillPath()
+    }
+
     // MARK: - Chips
 
+    private var isDark: Bool {
+        #if os(macOS)
+        NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #else
+        UITraitCollection.current.userInterfaceStyle == .dark
+        #endif
+    }
+
+    /// A tint behind a chip's text: 12 % of its color, 18 % in dark (12 % of a color on black nearly vanishes).
+    private func chipFill(_ color: PlatformColor) -> CGColor {
+        resolve(color).copy(alpha: isDark ? 0.18 : 0.12) ?? resolve(.bitFill)
+    }
+
     private func drawChips(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        let pad = EditorMetrics.chipPad
         text.enumerateAttribute(.bitChip, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let kind = (value as? String).flatMap(ChipKind.init(rawValue:)) else { return }
             let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
@@ -151,19 +215,62 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 let a = max(range.location, lineRange.location)
                 let b = min(NSMaxRange(range), NSMaxRange(lineRange))
                 guard a < b else { continue }
-                let x0 = line.locationForCharacter(at: a).x
-                let x1 = line.locationForCharacter(at: b).x
+                // The styler reserved `pad` before the chip's first glyph and after its last, so the fill
+                // has its own room and touches no neighbour: a kern on the hidden markers around it, or
+                // (its markers showing, part of it) on the character before it and on its own last one.
+                // A chip that wraps is cut flush where the line breaks.
+                let ends = b == NSMaxRange(range)
+                let x0 = line.locationForCharacter(at: a).x - (a == range.location ? pad : 0)
+                var x1 = line.locationForCharacter(at: b).x
+                if ends {
+                    // A kern at the end of a paragraph has nothing after it to push: the position comes back without it.
+                    let atEnd = b >= text.length || (text.string as NSString).character(at: b) == 0x0A
+                    if !kind.isSource || atEnd { x1 += pad }
+                }
                 let baseline = line.typographicBounds.minY + line.glyphOrigin.y - offset
                 let ascent = font?.ascender ?? 12, descent = -(font?.descender ?? -3)
-                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0 - 4,
+                let rect = CGRect(x: point.x + line.typographicBounds.minX + max(0, x0),
                                   y: point.y + baseline - ascent - 1,
-                                  width: x1 - x0 + 8, height: ascent + descent + 2)
-                let color: CGColor = kind == .date
-                    ? resolve(.bitAccent).copy(alpha: 0.12) ?? resolve(.bitFill)
-                    : resolve(.bitFill)
-                context.setFillColor(color)
-                context.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil))
+                                  width: x1 - max(0, x0), height: ascent + descent + 2)
+                guard rect.width > 0 else { continue }
+                context.setFillColor(kind.isDate ? chipFill(.bitAccent) : resolve(.bitFill))
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: min(EditorMetrics.chipRadius, rect.width / 2),
+                                       cornerHeight: min(EditorMetrics.chipRadius, rect.height / 2), transform: nil))
                 context.fillPath()
+            }
+        }
+    }
+
+    /// A date in words: the chip and its label, over the width its collapsed ISO text reserves.
+    private func drawDateChips(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        let pad = EditorMetrics.chipPad
+        text.enumerateAttribute(.bitDateChip, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let chip = value as? DateChipDrawing else { return }
+            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            let font = PlatformFont.monospacedDigitSystemFont(ofSize: chip.fontSize, weight: .semibold)
+            for line in textLineFragments {
+                let lineRange = line.characterRange
+                guard range.location >= lineRange.location, range.location < NSMaxRange(lineRange) else { continue }
+                let x = point.x + line.typographicBounds.minX + line.locationForCharacter(at: range.location).x
+                let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
+                let rect = CGRect(x: x, y: baseline - font.ascender - 1, width: chip.width + 2 * pad, height: font.ascender - font.descender + 2)
+                let ink: PlatformColor = switch chip.tone {
+                case .accent: .bitAccent
+                case .overdue: .systemRed
+                case .done: .bitSecondary
+                }
+                context.setFillColor(chip.tone == .done ? resolve(.bitFill) : chipFill(ink))
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: EditorMetrics.chipRadius, cornerHeight: EditorMetrics.chipRadius, transform: nil))
+                context.fillPath()
+                let label = CTLineCreateWithAttributedString(NSAttributedString(string: chip.label, attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String): font,
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): resolve(ink),
+                ]))
+                context.saveGState()
+                context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+                context.textPosition = CGPoint(x: x + pad, y: baseline)
+                CTLineDraw(label, context)
+                context.restoreGState()
             }
         }
     }
@@ -380,23 +487,25 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
     private func drawDecorations(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         guard let first = textLineFragments.first else { return }
         text.enumerateAttribute(.bitDecoration, in: NSRange(location: 0, length: text.length)) { value, range, stop in
-            guard let kind = (value as? String).flatMap(DecorationKind.init(rawValue:)) else { return }
+            guard let mark = value as? MarkDrawing else { return }
             stop.pointee = true
-            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
             let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
-            let size = font?.pointSize ?? 16
-            let capHeight = font?.capHeight ?? size * 0.7
+            let size = mark.size
             let x = point.x + first.typographicBounds.minX + first.locationForCharacter(at: range.location).x
             let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
-            let centerY = baseline - capHeight / 2
+            let centerY = baseline - EditorMetrics.markCenter(size: size)
 
-            switch kind {
+            switch mark.kind {
             case .bullet:
                 ListMarks.drawBullet(center: CGPoint(x: x + EditorMetrics.bulletCenterX(size: size), y: centerY), size: size,
                                      color: resolve(.bitSecondary), in: context)
             case .task, .taskDone:
-                let checked = kind == .taskDone
-                ListMarks.drawTaskBox(EditorMetrics.taskBox(x: x, centerY: centerY, size: size), checked: checked,
+                let checked = mark.kind == .taskDone
+                // On whole device pixels: a box at a fractional origin has edges of different weights.
+                let box = EditorMetrics.taskBox(x: x, centerY: centerY, size: size)
+                let device = context.convertToDeviceSpace(box.origin)
+                let origin = context.convertToUserSpace(CGPoint(x: device.x.rounded(), y: device.y.rounded()))
+                ListMarks.drawTaskBox(CGRect(origin: origin, size: box.size), checked: checked,
                                       color: resolve(checked ? .bitAccent : .bitTertiary), in: context)
             }
         }
@@ -441,9 +550,10 @@ nonisolated public enum ListMarks {
             context.addPath(check)
             context.strokePath()
         } else {
+            // 1.5 pt reads as a control's edge, not a hairline.
             context.setStrokeColor(color)
-            context.setLineWidth(1.3)
-            context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.65, dy: 0.65),
+            context.setLineWidth(1.5)
+            context.addPath(CGPath(roundedRect: box.insetBy(dx: 0.75, dy: 0.75),
                                    cornerWidth: side * 0.28, cornerHeight: side * 0.28, transform: nil))
             context.strokePath()
         }

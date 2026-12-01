@@ -69,7 +69,9 @@ public struct EditorTheme: Sendable, Equatable {
             case 3: return (bodySize * 1.13).rounded()
             default: return bodySize
             }
-        case .code, .codeFence, .math, .mathFence, .mathLine: return (bodySize * 0.88).rounded()
+        // A fence is the block's padding (and its language, as a small label): set smaller than the code.
+        case .codeFence: return (bodySize * 0.76).rounded()
+        case .code, .math, .mathFence, .mathLine: return (bodySize * 0.88).rounded()
         default: return bodySize
         }
     }
@@ -132,33 +134,55 @@ nonisolated public enum EditorMetrics {
     static func captionSize(bodySize: CGFloat) -> CGFloat { (bodySize * 0.8).rounded() }
     static func captionLineHeight(bodySize: CGFloat) -> CGFloat { (captionSize(bodySize: bodySize) * 1.4).rounded() }
 
-    /// The least width of a block marker's slot at a font size: the text after
-    /// the marker starts this far in.
-    public static func bulletSlot(size: CGFloat) -> CGFloat { (size * 1.25).rounded() }
+    // MARK: List marks: one text edge
+
+    /// How far in the text of a list item starts, for a bullet, a number and a task alike, so
+    /// a mixed list has one left edge. A nested item adds the same again.
+    public static func listIndent(size: CGFloat) -> CGFloat { (size * 1.75).rounded() }
+    /// The room between a bullet or a checkbox and the text after it.
+    public static func listGap(size: CGFloat) -> CGFloat { (size * 0.5).rounded() }
+    /// The slot of a bullet's marker (`- `): the text after it starts this far in.
+    public static func bulletSlot(size: CGFloat) -> CGFloat { listIndent(size: size) }
+    /// A quote's indent, for each `>` of its depth.
     static func quoteSlot(size: CGFloat) -> CGFloat { (size * 1.0).rounded() }
-    static func taskSlot(size: CGFloat) -> CGFloat { (size * 1.7).rounded() }
-    static func orderedSlot(size: CGFloat) -> CGFloat { (size * 1.6).rounded() }
+    /// The size a task's marker (`- [ ] `) is set at, so it fits the slot whether it shows or not.
+    static func taskMarkerSize(size: CGFloat) -> CGFloat { (size * 0.72).rounded() }
 
-    /// A bullet: a dot this far into its slot, on the middle of the cap height.
-    public static func bulletCenterX(size: CGFloat) -> CGFloat { size * 0.3 }
+    /// A bullet: a dot that ends `listGap` before the text.
+    public static func bulletCenterX(size: CGFloat) -> CGFloat { listIndent(size: size) - listGap(size: size) - bulletRadius(size: size) }
     public static func bulletRadius(size: CGFloat) -> CGFloat { max(2.2, size * 0.15) }
+    /// Where marks sit on their line: this far above the baseline. Between the middle of the
+    /// Latin cap height (0.35 em) and of a Hangul syllable (0.39 em), so a box sits level beside both.
+    public static func markCenter(size: CGFloat) -> CGFloat { size * 0.37 }
 
-    /// A task's checkbox, drawn at the start of its slot (`x`), on the middle of the cap height.
+    /// A task's checkbox: its right edge `listGap` before the text (`x`: where the marker's slot starts).
     public static func taskBoxSide(size: CGFloat) -> CGFloat { (size * 0.95).rounded() }
     static func taskBox(x: CGFloat, centerY: CGFloat, size: CGFloat) -> CGRect {
         let side = taskBoxSide(size: size)
-        return CGRect(x: x + 1, y: centerY - side / 2, width: side, height: side)
+        return CGRect(x: x + listIndent(size: size) - listGap(size: size) - side, y: centerY - side / 2, width: side, height: side)
     }
 
-    /// The Mac's click target over the checkbox: the marker's first characters
-    /// (`- [`), not the gap before the text, where a click places the caret.
-    static let taskClickCharacters = 3
+    // MARK: Chips, quotes, code
+
+    /// The room a chip (a date, inline code) keeps on each side of its text, inside its fill.
+    static let chipPad: CGFloat = 5
+    static let chipRadius: CGFloat = 5
+    /// The quote bar.
+    static let quoteBarWidth: CGFloat = 3
+    /// How far a quote bar's end stands in from the top and bottom of its first and last line.
+    static let quoteBarInset: CGFloat = 3
+    /// The corners of a code block and of a callout's tint.
+    static let blockRadius: CGFloat = 8
+
+    /// The Mac's click target over the checkbox: the marker's characters up to its
+    /// bracket (`- [ ]`), not the gap before the text, where a click places the caret.
+    static let taskClickCharacters = 5
 
     /// The iPhone's tap target around the checkbox, from the rect of the
     /// marker's slot: the box at its start plus some slop, not the gap before
     /// the text, where a tap places the caret.
-    static func taskTapRect(slot: CGRect) -> CGRect {
-        let side = (slot.height * 0.7).rounded()
-        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: side + 12, height: slot.height + 12)
+    static func taskTapRect(slot: CGRect, size: CGFloat) -> CGRect {
+        let box = taskBox(x: slot.minX, centerY: slot.midY, size: size)
+        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: box.maxX - slot.minX + 10, height: slot.height + 12)
     }
 }

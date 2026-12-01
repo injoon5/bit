@@ -142,6 +142,8 @@ public struct LineStyle: Sendable, Hashable {
     /// A line directly after an image line that is wholly emphasized (`*A caption*`, M7-3):
     /// that image's (or gallery's) caption. The block stays `.paragraph`.
     public var isCaption = false
+    /// A `.quote` line's depth: 1 for `> text`, 2 for `> > text` (a quote in a quote). 0 on other lines.
+    public var quoteDepth = 0
 
     public init(block: BlockKind, isTitle: Bool = false, contentStart: Int = 0,
                 runs: [StyleRun] = [], markers: [HiddenMarker] = []) {

@@ -38,6 +38,16 @@ import Testing
         #expect(title.markers.first?.kind == .heading)
     }
 
+    /// `> >` is a quote in a quote: every `>` belongs to the marker (none shows as text) and the line knows its depth.
+    @Test func nestedQuotesHaveADepth() {
+        let doc = MarkdownDocument("T\n> one\n> > two\n>> two again\n>>>three\nplain")
+        let lines = doc.lines.map(\.style)
+        #expect(lines.map(\.quoteDepth) == [0, 1, 2, 2, 3, 0])
+        #expect(lines.map(\.contentStart) == [0, 2, 4, 3, 3, 0])
+        #expect(lines[2].markers.first?.range == 0..<4)
+        #expect(lines[2].markers.first?.kind == .quote)
+    }
+
     @Test func inlineRunsAndMarkers() throws {
         let s = "Good **quiet** 도구는 *조용*하다 [[Craft|p:01J9]] @2026-11-29 `**x**` #essay"
         let line = MarkdownDocument(s).lines[1 - 1].style   // line 0 is the title; that's fine for inline

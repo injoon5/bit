@@ -70,6 +70,7 @@ import UIKit
         storage.delegate = self
         observeMath()
         observeAttachments()
+        observeDay()
     }
 
     var theme: EditorTheme {
@@ -149,6 +150,14 @@ import UIKit
             lines.formUnion(staleTableLines())
         }
         lastTableCount = index.tables.count
+        // A quote line next to changed ones: where its bar starts and ends follows them.
+        if textChanged {
+            for r in lines.rangeView {
+                for j in [r.lowerBound - 1, r.upperBound] where j >= 0 && j < document.lines.count && document.lines[j].style.quoteDepth > 0 {
+                    lines.insert(j)
+                }
+            }
+        }
         guard !lines.isEmpty else { return }
         // A caret that only moved: if it reveals and hides nothing, the lines look the same.
         if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
@@ -174,7 +183,8 @@ import UIKit
         for i in lines where i < document.lines.count {
             let line = document.lines[i]
             switch line.style.block {
-            case .paragraph, .heading, .bullet, .ordered, .task, .quote, .blank, .code, .codeFence: break
+            // (A fence shows its marks only while the caret is on its line: not here.)
+            case .paragraph, .heading, .bullet, .ordered, .task, .quote, .blank, .code: break
             default: return false
             }
             guard line.length > 0 else { continue }
@@ -716,6 +726,19 @@ import UIKit
     }
     private var mathObserver: NSObjectProtocol?
 
+    /// Midnight: a date chip reads in words that follow today ("Tomorrow"), so the lines with a date restyle.
+    private func observeDay() {
+        dayObserver = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isComposing() else { return }
+                var lines = IndexSet()
+                for (i, line) in self.document.lines.enumerated() where line.style.runs.contains(where: { $0.style.contains(.date) }) { lines.insert(i) }
+                self.restyle(lines, selection: self.styledSelection)
+            }
+        }
+    }
+    private var dayObserver: NSObjectProtocol?
+
     /// The runs that show `src` draw again. A run whose size didn't change (a decode, a fade
     /// step) is only drawn again; one whose size did (a file that landed has its real shape
     /// now), or a view that can't redraw a fragment, is restyled, which lays it out again.
@@ -792,8 +815,12 @@ import UIKit
         for i in lines where i < document.lines.count {
             if index.isOverlay(line: i) { touchedOverlay = true }
             let line = document.lines[i]
+            // A quote's bars join those of the lines around it.
+            let quoted = line.style.quoteDepth > 0
             styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
-                         captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection))
+                         captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection),
+                         quoteBefore: quoted && i > 0 ? document.lines[i - 1].style.quoteDepth : 0,
+                         quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0)
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }

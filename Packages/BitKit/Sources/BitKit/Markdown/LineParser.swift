@@ -84,7 +84,15 @@ public enum LineParser {
         if c == A.gt, indent <= 3 {
             var contentStart = p + 1
             if contentStart < line.count, line[contentStart] == A.space { contentStart += 1 }
+            // `> >`: a quote in a quote, each `>` with its optional space.
+            var depth = 1
+            while contentStart < line.count, line[contentStart] == A.gt {
+                depth += 1
+                contentStart += 1
+                if contentStart < line.count, line[contentStart] == A.space { contentStart += 1 }
+            }
             var style = LineStyle(block: .quote, contentStart: contentStart)
+            style.quoteDepth = depth
             style.markers.append(HiddenMarker(range: 0..<contentStart, kind: .quote,
                                               revealRange: 0..<max(0, contentStart - 1)))
             parseInline(line, from: contentStart, into: &style)

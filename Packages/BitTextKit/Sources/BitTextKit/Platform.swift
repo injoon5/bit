@@ -76,6 +76,50 @@ nonisolated extension NSAttributedString.Key {
     static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
     /// On a date chip's text: the ISO date it links to (the day's note).
     static let bitDate = NSAttributedString.Key("bit.date")
+    /// On a code or math line: which ends of its block it is (`BlockEdge.rawValue`), for the rounded corners.
+    static let bitBlockEdge = NSAttributedString.Key("bit.blockEdge")
+    /// On a quote line: its bars (a `QuoteDrawing`).
+    static let bitQuote = NSAttributedString.Key("bit.quote")
+    /// On a date shown in words (a `DateChipDrawing`): its ISO text is collapsed, its first
+    /// character reserves the chip's width, and the fragment draws the chip there.
+    static let bitDateChip = NSAttributedString.Key("bit.dateChip")
+}
+
+/// A list mark drawn in place of a hidden marker, and the text size it is drawn for (the
+/// marker's own characters may be set smaller).
+nonisolated struct MarkDrawing: Hashable, Sendable {
+    var kind: DecorationKind
+    var size: CGFloat
+}
+
+/// Which ends of a code or math block a line is.
+nonisolated struct BlockEdge: OptionSet, Hashable, Sendable {
+    let rawValue: Int
+    static let top = BlockEdge(rawValue: 1)
+    static let bottom = BlockEdge(rawValue: 2)
+}
+
+/// A quote line's bars: one for each `>` of its depth, each joined to the bar of the line
+/// before and after when that line is as deep, and round where its run ends.
+nonisolated struct QuoteDrawing: Hashable, Sendable {
+    var depth: Int
+    /// The depth of the line before and of the line after (0: not a quote).
+    var before: Int
+    var after: Int
+    /// The indent of one level.
+    var slot: CGFloat
+    /// False on a line whose `>` shows (the caret is on it): the marker stands in for the bars.
+    var showsBars = true
+}
+
+/// A date shown in words in its chip.
+nonisolated struct DateChipDrawing: Hashable, Sendable {
+    enum Tone: Sendable { case accent, overdue, done }
+    var label: String
+    var fontSize: CGFloat
+    /// The label's width; the chip is this plus `EditorMetrics.chipPad` on each side.
+    var width: CGFloat
+    var tone: Tone
 }
 
 #if os(macOS)
@@ -118,5 +162,12 @@ nonisolated extension PlatformColor {
 }
 
 nonisolated enum DecorationKind: String { case bullet, task, taskDone }
-nonisolated enum ChipKind: String { case date, code }
+/// A chip's fill. `code`, `date`: the chip's own text, its markers hidden, room kept by a kern on
+/// them. `codeSource`, `dateSource`: the caret is on it and its markers show; they are part of the
+/// chip (the range covers them), with room kept before the first and after the last.
+nonisolated enum ChipKind: String {
+    case date, code, dateSource, codeSource
+    var isSource: Bool { self == .dateSource || self == .codeSource }
+    var isDate: Bool { self == .date || self == .dateSource }
+}
 nonisolated enum BlockDecoration: String { case code, quote, rule }

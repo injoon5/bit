@@ -5,7 +5,7 @@ pass ([second-pass.md](second-pass.md), S-1 to S-35), the open items of the rend
 (`research/perf/rendering-audit.md` §3.2 and §4), and the code behind each screen. Shot names below are files in
 [shots/](shots/) without `.png`; `*` stands for light and dark.
 
-This file has three parts: what I found (D-1 to D-40), the plan (who builds what), and, appended when the work is
+This file has three parts: what I found (D-1 to D-33), the plan (who builds what), and, appended when the work is
 done, the results.
 
 Sizes are as in the audit: **H** hard (mine), **I** intermediate and **E** easy (Opus, briefs in

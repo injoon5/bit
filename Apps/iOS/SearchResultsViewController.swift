@@ -6,14 +6,20 @@ import BitTextKit
 /// fuzzy title matches (with 초성) and full-text hits with a snippet. `#`
 /// alone lists every tag with its page count (M6-6; `#ta` the tags starting
 /// so, above the pages); a tag row searches it. Save Search keeps the query
-/// as a saved search (M6-8).
+/// as a saved search (M6-8): a small button at the end of the results'
+/// header (D-32), while the query is new.
 final class SearchResultsViewController: UICollectionViewController, UISearchResultsUpdating, UISearchControllerDelegate {
     private let onOpen: (String) -> Void
     private var results: [SearchResult] = []
     private var tags: [TagCount] = []
     private var canSave = false
     private weak var searchController: UISearchController?
-    private static let saveItem = "save:"
+    /// The saved searches' queries (the Library passes them on): Save Search hides for one of them.
+    var savedQueries: Set<String> = [] {
+        didSet { if savedQueries != oldValue, isViewLoaded { updateSaveHeader() } }
+    }
+    /// Whether the results' header (with Save Search) shows.
+    private var showsSaveHeader = false
     private static let tagPrefix = "tag:"
     private var tree = PageTree([])
     private let runner = PageSearch.Runner()
@@ -21,9 +27,8 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
 
     init(onOpen: @escaping (String) -> Void) {
         self.onOpen = onOpen
-        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        config.headerMode = .none
-        super.init(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        // The list layout is made in viewDidLoad (its sections ask this controller).
+        super.init(collectionViewLayout: UICollectionViewFlowLayout())
     }
 
     @available(*, unavailable)
@@ -32,6 +37,12 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     override func viewDidLoad() {
         super.viewDidLoad()
         collectionView.keyboardDismissMode = .onDrag
+        // The results' section has a header only while Save Search shows in it.
+        collectionView.collectionViewLayout = UICollectionViewCompositionalLayout { [weak self] section, env in
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            config.headerMode = section == 1 && self?.showsSaveHeader == true ? .supplementary : .none
+            return .list(using: config, layoutEnvironment: env)
+        }
         let cell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self, let r = results.first(where: { $0.id == id }) else { return }
             var content = UIListContentConfiguration.subtitleCell()
@@ -50,20 +61,27 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
             content.secondaryText = t.count == 1 ? "1 page" : "\(t.count) pages"
             cell.contentConfiguration = content
         }
-        let saveCell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, _ in
-            var content = UIListContentConfiguration.cell()
-            content.text = "Save Search"
-            content.textProperties.color = .tintColor
-            content.image = UIImage(systemName: "plus.magnifyingglass")
-            content.imageProperties.tintColor = .tintColor
-            cell.contentConfiguration = content
-            cell.accessibilityHint = "Keeps this search in the Library"
+        let header = UICollectionView.SupplementaryRegistration<SaveSearchHeader>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, _ in
+            view.onSave = { [weak self] in
+                guard let self else { return }
+                SavedSearches.save(shownQuery, from: self)
+            }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, id in
-            if id == Self.saveItem { return cv.dequeueConfiguredReusableCell(using: saveCell, for: ip, item: id) }
             if id.hasPrefix(Self.tagPrefix) { return cv.dequeueConfiguredReusableCell(using: tagCell, for: ip, item: id) }
             return cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: id)
         }
+        dataSource.supplementaryViewProvider = { cv, _, ip in
+            cv.dequeueConfiguredReusableSupplementary(using: header, for: ip)
+        }
+    }
+
+    /// Save Search shows for a query that isn't empty, `#` alone, or saved already.
+    private func updateSaveHeader() {
+        let show = canSave && !savedQueries.contains(shownQuery)
+        guard show != showsSaveHeader else { return }
+        showsSaveHeader = show
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     private var debounce: Timer?
@@ -133,12 +151,13 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0, 1])
         let tagItems = tags.map { Self.tagPrefix + $0.id }
-        snap.appendItems((canSave ? [Self.saveItem] : []) + tagItems, toSection: 0)
+        snap.appendItems(tagItems, toSection: 0)
         snap.appendItems(results.map(\.id), toSection: 1)
         snap.reconfigureItems(results.map(\.id) + tagItems)
         dataSource.apply(snap, animatingDifferences: false)
         shownQuery = q
         shownComplete = complete
+        updateSaveHeader()
         setNeedsUpdateContentUnavailableConfiguration()
     }
 
@@ -158,7 +177,6 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     /// A tap, Return or a trackpad click opens the page.
     override func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
-        if id == Self.saveItem { return SavedSearches.save(shownQuery, from: self) }
         if id.hasPrefix(Self.tagPrefix), let t = tags.first(where: { Self.tagPrefix + $0.id == id }) {
             // A tag searches it.
             searchController?.searchBar.text = "#" + t.tag
@@ -184,4 +202,36 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
         guard let id = configuration.identifier as? String else { return }
         animator.addCompletion { [weak self] in self?.onOpen(id) }
     }
+}
+
+/// The results' header: Save Search at its end, small, in the tint (D-32),
+/// with a 44 pt target; nothing at its start.
+private final class SaveSearchHeader: UICollectionReusableView {
+    var onSave: (() -> Void)?
+    private let button = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        var c = UIButton.Configuration.plain()
+        c.image = UIImage(systemName: "plus.magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline))
+        c.imagePadding = 5
+        c.attributedTitle = AttributedString("Save Search", attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .subheadline)]))
+        c.baseForegroundColor = .tintColor
+        c.contentInsets = .init(top: 0, leading: 8, bottom: 0, trailing: 0)
+        button.configuration = c
+        button.contentHorizontalAlignment = .trailing
+        button.accessibilityHint = "Keeps this search in the Library"
+        button.addAction(UIAction { [weak self] _ in self?.onSave?() }, for: .primaryActionTriggered)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+            button.topAnchor.constraint(equalTo: topAnchor),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor),
+            button.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }

@@ -56,6 +56,7 @@ final class LibraryViewController: UICollectionViewController {
         }
         observations.append(App.store.observeSearches { [weak self] s in
             self?.searches = s
+            self?.results.savedQueries = Set(s.map(\.query))
             self?.applySnapshot()
         })
         observations.append(App.store.observeRecent(limit: 10) { [weak self] r in

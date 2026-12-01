@@ -1590,6 +1590,14 @@ private final class CardView: NSView {
         image.contentsGravity = .resizeAspectFill
         image.masksToBounds = true
         ring.fillColor = nil
+        // The tile stands in front of the glow's plane, all of it, however it leans. Core
+        // Animation sorts the layers of one 3D space by depth and cuts them where they cross.
+        // The tile turns about its middle, so the half that leans away went behind the plane
+        // the glow lies in, and the glow (a blurred, half-clear fill of the photo's color, the
+        // whole tile wide) was drawn over that half: a haze on one side of a line through the
+        // tile's middle, which turned with the pointer and split whatever lay on it in two.
+        // The tile's far corner goes about 8 pt back at the most; this is well clear of it.
+        tilt.zPosition = 48
         layer?.addSublayer(glow)
         layer?.addSublayer(tilt)
         tilt.addSublayer(clip)
@@ -1727,12 +1735,14 @@ private final class CardView: NSView {
         var transform = CATransform3DIdentity
         if !reduce {
             transform.m34 = -1 / 700
-            // A small lean, and a slight shrink so the leaning edge never grows past the tile's
-            // own frame: the gallery clips at its edges, and a card there must not be cut.
+            // A small lean. The gallery clips at its edges and a card there must not be cut: with
+            // this perspective the corner nearest the eye draws 1.2 % larger at the full lean, so
+            // the tile is drawn that much smaller and stays inside its own frame, too little to
+            // read as shrinking. The lift is the shadow's.
             let lean = CGFloat.pi / 180 * 3
             transform = CATransform3DRotate(transform, -y * lean, 1, 0, 0)
             transform = CATransform3DRotate(transform, x * lean, 0, 1, 0)
-            transform = CATransform3DScale(transform, 0.975, 0.975, 1)
+            transform = CATransform3DScale(transform, 0.988, 0.988, 1)
         }
         CATransaction.begin()
         // The first move eases in; after that the tile keeps up with the pointer.
@@ -1740,8 +1750,11 @@ private final class CardView: NSView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         tilt.removeAnimation(forKey: "rest")
         tilt.transform = transform
-        glow.shadowRadius = 12
-        glow.shadowOffset = CGSize(width: -x * 3, height: -6 - y * 2)
+        // The shadow falls further and a little softer: the tile is higher off the page. It
+        // stays under the tile (its path is drawn in from the sides), so it isn't a rim around
+        // the photo and the gallery's edge doesn't cut it.
+        glow.shadowRadius = 8
+        glow.shadowOffset = CGSize(width: -x * 2, height: -7 - y * 2)
         CATransaction.commit()
         hovering = true
     }

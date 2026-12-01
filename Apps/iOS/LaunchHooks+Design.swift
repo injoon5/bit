@@ -46,7 +46,7 @@ enum DesignShow {
                 return CopyToast.show("Page Link Copied", in: editor.view.window)
             }
             let sheet = PageSettingsSheet(pageId: page.id, text: editor.textView.text)
-            editor.presentFitting(sheet, keepsPageLive: true, opaque: true)
+            editor.presentFitting(sheet, keepsPageLive: true)
             await pause(900)
             sheet.showLinkForChecks(copied: what.hasSuffix(":copied"))
         case "gallery":

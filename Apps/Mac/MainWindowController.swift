@@ -989,6 +989,8 @@ final class SidebarSearchController: NSSplitViewItemAccessoryViewController {
     init() {
         super.init(nibName: nil, bundle: nil)
         field.placeholderString = "Search"
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
         field.translatesAutoresizingMaskIntoConstraints = false
         field.onActivate = { [weak self] in
             guard let self, let wc = self.view.window?.windowController as? MainWindowController else { return }

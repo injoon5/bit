@@ -84,6 +84,8 @@ no longer filled while scrolling; the date words are cached per day.)
 - **S-33**: no capture of a long value (the seed has none); the field truncates at rest and scrolls while editing by
   single-line mode.
 - **iPhone**: see §6.
+- **The brief's "before" Mac build** is `perf` as built at 15:49 (the `asks` merge came at 18:00, touching sync, the
+  agenda and Save Search, nothing these screens draw).
 
 ## 5. Proposed decisions
 
@@ -98,3 +100,26 @@ no longer filled while scrolling; the date words are cached per day.)
   reached by a click, as before mostly; Tab from the previous field skips it while it's not editing.
 - **design-a-5**: pinned rows in the merged Pages section don't move in the tree by dragging (they did not in the
   Pinned section either); their pin order is the tree's order, as the Pinned section had it.
+
+## 6. iPhone (shared items and the owner's scroll rule)
+
+Built from this branch (iPhone 17 Simulator, iOS 27.3, a scratch store, driven with the T3 device tools).
+
+- **D-29** (`iphone/properties-*`): the Unlinked Mentions' lines read "The Remains of the Day Kazuo Ishiguro …", no pipes
+  (the shared `PageText` change). The Link button's look on the iPhone is design-b's.
+- **D-26**: on this branch alone the iPhone's own date cells (the properties grid's date button, the table's date cell)
+  still show ISO; they don't go through `CollectionSupport.text`, and they're design-b's (it calls `ValueDates.words`
+  there, taken from e75be80). Lists, gallery lines and the grid's read-only values take the words from here. No
+  separate iPhone capture: the screens that show a date are design-b's.
+- **Owner 4**, `-BitShow sideways` (its log is the page's y and each scroller's x), swipes with `agent-device`:
+
+| Swipe | Over | Page y | Scroller x |
+|---|---|---|---|
+| sideways (300 → 80, level) | table | −116 → −116 | table −20 → 689 |
+| up, slightly sideways (200,400 → 160,200) | table | −116 → 564 | table stays 689 |
+| sideways (300 → 80, level) | gallery embed | −116 → −116 | gallery −20 → 566 |
+| up, slightly sideways (200,640 → 170,440) | gallery embed | −116 → 548 | gallery stays 566 |
+
+  A swipe that *turns* (sideways, then down) can't be made with `agent-device` (its swipes and pans are straight
+  lines), so the iPhone's hand-over is unchecked by a real gesture; the rule is the one the Mac's turning swipes pass
+  (§2), and the iPhone's start (velocity at the touch) is unchanged.

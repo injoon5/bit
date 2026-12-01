@@ -5,9 +5,13 @@ import UniformTypeIdentifiers
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
 /// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
 ///
-/// Today, Tasks, Journal (the stream), Pinned, Searches (saved searches,
-/// M6-8, like Mail's Smart Mailboxes), Pages (the tree: drag to
-/// reorder or nest, rename inline, context menu). Like Finder: Return
+/// Today, Tasks, Journal (the stream), Searches (saved searches, M6-8, like
+/// Mail's Smart Mailboxes), Pages: the pinned pages first, in pin order, each
+/// with a pin at its trailing edge (a click unpins it, and the row slides back to
+/// its place), then the tree (drag to reorder or nest, rename inline, context
+/// menu). A pinned page shows once, at the top. A title too long for its row
+/// fades out at the end instead of an ellipsis, before the row's trailing slot
+/// (a count, or a pinned row's pin). Like Finder: Return
 /// renames, Delete or ⌘⌫ moves to the Trash, typing selects, the section
 /// headers collapse; a page dragged out is a Markdown file (Finder, Mail) or
 /// a link (a bit page); Markdown and text files dropped in become pages.
@@ -136,18 +140,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let tasks = item("tasks", .tasks)
         tasks.title = Place.tasks.title!
         var rows: [Item] = [today, tasks, journal]
-        if !tree.pinned.isEmpty {
-            let pinned = item("pinned", .section)
-            pinned.title = "Pinned"
-            pinned.children = tree.pinned.map { s in
-                let i = item("pin:" + s.id, .page)
-                i.summary = s
-                i.title = s.displayTitle
-                i.children = []
-                return i
-            }
-            rows.append(pinned)
-        }
         let saved = tree.all.values.filter { $0.kind == .search }.sorted { ($0.sortKey, $0.id) < ($1.sortKey, $1.id) }
         if !saved.isEmpty {
             let searches = item("searches", .section)
@@ -163,8 +155,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         let pages = item("pages", .section)
         pages.title = "Pages"
+        // A pinned page leads the list (with its subpages) and isn't repeated at its place in the tree.
         func build(_ nodes: [PageTree.Node]) -> [Item] {
-            nodes.map { n in
+            nodes.filter { !$0.summary.pinned }.map { n in
                 let i = item(n.id, .page)
                 i.summary = n.summary
                 i.title = n.summary.displayTitle
@@ -172,7 +165,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 return i
             }
         }
-        pages.children = build(tree.roots)
+        let pinned = tree.pinned.map { s in
+            // A saved search is also in Searches: its pinned row is a second row, keyed apart.
+            let i = item(s.kind == .search ? "pin:" + s.id : s.id, .page)
+            i.summary = s
+            i.title = s.displayTitle
+            i.children = s.kind == .search ? [] : build(tree.node(s.id)?.children ?? [])
+            return i
+        }
+        pinnedCount = pinned.count
+        pages.children = pinned + build(tree.roots)
         rows.append(pages)
         roots = rows
 
@@ -186,6 +188,17 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         isReloading = false
         lastReloadMs = (CACurrentMediaTime() - t0) * 1000
         scheduleGeometryReport()
+    }
+
+    /// How many of Pages' first rows are the pinned pages.
+    private var pinnedCount = 0
+    /// The next tree change animates (a pin toggled here): rows slide to their new place.
+    private var animateNextChange = false
+
+    /// Whether a row is one of the pinned rows at the top of Pages.
+    private func isPinnedRow(_ i: Item) -> Bool {
+        guard let pages = cache["pages"] else { return false }
+        return pages.children.prefix(pinnedCount).contains { $0 === i }
     }
 
     /// How long the last tree change took to apply (the `vault` bench reads it).
@@ -283,6 +296,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         walk(nil)
         guard changes <= 200 else { return false }
+        let animate = animateNextChange
+        animateNextChange = false
         // A row that was open and moves comes back open. (The removed rows come from the
         // snapshot: the outline's `child(_:ofItem:)` asks the data source, the new rows.)
         var reopen: [Item] = []
@@ -294,8 +309,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         outline.beginUpdates()
         // Removals at the old indexes, then insertions at the new ones (parents before their children).
-        for r in removals where !r.at.isEmpty { outline.removeItems(at: r.at, inParent: r.parent, withAnimation: []) }
-        for i in insertions where !i.at.isEmpty { outline.insertItems(at: i.at, inParent: i.parent, withAnimation: []) }
+        for r in removals where !r.at.isEmpty { outline.removeItems(at: r.at, inParent: r.parent, withAnimation: animate ? [.effectFade, .slideUp] : []) }
+        for i in insertions where !i.at.isEmpty { outline.insertItems(at: i.at, inParent: i.parent, withAnimation: animate ? [.effectFade, .slideDown] : []) }
         outline.endUpdates()
         for i in reloads { outline.reloadItem(i) }
         for i in reloadsWithChildren { outline.reloadItem(i, reloadChildren: true) }
@@ -451,6 +466,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         cell.imageView?.contentTintColor = tint
         cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : i.kind == .tasks && tasksDue > 0 ? "\(tasksDue)" : ""
+        cell.count.isHidden = cell.count.stringValue.isEmpty
+        cell.sizeIconSlot(for: outlineView.effectiveRowSizeStyle)
+        // The pin after a pinned row's title unpins it.
+        let pinnedId = isPinnedRow(i) ? i.summary?.id : nil
+        cell.showPin(pinnedId != nil)
+        cell.onUnpin = pinnedId.map { id in { [weak self] in self?.setPinned(id, false) } }
         cell.setAccessibilityValue(i.kind == .today && todayLeft > 0 ? "\(todayLeft) tasks left" : nil)
         return cell
     }
@@ -509,7 +530,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let i = item as? Item, i.kind == .page, let id = i.pageId, let s = i.summary, s.kind != .search else { return nil }
         let p = PageDragItem(fileType: (UTType("net.daringfireball.markdown") ?? .plainText).identifier, delegate: self)
         p.pageId = id
-        p.movable = !i.key.hasPrefix("pin:")
+        // Pinned rows are the pinned list's, not the tree's: they drag out, but don't move in the tree.
+        p.movable = !i.key.hasPrefix("pin:") && !isPinnedRow(i)
         p.link = PageLink.markdown(id: id, title: s.displayTitle)
         p.fileName = MarkdownExporter.fileName(s.displayTitle) + ".md"
         return p
@@ -554,6 +576,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
               let target = item as? Item else { return [] }
         // Into the Pages section (top level) or onto/into a page of the tree.
         if target.kind == .section && target.key != "pages" { return [] }
+        // Among the pinned rows at the top: the tree starts after them.
+        if target.key == "pages", index >= 0, index < pinnedCount {
+            outlineView.setDropItem(target, dropChildIndex: pinnedCount)
+        }
         if target.kind == .page {
             guard !target.key.hasPrefix("pin:"), target.summary?.kind != .search, let tid = target.pageId else { return [] }
             if tid == id || tree.ancestors(of: tid).contains(where: { $0.id == id }) { return [] }
@@ -572,8 +598,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         guard let id = info.draggingPasteboard.string(forType: Self.pasteType), let target = item as? Item else { return false }
         let parent: String? = target.kind == .section ? nil : target.pageId
-        var siblings = target.children.compactMap(\.pageId)
-        var at = index < 0 ? siblings.count : index
+        // The rows shown are the tree's minus pinned pages (they lead Pages): place the page
+        // before the shown row it was dropped above, among all its real siblings.
+        let shown = target.children.filter { !isPinnedRow($0) }.compactMap(\.pageId)
+        let shownAt = index < 0 ? shown.count : max(0, index - (target.key == "pages" ? pinnedCount : 0))
+        var siblings = (parent.flatMap { tree.node($0)?.children } ?? tree.roots).map(\.id)
+        var at = shownAt < shown.count ? (siblings.firstIndex(of: shown[shownAt]) ?? siblings.count) : siblings.count
         // The store indexes siblings without the moved page.
         if let old = siblings.firstIndex(of: id) {
             if old < at { at -= 1 }
@@ -694,7 +724,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     @objc private func togglePin(_ sender: Any?) {
         guard let id = clickedPageId, let s = tree.all[id] else { return }
-        Task { try? await App.store.setPinned(id, !s.pinned) }
+        setPinned(id, !s.pinned)
+    }
+
+    /// Pins or unpins from the sidebar: the row slides between the pinned rows and its place.
+    private func setPinned(_ id: String, _ on: Bool) {
+        animateNextChange = true
+        Task { try? await App.store.setPinned(id, on) }
+        // If the change never comes (it was already so), the next unrelated one doesn't animate.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.animateNextChange = false }
     }
 
     func showIconPicker(for id: String) {
@@ -777,16 +815,33 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 }
 
 /// A sidebar row: symbol, title and an optional trailing count (Today's tasks left).
+/// The count reads with the title: its font (with monospaced digits) at every
+/// sidebar size (S-1), and the emphasized text color when the row is selected (S-2).
 final class SidebarCell: NSTableCellView {
     let count = NSTextField(labelWithString: "")
+    private var iconWidth: NSLayoutConstraint!
+    private let pin = NSButton()
+    var onUnpin: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
-        let text = NSTextField(labelWithString: "")
-        text.lineBreakMode = .byTruncatingTail
-        text.translatesAutoresizingMaskIntoConstraints = false
+        let text = FadingLabel(labelWithString: "")
         text.isEditable = false
         text.focusRingType = .none
+        // The title gives way first, so the pin after it stays visible.
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pin.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Unpin")?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        pin.isBordered = false
+        pin.imagePosition = .imageOnly
+        pin.contentTintColor = .secondaryLabelColor
+        pin.toolTip = "Unpin"
+        pin.target = self
+        pin.action = #selector(unpin(_:))
+        pin.isHidden = true
+        pin.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pin.setContentHuggingPriority(.required, for: .horizontal)
+        text.translatesAutoresizingMaskIntoConstraints = false
         let iv = NSImageView()
         // A fixed slot keeps titles aligned. Never scale the symbol to fit it:
         // AppKit already sizes sidebar symbols (larger at the top level, smaller
@@ -796,27 +851,101 @@ final class SidebarCell: NSTableCellView {
         count.textColor = .secondaryLabelColor
         // The row's own size (your note): a count reads with the title, only quieter.
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        iconWidth = iv.widthAnchor.constraint(equalToConstant: 22)
         count.translatesAutoresizingMaskIntoConstraints = false
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // The row's trailing edge: a count, then the pin, in one slot (a row has one or the other today).
+        let trailing = NSStackView(views: [count, pin])
+        trailing.spacing = 6
+        trailing.detachesHiddenViews = true
+        trailing.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iv)
         addSubview(text)
-        addSubview(count)
+        addSubview(trailing)
         imageView = iv
         textField = text
         NSLayoutConstraint.activate([
             iv.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             iv.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iv.widthAnchor.constraint(equalToConstant: 22),
+            iconWidth,
             text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
-            count.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 6),
-            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            count.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // A long title fades out before the slot, never under it.
+            text.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -6),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func showPin(_ on: Bool) { if pin.isHidden == on { pin.isHidden = !on } }
+
+    @objc private func unpin(_ sender: NSButton) { onUnpin?() }
+
+    /// One slot per sidebar size, so titles align at each (S-3): Small 18, Medium 22, Large 26.
+    func sizeIconSlot(for style: NSTableView.RowSizeStyle) {
+        let width: CGFloat = switch style {
+        case .small: 18
+        case .large: 26
+        default: 22
+        }
+        if iconWidth.constant != width { iconWidth.constant = width }
+    }
+
+    /// AppKit sets the title's font for the row size when the row is added; the count follows it.
+    override func layout() {
+        super.layout()
+        guard let font = textField?.font, count.font?.pointSize != font.pointSize || count.font?.familyName != font.familyName else { return }
+        let digits = font.fontDescriptor.addingAttributes([.featureSettings: [[
+            NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+            NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+        ]]])
+        count.font = NSFont(descriptor: digits, size: font.pointSize) ?? font
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { count.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor }
+    }
+}
+
+/// A one-line label whose text, when it doesn't fit, fades out over its last points
+/// instead of ending in an ellipsis (a gradient mask, only while it's cut and not being edited).
+final class FadingLabel: NSTextField {
+    static let fade: CGFloat = 24
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        lineBreakMode = .byClipping
+        cell?.truncatesLastVisibleLine = false
+        maximumNumberOfLines = 1
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var stringValue: String { didSet { needsLayout = true } }
+    override var font: NSFont? { didSet { needsLayout = true } }
+    override var isEditable: Bool { didSet { needsLayout = true } }
+
+    override func layout() {
+        super.layout()
+        let cut = !isEditable && (cell?.cellSize.width ?? 0) > bounds.width + 0.5
+        guard cut else { if layer?.mask != nil { layer?.mask = nil }; return }
+        wantsLayer = true
+        let mask = (layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        let w = max(bounds.width, 1)
+        mask.locations = [0, NSNumber(value: Double(max(0, (w - Self.fade) / w))), 1]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = bounds
+        CATransaction.commit()
+        if layer?.mask !== mask { layer?.mask = mask }
+    }
 }
 
 /// The sidebar's outline: Return and Delete (or ⌘⌫) act on the selected row.

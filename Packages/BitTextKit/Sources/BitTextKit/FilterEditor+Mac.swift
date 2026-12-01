@@ -3,8 +3,11 @@ import AppKit
 import BitKit
 
 /// A view's filters on the Mac (M6-3): a stock `NSPredicateEditor`, as
-/// Finder's smart folders have it, with All / Any as its compound row and a
-/// row per filter (property, op, value). Each property has a row template
+/// Finder's smart folders have it: "[All] of the following are true" over a
+/// flat list of rows, one per filter (property, op, value). The editor is in
+/// list mode (no compound row, so no indented rows and no nested groups,
+/// S-34); All / Any is a popup above it. The popover is one opaque surface,
+/// so nothing under it shows through around the rows. Each property has a row template
 /// per kind of value (none, text, a number, a date, an option, a page), so
 /// the editor's merged popups offer exactly `Filter.ops(for:)`. Changes save
 /// as they happen. The predicates are only how the editor holds the filters
@@ -14,6 +17,7 @@ public final class FilterEditorController: NSViewController {
     private var collectionView: CollectionView
     private let editor = NSPredicateEditor()
     private let scroll = NSScrollView()
+    private let match = NSPopUpButton(frame: .zero, pullsDown: false)
     private var applying = false
 
     public init(context: CollectionContext, view: CollectionView) {
@@ -27,7 +31,9 @@ public final class FilterEditorController: NSViewController {
 
     public override func loadView() {
         editor.rowTemplates = FilterPredicates.templates(context.schema)
-        editor.nestingMode = .compound
+        // The model has one level (All or Any over the filters): `.compound` let ⌥+ make a
+        // nested group that saving flattened without a word (S-34).
+        editor.nestingMode = .list
         editor.canRemoveAllRows = false
         editor.target = self
         editor.action = #selector(changed)
@@ -35,18 +41,28 @@ public final class FilterEditorController: NSViewController {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        match.addItems(withTitles: ["All", "Any"])
+        match.target = self
+        match.action = #selector(changed)
+        let rest = NSTextField(labelWithString: "of the following are true")
         let clear = NSButton(title: "Clear Filters", target: self, action: #selector(clearAll))
         clear.controlSize = .small
         clear.bezelStyle = .push
-        let root = NSView()
-        for v in [scroll, clear] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        let root = FilterBackground()
+        root.wantsLayer = true
+        for v in [match, rest, scroll, clear] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            match.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            // On the rows' popups' edge (the editor insets its rows 7 pt).
+            match.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 7),
+            rest.firstBaselineAnchor.constraint(equalTo: match.firstBaselineAnchor),
+            rest.leadingAnchor.constraint(equalTo: match.trailingAnchor, constant: 6),
+            scroll.topAnchor.constraint(equalTo: match.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            clear.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            clear.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
             clear.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            clear.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            clear.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
         ])
         view = root
         load()
@@ -75,7 +91,8 @@ public final class FilterEditorController: NSViewController {
             }
             out.append("row \(r): " + titles.joined(separator: " "))
         }
-        let back = FilterPredicates.filters(from: editor.predicate, schema: context.schema)
+        let back = (match: match.indexOfSelectedItem == 1 ? CollectionView.Match.any : .all,
+                    filters: FilterPredicates.filters(from: editor.predicate, schema: context.schema).filters)
         out.append("reads back: match=\(back.match) " + back.filters.map { CollectionSupport.describe($0, schema: context.schema) }.joined(separator: "; "))
         out.append("view has: match=\(collectionView.match) " + collectionView.filters.map { CollectionSupport.describe($0, schema: context.schema) }.joined(separator: "; "))
         return out
@@ -88,29 +105,34 @@ public final class FilterEditorController: NSViewController {
         if predicate.subpredicates.isEmpty, let first = FilterPredicates.starter(context.schema) {
             predicate = NSCompoundPredicate(type: predicate.compoundPredicateType, subpredicates: [first])
         }
-        editor.objectValue = predicate
+        match.selectItem(at: collectionView.match == .any ? 1 : 0)
+        // List mode shows a compound's subpredicates as its rows (the compound's type is the popup's).
+        editor.objectValue = NSCompoundPredicate(andPredicateWithSubpredicates: predicate.subpredicates as? [NSPredicate] ?? [])
         applying = false
         fit()
     }
 
     /// The popover grows with the rows (up to 12, then the editor scrolls).
     private func fit() {
-        let rows = CGFloat(min(max(editor.numberOfRows, 2), 12))
+        let rows = CGFloat(min(max(editor.numberOfRows, 1), 12))
         let height = rows * editor.rowHeight + 2
         scroll.frame.size.height = height
         let width = max(560, editor.fittingSize.width)
-        preferredContentSize = NSSize(width: width, height: height + 8 + 8 + 22 + 10)
         if let constraint = scroll.constraints.first(where: { $0.firstAttribute == .height }) {
             constraint.constant = height
         } else {
             scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
         }
         editor.frame.size = NSSize(width: width, height: CGFloat(editor.numberOfRows) * editor.rowHeight)
+        // The chrome around the list (insets, Clear Filters) from the layout itself (S-35), not hand sums.
+        preferredContentSize = NSSize(width: width, height: view.fittingSize.height)
     }
 
     @objc private func changed() {
         guard !applying else { return }
-        save(FilterPredicates.filters(from: editor.predicate, schema: context.schema))
+        // The editor's rows (its predicate is their AND, or the one row), under the popup's All or Any.
+        let filters = FilterPredicates.filters(from: editor.predicate, schema: context.schema).filters
+        save((match.indexOfSelectedItem == 1 ? .any : .all, filters))
         fit()
     }
 
@@ -172,12 +194,10 @@ nonisolated public enum FilterPredicates {
         return encode(Filter(key: def?.key ?? "title", op: op, value: nil))
     }
 
-    /// The All/Any row, then per property (Name first) a template for each kind of value its ops take.
+    /// Per property (Name first) a template for each kind of value its ops take (no compound
+    /// template: All / Any is the popup above the list).
     static func templates(_ schema: [PropDef]) -> [NSPredicateEditorRowTemplate] {
-        var out: [NSPredicateEditorRowTemplate] = [
-            NSPredicateEditorRowTemplate(compoundTypes: [NSNumber(value: NSCompoundPredicate.LogicalType.and.rawValue),
-                                                         NSNumber(value: NSCompoundPredicate.LogicalType.or.rawValue)]),
-        ]
+        var out: [NSPredicateEditorRowTemplate] = []
         var names = Set<String>()
         let props: [(key: String, name: String, def: PropDef?)] = schema.map { ($0.key, $0.name, $0) } + [("title", "Name", nil)]
         for (key, rawName, def) in props {
@@ -201,8 +221,15 @@ nonisolated public enum FilterPredicates {
         }
         // Name first in the property popup, then the columns.
         let name = out.filter { ($0 as? FilterRowTemplate)?.key == "title" }
-        return [out[0]] + name + out.dropFirst().filter { ($0 as? FilterRowTemplate)?.key != "title" }
+        return name + out.filter { ($0 as? FilterRowTemplate)?.key != "title" }
     }
+}
+
+/// The filter popover's surface: one opaque color in light and dark, so the rows and the
+/// space around them read as one sheet instead of glass over whatever is under it.
+final class FilterBackground: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
 }
 
 /// Value controls in the editor's rows report here; the open editor listens.

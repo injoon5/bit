@@ -101,8 +101,19 @@ final class RevisionDiffController: NSViewController, NSTableViewDataSource, NST
             revert.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
             cancel.widthAnchor.constraint(equalTo: revert.widthAnchor),
         ])
+        // At least the old fixed size; a long diff on a big window gets the room (S-10).
+        root.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.size.width).isActive = true
+        root.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.size.height).isActive = true
         view = root
         preferredContentSize = Self.size
+    }
+
+    /// A sheet is fixed unless its window says otherwise: resizable, the first size its minimum.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        guard let window = view.window else { return }
+        window.styleMask.insert(.resizable)
+        window.contentMinSize = Self.size
     }
 
     /// Row heights follow the table's width (lines wrap in the text column).

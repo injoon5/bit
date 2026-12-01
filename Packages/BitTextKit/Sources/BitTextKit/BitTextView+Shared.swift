@@ -289,14 +289,30 @@ extension BitTextView {
 
     /// The view over the space after the title (the properties grid, M4):
     /// just above the second line, where the title's paragraph spacing holds it.
+    /// On a page that is only a title, the second line is the text's empty end,
+    /// which has no fragment of its own: the grid hangs under the title's
+    /// fragment instead (audit #21: it was left at the view's corner).
     func layoutTitleAccessory(_ accessory: PlatformView?) {
         guard let accessory else { return }
         let gap = engine.titleAccessoryHeight
-        accessory.isHidden = gap < 1 || engine.document.lines.count < 2
-        guard !accessory.isHidden, let f = fragmentFrame(at: engine.document.lines[1].start) else { return }
+        let lines = engine.document.lines
+        accessory.isHidden = gap < 1 || lines.isEmpty
+        guard !accessory.isHidden else { return }
+        let top: CGFloat
+        if lines.count >= 2, let f = fragmentFrame(at: lines[1].start) {
+            top = f.minY
+        } else if let tlm = textLayoutManager, let cm = tlm.textContentManager,
+                  let loc = cm.location(cm.documentRange.location, offsetBy: lines[0].start),
+                  let title = tlm.textLayoutFragment(for: loc) {
+            // The title's fragment also holds the text's empty last line: the room is above that line.
+            let end = title.textLineFragments.count > 1 ? title.textLineFragments.last : nil
+            top = title.layoutFragmentFrame.maxY - (end.map { $0.characterRange.length == 0 ? $0.typographicBounds.height : 0 } ?? 0)
+        } else {
+            return
+        }
         let spacing = EditorMetrics.titleSpacing(bodySize: engine.theme.bodySize)
         let origin = textOrigin
-        let frame = CGRect(x: origin.x, y: origin.y + f.minY - gap - spacing / 2, width: columnWidth, height: gap)
+        let frame = CGRect(x: origin.x, y: origin.y + top - gap - spacing / 2, width: columnWidth, height: gap)
         if accessory.frame != frame { accessory.frame = frame }
     }
 

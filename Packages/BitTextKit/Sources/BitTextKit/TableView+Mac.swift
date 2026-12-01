@@ -25,7 +25,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private(set) var table: PipeTable
     private var theme: EditorTheme
     private var order: [Int] = []
-    private let scroll = NSScrollView()
+    private let scroll = SidewaysScroller()
     let tableView: NSTableView = CellTableView()
     private let rules = RulesView()
     private var configuring = false
@@ -95,9 +95,22 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     func update(table new: PipeTable, theme newTheme: EditorTheme, force: Bool = false) {
         guard force || new != table || newTheme != theme || tableView.tableColumns.count != new.columnCount else { return }
-        // A reload would end the cell being edited: keep typing undisturbed.
+        // A full reload would end the cell being edited: keep typing undisturbed, but show what
+        // changed elsewhere meanwhile (sync, the other pane) in every other cell (S-32). If the
+        // edit reorders a sorted table, the rows wait for the editing to end, as before.
         if !force, editingCell != nil || headerEditor != nil, new.columnCount == table.columnCount, new.rows.count == table.rows.count {
+            let old = table
+            let editing = editingCell
             table = new
+            guard newTheme == theme, new.displayOrder() == order else { return }
+            configuring = true
+            defer { configuring = false }
+            for (r, i) in order.enumerated() where old.rows[i] != new.rows[i] {
+                let columns = IndexSet((0..<new.columnCount).filter { c in
+                    old.rows[i].dropFirst(c).first != new.rows[i].dropFirst(c).first && !(editing?.row == r && editing?.column == c)
+                })
+                if !columns.isEmpty { tableView.reloadData(forRowIndexes: [r], columnIndexes: columns) }
+            }
             return
         }
         configuring = true

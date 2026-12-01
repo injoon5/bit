@@ -7,11 +7,11 @@ import BitKit
 /// with its page count (M6-6; picking one searches it); the last row saves
 /// the query as a saved search (M6-8, also ⌘S). That row is never selected
 /// by default: ↩ saves only once you've clicked or arrowed onto it.
-final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = QuickOpenController()
 
     private var panel: KeyPanel?
-    private let field = NSTextField()
+    private let field = NSSearchField()
     private let table = NSTableView()
     private enum Row {
         case page(SearchResult)
@@ -63,18 +63,22 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         panel.isOpaque = false
         panel.delegate = self
 
-        let glass = NSGlassEffectView()
+        let glass = TintedGlassView()
         glass.cornerRadius = Self.panelRadius
-        // A light tint keeps rows legible over busy text (Spotlight's slab is denser than clear glass).
-        glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.55)
         let content = NSView()
 
-        // Spotlight's query line: a magnifier and a large borderless field.
+        // Spotlight's query line: a magnifier and a large borderless search field (S-12): its
+        // clear button, and Esc clears a query before it closes the panel. The magnifier is
+        // our own, larger one, so the cell's is left out.
         field.placeholderString = "Open a page"
         field.font = .systemFont(ofSize: 22)
         field.isBordered = false
         field.drawsBackground = false
         field.isBezeled = false
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
+        field.sendsSearchStringImmediately = true
+        field.target = self
+        field.action = #selector(searchFieldAction(_:))
         field.delegate = self
         field.focusRingType = .none
         field.cell?.isScrollable = true
@@ -233,6 +237,11 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     func controlTextDidChange(_ obj: Notification) { search() }
 
+    /// The clear button empties the field without a text change: show the recents.
+    @objc private func searchFieldAction(_ sender: NSSearchField) {
+        if sender.stringValue.isEmpty { search() }
+    }
+
     /// Benchmarks: the field's text, then what a keystroke in it does.
     func setQueryForBench(_ q: String) {
         field.stringValue = q
@@ -272,7 +281,12 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
             open(newWindow: NSApp.currentEvent?.modifierFlags.contains(.command) == true)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            close()
+            if field.stringValue.isEmpty {
+                close()
+            } else {
+                field.stringValue = ""
+                search()
+            }
             return true
         default:
             return false
@@ -340,7 +354,14 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         return cell
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: Self.rowRadius) }
+    /// Reused, not made again on every keystroke's reload (S-14).
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        if let v = tableView.makeView(withIdentifier: Self.rowId, owner: self) as? HighlightRowView { return v }
+        let v = HighlightRowView(radius: Self.rowRadius)
+        v.identifier = Self.rowId
+        return v
+    }
+    private static let rowId = NSUserInterfaceItemIdentifier("spot-row")
 }
 
 /// A borderless panel that can take key focus (for the search field); ⌘S saves the search.
@@ -351,5 +372,28 @@ final class KeyPanel: NSPanel {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if mods == .command, event.charactersIgnoringModifiers == "s", let onSave { onSave(); return true }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The slab's glass with a light tint that keeps rows legible over busy text (Spotlight's slab
+/// is denser than clear glass). The tint is resolved again when the appearance changes (S-13).
+final class TintedGlassView: NSGlassEffectView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        updateTint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTint()
+    }
+
+    private func updateTint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            tintColor = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)?.withAlphaComponent(0.55)
+        }
     }
 }

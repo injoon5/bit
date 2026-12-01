@@ -8,8 +8,16 @@ import BitKit
 /// the clear rule (`onLoosePage`: a loose page keeps the property), new
 /// options into the collection's schema. A page link (M6-5) is a token
 /// field of pages, completed by title; a token's menu opens its page.
+///
+/// Tags and page links show as `PillsView` at rest (D-24, D-25); a click on
+/// it (not on a link) puts the token field in its place to edit, and editing's
+/// end puts the pills back. A date reads in words (D-26); a long text value
+/// ends in an ellipsis until it's edited (S-33).
 final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegate {
     private var control: NSView?
+    private var pills: PillsView?
+    private var cellFont = NSFont.systemFont(ofSize: 13)
+    private var family: PageFont = .sfPro
     private var padding: CGFloat = 8
     private var kind: PropType?
     private var rowId = ""
@@ -29,19 +37,28 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         self.collection = collection
         self.onLoosePage = onLoosePage
         let font = BitFonts.font(theme.font, size: theme.tableFontSize)
+        cellFont = font
+        family = theme.font
         if kind != def.type || control == nil {
             control?.removeFromSuperview()
+            pills?.removeFromSuperview()
+            pills = nil
             control = make(def.type)
             addSubview(control!)
+            if def.type == .multiSelect || def.type == .page {
+                let p = PillsView()
+                p.onEdit = { [weak self] in self?.beginTokenEditing() }
+                p.onOpen = { CollectionSupport.openPage($0) }
+                addSubview(p)
+                pills = p
+            }
             kind = def.type
         }
         switch control {
-        case let field as NSTokenField where def.type == .page:
-            field.font = font
-            field.objectValue = (value?.pageRefs ?? []).map(PageToken.init)
         case let field as NSTokenField:
+            // The token field is filled when editing starts; while it edits, a reload leaves it be.
             field.font = font
-            field.objectValue = value?.strings ?? []
+            if field.isHidden { pills?.set(Self.pillItems(value, type: def.type), font: font, family: theme.font) }
         case let field as NSTextField:
             field.font = font
             field.stringValue = value?.display ?? ""
@@ -66,7 +83,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             box.state = value?.bool == true ? .on : .off
         case let button as NSButton:
             button.font = font
-            button.title = value?.display.isEmpty == false ? value!.display : "—"
+            // A date in words ("Oct 2"); the picker and the stored value stay ISO.
+            let shown = def.type == .date ? ValueDates.words(value?.display ?? "") : value?.display ?? ""
+            button.title = shown.isEmpty ? "—" : shown
             button.contentTintColor = value?.isEmpty == false ? .labelColor : .tertiaryLabelColor
         default: break
         }
@@ -91,7 +110,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             b.alignment = .left
             return b
         case .multiSelect, .page:
-            let f = NSTokenField()
+            let f = PillTokenField()
+            f.isHidden = true
+            f.onEnd = { [weak self] in self?.endTokenEditing() }
             f.isBordered = false
             f.drawsBackground = false
             f.focusRingType = .none
@@ -112,7 +133,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             f.focusRingType = .none
             f.lineBreakMode = .byTruncatingTail
             f.cell?.usesSingleLineMode = true
-            f.cell?.isScrollable = true
+            // Not scrollable, so a long value ends in "…" at rest (S-33); a single-line
+            // field still scrolls its text while it's being edited.
+            f.cell?.isScrollable = false
             f.placeholderString = ""
             f.delegate = self
             return f
@@ -127,6 +150,47 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         var x = padding - 2, w = bounds.width - 2 * padding + 4
         if kind == .checkbox { let s = control.fittingSize; x = padding; w = s.width }
         control.frame = CGRect(x: x, y: ((bounds.height - h) / 2).rounded(), width: max(10, w), height: h)
+        pills?.frame = CGRect(x: padding, y: 0, width: max(10, bounds.width - 2 * padding), height: bounds.height)
+    }
+
+    // MARK: - Pills and the token field
+
+    /// A value's pills: its tags, or its pages with their current title and glyph.
+    static func pillItems(_ value: PropValue?, type: PropType) -> [PillsView.Item] {
+        guard let value else { return [] }
+        if type == .page {
+            return value.pageRefs.map { ref in
+                let s = CollectionSupport.store?.summary(ref.id)
+                let title = s.map { $0.title.isEmpty ? PageText.untitled : $0.title } ?? (ref.title.isEmpty ? PageText.untitled : ref.title)
+                return .page(id: ref.id, title: title, symbol: s?.symbol ?? "doc.text", tint: s?.iconColor)
+            }
+        }
+        return value.strings.map { .tag($0) }
+    }
+
+    private func beginTokenEditing() {
+        guard let field = control as? NSTokenField, let def else { return }
+        field.objectValue = def.type == .page ? (value?.pageRefs ?? []).map(PageToken.init) : (value?.strings ?? [])
+        field.isHidden = false
+        pills?.isHidden = true
+        guard window?.makeFirstResponder(field) == true else { endTokenEditing(); return }
+        let end = (field.currentEditor()?.string as NSString?)?.length ?? 0
+        field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+    }
+
+    /// Editing ended (its value already written): the pills come back with what the field holds.
+    private func endTokenEditing() {
+        guard let field = control as? NSTokenField, let def else { return }
+        let tokens = field.objectValue as? [Any] ?? []
+        let items: [PillsView.Item]
+        if def.type == .page {
+            items = Self.pillItems(.pages(tokens.compactMap { ($0 as? PageToken)?.ref }), type: .page)
+        } else {
+            items = tokens.compactMap { $0 as? String }.map { .tag($0) }
+        }
+        field.isHidden = true
+        pills?.isHidden = false
+        pills?.set(items, font: cellFont, family: family)
     }
 
     // MARK: - Edits
@@ -282,6 +346,17 @@ final class DatePickerController: NSViewController {
         done(nil)
         view.window?.performClose(nil)
         presentingViewController?.dismiss(self)
+    }
+}
+#endif
+
+#if os(macOS)
+/// A token field that says when editing ends (resigning without a change included).
+final class PillTokenField: NSTokenField {
+    var onEnd: (() -> Void)?
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onEnd?()
     }
 }
 #endif

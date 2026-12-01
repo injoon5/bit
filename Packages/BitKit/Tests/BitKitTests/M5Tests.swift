@@ -173,4 +173,23 @@ import Testing
         #expect(store.page(a.id)?.body.contains("[[도쿄|p:\(tokyo.id)]]에서 사흘.") == true)
         #expect(store.unlinkedMentions(of: tokyo.id).isEmpty)
     }
+
+    /// S-31: a mention or search hit in a table row reads as the row's cells, not its pipes,
+    /// with the mention still marked where it is; Link still finds it in the text.
+    @Test func tableRowMentionsReadAsCells() async throws {
+        let store = try makeStore()
+        let author = try await store.createPage(title: "Kazuo Ishiguro")
+        let shelf = try await store.createPage(body: """
+            # Shelf
+            | Title | Author |
+            | --- | --- |
+            | The Remains of the Day | Kazuo Ishiguro |
+            """)
+        let m = try #require(store.unlinkedMentions(of: author.id).first)
+        #expect(m.context == "The Remains of the Day Kazuo Ishiguro")
+        #expect((m.context as NSString).substring(with: NSRange(m.contextRange)) == "Kazuo Ishiguro")
+        #expect(PageText.snippet(shelf.body, matching: "Remains") == "The Remains of the Day Kazuo Ishiguro")
+        try await store.linkMention(m, to: author.id)
+        #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
+    }
 }

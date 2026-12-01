@@ -122,23 +122,13 @@ final class PageFooterView: NSView {
                 title.attributedTitle = NSAttributedString(string: m.source.displayTitle, attributes: [
                     .foregroundColor: NSColor.labelColor, .font: title.font!,
                 ])
-                let link = NSButton(title: "Link", target: self, action: #selector(linkMention(_:)))
-                link.bezelStyle = .push
-                link.controlSize = .small
-                link.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-                link.tag = i
-                let top = NSStackView(views: [title, link])
-                top.spacing = 8
                 let context = NSTextField(wrappingLabelWithString: "")
                 context.attributedStringValue = Self.highlighted(m)
                 context.maximumNumberOfLines = 2
                 context.lineBreakMode = .byTruncatingTail
-                let col = NSStackView(views: [top, context])
-                col.orientation = .vertical
-                col.alignment = .leading
-                col.spacing = 2
-                stack.addArrangedSubview(col)
-                stack.setCustomSpacing(10, after: col)
+                let row = MentionRow(title: title, context: context, target: self, action: #selector(linkMention(_:)), tag: i)
+                stack.addArrangedSubview(row)
+                stack.setCustomSpacing(10, after: row)
             }
             stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
         }
@@ -257,6 +247,7 @@ final class FooterColumn: NSView {
         let insets = view.alignmentRectInsets
         let height = fit.height - insets.top - insets.bottom
         if let box = view as? NSBox, box.boxType == .separator { return NSSize(width: width, height: height) }
+        if view is MentionRow { return NSSize(width: width, height: height) }
         return NSSize(width: min(fit.width - insets.left - insets.right, width), height: height)
     }
 
@@ -265,5 +256,77 @@ final class FooterColumn: NSView {
             field.preferredMaxLayoutWidth = width
         }
         view.subviews.forEach { wrapAt(width, in: $0) }
+    }
+}
+
+/// An unlinked mention (D-29): the page, the line it's in, and Link as a quiet
+/// glyph at the row's trailing edge, shown while the pointer is over the row or
+/// the button has the keyboard focus (it stays in the key view loop while hidden).
+final class MentionRow: NSView {
+    private let link = FocusButton()
+    private var hovering = false { didSet { update() } }
+
+    init(title: NSButton, context: NSTextField, target: AnyObject, action: Selector, tag: Int) {
+        super.init(frame: .zero)
+        link.image = NSImage(systemSymbolName: "link.badge.plus", accessibilityDescription: "Link")
+        link.isBordered = false
+        link.imagePosition = .imageOnly
+        link.contentTintColor = .secondaryLabelColor
+        link.toolTip = "Link"
+        link.target = target
+        link.action = action
+        link.tag = tag
+        link.onFocus = { [weak self] in self?.update() }
+        let col = NSStackView(views: [title, context])
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 2
+        for v in [col, link] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            col.topAnchor.constraint(equalTo: topAnchor),
+            col.bottomAnchor.constraint(equalTo: bottomAnchor),
+            col.leadingAnchor.constraint(equalTo: leadingAnchor),
+            col.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: link.leadingAnchor, constant: -8),
+            link.trailingAnchor.constraint(equalTo: trailingAnchor),
+            link.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+        ])
+        update()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    private func update() {
+        link.alphaValue = hovering || link.hasFocus ? 1 : 0
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+}
+
+/// A button that says when it gains or loses the keyboard focus.
+final class FocusButton: NSButton {
+    var onFocus: (() -> Void)?
+    private(set) var hasFocus = false
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { hasFocus = true; onFocus?() }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { hasFocus = false; onFocus?() }
+        return ok
     }
 }

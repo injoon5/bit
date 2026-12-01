@@ -28,7 +28,15 @@ final class CalendarGridView: NSView, CursorProviding {
     var onNew: ((String) -> Void)?
 
     var days: [MonthGrid.Day] { grid.days }
-    private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    /// Only the day left and the day entered draw again (S-24), not all 42; `draw` skips days outside the dirty rect.
+    private var hovered: Int? {
+        didSet {
+            guard hovered != oldValue else { return }
+            for i in [oldValue, hovered].compactMap({ $0 }) where days.indices.contains(i) {
+                setNeedsDisplay(cellRect(i).insetBy(dx: -1, dy: -1))
+            }
+        }
+    }
 
     static let weeks = 6
     static let headerHeight: CGFloat = 22

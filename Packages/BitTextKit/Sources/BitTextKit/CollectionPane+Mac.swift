@@ -97,7 +97,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The month shown; nil = this month.
     private var month: MonthGrid?
 
-    let tableScroll = NSScrollView()
+    let tableScroll: NSScrollView = SidewaysScroller()
     let table = PaneTableView()
     private let rules = RulesView()
     private let addProperty = HoverButton(symbol: "plus", help: "Add Property")
@@ -203,7 +203,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         filterButton.contentTintColor = .secondaryLabelColor
         filterButton.target = self
         filterButton.action = #selector(showFilters(_:))
-        filterButton.toolTip = "Show only rows that match"
+        filterButton.toolTip = Self.filterTip
         newButton.title = "New"
         newButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         newButton.imagePosition = .imageLeading
@@ -296,7 +296,10 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         list.owner = self
         list.dataSource = self
         list.delegate = self
-        list.style = .inset
+        // Plain, so a row's glyph sits on the column's edge (D-33); `ListRowView` draws the
+        // hover and the selection with the inset style's rounded look.
+        list.style = .plain
+        list.intercellSpacing = .zero
         list.headerView = nil
         list.floatsGroupRows = false
         list.backgroundColor = .clear
@@ -793,8 +796,18 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         popover.behavior = .transient
         popover.contentViewController = editor
         filterPopover = popover
+        // The button's tooltip would otherwise come up over the open popover; it's back once it closes.
+        filterButton.toolTip = nil
+        NotificationCenter.default.addObserver(self, selector: #selector(filterPopoverClosed(_:)), name: NSPopover.didCloseNotification, object: popover)
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
+
+    @objc private func filterPopoverClosed(_ note: Notification) {
+        NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: note.object)
+        filterButton.toolTip = Self.filterTip
+    }
+
+    static let filterTip = "Show only rows that match"
 
     /// A group's header: fold or unfold (per device).
     private func toggleFold(_ group: CollectionGroup) {
@@ -1010,14 +1023,17 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        guard row < items.count, case .header = items[row] else { return nil }
+        guard row < items.count, case .header = items[row] else {
+            guard tableView === list else { return nil }
+            return tableView.makeView(withIdentifier: ListRowView.id, owner: self) as? ListRowView ?? ListRowView()
+        }
         return tableView.makeView(withIdentifier: PlainGroupRowView.id, owner: self) as? PlainGroupRowView ?? PlainGroupRowView()
     }
 
     private func headerCell(_ tableView: NSTableView, _ group: CollectionGroup, folded: Bool) -> NSView {
         let cell = reuse(tableView, "group") { GroupHeaderView() }
         cell.configure(group, folded: folded, font: tableView === table ? BitFonts.font(theme.font, size: theme.tableFontSize, weight: .semibold) : nil,
-                       leading: tableView === table ? 0 : 6, canAdd: true)
+                       leading: tableView === table ? 0 : ListCell.leading, canAdd: true)
         cell.onFold = { [weak self] in self?.toggleFold(group) }
         cell.onNew = { [weak self] in self?.newRow(dated: nil, group: group) }
         return cell
@@ -1200,6 +1216,41 @@ final class PlainGroupRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {}
 }
 
+/// A list row's look (D-33): a hover fill and the selection, both with 6 pt corners, across the
+/// row (which reaches 8 pt past the column on each side).
+final class ListRowView: NSTableRowView {
+    static let id = NSUserInterfaceItemIdentifier("list-row")
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    override init(frame: NSRect) { super.init(frame: frame); identifier = Self.id }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard hovering, !isSelected else { return }
+        NSColor.quaternarySystemFill.setFill()
+        PillsView.continuousRect(bounds, radius: 6).fill()
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        (isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
+        PillsView.continuousRect(bounds, radius: 6).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovering = false
+    }
+}
+
 /// A toolbar pull-down (Sort, Filter, Date) whose click area is the whole
 /// bar height and a little either side of its label, not just the glyphs:
 /// the gaps between the bar's items take the click of the item they belong to.
@@ -1226,9 +1277,12 @@ final class PaneTableView: NSTableView {
 }
 
 /// The title: a link-style button with the page's icon; a click opens the page.
+/// Medium weight; the underline shows only while the pointer is over the cell (D-27).
 private final class TitleCell: NSTableCellView {
     let button = LinkButton()
     private var padding: CGFloat = 8
+    private var title = NSAttributedString()
+    private var hovering = false { didSet { if hovering != oldValue { showTitle() } } }
 
     init() {
         super.init(frame: .zero)
@@ -1250,10 +1304,10 @@ private final class TitleCell: NSTableCellView {
         self.leading = leading
         button.identifier = .init(r.id)
         let font = BitFonts.font(theme.font, size: theme.tableFontSize, weight: .medium)
-        button.attributedTitle = NSAttributedString(string: r.displayTitle, attributes: [
+        title = NSAttributedString(string: r.displayTitle, attributes: [
             .font: font, .foregroundColor: r.title.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.quaternaryLabelColor,
         ])
+        showTitle()
         button.image = NSImage(systemSymbolName: r.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: theme.tableFontSize - 2, weight: .regular))
         button.contentTintColor = IconColor.platformColor(r.iconColor) ?? .tertiaryLabelColor
@@ -1266,9 +1320,33 @@ private final class TitleCell: NSTableCellView {
         // The whole cell opens the row, not only the title's glyphs (PLAN §20.6).
         button.frame = CGRect(x: leading, y: 0, width: max(10, bounds.width - leading - padding + 2), height: bounds.height)
     }
+
+    private func showTitle() {
+        guard hovering else { button.attributedTitle = title; return }
+        let t = NSMutableAttributedString(attributedString: title)
+        t.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.tertiaryLabelColor],
+                        range: NSRange(location: 0, length: t.length))
+        button.attributedTitle = t
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovering = false
+    }
 }
 
+/// A list row (D-33): the glyph on the column's edge, where the title and the view bar
+/// start (the list scrolls 8 pt wider than the column on each side, for the fills).
 private final class ListCell: NSTableCellView {
+    static let leading: CGFloat = 8
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let meta = NSTextField(labelWithString: "")
@@ -1299,19 +1377,33 @@ private final class ListCell: NSTableCellView {
         title.stringValue = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor
         meta.stringValue = text.isEmpty ? r.preview : text
-        date.stringValue = r.updatedAt.formatted(date: .abbreviated, time: .omitted)
+        // The date the row last changed: its tooltip says so (D-26).
+        let changed = ValueDates.words(DailyNotes.isoDate(r.updatedAt))
+        date.stringValue = changed
+        date.toolTip = "Changed \(changed)"
         needsLayout = true
+    }
+
+    /// On the selection, the quieter labels turn to the selected text color with the title.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            let selected = backgroundStyle == .emphasized
+            meta.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            date.textColor = selected ? .alternateSelectedControlTextColor : .tertiaryLabelColor
+        }
     }
 
     override func layout() {
         super.layout()
         let h = bounds.height
-        icon.frame = CGRect(x: 6, y: (h - 18) / 2, width: 18, height: 18)
+        let x = Self.leading
+        icon.frame = CGRect(x: x, y: (h - 18) / 2, width: 18, height: 18)
         let dw = date.fittingSize.width
-        date.frame = CGRect(x: bounds.width - dw - 8, y: (h - 16) / 2, width: dw, height: 16)
-        let textW = bounds.width - 34 - dw - 16
-        title.frame = CGRect(x: 32, y: h / 2 - 17, width: textW, height: 17)
-        meta.frame = CGRect(x: 32, y: h / 2 + 1, width: textW, height: 15)
+        date.frame = CGRect(x: bounds.width - dw - x, y: (h - 16) / 2, width: dw, height: 16)
+        let textX = x + 26
+        let textW = bounds.width - textX - dw - x - 8
+        title.frame = CGRect(x: textX, y: h / 2 - 17, width: textW, height: 17)
+        meta.frame = CGRect(x: textX, y: h / 2 + 1, width: textW, height: 15)
         if meta.stringValue.isEmpty { title.frame.origin.y = (h - 17) / 2 }
     }
 }

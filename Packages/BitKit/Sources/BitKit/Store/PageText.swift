@@ -49,21 +49,58 @@ public enum PageText {
     // MARK: - Plain text
 
     /// A line's text with every marker removed (block and inline, `|p:id` too).
-    static func plain(_ units: [UInt16], _ style: LineStyle) -> String {
-        guard !style.markers.isEmpty else { return String(decoding: units, as: UTF16.self) }
-        var keep = [Bool](repeating: true, count: units.count)
-        for m in style.markers { for i in m.range where i < keep.count { keep[i] = false } }
-        var out: [UInt16] = []
-        out.reserveCapacity(units.count)
-        for (i, u) in units.enumerated() where keep[i] { out.append(u) }
-        return String(decoding: out, as: UTF16.self)
+    /// A line's text without its markers. `readable`: a table row reads as its
+    /// cells joined by spaces, not its pipes (snippets, previews, mentions; S-31).
+    static func plain(_ units: [UInt16], _ style: LineStyle, readable: Bool = false) -> String {
+        let text: String
+        if style.markers.isEmpty {
+            text = String(decoding: units, as: UTF16.self)
+        } else {
+            var keep = [Bool](repeating: true, count: units.count)
+            for m in style.markers { for i in m.range where i < keep.count { keep[i] = false } }
+            var out: [UInt16] = []
+            out.reserveCapacity(units.count)
+            for (i, u) in units.enumerated() where keep[i] { out.append(u) }
+            text = String(decoding: out, as: UTF16.self)
+        }
+        return readable && style.block == .tableRow ? rowText(text) : text
     }
 
-    public static func plainLines(_ body: String) -> [(text: String, block: BlockKind)] {
+    /// `| a | b  c |` as `a b c ` : pipes and runs of spaces become one space, none
+    /// leading; `\|` is a pipe. The text of a row's prefix is a prefix of the row's
+    /// (a mention's place in its context is counted that way).
+    static func rowText(_ s: String) -> String {
+        var out = ""
+        var space = false
+        var escaped = false
+        func put(_ c: Character) {
+            if space, !out.isEmpty { out.append(" ") }
+            space = false
+            out.append(c)
+        }
+        for ch in s {
+            if escaped {
+                escaped = false
+                if ch != "|" { put("\\") }
+                put(ch)
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "|" || ch.isWhitespace {
+                space = true
+            } else {
+                put(ch)
+            }
+        }
+        if escaped { put("\\") }
+        if space, !out.isEmpty { out.append(" ") }
+        return out
+    }
+
+    public static func plainLines(_ body: String, readable: Bool = false) -> [(text: String, block: BlockKind)] {
         let units = Array(body.utf16)
         let doc = MarkdownDocument(text: units)
         return doc.lines.map { line in
-            (plain(Array(units[line.start..<line.end]), line.style).trimmingCharacters(in: .whitespaces), line.style.block)
+            (plain(Array(units[line.start..<line.end]), line.style, readable: readable).trimmingCharacters(in: .whitespaces), line.style.block)
         }
     }
 
@@ -218,7 +255,7 @@ public enum PageText {
     public static func snippet(_ body: String, matching query: String, radius: Int = 48) -> String {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return "" }
-        for (i, (text, _)) in plainLines(body).enumerated() where i > 0 {
+        for (i, (text, _)) in plainLines(body, readable: true).enumerated() where i > 0 {
             guard let r = looseRange(of: needle, in: text) else { continue }
             let start = text.index(r.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
             let end = text.index(r.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex

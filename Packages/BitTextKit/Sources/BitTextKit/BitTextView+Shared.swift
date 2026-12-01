@@ -187,6 +187,35 @@ extension BitTextView {
     /// on every scroll step (`FragmentSurfaces` off).
     @_spi(Checks) public static var rendersAsBefore = false
 
+    // MARK: - The link under the pointer or a finger
+
+    /// The web link at `index` (or just before it): the whole range of its text.
+    func webLinkRange(at index: Int) -> NSRange? {
+        let length = engine.storage.length
+        for i in [index, index - 1] where i >= 0 && i < length {
+            var range = NSRange()
+            if engine.storage.attribute(.bitURL, at: i, longestEffectiveRange: &range, in: NSRange(location: 0, length: length)) != nil { return range }
+        }
+        return nil
+    }
+
+    /// Makes `range` the active web link (nil: none) and has the lines it is on, and the lines
+    /// the last one was on, drawn again. Nothing is restyled or laid out.
+    func setActiveLink(_ range: NSRange?, pressed: Bool) {
+        let delegate = engine.layoutDelegate
+        let new = range.map { BitTextLayoutDelegate.ActiveLink(range: $0, pressed: pressed) }
+        let old = delegate.activeLink
+        guard old != new else { return }
+        delegate.activeLink = new
+        let length = engine.storage.length
+        for r in [old?.range, range].compactMap({ $0 }) where r.location < length && !engine.document.lines.isEmpty {
+            for i in engine.document.lineIndices(touching: r.location..<min(NSMaxRange(r), length)) {
+                let line = engine.document.lines[i]
+                _ = redrawFragments(in: line.start..<line.end)
+            }
+        }
+    }
+
     // MARK: - Drawing a fragment again without laying it out
 
     /// Draws the fragment of the block that starts at `range` again, with its layout left
@@ -548,6 +577,13 @@ extension BitTextView {
         case .date(let iso): callbacks.openDate?(iso)
         case .attachment(let src): callbacks.openAttachment?(src)
         case .tag(let tag): callbacks.openTag?(tag)
+        case .web(let link):
+            guard let url = URL(string: link) else { return false }
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection

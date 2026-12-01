@@ -69,13 +69,13 @@ extension BitTextView {
                 while after < NSMaxRange(lineRange), !Self.isInk(text, after) { after += 1 }
                 if before >= lineRange.location, let ink = Self.ink(text, before, in: line) {
                     let over = ink.maxX - d.rect.minX
-                    if over > 0.25, d.rect.maxX > ink.minX {
+                    if over > Self.tolerance, d.rect.maxX > ink.minX {
                         report.failures.append("\(where_): \(Self.pt(over)) pt over “\(Self.character(text, before))” before it")
                     }
                 }
                 if after < NSMaxRange(lineRange), let ink = Self.ink(text, after, in: line) {
                     let over = d.rect.maxX - ink.minX
-                    if over > 0.25, d.rect.minX < ink.maxX {
+                    if over > Self.tolerance, d.rect.minX < ink.maxX {
                         report.failures.append("\(where_): \(Self.pt(over)) pt over “\(Self.character(text, after))” after it")
                     }
                 }
@@ -132,6 +132,9 @@ extension BitTextView {
         }
         return report
     }
+
+    /// Half a point: one device pixel at 2x. (A heavy italic or a `y` can lean that far out of its own advance.)
+    private static let tolerance: CGFloat = 0.5
 
     /// Whether the character at `i` puts ink on the line: not a space, not collapsed, not clear.
     private static func isInk(_ text: NSAttributedString, _ i: Int) -> Bool {

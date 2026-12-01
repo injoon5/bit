@@ -83,6 +83,76 @@ nonisolated extension NSAttributedString.Key {
     /// On a date shown in words (a `DateChipDrawing`): its ISO text is collapsed, its first
     /// character reserves the chip's width, and the fragment draws the chip there.
     static let bitDateChip = NSAttributedString.Key("bit.dateChip")
+    /// On a web link's text (`[text](https://…)`): its URL, a `String`.
+    static let bitURL = NSAttributedString.Key("bit.url")
+    /// On the last character of a web link's text: the arrow drawn after it (a `SymbolDrawing`),
+    /// in the room that character's kern reserves.
+    static let bitLinkArrow = NSAttributedString.Key("bit.linkArrow")
+    /// On highlighted text (`==text==`): the marker stroke behind it (a `HighlightDrawing`).
+    static let bitHighlight = NSAttributedString.Key("bit.highlight")
+    /// On a callout header's hidden `[!kind] `: the kind's symbol (a `SymbolDrawing`), drawn in
+    /// the room its kern reserves.
+    static let bitCalloutIcon = NSAttributedString.Key("bit.calloutIcon")
+}
+
+/// A callout's kind, from the word in `[!kind]`: its color and its symbol.
+nonisolated enum CalloutKind: String, Hashable, Sendable {
+    case note, tip, important, warning, caution, question, quote
+
+    init(_ word: String) {
+        switch word {
+        case "tip", "hint", "success", "check", "done": self = .tip
+        case "important", "example": self = .important
+        case "warning", "attention": self = .warning
+        case "caution", "danger", "error", "failure", "fail", "missing", "bug": self = .caution
+        case "question", "help", "faq": self = .question
+        case "quote", "cite": self = .quote
+        default: self = .note      // note, info, abstract, summary, todo and anything else
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .note: "info.circle.fill"
+        case .tip: "lightbulb.fill"
+        case .important: "exclamationmark.bubble.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .caution: "exclamationmark.octagon.fill"
+        case .question: "questionmark.circle.fill"
+        case .quote: "quote.opening"
+        }
+    }
+
+    var color: PlatformColor {
+        switch self {
+        case .note: .bitAccent
+        case .tip: .systemGreen
+        case .important: .systemPurple
+        case .warning: .systemOrange
+        case .caution: .systemRed
+        case .question: .systemTeal
+        case .quote: .bitSecondary
+        }
+    }
+}
+
+/// An SF Symbol the fragment draws in room a kern reserves (a web link's arrow, a callout's sign).
+nonisolated struct SymbolDrawing: Hashable, Sendable {
+    var name: String
+    /// The symbol's point size, and whether it is set heavy (beside heading text).
+    var pointSize: CGFloat
+    var bold: Bool
+    /// The symbol's width; the text size it sits beside (for its place on the line).
+    var width: CGFloat
+    var textSize: CGFloat
+    /// A callout's kind (its color); nil: the accent (a link).
+    var callout: CalloutKind?
+}
+
+/// A highlight's stroke.
+nonisolated struct HighlightDrawing: Hashable, Sendable {
+    /// How far the stroke runs past its text at each end (room the styler reserved), 0 when its `==` show.
+    var bleed: CGFloat
 }
 
 /// A list mark drawn in place of a hidden marker, and the text size it is drawn for (the
@@ -110,6 +180,11 @@ nonisolated struct QuoteDrawing: Hashable, Sendable {
     var slot: CGFloat
     /// False on a line whose `>` shows (the caret is on it): the marker stands in for the bars.
     var showsBars = true
+    /// The callout this line belongs to (its quote's first line is `[!kind] Title`): the bar takes
+    /// the kind's color and a tint lies behind the run.
+    var callout: CalloutKind? = nil
+    /// The space after the line that is outside the callout (its last line): the tint stops before it.
+    var outerGap: CGFloat = 0
 }
 
 /// A date shown in words in its chip.

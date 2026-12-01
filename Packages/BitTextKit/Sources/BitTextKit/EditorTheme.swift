@@ -67,7 +67,10 @@ public struct EditorTheme: Sendable, Equatable {
             case 1: return (bodySize * 1.6).rounded()
             case 2: return (bodySize * 1.32).rounded()
             case 3: return (bodySize * 1.13).rounded()
-            default: return bodySize
+            // Levels 4 to 6 step down too (they were one line: the body size, semibold).
+            case 4: return bodySize
+            case 5: return (bodySize * 0.94).rounded()
+            default: return (bodySize * 0.88).rounded()
             }
         // A fence is the block's padding (and its language, as a small label): set smaller than the code.
         case .codeFence: return (bodySize * 0.76).rounded()
@@ -178,6 +181,16 @@ nonisolated public enum EditorMetrics {
     static let quoteBarInset: CGFloat = 3
     /// The corners of a code block and of a callout's tint.
     static let blockRadius: CGFloat = 8
+    /// A callout: the room inside its tint above its first line and under its last, and at its right.
+    static let calloutPad: CGFloat = 6
+    static let calloutInset: CGFloat = 12
+    /// A web link's arrow: its size over the text's, and the gap between the text and it.
+    static func linkArrowSize(size: CGFloat) -> CGFloat { (size * 0.62).rounded() }
+    static func linkArrowGap(size: CGFloat) -> CGFloat { max(1, (size * 0.1).rounded()) }
+    /// The room after the arrow, before what follows the link.
+    static let linkArrowTail: CGFloat = 1.5
+    /// A highlight's stroke reaches this far past its text, in room the line reserves.
+    static let highlightBleed: CGFloat = 2
 
     /// The Mac's click target over the checkbox: the marker's characters up to its
     /// bracket (`- [ ]`), not the gap before the text, where a click places the caret.

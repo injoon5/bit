@@ -33,6 +33,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
     var lastHoveredLink: HoveredLink?
+    /// The web link under the pointer: its underline comes up to the full accent and its arrow leans out.
+    var hoveredWebLink: NSRange?
     /// The corner handle over a hovered image, the image pan and its drag (M7-3, M7-4).
     var imageHandle: ImageResizeHandle?
     var imagePan: NSPanGestureRecognizer?
@@ -316,6 +318,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func didChangeText() {
+        clearWebLinkHover()
         super.didChangeText()
         flushStyles()
         if !isLoading { callbacks.textChanged?() }

@@ -328,7 +328,7 @@ enum LaunchHooks {
     }
 
     /// The caret after `needle`, or a selection from there through the end of `through`.
-    private static func placeCaret(in editor: EditorViewController, after needle: String, selectingThrough through: String? = nil) {
+    static func placeCaret(in editor: EditorViewController, after needle: String, selectingThrough through: String? = nil) {
         let textView = editor.textView
         let text = textView.string as NSString
         let r = text.range(of: needle)

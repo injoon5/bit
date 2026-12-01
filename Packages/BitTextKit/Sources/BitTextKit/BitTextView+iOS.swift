@@ -917,6 +917,7 @@ public final class BitTextView: UITextView {
         case .heading(let id, let heading)?: return .heading(page: id, heading: heading)
         case .date(let iso)?: return .date(iso)
         case .tag(let tag)? where callbacks.openTag != nil: return .tag(tag)
+        case .web(let url)?: return .web(url)
         default: return nil   // a checkbox counts where it's drawn (above), not by its characters
         }
     }
@@ -1551,6 +1552,28 @@ public final class BitTextView: UITextView {
         }
     }
 
+    /// The web link at `index` shows pressed, then lets go by itself (a tap opens it on the way; a
+    /// scroll that began on it just leaves).
+    fileprivate func pressWebLink(at index: Int) {
+        guard let range = webLinkRange(at: index) else { return }
+        setActiveLink(range, pressed: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+            guard let self, self.engine.layoutDelegate.activeLink?.range == range else { return }
+            self.setActiveLink(nil, pressed: false)
+        }
+    }
+
+    /// The first web link of the page held pressed (checks and screenshots).
+    @_spi(Checks) public func checkPressFirstWebLink() -> Bool {
+        var found: NSRange?
+        engine.storage.enumerateAttribute(.bitURL, in: NSRange(location: 0, length: engine.storage.length)) { value, range, stop in
+            if value != nil { found = range; stop.pointee = true }
+        }
+        guard let found else { return false }
+        setActiveLink(found, pressed: true)
+        return true
+    }
+
     private final class TapHandler: NSObject, UIGestureRecognizerDelegate {
         weak var view: BitTextView?
         let recognizer = UITapGestureRecognizer()
@@ -1569,6 +1592,11 @@ public final class BitTextView: UITextView {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             lastTouch = ProcessInfo.processInfo.systemUptime
+            // A finger down on a web link: it answers at once (a tint behind it), before the tap is known.
+            if let view, case .web? = view.tapTarget(at: touch.location(in: view)),
+               let position = view.closestPosition(to: touch.location(in: view)) {
+                view.pressWebLink(at: view.offset(from: view.beginningOfDocument, to: position))
+            }
             return true
         }
 

@@ -289,6 +289,10 @@ public enum HTMLRenderer {
             var s = plain(text)
             if style.contains(.emphasis) { s = "<em>\(s)</em>" }
             if style.contains(.strong) { s = "<strong>\(s)</strong>" }
+            // What the parser reads now (the editor shows them too); the output is what `plain` wrote for them.
+            if style.contains(.strike) { s = "<s>\(s)</s>" }
+            if style.contains(.highlight) { s = "<mark>\(s)</mark>" }
+            if style.contains(.url), let url = run.payload { s = "<a href=\"\(esc(url))\" rel=\"noopener noreferrer nofollow\">\(s)</a>" }
             // Page links: a real link when that page is shared too; otherwise a quiet span.
             if style.contains(.link) {
                 let target = run.payload.flatMap(PageLink.target)

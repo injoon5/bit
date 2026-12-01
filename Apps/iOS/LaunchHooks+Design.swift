@@ -13,10 +13,25 @@ import BitKit
 /// - `-BitShow overlaps:before`: the same with chips drawing their padding without reserving
 ///   it, as they did before this work: the check must fail.
 enum DesignShow {
-    static let shows: Set<String> = ["overlaps", "overlaps:before"]
+    static let shows: Set<String> = ["overlaps", "overlaps:before", "links", "links:press"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         switch what {
+        case "links", "links:press":
+            // "Links and highlights" (made once), opened: for screenshots (with `-BitCaretAfter`).
+            // `:press`: its first web link held as under a finger.
+            guard let id = await DesignSamples.linksPage() else { return }
+            let editor = EditorViewController(pageId: id)
+            library.navigationController?.pushViewController(editor, animated: false)
+            await pause(900)
+            if let needle = LaunchOptions.current.caretAfter {
+                let found = (editor.textView.text as NSString).range(of: needle)
+                if found.location != NSNotFound {
+                    editor.textView.becomeFirstResponder()
+                    editor.textView.selectedRange = NSRange(location: NSMaxRange(found), length: 0)
+                }
+            }
+            if what.hasSuffix(":press") { log("links", "press \(editor.textView.checkPressFirstWebLink() ? "on" : "not found")") }
         default: await overlaps(library, before: what.hasSuffix(":before"))
         }
     }
@@ -47,6 +62,7 @@ enum DesignShow {
         var pages: [(String, String)] = []
         if let id = await DesignSamples.overlapsPage() { pages.append(("Overlaps", id)) }
         if let id = App.page(matching: DesignSamples.elementsTitle)?.id { pages.append((DesignSamples.elementsTitle, id)) }
+        if let id = await DesignSamples.linksPage() { pages.append(("Links and highlights", id)) }
         guard !pages.isEmpty else { return log("no pages (-BitSeed YES -BitSeedElements YES)") }
         var failures = 0, measured = 0
         var kinds: [String: Int] = [:]

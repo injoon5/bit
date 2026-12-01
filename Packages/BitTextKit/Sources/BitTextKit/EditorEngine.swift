@@ -158,6 +158,7 @@ import UIKit
                 }
             }
         }
+        if textChanged { lines.formUnion(staleCalloutLines(around: lines)) }
         guard !lines.isEmpty else { return }
         // A caret that only moved: if it reveals and hides nothing, the lines look the same.
         if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
@@ -360,6 +361,46 @@ import UIKit
             indexVersion = editVersion
         }
         return index
+    }
+
+    // MARK: - Callouts
+
+    /// The quote line `i` belongs to: the lines of its run.
+    private func quoteRun(containing i: Int) -> Range<Int> {
+        let lines = document.lines
+        var lo = i, hi = i + 1
+        while lo > 0, lines[lo - 1].style.quoteDepth > 0 { lo -= 1 }
+        while hi < lines.count, lines[hi].style.quoteDepth > 0 { hi += 1 }
+        return lo..<hi
+    }
+
+    /// The callout quote line `i` is part of: its quote's first line is `[!kind] Title`.
+    private func callout(ofLine i: Int) -> (kind: CalloutKind, isHeader: Bool)? {
+        let run = quoteRun(containing: i)
+        guard let word = document.lines[run.lowerBound].style.callout else { return nil }
+        return (CalloutKind(word), i == run.lowerBound)
+    }
+
+    /// Quote lines whose callout is no longer the one they are styled as: a header typed,
+    /// changed or removed above them, or their quote joined to or cut from another. Looked for
+    /// around the changed lines only.
+    private func staleCalloutLines(around changed: IndexSet) -> IndexSet {
+        var out = IndexSet()
+        let lines = document.lines
+        var seen = IndexSet()
+        for r in changed.rangeView {
+            for j in [r.lowerBound, r.upperBound - 1, r.upperBound] where j >= 0 && j < lines.count && lines[j].style.quoteDepth > 0 {
+                let run = quoteRun(containing: j)
+                guard !seen.contains(run.lowerBound) else { continue }
+                seen.insert(run.lowerBound)
+                let now = callout(ofLine: run.lowerBound)?.kind
+                for l in run where !changed.contains(l) && lines[l].start < storage.length {
+                    let styled = (storage.attribute(.bitQuote, at: lines[l].start, effectiveRange: nil) as? QuoteDrawing)?.callout
+                    if styled != now { out.insert(l) }
+                }
+            }
+        }
+        return out
     }
 
     // MARK: - Tables (D8) and embeds (M4)
@@ -627,6 +668,8 @@ import UIKit
         case attachment(String)
         /// An inline `#tag` (M6-6): the tag, without `#`.
         case tag(String)
+        /// A web link (`[text](https://…)`): its URL.
+        case web(String)
     }
 
     /// The target on the character at `index`: a page link, a date chip, or
@@ -638,6 +681,7 @@ import UIKit
             return target.heading.map { .heading(page: target.id, heading: $0) } ?? .page(target.id)
         }
         if let date = storage.attribute(.bitDate, at: index, effectiveRange: nil) as? String { return .date(date) }
+        if let url = storage.attribute(.bitURL, at: index, effectiveRange: nil) as? String { return .web(url) }
         let i = document.lineIndex(containing: index)
         let line = document.lines[i]
         if let tag = line.style.runs.first(where: { $0.style.contains(.tag) && $0.range.contains(index - line.start) })?.payload {
@@ -820,7 +864,8 @@ import UIKit
             styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
                          captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection),
                          quoteBefore: quoted && i > 0 ? document.lines[i - 1].style.quoteDepth : 0,
-                         quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0)
+                         quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0,
+                         callout: quoted ? callout(ofLine: i) : nil)
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }
@@ -865,6 +910,7 @@ import UIKit
 
     fileprivate func storageDidEdit(editedRange: NSRange, delta: Int) {
         let t0 = CACurrentMediaTime()
+        layoutDelegate.activeLink = nil   // its range is of the text as it was
         editVersion += 1
         fade?.cancel()
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)

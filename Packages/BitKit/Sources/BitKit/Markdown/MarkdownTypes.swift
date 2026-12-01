@@ -79,6 +79,12 @@ public struct InlineStyle: OptionSet, Sendable, Hashable {
     public static let embed = InlineStyle(rawValue: 1 << 6)
     /// `$…$`: the run is the LaTeX between the dollars (payload: the LaTeX).
     public static let math = InlineStyle(rawValue: 1 << 7)
+    /// `[text](https://…)`: the run is the text (payload: the URL). A link out of bit, unlike `.link`.
+    public static let url = InlineStyle(rawValue: 1 << 8)
+    /// `==text==`.
+    public static let highlight = InlineStyle(rawValue: 1 << 9)
+    /// `~~text~~`.
+    public static let strike = InlineStyle(rawValue: 1 << 10)
 
     /// Runs whose text isn't prose: code, math, a date, a page link.
     public static let notProse: InlineStyle = [.code, .math, .date, .link]
@@ -113,6 +119,10 @@ public enum MarkerKind: Sendable, Hashable {
     case task(checked: Bool)
     /// `> `: keeps its width; the editor draws a bar instead.
     case quote
+    /// The `[!kind] ` at the start of a quote line. The editor hides it like inline syntax when
+    /// the line is its quote's first (a callout's header, shown as the kind's symbol); on any
+    /// other line it is text, and readers of the visible text always keep it.
+    case callout
 }
 
 public struct HiddenMarker: Sendable, Hashable {
@@ -144,6 +154,9 @@ public struct LineStyle: Sendable, Hashable {
     public var isCaption = false
     /// A `.quote` line's depth: 1 for `> text`, 2 for `> > text` (a quote in a quote). 0 on other lines.
     public var quoteDepth = 0
+    /// On a quote line that starts `[!kind]` (a callout's header when it is the first line of
+    /// its quote): the kind, lowercased ("tip"). The `[!kind] ` itself is a hidden marker.
+    public var callout: String? = nil
 
     public init(block: BlockKind, isTitle: Bool = false, contentStart: Int = 0,
                 runs: [StyleRun] = [], markers: [HiddenMarker] = []) {
@@ -168,7 +181,7 @@ extension LineStyle {
     public func visiblePieces(_ line: [UInt16]) -> [Piece] {
         var hidden = [Bool](repeating: false, count: line.count)
         for i in 0..<min(contentStart, line.count) { hidden[i] = true }
-        for m in markers { for i in m.range where i < line.count { hidden[i] = true } }
+        for m in markers where m.kind != .callout { for i in m.range where i < line.count { hidden[i] = true } }
         var out: [Piece] = []
         var i = 0
         var runIndex = 0

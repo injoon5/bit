@@ -19,6 +19,17 @@ extension LaunchHooks {
         case "overlaps", "overlaps:before":
             Task { @MainActor in await overlaps(in: wc, before: what.hasSuffix(":before")) }
             return true
+        case "links", "links:hover":
+            // "Links and highlights" (made once), opened: for screenshots (with `-BitCaretAfter`).
+            // `:hover`: its first web link as with the pointer on it.
+            Task { @MainActor in
+                guard let id = await DesignSamples.linksPage() else { return }
+                wc.open(id)
+                await RenderChecks.settle(wc, 600)
+                if let needle = LaunchOptions.current.caretAfter { placeCaret(in: wc.editor, after: needle) }
+                if what.hasSuffix(":hover") { benchLog("BITCHECK links: hover \(wc.editor.textView.checkHoverFirstWebLink() ? "on" : "not found")") }
+            }
+            return true
         default:
             return false
         }
@@ -31,6 +42,7 @@ extension LaunchHooks {
         var pages: [(String, String)] = []
         if let id = await DesignSamples.overlapsPage() { pages.append(("Overlaps", id)) }
         if let id = App.page(matching: DesignSamples.elementsTitle)?.id { pages.append((DesignSamples.elementsTitle, id)) }
+        if let id = await DesignSamples.linksPage() { pages.append(("Links and highlights", id)) }
         guard !pages.isEmpty else { log("no pages (-BitSeed YES -BitSeedElements YES)"); return RenderChecks.finish(wc) }
         RenderChecks.forgetFrame(wc)
         var failures = 0, measured = 0

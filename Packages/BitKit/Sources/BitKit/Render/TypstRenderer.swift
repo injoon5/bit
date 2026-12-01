@@ -288,6 +288,10 @@ public enum TypstRenderer {
         var s = plain(text, footnotes: footnotes)
         if style.contains(.emphasis) { s = "#emph[\(s)]" }
         if style.contains(.strong) { s = "#strong[\(s)]" }
+        // What the parser reads now (the editor shows them too); the output is what `plain` wrote for them.
+        if style.contains(.strike) { s = "#strike[\(s)]" }
+        if style.contains(.highlight) { s = "#bit-highlight[\(s)]" }
+        if style.contains(.url), let url = run.payload { s = "#link(\(quotedString(url)))[\(s)]" }
         if style.contains(.link) { s = "#bit-link[\(s)]" }
         return s
     }

@@ -598,6 +598,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func copyPageLink(_ sender: Any?) {
         guard let s = targetSummary else { return }
         PageShare.copyLink(s)
+        CopyToast.show("Page Link Copied", in: window)
     }
 
     /// File ▸ Share…: the system share menu, under the toolbar's trailing end (where Share sits).

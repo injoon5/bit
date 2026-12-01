@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppSetup.install()
         Nearby.install()
         MacCollectionPane.openInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        MacCollectionPane.didCopyLink = { window in MainActor.assumeIsolated { CopyToast.show("Page Link Copied", in: window) } }
         MacCollectionPane.trash = { id in
             MainActor.assumeIsolated {
                 if let wc = NSApp.keyWindow?.windowController as? MainWindowController { wc.trash(id) }

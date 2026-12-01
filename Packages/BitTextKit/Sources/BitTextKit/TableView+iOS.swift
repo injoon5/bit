@@ -223,7 +223,10 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
 
     private func revealEditingCell() {
         guard let e = editing, let r = cellRect(row: e.row, column: e.column) else { return }
-        scroll.scrollRectToVisible(r.insetBy(dx: -max(margins.left, margins.right), dy: 0), animated: true)
+        // The cell's own rect: the scroller keeps it clear of its content insets (the text's
+        // margins) by itself. Widened by the margin, the first column scrolled 20 pt right
+        // past its resting place while it was edited (D-30).
+        scroll.scrollRectToVisible(r, animated: true)
         onReveal?(content.convert(r, to: self).insetBy(dx: 0, dy: -theme.tableRowHeight))
     }
 

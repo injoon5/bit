@@ -23,6 +23,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private(set) lazy var linkPreview = LinkPreviewController(textView: textView)
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
+    /// Benches: today's agenda has reached the footer.
+    var footerHasAgenda: Bool { footerModel?.content.agenda?.isEmpty == false }
     private var wordCountTimer: Timer?
     private var defaultTheme = EditorViewController.themeFromDefaults()
     /// `-BitFont`: a launch's font wins over Settings ▸ General.
@@ -32,6 +34,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     /// A heading link (M7-1): the page and the heading's text.
     var onOpenHeading: ((String, String) -> Void)?
     var onOpenDate: ((String) -> Void)?
+    /// The agenda's "N more in Tasks" (asks-2).
+    var onOpenTasks: (() -> Void)?
     var onPageChanged: ((Page?) -> Void)?
     /// The New Page row under the text: a subpage of this page.
     var onNewSubpage: ((String) -> Void)?
@@ -100,6 +104,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.callbacks.openAttachment = { [weak self] src in self?.quickLook(src) }
         textView.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
+        footer.onOpenTasks = { [weak self] in self?.onOpenTasks?() }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
         subpages.onOpen = { [weak self] id in self?.onOpenPage?(id) }
         subpages.onNewPage = { [weak self] id in self?.onNewSubpage?(id) }

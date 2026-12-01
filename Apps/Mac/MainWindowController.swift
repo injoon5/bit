@@ -133,6 +133,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pane.editor.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         pane.editor.onOpenHeading = { [weak self] id, heading in self?.openFromClick(.page(id), heading: heading) }
         pane.editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
+        pane.editor.onOpenTasks = { [weak self] in self?.openFromClick(.tasks) }
         pane.editor.onNewSubpage = { [weak self] parent in self?.newSubpage(of: parent) }
         pane.editor.pageMenu = { [weak self] id in self?.sidebar.pageMenu(for: id) }
         pane.editor.onPageChanged = { [weak self, weak pane] page in

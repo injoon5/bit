@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import BitKit
 
 /// M8, the agent API: the tool layer on a scratch store (what the socket,
@@ -277,6 +278,52 @@ import Testing
         try await store.applyRemote([agentOp.op], lastSeq: 1)
         #expect(!store.outbox().contains { $0.opId == agentOp.opId })
         #expect(store.page(page.id)!.body == "# Notes\nfrom the agent\nand you\n")
+    }
+}
+
+extension AgentTests {
+    /// asks-3: an agent's rapid edits make one version. 100 appends keep one revision, the body from
+    /// before them, so Revert To undoes the whole burst; your edit in between, ten minutes, or another
+    /// agent start a new one.
+    @Test func agentBurstKeepsOneRevision() async throws {
+        let ms = Mutex<UInt64>(1_764_374_400_000)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)")
+        let store = try Store(url: folder.appendingPathComponent("bit.sqlite"), device: "mac", nowMs: { ms.withLock { $0 += 1; return $0 } })
+        defer { cleanUp(store) }
+        let tools = AgentTools(store: store)
+        let page = try await store.createPage(body: "# Log\nyours\n")
+        func append(_ text: String, as agent: String = "claude-code") async throws {
+            _ = try await tools.call("update_page", ["id": .string(page.id), "append": .string(text)], agent: agent)
+        }
+        func kept() -> [Revision] { store.revisions(page.id).filter { $0.reason == .agent } }
+
+        for n in 1...100 { try await append("line \(n)") }
+        #expect(kept().count == 1)
+        #expect(kept().first?.body == "# Log\nyours\n")
+
+        // Your edit in between: the agent's next change starts a new burst.
+        let yours = try #require(store.page(page.id)).body + "and you\n"
+        try await store.updateBody(page.id, body: yours)
+        try await append("after you")
+        try await append("and on")
+        #expect(kept().count == 2)
+        #expect(kept().first?.body == yours)
+
+        // Ten minutes after the burst began: another revision.
+        ms.withLock { $0 += UInt64(Store.agentBurst * 1000) }
+        let before = try #require(store.page(page.id)).body
+        try await append("later")
+        #expect(kept().count == 3)
+        #expect(kept().first?.body == before)
+
+        // Another agent: a revision of its own.
+        let beforeOther = try #require(store.page(page.id)).body
+        try await append("from codex", as: "codex")
+        #expect(kept().count == 4)
+        #expect(kept().first?.agentName == "codex")
+        #expect(kept().first?.body == beforeOther)
+        // The burst's revisions go to the other devices, one each.
+        #expect(store.outbox().filter { $0.entity == "revision" }.count == 4)
     }
 }
 

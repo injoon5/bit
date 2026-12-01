@@ -120,4 +120,34 @@ struct AgentRemoteTests {
         await mac.engine.stop()
         await phone.engine.stop()
     }
+
+    /// asks-3: a remote agent's burst of changes keeps one revision on every device, the body from
+    /// before it, as a local agent's does; your edit in between starts a new one.
+    @Test func remoteAgentBurstKeepsOneRevision() async throws {
+        let mac = try await device("mac")
+        let stamp = UUID().uuidString.prefix(8)
+        let page = try await mac.store.createPage(body: "# Log \(stamp)\nyours\n")
+        await settle([mac])
+        let (_, minted) = try await json("POST", "api/agents", token: mac.token, body: ["name": "Burst Test", "scope": "write"])
+        let agent = try #require((minted as? [String: Any])?["token"] as? String)
+        func append(_ text: String) async throws {
+            let (status, _) = try await json("POST", "api/agent/update_page", token: agent, body: ["id": page.id, "append": text])
+            #expect(status == 200)
+        }
+        for n in 1...5 { try await append("line \(n)") }
+        await settle([mac])
+        var kept = mac.store.revisions(page.id).filter { $0.reason == .agent }
+        #expect(kept.map(\.body) == ["# Log \(stamp)\nyours\n"])
+
+        let yours = try #require(mac.store.page(page.id)).body + "and you\n"
+        try await mac.store.updateBody(page.id, body: yours)
+        await settle([mac])
+        try await append("after you")
+        try await append("and on")
+        await settle([mac])
+        kept = mac.store.revisions(page.id).filter { $0.reason == .agent }
+        #expect(kept.map(\.body) == [yours, "# Log \(stamp)\nyours\n"])
+        #expect(mac.store.page(page.id)?.body == yours + "after you\nand on\n")
+        await mac.engine.stop()
+    }
 }

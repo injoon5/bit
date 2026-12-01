@@ -89,3 +89,19 @@ Select and multi-select options are the values in first-seen order. An empty cel
   A page id is written `{source}` (in bodies `p:{Welcome.md}`, `p:{Projects/Garden.md}#Tomatoes`).
 - `result`: the tool's answer without the `id` fields (a dry run gives none); its `props` are
   plain values (`"Done"`, `496`, `true`, `["Fiction", "Korea"]`, `["[[Welcome|p:{Welcome.md}]]"]`).
+
+# Revisions of an agent's changes (M8-5, asks-3)
+
+Local agents (`Store.commit`, `Store.continuesAgentBurst`) and remote ones (the Worker's `Writer.setBody`)
+follow the same rule.
+
+- Before an agent changes a page's body, the body as it was is kept as a revision: reason `agent`,
+  device `agent-<name>`, synced to every device (Revert To undoes the change anywhere). An empty body
+  isn't kept.
+- One revision per burst: no new revision when the page's newest revision is the same agent's, it is
+  under 10 minutes old, and nobody else changed the body since the agent last did. That revision
+  already holds the body from before the burst, so Revert To undoes the whole burst.
+- A new burst starts with an edit of yours (or another device's, or a merge's) in between, another
+  agent's change, a newer revision of any other reason (a conflict's, a restore's), or 10 minutes
+  after the burst's revision. Locally, also after the app relaunches (the last agent write is
+  remembered in memory).

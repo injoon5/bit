@@ -217,3 +217,43 @@ import Testing
             == .init(text: "a\nx\ny\nb", conflicts: 0))
     }
 }
+
+/// fable-2-2: an open page's saves coming back from the store (`SaveEchoes`, as `PageSession` uses it).
+@Suite struct SaveEchoTests {
+    /// Two saves inside one commit-plus-delivery window: the first save's echo arrives after the
+    /// second save went out. It is ours, so the text never goes back; a change made elsewhere still
+    /// merges in, from the last save.
+    @Test func anEarlierSaveComingBackIsOurs() {
+        var echoes = SaveEchoes(loaded: "# Note\n")
+        var text = "# Note\n"
+        var shown: [String] = []
+        // What `PageSession.observed` does with the page the store sends.
+        func received(_ body: String) {
+            guard !echoes.isOurs(body), body != text else { return }
+            text = echoes.merge(body, into: text).text
+            shown.append(text)
+        }
+
+        text = "# Note\none\n"
+        echoes.saving(text)
+        text = "# Note\none\ntwo\n"
+        echoes.saving(text)
+        received("# Note\none\n")
+        #expect(text == "# Note\none\ntwo\n")
+        received("# Note\none\ntwo\n")
+        #expect(shown.isEmpty)
+
+        // Typing goes on; the next save's echo is skipped (the store sent a later value only).
+        text += "three\n"
+        echoes.saving(text)
+        text += "four\n"
+        echoes.saving(text)
+        received(text)
+        #expect(shown.isEmpty)
+
+        // Another device renames the note: merged into the text, which keeps everything typed.
+        received("# Note, renamed\none\ntwo\nthree\nfour\n")
+        #expect(text == "# Note, renamed\none\ntwo\nthree\nfour\n")
+        #expect(shown == [text])
+    }
+}

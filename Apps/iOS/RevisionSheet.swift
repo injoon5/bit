@@ -26,12 +26,7 @@ final class RevisionSheet: UITableViewController {
 
     /// The sheet in its navigation controller: medium and large, a grabber.
     static func present(_ revision: Revision, current: String, from host: UIViewController, restore: @escaping () -> Void) {
-        let nav = UINavigationController(rootViewController: RevisionSheet(revision: revision, current: current, restore: restore))
-        if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
-        }
-        host.present(nav, animated: true)
+        host.presentSheet(RevisionSheet(revision: revision, current: current, restore: restore))
     }
 
     override func viewDidLoad() {

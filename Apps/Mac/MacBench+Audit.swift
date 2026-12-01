@@ -56,7 +56,14 @@ extension MacBench {
         // The first frame drawn with the page: layout + display, once.
         tv.window?.layoutIfNeeded()
         tv.window?.displayIfNeeded()
-        report.set("launch", ["pages": App.store.summaries().count, "toFirstEditorFrameMs": round1(Self.msSinceProcessStart()),
+        let firstFrame = round1(Self.msSinceProcessStart())
+        // A daily note: today's agenda arrives after the page; the frame that draws it (asks-2).
+        let t0 = CACurrentMediaTime()
+        while !wc.editor.footerHasAgenda, CACurrentMediaTime() - t0 < 10 { await frames(1) }
+        tv.window?.layoutIfNeeded()
+        tv.window?.displayIfNeeded()
+        report.set("launch", ["pages": App.store.summaries().count, "toFirstEditorFrameMs": firstFrame,
+                              "toAgendaFrameMs": wc.editor.footerHasAgenda ? round1(Self.msSinceProcessStart()) : -1,
                               "note": "measured after the bench's 10 settle frames; launchToWindowMs is before them"])
     }
 

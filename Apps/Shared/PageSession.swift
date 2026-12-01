@@ -16,15 +16,16 @@ import UIKit
 /// - The page is observed. A change made elsewhere (another window, a rename,
 ///   a task ticked in the agenda) is merged into the open text per paragraph
 ///   (`ParagraphMerge`, base = the last saved body), so neither side loses a
-///   keystroke. Nothing is applied while Korean IME is composing.
+///   keystroke. Nothing is applied while Korean IME is composing. A save
+///   coming back is ours, even after a newer save went out (`SaveEchoes`).
 final class PageSession {
 
     let pageId: String
     private(set) var page: Page?
     private weak var textView: BitTextView?
     private var observation: StoreObservation?
-    /// The body as of the last save or load, in stored (normalized) form.
-    private var lastSaved: String = ""
+    /// The body as of the last save, load or merge, and the saves on their way back.
+    private var echoes = SaveEchoes(loaded: "")
     private var saveTimer: Timer?
     private var pendingRemote: Page?
     private var retryTimer: Timer?
@@ -35,8 +36,8 @@ final class PageSession {
         self.pageId = pageId
         self.textView = textView
         page = App.store.page(pageId)
-        lastSaved = page?.body ?? ""
-        textView.load(lastSaved)
+        echoes = SaveEchoes(loaded: page?.body ?? "")
+        textView.load(echoes.lastSaved)
         if touchRecent { RecentPages.touch(pageId) }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
         Self.open.add(self)
@@ -99,9 +100,9 @@ final class PageSession {
         saveTimer = nil
         guard let text = textView?.markdown else { return nil }
         let body = PageText.normalizedBody(text)
-        guard body != lastSaved else { return nil }
-        let previous = lastSaved
-        lastSaved = body
+        guard body != echoes.lastSaved else { return nil }
+        let previous = echoes.lastSaved
+        echoes.saving(body)
         let id = pageId, before = Self.lastWrite
         Self.writesInFlight += 1
         let task = Task { [weak self] in
@@ -112,7 +113,7 @@ final class PageSession {
             } catch {
                 print("bit: couldn't save \(id): \(error)")
                 // Still unsaved: the next save writes it again.
-                if let self, self.lastSaved == body { self.lastSaved = previous }
+                self?.echoes.failed(body, previous: previous)
             }
         }
         Self.lastWrite = task
@@ -137,7 +138,7 @@ final class PageSession {
         pageChanged?(page)
         guard let page, let textView else { return }
         let current = textView.markdown
-        if page.body == lastSaved || page.body == PageText.normalizedBody(current) { return }
+        if echoes.isOurs(page.body) || page.body == PageText.normalizedBody(current) { return }
         // Changed elsewhere.
         if textView.isComposing {
             pendingRemote = page
@@ -151,12 +152,11 @@ final class PageSession {
             }
             return
         }
-        let merged = ParagraphMerge.merge(base: lastSaved, local: current, remote: page.body, winner: .local)
+        let merged = echoes.merge(page.body, into: current)
         if merged.conflicts > 0 {
             let id = pageId, loser = page.body
             Task { try? await App.store.addRevision(id, body: loser, reason: .conflict) }
         }
-        lastSaved = page.body
         textView.applyExternalText(merged.text)
         if PageText.normalizedBody(merged.text) != page.body { textChanged() }
     }

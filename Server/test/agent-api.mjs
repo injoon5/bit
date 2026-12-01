@@ -210,13 +210,22 @@ check((await tool(W, "export")).json.error?.code === "invalid", "export is not o
 
 // MARK: - Revisions and the device socket
 
+// A device's edit between the agent's changes starts a new burst (asks-3): the agent's next change keeps another revision.
+const yours = `${(await tool(R, "read_page", { id: pageId })).json.body}A line you wrote.\n`;
+ws.send(JSON.stringify({ type: "push", ops: [{ opId: crypto.randomUUID(), entity: "page", id: pageId, fields: { body: yours },
+  hlc: `${String(Date.now() + 1000).padStart(16, "0")}-0000-${signIn.json.device}`, device: signIn.json.device }] }));
+await new Promise((r) => setTimeout(r, 300));
+check((await tool(W, "update_page", { id: pageId, append: "after yours" })).status === 200, "update_page append after a device's edit");
+await tool(W, "update_page", { id: pageId, append: "and again" });
 await new Promise((r) => setTimeout(r, 300));
 const agentOps = seen.filter((o) => o.device === "agent-test-writer");
 check(agentOps.some((o) => o.entity === "page" && o.id === pageId) && agentOps.every((o) => /^\d{16}-[0-9a-f]{4,8}-agent-test-writer$/.test(o.hlc)),
   "the device socket gets the agent's ops (device agent-test-writer, an HLC of its own)", agentOps.slice(0, 2));
 const revisions = seen.filter((o) => o.entity === "revision" && o.fields.pageId === pageId);
-check(revisions.length >= 3 && revisions.every((r) => r.fields.reason === "agent" && r.fields.device === "agent-test-writer")
-  && revisions[0].fields.body === base.body, "a revision (reason agent, the body before) precedes each body change", revisions.map((r) => r.fields));
+// Append, replace and a merged body in a row are one burst: one revision, the body from before it (asks-3).
+check(revisions.length === 2 && revisions.every((r) => r.fields.reason === "agent" && r.fields.device === "agent-test-writer")
+  && revisions[0].fields.body === base.body && revisions[1].fields.body === yours,
+  "an agent's burst of changes keeps one revision (reason agent, the body before it); a device's edit starts a new one", revisions.map((r) => r.fields));
 
 // MARK: - MCP
 

@@ -8,10 +8,8 @@ import BitTextKit
 enum PDFExport {
     static func run(pageId: String?, markdown: String, font: PageFont, from controller: UIViewController) {
         let picker = PrintPickerController(pageId: pageId, markdown: markdown, font: font)
-        let nav = UINavigationController(rootViewController: picker)
-        nav.sheetPresentationController?.detents = [.large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        controller.present(nav, animated: true)
+        // Large only; opaque too while it's pulled down (`makeSheetOpaque`).
+        controller.presentSheet(picker, detents: [.large()])
     }
 }
 

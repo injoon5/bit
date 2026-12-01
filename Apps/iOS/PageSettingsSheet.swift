@@ -24,7 +24,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The navigation controller's opaque background shows through (`presentFitting(opaque:)`).
+        // The sheet's opaque page background (`makeSheetOpaque`).
         view.backgroundColor = nil
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)

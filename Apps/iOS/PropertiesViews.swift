@@ -64,10 +64,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         let sheet = AddPropertySheet(suggestions: grid.suggestions(), collectionTitle: grid.collection?.displayTitle, typing: typing) { [weak self] name, type in
             self?.grid.addProperty(named: name, type: type)
         }
-        let nav = UINavigationController(rootViewController: sheet)
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        host?.present(nav, animated: true)
+        host?.presentSheet(sheet)
     }
 
     /// Reorder… : a stock list in edit mode (3-2).
@@ -76,10 +73,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             self?.grid.reorder(keys)
             self?.rebuild()
         }
-        let nav = UINavigationController(rootViewController: sheet)
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        host?.present(nav, animated: true)
+        host?.presentSheet(sheet)
     }
 
     /// Prompts as alerts on the host (menus keep it weakly).

@@ -89,10 +89,7 @@ enum PageHost {
             screen.present(ql, animated: true)
         }
         textView.callbacks.editTable = { [weak screen] table, save in
-            let nav = UINavigationController(rootViewController: TableEditorController(table: table, save: save))
-            nav.sheetPresentationController?.detents = [.medium(), .large()]
-            nav.sheetPresentationController?.prefersGrabberVisible = true
-            screen?.present(nav, animated: true)
+            screen?.presentSheet(TableEditorController(table: table, save: save))
         }
         // bit-view blocks (M4).
         textView.makeEmbed = { id, view in

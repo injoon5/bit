@@ -17,7 +17,9 @@ enum ScreenBench {
         let report = BenchReport()
         try? await Task.sleep(for: .seconds(1))
         // The sample page, or the one `-BitPage` names (M6-9: a page with two big embeds).
-        guard let id = App.page(matching: LaunchOptions.current.page ?? SampleDocuments.Titles.sample)?.id,
+        // `-BitPage today`: today's note (its agenda, asks-2).
+        let today = LaunchOptions.current.page == "today" ? try? await App.store.dailyPage(DailyNotes.today()).id : nil
+        guard let id = today ?? App.page(matching: LaunchOptions.current.page ?? SampleDocuments.Titles.sample)?.id,
               let nav = library.navigationController else { benchLog("no sample page"); return }
         var runs: [[String: Any]] = []
         for run in 0..<2 {
@@ -30,6 +32,14 @@ enum ScreenBench {
             let appeared = (CACurrentMediaTime() - t0) * 1000
             await frames(1)
             let firstFrame = (CACurrentMediaTime() - t0) * 1000
+            // A daily note: the frame that draws today's agenda, which arrives after the page.
+            var agendaFrame = -1.0
+            if App.store.page(id)?.kind == .daily {
+                while !editor.footerHasAgenda, CACurrentMediaTime() - t0 < 10 { await frames(1) }
+                editor.view.layoutIfNeeded()
+                await frames(1)
+                if editor.footerHasAgenda { agendaFrame = (CACurrentMediaTime() - t0) * 1000 }
+            }
             try? await Task.sleep(for: .milliseconds(400))
             // The first edit: the keyboard comes up and the bar shows.
             let f0 = CACurrentMediaTime()
@@ -41,7 +51,8 @@ enum ScreenBench {
             editor.textView.resignFirstResponder()
             try? await Task.sleep(for: .milliseconds(500))
             runs.append(["run": run + 1, "viewDidLoadMs": round1(loaded), "toAppearedMs": round1(appeared),
-                         "toFirstFrameMs": round1(firstFrame), "focusMs": round1(focusMs), "focusToFrameMs": round1(focusFrame)])
+                         "toFirstFrameMs": round1(firstFrame), "toAgendaFrameMs": round1(agendaFrame),
+                         "focusMs": round1(focusMs), "focusToFrameMs": round1(focusFrame)])
             benchLog("editor open \(run + 1): load \(round1(loaded)), first frame \(round1(firstFrame)), focus \(round1(focusFrame)) ms")
             nav.popViewController(animated: false)
             try? await Task.sleep(for: .milliseconds(500))

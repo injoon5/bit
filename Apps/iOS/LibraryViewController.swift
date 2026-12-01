@@ -165,7 +165,7 @@ final class LibraryViewController: UICollectionViewController {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { [weak self] in self?.dismiss(animated: true) } } }
         })
-        host.setOpaqueSheetBackground(.systemGroupedBackground)
+        host.makeSheetOpaque(.systemGroupedBackground)
         // A short form: half height first (the Library stays in view), the grabber pulls it up.
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]

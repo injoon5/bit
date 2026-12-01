@@ -13,6 +13,8 @@ final class EditorViewController: UIViewController {
     private lazy var barHost = FormattingBarHost(screen: self, showsAttach: true) { [weak self] _ in .page(self?.session?.pageId) }
     private let footer = PageFooterView()
     private var footerModel: PageFooterModel?
+    /// Benches: today's agenda has reached the footer.
+    var footerHasAgenda: Bool { footerModel?.content.agenda?.isEmpty == false }
     private var contentObservation: NSKeyValueObservation?
     var startEditingTitle = false
     /// Opened from Tasks: the caret goes to the end of this line (0-based).
@@ -56,6 +58,7 @@ final class EditorViewController: UIViewController {
         ])
         textView.addSubview(footer)
         footer.onOpenPage = { [weak self] id in self?.openPage(id) }
+        footer.onOpenTasks = { [weak self] in self?.navigationController?.pushViewController(TasksViewController(), animated: true) }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
         textView.addSubview(subpages)
         subpages.host = self
@@ -368,7 +371,7 @@ final class EditorViewController: UIViewController {
     }
 
     private func showSettings() {
-        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text), keepsPageLive: true, opaque: true)
+        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text), keepsPageLive: true)
     }
 
 }

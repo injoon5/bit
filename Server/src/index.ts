@@ -338,6 +338,11 @@ export class Vault extends DurableObject<Env> {
       },
       lastHanded: (pageId) =>
         this.sql.exec<{ hlc: string }>("SELECT hlc FROM agent_bases WHERE agent = ? AND page = ?", agent.id, pageId).toArray()[0]?.hlc ?? null,
+      newestRevision: (pageId) =>
+        this.sql.exec<{ at: number; reason: string; device: string }>(
+          `SELECT json_extract(fields, '$.at') AS at, json_extract(fields, '$.reason') AS reason, json_extract(fields, '$.device') AS device
+             FROM entities WHERE entity = 'revision' AND deleted = 0 AND json_extract(fields, '$.pageId') = ?
+             ORDER BY json_extract(fields, '$.at') DESC LIMIT 1`, pageId).toArray()[0] ?? null,
     };
     try {
       return { status: 200, result: await runTool(ctx, tool, args) };

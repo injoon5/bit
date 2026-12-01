@@ -109,6 +109,7 @@ enum LaunchHooks {
         case let m9 where M9Show.shows.contains(m9): Task { await M9Show.run(m9, library: library) }
         case let r where RendAShow.shows.contains(r): Task { await RendAShow.run(r, library: library) }
         case let r where RenderShow.shows.contains(r): Task { await RenderShow.run(r, library: library) }
+        case let a where AsksShow.handles(a): Task { await AsksShow.run(a, library: library) }
         default: break
         }
     }

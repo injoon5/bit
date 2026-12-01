@@ -180,7 +180,10 @@ Search).
 
 ## 3. Results
 
-Branch `design`. One commit per item; both apps build and the BitKit tests pass at each (99 tests at the end). The
+Branch `design`. H-1 to H-4 and the check are one commit each. The work after them (the owner's later notes, H-5,
+H-6) is three commits by area, because their files overlap: the gallery, the link copy and preview, the editor; each
+was made from a tree that builds, but only the last state of each area was built and checked, not each commit alone.
+Both apps build and the BitKit tests pass at the head (99 tests). The
 captures are real windows of a scratch Mac instance (`tools/shot.sh`, the screen locked, so the windows draw
 inactive) and the iPhone 17 Simulator at 3x. Before and after pairs are in [after/](after/), before on the left.
 
@@ -205,15 +208,16 @@ inactive) and the iPhone 17 Simulator at 3x. Before and after pairs are in [afte
 
 The owner asked for every decoration to be swept and for a check that measures them. `-BitShow overlaps`
 (`BitTextView.checkDecorations`, Mac and iPhone): every fragment is drawn into a scratch context and reports the
-rects it really draws (chips, dates in words, bullets, checkboxes, quote and callout bars, hanging heading markers,
-inline formulas, highlights, link arrows, callout signs). Each is measured against the ink of the glyph before it and
+rects it really draws (chips, dates in words, bullets, checkboxes, quote bars, hanging heading markers,
+inline formulas, highlights, link arrows). Each is measured against the ink of the glyph before it and
 after it on its line and against the edge of its fragment's surface, as the page reads and again with the caret on
 each marker in turn; the views over the text (tables, embeds) are measured against the lines around them. It runs on
 an "Overlaps" page (Latin and Korean, every heading and body size, every block, each sample pushed along its line so
 some land at a wrap), on "Markdown elements" and on "Links and highlights", at two widths on the Mac.
 
 - `overlaps:before` (chips drawing their padding unreserved, as before): **FAIL 2445**.
-- Now: **PASS**, 6,106 decorations on the Mac, 2,972 on the iPhone.
+- Now (with the two rules added later, see "The owner's later notes"): **PASS**, 13,827 decorations on the Mac,
+  7,084 on the iPhone.
 
 It found three things nobody had reported:
 
@@ -227,7 +231,7 @@ It found three things nobody had reported:
 3. A highlight whose `==` show sat 0.4 pt over a heavy `y` in a heading: the letter leans out of its own advance.
    The check allows half a point (one pixel at 2x).
 
-### H-2. Web links, highlights, callouts, struck text (`8fd6799`)
+### H-2. Web links, highlights, struck text (`8fd6799`; callouts were removed again in `c7a3ad4`)
 
 - **Web link** `[text](https://…)`: the text in the accent over a fine underline of the same color, the URL hidden
   until the caret arrives, and after it a small `arrow.up.right`, sized and weighted with the text (heavier in a
@@ -239,11 +243,9 @@ It found three things nobody had reported:
   the baseline; its ends lean and its edges are a hair off level, differently for each stroke (from where it starts,
   so it never changes under you); the ink is denser along its lower edge; each wrapped line has its own stroke; in
   dark it is held back so the text stays the brighter of the two. Drawn in the fragment's background pass.
-- **Callout** `> [!kind] Title`: a tinted block with the kind's color down its edge, the kind's symbol in place of
-  `[!kind]`, the title semibold. Seven looks from the common words (note, tip, important, warning, caution,
-  question, quote). **`~~text~~`** is struck.
+- **`~~text~~`** is struck. (This commit also drew callouts, `> [!kind] Title`; the owner removed them: see below.)
 - Headings 4 to 6 step down in size (6 also in color); a footnote's own number stands on its line.
-- The parser now reads all four (tests). Print output is byte for byte what it was; share pages differ only in their
+- The parser reads them (tests). Print output is byte for byte what it was; share pages differ only in their
   description line, which no longer carries the markup.
 - Proof: `after/h2-mac-*`, `h2-ios-*` (the same page on the base build and on this one: a link that wraps, a
   highlight across three lines), `h2-mac-hover.png`, `h2-ios-press.png`.
@@ -267,3 +269,125 @@ on text that isn't prose are dropped there. Proof: `after/h3-spelling-dot-mac.pn
   turn with the selection, the empty state wraps and reads the same on both, counts on both, no dictionary of
   buttons.
 - `-BitShow tasks:tick`: PASS on both. Proof: `after/h4-mac-*`, `h4-ios-*`, `h4-*-ticked.png`.
+
+### The owner's later notes on the editor (`c7a3ad4`, `fe1edbe`)
+
+- **Links open anywhere on their line.** Only the lower part of a link showed the pointing hand, and a click on the
+  rest did nothing (AppKit's own link area follows the glyphs, which sit raised in a taller line). A link, a date or a
+  tag now opens on a click or a tap anywhere on its text over the full height of its lines, and the Mac's pointing
+  hand covers the same area. The rules, as Notes and TextEdit have them: a click opens (a web link in the browser, a
+  page link its page); a press that drags selects; ⌥-click, the arrow keys or a click beside the link put the caret
+  in it and its source shows; while the source shows, a click or tap in the link moves the caret. The Mac's
+  right-click menu starts Open Link, Edit Link, Copy Link (AppKit's own Open With and Copy Link, which act on bit's
+  stand-in URL for a page link, are taken out). On the iPhone a long press gives a web link Open Link, Copy Link,
+  Share… and Edit Link under a card with its text and address, and a page link's menu gains Edit Link.
+  `-BitShow linkclicks`: **PASS** on both (a web link, a page link and a link in a long line, clicked at the top, the
+  middle and the bottom of their line; ⌥-click; a click while the source shows; a drag; the menu; Edit Link). What
+  the check can't do: a check's window is in the background, so the Mac's presses go to the click recognizer's
+  delegate and to the text directly, not through the window's own dispatch, and the iPhone is asked what a tap at
+  each point would open. The recognizer itself is the one that already opened images. Proof:
+  `after/link-menu-ios-*.png`, `links-caret-mac-dark.png`.
+- **Marks stand level on a line.** A highlight that began with bold sat 3 pt lower than the one beside it: its
+  baseline was read from its first character, a collapsed `**`, which carries none. A highlight and a pill now take
+  top and bottom from the line: its baseline and the size of its own type, kept on every character. A pill is
+  0.86 em above the baseline and 0.27 em below it, whatever its own font, so a date and a code span on one line are
+  the same height (they were 1 pt apart).
+- **No gaps around a highlight.** A highlight reserved 2 pt at each end, which showed as wider spaces between words.
+  It reserves nothing now; the stroke reaches up to 2 pt past its ink into the space that is there anyway, the same
+  at both ends, and less where a glyph stands closer.
+- **A pill's two sides are equal.** The padding is measured from the ink of the first and last glyph, not from their
+  advances ("@" and "T" have very different side bearings). A web link's underline stops at its text, before the
+  arrow.
+- `-BitShow overlaps` has two more rules: a pill's left and right padding within 0.5 pt, and the highlights (and the
+  pills) of a paragraph at one height within 0.5 pt, with bold, italic, code or a link first and one that wraps,
+  Latin and Korean. **PASS**: 13,827 decorations on the Mac, 7,084 on the iPhone. `overlaps:perrun` (only the last
+  fix off, the build the owner saw): **FAIL** 3,811 on the Mac and 1,870 on the iPhone, among them the owner's own
+  line ("its top is 3.0 pt and its bottom 3.0 pt off the highlight before it"). `overlaps:before`: **FAIL** 18,630.
+  Proof: `after/fix-level-line.png` (that line and the date's pill under it, before on the left: Mac dark and light,
+  iPhone dark and light), `h2-mac-*.png`, `h2-ios-*.png`.
+- **Callouts are gone.** `> [!tip] Title` is an ordinary quote that shows its text as typed, in the editor, in
+  print, in PDF and on shared pages; the parser, the tint, the symbols, the menu and slash commands and the print
+  templates' callout are removed, and one test holds that `[!tip]` stays text in a quote.
+- **No spelling marks on what isn't prose.** Besides markers, code, math, dates and page links (already left out),
+  nothing is marked in a tag, a URL or `www.` address, a `blob:` reference, an e-mail address, a word with a digit
+  in it, an HTML tag or an entity. The image line in the owner's screenshot was already covered by H-3 on this
+  branch. `-BitShow nonwords` (Mac): the two misspellings in prose are marked, none of 18 non-words is, as the page
+  reads and with the caret on the image's line: **PASS**. Proof: `after/spelling-nonwords-mac.png`.
+- A selection that covers an image, a formula or a table tints it (D-20). Written, built, **not captured or
+  checked**.
+
+### H-5. The link copy component, and a preview that ends softly (`bb9469a`)
+
+- The shared link in the Aa popover (Mac) and sheet (iPhone) is one capsule: the link with a link symbol, and a
+  click or tap copies it. The symbol turns to a check and a sweep of the accent crosses the capsule. Copy Page Link
+  from a menu shows a small glass pill at the top, "Page Link Copied", that leaves by itself.
+  Proof: `after/h5-mac-*.png`, `h5-ios-*.png`.
+- **A link's preview.** Where the preview holds more page than fits, its last lines blur progressively and fade out
+  instead of ending at a hard cut, on the Mac's popover and in the iPhone's long-press preview. The blur is Core
+  Animation's variable blur (private; the class, the filter type and its inputs are asked for at run time, and
+  without them the gradient fade alone stays). On the Mac the filter's edge option must stay off: over the popover's
+  clear background it painted the whole preview black. Proof: `after/preview-blur-mac.png` (light and dark),
+  `preview-blur-ios-*.png`.
+
+### H-6. Gallery cards (`f4143b5`)
+
+- A card without a photo shows its page in small (title and first lines) instead of a blank tile. A photo card's
+  shadow takes the photo's average color. On the Mac the card under the pointer tilts toward it with a shine; on the
+  iPhone it gives under the finger and springs back.
+- **Rows stand closer** (the owner). The blank line kept for properties no card shows is gone, and the iPhone's rows
+  are 14 pt apart (18 before): from a title to the next row's card is 17 pt, to its own card 6 pt (it was up to
+  39 pt against 7). The Mac gallery has the same rule. The title under a text card, the toolbar over the last row
+  and the count's color are unchanged, as the owner said.
+  Proof: `after/h6-mac-*.png`, `h6-ios-*.png`.
+
+### Checks and benches at the head
+
+- BitKit: 99 tests pass. Mac: `overlaps`, `linkclicks`, `nonwords`, `tasks:tick` PASS. iPhone: `overlaps`,
+  `linkclicks`, `tasks:tick` PASS.
+- Mac render checks: `reveal` (three sizes), `overlaylag`, `layoutrepair`, `decode`, `decode:scroll` PASS.
+  `embedswitch`, `blockheights` and `blockviews` FAIL, with the same counts on the lead's `perf` checkout at
+  `d8b94ff`, which has none of this branch: not from this work, and worth a look by whoever owns them.
+- iPhone render checks, run before the last editor changes and not again: `embedswitch`, `blockviews`, `reveal`,
+  `overlaylag` PASS. `pixels` matched `-BitRenderBefore YES` in every state but "undone" (two hashes differ);
+  **not investigated**, so I can't say whether that is this branch.
+- Mac editor bench, the 20,000-word note, this build against the lead's `perf` checkout (`d8b94ff`), run alternately
+  while other agents were building (so the pairs share their conditions, but nothing here is a quiet-machine number):
+
+  | | base | design |
+  |---|---|---|
+  | open, styling the page (ms) | 32.2 to 34.5 | 35.4 to 38.4 |
+  | open, parsing (ms) | 1.9 to 3.0 | 2.2 to 3.0 |
+  | open, load (ms) | 73 to 92 | 83 to 93 |
+  | Latin keystroke p50 (ms) | 2.9, 3.0 | 2.9, 2.9 |
+  | Korean composition step p50 (ms) | 2.5, 2.6 | 2.6, 2.7 |
+  | structural edit p50 (ms) | 3.5, 3.5 | 3.5, 3.7 |
+  | scroll p99 (ms) | 1.25, 1.26 | 1.19, 1.22 |
+  | scroll height changes | 0 | 0 |
+
+  Typing and scrolling are unchanged. **Styling the long note at open costs about 3 to 4 ms more (about 10 %)**:
+  the links, highlights, dates in words and the line's measures are more work per line. Not measured: the
+  `collection` bench for the gallery cards, and anything on the iPhone.
+
+### Proposed decisions
+
+- **design-1.** Opening a 20,000-word note styles about 10 % slower (3 to 4 ms). Accept it for what the editor now
+  draws, or have it profiled before the merge.
+- **design-2.** The Report print template's abstract was a callout (`> [!abstract]`). With callouts gone, a report
+  has no abstract block. Give it a syntax of its own, or leave reports without one.
+- **design-3.** A web link's long press on the iPhone shows a card with its text and address, not the page itself:
+  a live preview would be a web view. Say if a Safari preview is wanted there.
+- **design-4.** Dates and tags got the links' full-line click area too (same defect, same fix), but not Edit and
+  Copy in the menu. Say if they should be left as they were.
+- **design-5.** iPhone system spelling can't be filtered by range the way the Mac's can, so the non-prose rule is
+  Mac only (bit's own Korean marks follow it on both).
+- **design-6.** Pills drawn outside the editor (batches A and B: tags, values) should take the editor's rule: padding
+  from the ink, one height from the line.
+- **design-7.** Three Mac render checks fail on `perf` itself (above).
+
+### Not done
+
+- Quiet-machine bench numbers; the `collection` bench for the gallery; iPhone benches.
+- The selection tint over a block (D-20): no capture, no check.
+- The iPhone `pixels` "undone" difference: not investigated.
+- A real pointer click through the window on the Mac (the check stands in for the recognizer, as described).
+

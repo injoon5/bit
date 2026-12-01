@@ -103,8 +103,11 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private let addProperty = HoverButton(symbol: "plus", help: "Add Property")
     let listScroll = NSScrollView()
     let list = PaneTableView()
-    let galleryScroll = NSScrollView()
+    let galleryScroll = GalleryScrollView()
     let gallery = NSCollectionView()
+    /// Where the whole gallery sits in the pane. Its scroll view covers only the part of it on screen (`placeGallerySlice`).
+    private var galleryArea: CGRect = .zero
+    private var pageScrollObservers: [NSObjectProtocol] = []
     private var configuring = false
 
     static let barHeight: CGFloat = 30
@@ -673,12 +676,61 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
                 if flow.headerReferenceSize != header { flow.headerReferenceSize = header }
             }
             let height = galleryHeight(w)
-            galleryScroll.frame = CGRect(x: 0, y: top, width: w, height: height)
-            gallery.frame = CGRect(x: 0, y: 0, width: w, height: height)
-            contentBottom = galleryScroll.frame.maxY
+            galleryArea = CGRect(x: 0, y: top, width: w, height: height)
+            if gallery.frame.size != galleryArea.size { gallery.frame = CGRect(x: 0, y: 0, width: w, height: height) }
+            placeGallerySlice()
+            contentBottom = galleryArea.maxY
         }
         more.sizeToFit()
         more.frame.origin = CGPoint(x: 0, y: contentBottom + 2)
+    }
+
+    // MARK: - The gallery makes only the cards on screen
+
+    /// The gallery's scroll view covers only the part of the gallery that is on screen (and
+    /// as much again above and below), scrolled to that part; the page's own scroll view still
+    /// does the scrolling. A collection view makes an item for everything its scroll view
+    /// shows. Sized to the whole gallery, as it was, that was every card of the collection:
+    /// 5,000 cards built and laid out to open the page (13 s), and walked on every scroll step.
+    private func placeGallerySlice(scrolled: Bool = false) {
+        guard current.kind == .gallery, !galleryScroll.isHidden, galleryArea.height > 0 else { return }
+        let visible = visibleRect
+        let reach = max(240, visible.height)
+        if scrolled {
+            // Still half a screen of cards past each edge of the screen: leave it, so most scroll steps do nothing here.
+            let needed = galleryArea.intersection(visible.insetBy(dx: 0, dy: -reach / 2))
+            if needed.isNull || needed.height < 1 || galleryScroll.frame.insetBy(dx: -1, dy: -1).contains(needed) { return }
+        }
+        var slice = galleryArea.intersection(visible.insetBy(dx: 0, dy: -reach))
+        if slice.isNull || slice.height < 1 {
+            // Nothing of it near the screen: a sliver at the nearer end, so the collection view keeps a place.
+            let y = visible.maxY <= galleryArea.minY ? galleryArea.minY : max(galleryArea.minY, galleryArea.maxY - 1)
+            slice = CGRect(x: galleryArea.minX, y: y, width: galleryArea.width, height: min(1, galleryArea.height))
+        }
+        slice.origin.x = galleryArea.minX
+        slice.size.width = galleryArea.width
+        if galleryScroll.frame != slice { galleryScroll.frame = slice }
+        let origin = CGPoint(x: 0, y: slice.minY - galleryArea.minY)
+        if galleryScroll.contentView.bounds.origin != origin {
+            galleryScroll.contentView.scroll(to: origin)
+            galleryScroll.reflectScrolledClipView(galleryScroll.contentView)
+        }
+    }
+
+    /// The page scrolled or its window changed size: another part of the gallery is on screen.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        pageScrollObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        pageScrollObservers = []
+        guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            pageScrollObservers.append(NotificationCenter.default.addObserver(forName: name, object: clip, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.placeGallerySlice(scrolled: true) }
+            })
+        }
+        placeGallerySlice()
     }
 
     // MARK: - Actions
@@ -1262,6 +1314,12 @@ private final class ListCell: NSTableCellView {
         meta.frame = CGRect(x: 32, y: h / 2 + 1, width: textW, height: 15)
         if meta.stringValue.isEmpty { title.frame.origin.y = (h - 17) / 2 }
     }
+}
+
+/// The gallery's scroll view never scrolls by a wheel or a swipe itself: it only shows the part
+/// of the gallery the page has scrolled to (`MacCollectionPane.placeGallerySlice`).
+final class GalleryScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }
 
 /// A gallery card: the first image (cropped) or the first lines, the title, two properties.

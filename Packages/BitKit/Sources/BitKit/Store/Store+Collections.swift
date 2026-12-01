@@ -77,11 +77,52 @@ extension Store {
         (try? pool.read { db in try Self.fetchRows(id, db) }) ?? []
     }
 
+    /// The rows read as rows: the columns a row shows, never the whole page. (Decoding 5,000
+    /// pages, each with its body, lineage and clocks, took 250 ms, on every open and after
+    /// every change to any page while the collection was on screen.) A body is read only for a
+    /// row whose preview isn't cached for its `updatedAt`, and properties are decoded only
+    /// when their JSON changed.
     static func fetchRows(_ id: String, _ db: Database) throws -> [CollectionRow] {
-        try Page.fetchAll(db, sql: """
-            SELECT * FROM page WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')
+        let previews = rowCache.withLock { $0 }
+        var props = PropsReader()
+        var rows: [CollectionRow] = []
+        var stale: [String: Int] = [:]
+        let cursor = try Row.fetchCursor(db, sql: """
+            SELECT id, title, icon, iconColor, props, createdAt, updatedAt, sortKey FROM page
+            WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')
             ORDER BY sortKey, id
-            """, arguments: [id]).map { try Self.row($0, db) }
+            """, arguments: [id])
+        while let r = try cursor.next() {
+            let rowId: String = r[0], updatedAt: Date = r[6]
+            let hit = previews[rowId].flatMap { $0.0 == updatedAt ? $0 : nil }
+            if hit == nil { stale[rowId] = rows.count }
+            let values = try props.read(rowId, json: r[4])
+            rows.append(CollectionRow(id: rowId, title: r[1], icon: r[2], iconColor: r[3], props: values,
+                                      preview: hit?.1 ?? "", firstImage: hit?.2, createdAt: r[5], updatedAt: updatedAt, sortKey: r[7]))
+        }
+        props.keep()
+        guard !stale.isEmpty else { return rows }
+        // The rows not seen at this `updatedAt` yet: their bodies, for the preview and the first image.
+        var fresh: [String: (Date, String, String?)] = [:]
+        let ids = Array(stale.keys)
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            let chunk = Array(ids[start..<min(ids.count, start + 500)])
+            let bodies = try Row.fetchCursor(db, sql: "SELECT id, body FROM page WHERE id IN (\(chunk.map { _ in "?" }.joined(separator: ",")))",
+                                             arguments: StatementArguments(chunk))
+            var found: [(String, String)] = []
+            while let r = try bodies.next() { found.append((r[0], r[1])) }
+            for (rowId, body) in found {
+                guard let n = stale[rowId] else { continue }
+                rows[n].preview = PageText.preview(body, maxLength: 220)
+                rows[n].firstImage = try firstImage(in: body, db)
+                fresh[rowId] = (rows[n].updatedAt, rows[n].preview, rows[n].firstImage)
+            }
+        }
+        rowCache.withLock { cache in
+            if cache.count + fresh.count > 20_000 { cache.removeAll() }
+            cache.merge(fresh) { _, new in new }
+        }
+        return rows
     }
 
     /// Preview and first image per page, by `updatedAt`: a collection
@@ -89,38 +130,57 @@ extension Store {
     /// time cost ~50 ms (M4 bench).
     private static let rowCache = Mutex<[String: (Date, String, String?)]>([:])
 
-    static func row(_ p: Page, _ db: Database) throws -> CollectionRow {
-        if let hit = rowCache.withLock({ $0[p.id] }), hit.0 == p.updatedAt {
-            return CollectionRow(id: p.id, title: p.title, icon: p.icon, iconColor: p.iconColor, props: p.props, preview: hit.1, firstImage: hit.2,
-                                 createdAt: p.createdAt, updatedAt: p.updatedAt, sortKey: p.sortKey)
-        }
-        let row = try uncachedRow(p, db)
-        rowCache.withLock { cache in
-            if cache.count > 5000 { cache.removeAll() }
-            cache[p.id] = (p.updatedAt, row.preview, row.firstImage)
-        }
-        return row
+    /// Forgets every cached preview and decoded property (tests: the next fetch takes the paths a first one takes).
+    static func forgetCachedRows() {
+        rowCache.withLock { $0.removeAll() }
+        propsCache.withLock { $0.removeAll() }
     }
 
-    static func uncachedRow(_ p: Page, _ db: Database) throws -> CollectionRow {
-        // The first image: by the blob's type when this device knows it, else by its name.
-        var image: String?
-        for a in PageText.attachments(p.body) {
+    /// The first image in a body: by the blob's type when this device knows it, else by its name.
+    static func firstImage(in body: String, _ db: Database) throws -> String? {
+        for a in PageText.attachments(body) {
             if let sha = BlobRef.sha(of: a.source), let info = try BlobInfo.fetchOne(db, key: sha) {
-                if info.isImage { image = a.source; break } else { continue }
+                if info.isImage { return a.source } else { continue }
             }
-            if PageText.isImage(name: a.name) { image = a.source; break }
+            if PageText.isImage(name: a.name) { return a.source }
         }
-        return CollectionRow(id: p.id, title: p.title, icon: p.icon, iconColor: p.iconColor, props: p.props,
-                             preview: PageText.preview(p.body, maxLength: 220), firstImage: image,
-                             createdAt: p.createdAt, updatedAt: p.updatedAt, sortKey: p.sortKey)
+        return nil
+    }
+
+    /// Decoded properties by page, with the JSON they came from. Collections, Tasks and the
+    /// agenda read every row's properties again after each change to any page; decoding them
+    /// was most of that. The JSON text is the key, so a hit is exact.
+    private static let propsCache = Mutex<[String: (json: String, props: [String: PropValue])]>([:])
+
+    /// One fetch's reads of the properties cache: the lock is taken once to read and once to keep what was decoded.
+    struct PropsReader {
+        private let cached = Store.propsCache.withLock { $0 }
+        private var decoded: [String: (json: String, props: [String: PropValue])] = [:]
+
+        init() {}
+
+        mutating func read(_ id: String, json: String) throws -> [String: PropValue] {
+            if json == "{}" { return [:] }
+            if let hit = cached[id], hit.json == json { return hit.props }
+            let props = try JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8))
+            decoded[id] = (json, props)
+            return props
+        }
+
+        func keep() {
+            guard !decoded.isEmpty else { return }
+            Store.propsCache.withLock { cache in
+                if cache.count + decoded.count > 50_000 { cache.removeAll() }
+                cache.merge(decoded) { _, new in new }
+            }
+        }
     }
 
     /// A collection and its rows, kept current (views, `bit-view` blocks).
     /// Day-aware: a view's relative date filters (M6-3) roll over at midnight.
     @MainActor
     public func observeCollection(_ id: String, _ onChange: @escaping @MainActor (CollectionSnapshot?) -> Void) -> StoreObservation {
-        observeDaily({ db, today -> CollectionSnapshot? in
+        observeDaily(reading: [.page, .blob], { db, today -> CollectionSnapshot? in
             guard let p = try Page.fetchOne(db, key: id), p.trashedAt == nil else { return nil }
             return CollectionSnapshot(page: p, rows: try Self.fetchRows(id, db), today: today,
                                       hasTemplate: try Self.liveTemplate(id, db) != nil)
@@ -255,7 +315,7 @@ extension Store {
     /// Pages with a share link and when they last changed (M4: Live re-uploads, Off deletes).
     @MainActor
     public func observeShared(_ onChange: @escaping @MainActor ([SharedPageState]) -> Void) -> StoreObservation {
-        observe({ db in
+        observe(reading: [.page], { db in
             try Row.fetchAll(db, sql: "SELECT id, share, updatedAt FROM page WHERE share IS NOT NULL AND trashedAt IS NULL")
                 .map { SharedPageState(id: $0["id"], share: $0["share"], updatedAt: $0["updatedAt"]) }
         }, onChange: onChange)

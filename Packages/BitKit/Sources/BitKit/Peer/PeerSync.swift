@@ -420,7 +420,8 @@ public actor PeerSync {
     /// Every committed change (any writer: the editor, sync, the agent socket)
     /// is offered to connected devices `pushDelay` later.
     private func observeChanges() {
-        let observation = ValueObservation.tracking { db in
+        // One statement on one table: the region is that table, declared, so the writer doesn't run this in every commit.
+        let observation = ValueObservation.tracking(region: Table<Row>("peer_change")) { db in
             try Int64.fetchOne(db, sql: "SELECT coalesce(max(seq), 0) FROM peer_change") ?? 0
         }.removeDuplicates()
         self.observation = observation.start(in: store.pool, scheduling: .async(onQueue: queue), onError: { _ in }, onChange: { [weak self] _ in

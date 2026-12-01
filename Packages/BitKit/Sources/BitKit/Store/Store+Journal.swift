@@ -94,7 +94,7 @@ extension Store {
     /// Cheap: one indexed query, no parsing, so it can follow every save.
     @MainActor
     public func observeJournal(_ onChange: @escaping @MainActor ([JournalDay]) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.journal(today: today, db: db) }, onChange: onChange)
+        observeDaily(reading: [.page], { db, today in try Store.journal(today: today, db: db) }, onChange: onChange)
     }
 
     /// Characters and lines per day, for height guesses before a day is laid out.

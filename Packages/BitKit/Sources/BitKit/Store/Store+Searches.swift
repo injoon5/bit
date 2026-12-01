@@ -49,14 +49,14 @@ extension Store {
 
     @MainActor
     public func observeSearches(_ onChange: @escaping @MainActor ([SavedSearch]) -> Void) -> StoreObservation {
-        observe({ db in try Self.fetchSearches(db) }, onChange: onChange)
+        observe(reading: [.page], { db in try Self.fetchSearches(db) }, onChange: onChange)
     }
 
     /// A saved search's results, kept current: the search runs again when
     /// what it read changes (pages, the link index).
     @MainActor
     public func observeSearchResults(_ query: String, limit: Int = 200, _ onChange: @escaping @MainActor ([SearchResult]) -> Void) -> StoreObservation {
-        observe({ db in try Self.search(query, limit: limit, db: db) }, onChange: onChange)
+        observe(reading: [.page, .link, .pageSearch], { db in try Self.search(query, limit: limit, db: db) }, onChange: onChange)
     }
 
     /// Ids of live pages of these kinds (sync holds a saved search's ops

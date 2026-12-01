@@ -339,6 +339,12 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         galleryScroll.drawsBackground = false
         galleryScroll.hasVerticalScroller = false
         galleryScroll.verticalScrollElasticity = .none
+        // Room for the cards' shadows (see `GalleryScrollView.bleed`): the scroll view reaches
+        // past the cards on every side, and its content is inset by as much, so the cards stay
+        // where they were, on the text column.
+        galleryScroll.automaticallyAdjustsContentInsets = false
+        let bleed = GalleryScrollView.bleed
+        galleryScroll.contentInsets = NSEdgeInsets(top: bleed, left: bleed, bottom: bleed, right: bleed)
         addSubview(galleryScroll)
         NotificationCenter.default.addObserver(self, selector: #selector(thumbnailLoaded(_:)), name: Attachments.didLoad, object: nil)
     }
@@ -716,7 +722,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         if scrolled {
             // Still half a screen of cards past each edge of the screen: leave it, so most scroll steps do nothing here.
             let needed = galleryArea.intersection(visible.insetBy(dx: 0, dy: -reach / 2))
-            if needed.isNull || needed.height < 1 || galleryScroll.frame.insetBy(dx: -1, dy: -1).contains(needed) { return }
+            let covered = galleryScroll.frame.insetBy(dx: GalleryScrollView.bleed, dy: GalleryScrollView.bleed)
+            if needed.isNull || needed.height < 1 || covered.insetBy(dx: -1, dy: -1).contains(needed) { return }
         }
         var slice = galleryArea.intersection(visible.insetBy(dx: 0, dy: -reach))
         if slice.isNull || slice.height < 1 {
@@ -726,8 +733,12 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         }
         slice.origin.x = galleryArea.minX
         slice.size.width = galleryArea.width
-        if galleryScroll.frame != slice { galleryScroll.frame = slice }
-        let origin = CGPoint(x: 0, y: slice.minY - galleryArea.minY)
+        // The scroll view is the slice and the shadows' room around it; its content insets put
+        // the cards back where the slice is (the clip view's origin is that much before the cards').
+        let bleed = GalleryScrollView.bleed
+        let frame = slice.insetBy(dx: -bleed, dy: -bleed)
+        if galleryScroll.frame != frame { galleryScroll.frame = frame }
+        let origin = CGPoint(x: -bleed, y: slice.minY - galleryArea.minY - bleed)
         if galleryScroll.contentView.bounds.origin != origin {
             galleryScroll.contentView.scroll(to: origin)
             galleryScroll.reflectScrolledClipView(galleryScroll.contentView)
@@ -1450,7 +1461,23 @@ private final class ListCell: NSTableCellView {
 /// The gallery's scroll view never scrolls by a wheel or a swipe itself: it only shows the part
 /// of the gallery the page has scrolled to (`MacCollectionPane.placeGallerySlice`).
 final class GalleryScrollView: NSScrollView {
+    /// How far the scroll view reaches past the gallery's cards on every side. A card's shadow
+    /// falls outside its tile (further under the pointer), and the scroll view's clip view cut
+    /// it in a hard line where the gallery ended: at the left of a row's first card, the right
+    /// of its last, above the first row. The cards themselves don't move: the content is inset
+    /// by the same amount (`contentInsets`), and the clip view still fills the scroll view, so
+    /// what the cards cast into that room shows. More than any shadow reaches (a hovered card's:
+    /// 8 pt of blur, 9 pt down, 2 pt sideways).
+    static let bleed: CGFloat = 20
+
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+
+    /// The room for shadows is only that: a click in it belongs to whatever is under it (the
+    /// view tabs above the gallery, the "more" link below it).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.insetBy(dx: Self.bleed, dy: Self.bleed).contains(point) else { return nil }
+        return super.hitTest(point)
+    }
 }
 
 /// A gallery card: a tile with the title and two properties under it. The tile is the page's

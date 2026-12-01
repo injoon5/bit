@@ -30,9 +30,36 @@ extension LaunchHooks {
                 if what.hasSuffix(":hover") { benchLog("BITCHECK links: hover \(wc.editor.textView.checkHoverFirstWebLink() ? "on" : "not found")") }
             }
             return true
+        case "tasks:tick":
+            Task { @MainActor in await tasksTick(in: wc) }
+            return true
         default:
             return false
         }
+    }
+
+    /// `-BitShow tasks:tick`: Tasks opened; a task is added as its New Task row adds one and must
+    /// show under Today; the first open task is ticked and stays, ticked, for the capture
+    /// (`BITCHECK tasks:`).
+    private static func tasksTick(in wc: MainWindowController) async {
+        func log(_ s: String) { benchLog("BITCHECK tasks: \(s)") }
+        wc.open(.tasks)
+        await RenderChecks.settle(wc, 800)
+        let tasks = wc.content.tasks
+        let before = tasks.checkRowTitles()
+        _ = try? await App.store.addTask("Typed in Tasks")
+        await RenderChecks.settle(wc, 700)
+        let added = tasks.checkRowTitles()
+        let today = added.drop { !$0.hasPrefix("Today") }.prefix { !$0.hasPrefix("Upcoming") }
+        let landed = today.contains { $0.contains("Typed in Tasks") } && added.count == before.count + 1 + (before.contains { $0.hasPrefix("Today") } ? 0 : 1)
+        TaskLinger.duration = .seconds(60)
+        tasks.checkTickFirst()
+        await RenderChecks.settle(wc, 600)
+        let ticked = tasks.checkRowTitles()
+        let stays = ticked.count == added.count && ticked.contains { $0.hasPrefix("[x]") }
+        for row in ticked.prefix(12) { log(row) }
+        log("a typed task shows under Today: \(landed ? "yes" : "no"); a ticked task stays, ticked: \(stays ? "yes" : "no"): \(landed && stays ? "PASS" : "FAIL 1")")
+        RenderChecks.finish(wc)
     }
 
     private static func overlaps(in wc: MainWindowController, before: Bool) async {

@@ -462,6 +462,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// File ▸ New Task (parity-7, the iPhone Tasks' +): today's note, a task
     /// line at its end, ready to type.
     @objc func newTask(_ sender: Any?) {
+        // With Tasks showing, the task is typed right there (its New Task row).
+        if location == .tasks { return content.tasks.beginNewTask() }
         Task { @MainActor in
             guard let today = try? await App.store.dailyPage(DailyNotes.today()) else { return }
             open(.page(today.id))

@@ -82,6 +82,22 @@ import Testing
     }
 
     /// 5-1: every day with a note, newest first; today always; blank days marked.
+    /// Tasks' New Task row: the task lands at the end of the day's note, due that day (so it shows
+    /// under Today), unless what was typed has a date of its own.
+    @Test func addTaskWritesToTheDaysNote() async throws {
+        let store = try makeStore()
+        let day = "2026-12-01"
+        _ = try await store.updateBody(try await store.dailyPage(day).id, body: "# Day\nA line already here.")
+        try await store.addTask("  Call the printer  ", on: day)
+        try await store.addTask("Send the draft @2026-12-04", on: day)
+        let body = try #require(store.page(try await store.dailyPage(day).id)).body
+        #expect(body.hasSuffix("A line already here.\n- [ ] Call the printer @2026-12-01\n- [ ] Send the draft @2026-12-04\n"))
+        let groups = store.taskGroups(today: day)
+        #expect(groups.today.map(\.text) == ["Call the printer"])
+        #expect(groups.upcoming.map(\.text) == ["Send the draft"])
+        #expect(groups.noDate.isEmpty)
+    }
+
     @Test func journalListsDaysNewestFirst() async throws {
         let store = try makeStore()
         let en = Locale(identifier: "en_US")

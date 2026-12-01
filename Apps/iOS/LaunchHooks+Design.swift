@@ -13,7 +13,7 @@ import BitKit
 /// - `-BitShow overlaps:before`: the same with chips drawing their padding without reserving
 ///   it, as they did before this work: the check must fail.
 enum DesignShow {
-    static let shows: Set<String> = ["overlaps", "overlaps:before", "links", "links:press"]
+    static let shows: Set<String> = ["overlaps", "overlaps:before", "links", "links:press", "tasks:tick"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         switch what {
@@ -32,6 +32,24 @@ enum DesignShow {
                 }
             }
             if what.hasSuffix(":press") { log("links", "press \(editor.textView.checkPressFirstWebLink() ? "on" : "not found")") }
+        case "tasks:tick":
+            // Tasks opened; a task added as its New Task row adds one must show under Today; the
+            // first open task is ticked and stays, ticked, for the capture (`BITCHECK tasks:`).
+            library.openTasks(animated: false)
+            await pause(900)
+            guard let tasks = library.navigationController?.topViewController as? TasksViewController else { return log("tasks", "Tasks didn't open: FAIL 1") }
+            _ = try? await App.store.addTask("Typed in Tasks")
+            await pause(800)
+            let added = tasks.checkRowTitles()
+            let today = added.drop { !$0.hasPrefix("Today") }.prefix { !$0.hasPrefix("Upcoming") }
+            let landed = today.contains { $0.contains("Typed in Tasks") }
+            TaskLinger.duration = .seconds(60)
+            tasks.checkTickFirst()
+            await pause(600)
+            let ticked = tasks.checkRowTitles()
+            let stays = ticked.count == added.count && ticked.contains { $0.hasPrefix("[x]") }
+            for row in ticked.prefix(10) { log("tasks", row) }
+            log("tasks", "a typed task shows under Today: \(landed ? "yes" : "no"); a ticked task stays, ticked: \(stays ? "yes" : "no"): \(landed && stays ? "PASS" : "FAIL 1")")
         default: await overlaps(library, before: what.hasSuffix(":before"))
         }
     }

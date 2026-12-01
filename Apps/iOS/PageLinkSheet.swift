@@ -30,10 +30,7 @@ final class PageLinkSheet: UITableViewController, UISearchResultsUpdating {
     /// In a navigation controller, as a sheet (medium and large).
     static func present(from host: UIViewController, title: String, chosen: [PageRef], multiple: Bool, excluding: String? = nil,
                         done: @escaping ([PageRef]) -> Void) {
-        let nav = UINavigationController(rootViewController: PageLinkSheet(title: title, chosen: chosen, multiple: multiple, excluding: excluding, done: done))
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        host.present(nav, animated: true)
+        host.presentSheet(PageLinkSheet(title: title, chosen: chosen, multiple: multiple, excluding: excluding, done: done))
     }
 
     override func viewDidLoad() {

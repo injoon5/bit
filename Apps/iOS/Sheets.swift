@@ -30,9 +30,7 @@ enum PageActions {
                     Task { try? await App.store.setPinned(s.id, !s.pinned) }
                 },
                 UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
-                    let nav = UINavigationController(rootViewController: IconPickerSheet(pageId: s.id))
-                    nav.sheetPresentationController?.detents = [.medium(), .large()]
-                    vc.present(nav, animated: true)
+                    vc.presentSheet(IconPickerSheet(pageId: s.id), grabber: false)
                 },
             ]
             let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
@@ -69,9 +67,7 @@ enum PageActions {
             quick.append(duplicate)
         }
         top.append(UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
-            let nav = UINavigationController(rootViewController: IconPickerSheet(pageId: s.id))
-            nav.sheetPresentationController?.detents = [.medium(), .large()]
-            vc.present(nav, animated: true)
+            vc.presentSheet(IconPickerSheet(pageId: s.id), grabber: false)
         })
         let markdown = UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
             ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
@@ -196,13 +192,12 @@ extension UIViewController {
     /// Presents `root` in a sheet that fits its content (and can grow to large).
     /// `keepsPageLive`: at its fitting height the page behind isn't dimmed
     /// and takes touches, so a change (the Aa sheet's font and width) shows
-    /// on the page as you make it (B3). `opaque`: drawn on `.systemBackground`,
-    /// not the glass a sheet at a partial height has (`setOpaqueSheetBackground`).
-    func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false, opaque: Bool = false) {
+    /// on the page as you make it (B3). Opaque at its fitting height (`makeSheetOpaque`).
+    func presentFitting(_ root: some FittingSheet, keepsPageLive: Bool = false) {
         // An undimmed sheet leaves the page's keyboard up, over the sheet: put it away first.
         if keepsPageLive { view.endEditing(true) }
         let nav = UINavigationController(rootViewController: root)
-        if opaque { nav.setOpaqueSheetBackground(.systemBackground) }
+        nav.makeSheetOpaque()
         if let sheet = nav.sheetPresentationController {
             let fit = UISheetPresentationController.Detent.Identifier("fit")
             sheet.detents = [.custom(identifier: fit) { [weak root] ctx in
@@ -217,15 +212,38 @@ extension UIViewController {
         present(nav, animated: true)
     }
 
-    /// Keeps a sheet opaque at a partial height. iOS 27 draws a sheet there as
-    /// glass and draws a system background color on its view as part of that
-    /// glass, so the page shows through, washed out; a fixed color is drawn as
-    /// it is. So the view gets `color` resolved for its own traits (the sheet's
-    /// elevated level), again whenever light and dark switch.
-    func setOpaqueSheetBackground(_ color: UIColor) {
-        view.backgroundColor = color.resolvedColor(with: traitCollection)
+    /// Presents `root` in a navigation controller as a sheet at half height
+    /// first (`detents`), which the grabber pulls up to large; opaque at its
+    /// partial height (`makeSheetOpaque`).
+    func presentSheet(_ root: UIViewController, detents: [UISheetPresentationController.Detent] = [.medium(), .large()],
+                      grabber: Bool = true) {
+        let nav = UINavigationController(rootViewController: root)
+        nav.makeSheetOpaque()
+        nav.sheetPresentationController?.detents = detents
+        nav.sheetPresentationController?.prefersGrabberVisible = grabber
+        present(nav, animated: true)
+    }
+
+    /// Keeps a sheet opaque at a partial height (rend-a, asks-4). iOS 27 draws
+    /// a sheet there as glass and draws a system background color on its views
+    /// as part of that glass, so the page shows through, washed out; a fixed
+    /// color is drawn as it is. So the sheet's view and its first screen's view
+    /// get `color`, else that screen's own background (a list's grouped gray, a
+    /// page's white; white when it has none), resolved for their traits (the
+    /// sheet's elevated level), again whenever light and dark switch. Call it
+    /// before presenting, on the presented controller.
+    func makeSheetOpaque(_ color: UIColor? = nil) {
+        func root(_ vc: UIViewController) -> UIViewController { (vc as? UINavigationController)?.viewControllers.first ?? vc }
+        root(self).loadViewIfNeeded()
+        let color = color ?? root(self).view.backgroundColor.flatMap { $0.cgColor.alpha > 0 ? $0 : nil } ?? .systemBackground
+        let apply = { (vc: UIViewController) in
+            let fixed = color.resolvedColor(with: vc.traitCollection)
+            vc.view.backgroundColor = fixed
+            root(vc).view.backgroundColor = fixed
+        }
+        apply(self)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitUserInterfaceLevel.self]) { (vc: UIViewController, _: UITraitCollection) in
-            vc.view.backgroundColor = color.resolvedColor(with: vc.traitCollection)
+            apply(vc)
         }
     }
 }

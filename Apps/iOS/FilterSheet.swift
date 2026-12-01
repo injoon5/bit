@@ -28,10 +28,7 @@ final class FilterSheet: UITableViewController {
 
     static func present(from host: UIViewController, view: CollectionView, collectionId: String,
                         context: @escaping () -> CollectionContext?, today: @escaping () -> String) {
-        let nav = UINavigationController(rootViewController: FilterSheet(view: view, collectionId: collectionId, context: context, today: today))
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        host.present(nav, animated: true)
+        host.presentSheet(FilterSheet(view: view, collectionId: collectionId, context: context, today: today))
     }
 
     private var schema: [PropDef] { context()?.schema ?? [] }

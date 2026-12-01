@@ -371,7 +371,7 @@ final class EditorViewController: UIViewController {
     }
 
     private func showSettings() {
-        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text), keepsPageLive: true, opaque: true)
+        presentFitting(PageSettingsSheet(pageId: pageId, text: textView.text), keepsPageLive: true)
     }
 
 }

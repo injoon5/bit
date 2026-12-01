@@ -560,10 +560,7 @@ final class CollectionViewController: UICollectionViewController {
             let byId = Dictionary(ctx.views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             CollectionSupport.saveViews(CollectionViews.named(ids.compactMap { byId[$0] }), in: ctx)
         }
-        let nav = UINavigationController(rootViewController: sheet)
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
-        nav.sheetPresentationController?.prefersGrabberVisible = true
-        present(nav, animated: true)
+        presentSheet(sheet)
     }
 
     private func showSettings() {

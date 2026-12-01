@@ -369,126 +369,173 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
 }
 
 /// A gallery tile, like an album in Photos or a book in Books: a rounded
-/// thumbnail (the first image, or the start of the text on a quiet page-like
-/// fill), then the title and two properties under it.
+/// tile with the title and two properties under it. The tile is the page's
+/// first image, or the page itself in small (`PageTile`: its title and first
+/// lines as text on paper, fading out at the bottom). It casts a soft shadow,
+/// tinted by its photo, and gives a little under the finger.
 final class CardCell: UICollectionViewCell {
     static let id = "card"
+    static let radius: CGFloat = 14
+    /// Casts the shadow (the tile itself is clipped to its corners).
+    private let shadow = UIView()
     private let tile = UIView()
     private let image = UIImageView()
-    private let skeleton = SkeletonGlyphView()
+    private let page = PageTileView()
     /// The photo whose skeleton is showing: it fades in once when it arrives (PLAN §20.6).
     private var waitingFor: String?
-    private let preview = UILabel()
-    private let icon = UIImageView()
+    private var imageKey: String?
+    private var tone: CGColor?
     private let title = UILabel()
     private let meta = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        tile.backgroundColor = .secondarySystemBackground
-        tile.layer.cornerRadius = 12
+        shadow.layer.shadowOffset = CGSize(width: 0, height: 3)
+        shadow.layer.shadowRadius = 8
+        tile.layer.cornerRadius = Self.radius
         tile.layer.cornerCurve = .continuous
         tile.layer.borderWidth = 1 / 3
-        tile.layer.borderColor = UIColor.separator.cgColor
         tile.clipsToBounds = true
         image.contentMode = .scaleAspectFill
         image.clipsToBounds = true
-        preview.font = .preferredFont(forTextStyle: .caption1)
-        preview.textColor = .secondaryLabel
-        preview.numberOfLines = 0
-        icon.preferredSymbolConfiguration = .init(textStyle: .caption1)
-        icon.tintColor = .tertiaryLabel
         title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
         title.lineBreakMode = .byTruncatingTail
         meta.font = .preferredFont(forTextStyle: .footnote)
         meta.textColor = .secondaryLabel
         meta.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(shadow)
         contentView.addSubview(tile)
-        for v in [preview, icon, skeleton, image] { tile.addSubview(v) }
+        tile.addSubview(page)
+        tile.addSubview(image)
         contentView.addSubview(title)
         contentView.addSubview(meta)
         isAccessibilityElement = true
         accessibilityTraits = .button
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.applyColors() }
+        applyColors()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        tile.layer.borderColor = UIColor.separator.cgColor
+    private func applyColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        tile.backgroundColor = .secondarySystemGroupedBackground
+        tile.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+        // A photo's card glows its photo's color underneath; a page's casts a plain shadow
+        // (none in dark, where a shadow on black is nothing and the hairline carries the edge).
+        shadow.layer.shadowColor = tone ?? UIColor.black.cgColor
+        shadow.layer.shadowOpacity = tone != nil ? (dark ? 0.5 : 0.4) : (dark ? 0 : 0.1)
+        page.setNeedsDisplay()
     }
 
     func configure(_ r: CollectionRow, meta text: String) {
         title.text = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabel : .label
         meta.text = text
-        preview.text = r.preview
-        icon.image = UIImage(systemName: r.symbol)
         image.image = nil
         image.alpha = 1
-        skeleton.isHidden = true
         if let src = r.firstImage {
             let max: CGFloat = 600
             if let cg = Attachments.cachedImage(src, maxPixel: max) {
                 image.image = UIImage(cgImage: cg)
                 if waitingFor == src, !UIAccessibility.isReduceMotionEnabled {
-                    skeleton.isHidden = false
                     image.alpha = 0
                     UIView.animate(withDuration: Attachments.fadeDuration, animations: { self.image.alpha = 1 }) { _ in
-                        if self.waitingFor == nil { self.skeleton.isHidden = true }
+                        if self.waitingFor == nil { self.page.content = .none }
                     }
+                } else {
+                    page.content = .none
                 }
                 waitingFor = nil
+                if imageKey != src {
+                    imageKey = src
+                    tone = ImageTone.cached(src)
+                    if tone == nil {
+                        ImageTone.tone(of: cg, key: src) { [weak self] color in
+                            guard let self, self.imageKey == src else { return }
+                            self.tone = color
+                            self.applyColors()
+                        }
+                    }
+                }
             } else {
-                // Loading: the static skeleton over the tile (not the text preview).
-                skeleton.isHidden = false
+                // Loading: the static skeleton in the tile.
+                page.content = .skeleton
                 waitingFor = src
+                imageKey = nil
+                tone = nil
                 _ = Attachments.describe(src)          // a photo another device added starts downloading
                 Attachments.request(src, maxPixel: max)
             }
         } else {
             waitingFor = nil
+            imageKey = nil
+            tone = nil
+            page.content = .page(title: r.displayTitle, preview: r.preview)
         }
-        preview.isHidden = r.firstImage != nil
-        icon.isHidden = r.firstImage != nil
         image.isHidden = r.firstImage == nil
+        applyColors()
         accessibilityLabel = [r.displayTitle, text].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    /// The tile is 4:3; title and meta take 44 pt under it.
-    static func height(width: CGFloat) -> CGFloat { (width * 0.75).rounded() + 48 }
+    /// The tile is 4:3; under it the title, and the properties' line when the view's cards have
+    /// one (`meta`). No blank line is kept for properties no card shows: a title then sat nearer
+    /// to the next row's card than to its own.
+    static func height(width: CGFloat, meta: Bool = true) -> CGFloat { (width * 0.75).rounded() + (meta ? 46 : 29) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = contentView.bounds.width
         let th = (w * 0.75).rounded()
         tile.frame = CGRect(x: 0, y: 0, width: w, height: th)
+        shadow.frame = tile.frame
+        shadow.layer.shadowPath = UIBezierPath(roundedRect: tile.bounds.insetBy(dx: 3, dy: 2), cornerRadius: Self.radius).cgPath
         image.frame = tile.bounds
-        skeleton.frame = tile.bounds
-        icon.frame = CGRect(x: 10, y: 10, width: 14, height: 14)
-        let size = preview.sizeThatFits(CGSize(width: w - 20, height: th - 40))
-        preview.frame = CGRect(x: 10, y: 30, width: w - 20, height: min(size.height, th - 40))
-        title.frame = CGRect(x: 2, y: th + 7, width: w - 4, height: 20)
-        meta.frame = CGRect(x: 2, y: th + 27, width: w - 4, height: 17)
+        page.frame = tile.bounds
+        title.frame = CGRect(x: 2, y: th + 6, width: w - 4, height: 20)
+        meta.frame = CGRect(x: 2, y: th + 26, width: w - 4, height: 17)
+    }
+
+    /// The card gives under the finger and springs back.
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue, !UIAccessibility.isReduceMotionEnabled else { return }
+            UIView.animate(springDuration: 0.32, bounce: 0.3, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.contentView.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+            }
+        }
     }
 }
 
-/// A photo still loading: the static skeleton (`Skeleton`), no shimmer.
-final class SkeletonGlyphView: UIView {
+/// What a tile shows when it isn't a photo: the page in small, or a photo's skeleton.
+final class PageTileView: UIView {
+    enum Content { case none, page(title: String, preview: String), skeleton }
+    var content = Content.none { didSet { setNeedsDisplay() } }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         isUserInteractionEnabled = false
         contentMode = .redraw
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SkeletonGlyphView, _: UITraitCollection) in view.setNeedsDisplay() }
     }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
     override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        Skeleton.draw(in: bounds, radius: 0, fill: UIColor.tertiarySystemFill.cgColor,
-                      glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).cgColor, in: ctx)
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        switch content {
+        case .none: break
+        case .page(let title, let preview):
+            let colors = PageTile.Colors(paper: UIColor.secondarySystemGroupedBackground.resolvedColor(with: traitCollection).cgColor,
+                                         title: UIColor.label.resolvedColor(with: traitCollection).cgColor,
+                                         text: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor)
+            PageTile.draw(title: title, preview: preview, in: bounds, colors: colors, scale: 1.1, yDown: true, context: context)
+        case .skeleton:
+            Skeleton.draw(in: bounds, radius: 0, fill: UIColor.tertiarySystemFill.resolvedColor(with: traitCollection).cgColor,
+                          glyph: UIColor.tertiaryLabel.withAlphaComponent(0.35).resolvedColor(with: traitCollection).cgColor, in: context)
+        }
     }
 }
 

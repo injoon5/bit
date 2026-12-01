@@ -26,12 +26,18 @@ where that matters, the proof is the logged geometry instead.
 **The iPhone half is done** (branch `fable-2`): B, E and G verified there, C, D and F made and proven there. It is
 the section "The iPhone half" at the end of this file.
 
-**Not seen in a real window.** Every capture is an in-app snapshot (the print path), and that path can't show
-bug 2 at all. Screen Time shielded the window until 07:00; at 07:02 `tools/shot.sh` found no window on screen for
-either build, because the Mac's screen was locked. So A's proof is the logged geometry of AppKit's own views, run
-side by side at 07:02 on the editor before the fixes (built from `5a6380e` in a scratch worktree) and on the head:
-content view 576 under a 790 pt text view with 4 paragraphs clipped, against none clipped. One look at the unlocked
-screen is owed: `-BitShow reveal:small`, then `tools/shot.sh <pid> out.png`.
+**Seen in a real window now** (2026-12-01, 08:28, the screen unlocked; `tools/shot.sh` on the scratch build's own
+window, `fable-2`). The night's captures were all in-app snapshots (the print path), which can't show bug 2, because
+Screen Time shielded the window and then the screen was locked.
+- `captures/reveal-small-window.png`: after `-BitShow reveal:small` (the caret onto the image and away again, on a
+  page shorter than the window), everything under the image is drawn: the gallery's line, the gallery, the text
+  after it. Before A that part of the window was blank.
+- `captures/embed-switch-window.png`: after `-BitShow embedswitch` (14 steps), the gallery's two rows end above
+  "Between the two." and the table sits under it.
+- **One thing only the real window showed, not fixed:** a red dot at the left edge under the first embed, where its
+  hidden text ends (it reads as a spelling mark on zero-width text). Clearing the embed's spelling marks on every
+  overlay pass, as tables do for their pipes, did not remove it (tried and taken out again), and the system's
+  results are already filtered to prose. The cause isn't found; it wants a look with the design review.
 
 **The older self-checks give the same output before and after** (the same two builds): the table self-test
 (`-BitShow tabletest`: a cell edit and Tab, undo, sort, insert row, Tab past the end, ⌘↩, ⌥⌘→), line for line, and
@@ -632,14 +638,14 @@ holding `bench`. Step work is the main thread's time per 24 pt scroll step; comp
   step of a page whose images have arrived.
 - **The image page's first sweep has no height changes in either mode** here (the audit's baseline saw 0–12). On the
   iPhone the restyles an arrival caused are the measure: 70 to 0.
-- **The long note ran once in each mode,** "before" first: 0.35 ms apart at p50. Its scroll step runs the same code
-  in both modes (no images, no blocks), so I read that as the order of the two runs. The rerun in the other order
-  was cut off: another agent took `build` for a 75-minute fuzz while it waited.
-- **Opening Big embeds: the first editor's first frame is about 12 ms later** in each of the three rounds, and its
-  second open 10–15 ms sooner. The likely cause of the first: D gives the two embeds their frames in the pass before
-  the first frame, so their rows are laid out before it instead of a turn after it. A follow-up holds D back until a
-  page's first overlay pass has run, so opening costs what it did; it is written and waits for a build slot to be
-  measured (see the next commit, or the final message if it didn't land).
+- **The long note differs by the order of the runs, not by the mode.** "Before" first: 8.9 against 9.2 ms. "After"
+  first: 9.4 against 9.7 ms. Whichever runs second is about 0.3 ms slower. Its scroll step runs the same code in
+  both modes (no images, no blocks).
+- **Opening Big embeds: the first editor's first frame was about 12 ms later** in each of the three rounds. D gave
+  the two embeds their frames in the pass before the page's first frame, so their rows were laid out before it
+  instead of a turn after it. Fixed in `4b51c38`: the in-pass placement waits until a page's first overlay pass has
+  run. Three more rounds on that build: first frame 221–269 ms before, 234–252 with the changes; second open 151–169
+  against 138–167; the page's scroll p50 6.1–7.2 against 1.7–5.2 ms. `overlaylag` and every other check still pass.
 
 ### Found on the way, not changed
 

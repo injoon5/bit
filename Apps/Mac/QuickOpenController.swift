@@ -51,7 +51,8 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
                              styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: true)
         panel.onSave = { [weak self] in self?.saveSearch() }
         panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = true
+        // A `-BitShow quickopen` check keeps it up while the app is in the background (screenshots).
+        panel.hidesOnDeactivate = LaunchOptions.current.show?.hasPrefix("quickopen") != true
         panel.hasShadow = true
         panel.backgroundColor = .clear
         panel.isOpaque = false

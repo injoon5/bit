@@ -20,6 +20,8 @@ enum LaunchHooks {
         case snapshot(String, show: String?)
         /// `-BitShow …` alone: opened for a real screenshot from outside (tools/macshot.sh).
         case show(String)
+        /// `-BitCaretAfter …` or `-BitScrollFraction f` alone: the page placed there for a real screenshot.
+        case place
         case exportMarkdown(String)
         case exportPDF(String)
         case bench(Set<String>)
@@ -31,6 +33,7 @@ enum LaunchHooks {
         if let what = o.show, what == "propreorder" || what == "addproperty" { return .properties(what, snapshot: o.snapshot) }
         if let path = o.snapshot { return .snapshot(path, show: o.show) }
         if let what = o.show { return .show(what) }
+        if o.caretAfter != nil || o.scrollFraction > 0 { return .place }
         if let path = o.exportMarkdown { return .exportMarkdown(path) }
         if let path = o.exportPDF { return .exportPDF(path) }
         if !o.bench.isEmpty { return .bench(o.bench) }
@@ -100,13 +103,7 @@ enum LaunchHooks {
                 try? await Task.sleep(for: .milliseconds(900))
                 if let caret = options.caretAfter { placeCaret(in: wc.editor, after: caret, selectingThrough: options.selectThrough) }
                 if let what { show(what, in: wc) }
-                let fraction = options.scrollFraction
-                if fraction > 0 {
-                    let sv = wc.editor.scrollView
-                    let maxY = (sv.documentView?.frame.height ?? 0) - sv.contentView.bounds.height
-                    sv.contentView.scroll(to: NSPoint(x: 0, y: maxY * fraction))
-                    sv.reflectScrolledClipView(sv.contentView)
-                }
+                scrollToFraction(wc)
                 try? await Task.sleep(for: .milliseconds(900))
                 // `-BitShow settings:<pane>` draws the Settings window instead.
                 let target = what?.hasPrefix("settings:") == true ? AppDelegate.shared.settingsWindowController?.window : wc.window
@@ -127,6 +124,11 @@ enum LaunchHooks {
                 try? await Task.sleep(for: .milliseconds(900))
                 show(what, in: wc)
 
+            case .place:
+                try? await Task.sleep(for: .milliseconds(900))
+                if let caret = options.caretAfter { placeCaret(in: wc.editor, after: caret, selectingThrough: options.selectThrough) }
+                scrollToFraction(wc)
+
             case .exportMarkdown(let path):
                 do {
                     let zip = try await Export.zip(rootId: nil, name: "bit-export")
@@ -145,6 +147,16 @@ enum LaunchHooks {
                 if options.quitAfterBench { NSApp.terminate(nil) }
             }
         }
+    }
+
+    /// `-BitScrollFraction f`: the page scrolled that far down.
+    private static func scrollToFraction(_ wc: MainWindowController) {
+        let fraction = options.scrollFraction
+        guard fraction > 0 else { return }
+        let sv = wc.editor.scrollView
+        let maxY = (sv.documentView?.frame.height ?? 0) - sv.contentView.bounds.height
+        sv.contentView.scroll(to: NSPoint(x: 0, y: maxY * fraction))
+        sv.reflectScrolledClipView(sv.contentView)
     }
 
     // MARK: - -BitShow

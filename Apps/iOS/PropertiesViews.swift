@@ -22,7 +22,14 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     /// A page-link value's page was tapped (M6-5).
     var onOpenPage: ((String) -> Void)?
     static let rowHeight: CGFloat = 34
-    static let labelWidth: CGFloat = 112
+    /// Each label and value takes taps over a 44 pt band (S-28): the rows stay
+    /// 34 pt, so the grid takes taps 5 pt above its first row and below its
+    /// last, and a tap goes to the row it is nearest.
+    static let hitOutset: CGFloat = 5
+    /// The label column: as wide as the longest name (S-29), at most 40 % of the grid.
+    private var labelWidth: CGFloat = 112
+    /// The values the views show, so a value change rebuilds only its own view (S-30).
+    private var shownValues: [PropValue?] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,10 +55,25 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     func update(page: Page, collection: Page?) {
         switch grid.update(page: page, collection: collection) {
         case .unchanged: return
-        // Don't rebuild under a field being edited: its value comes back as the same row.
-        case .values where values.contains(where: { $0.isFirstResponder }): return
-        default: rebuild()
+        case .values: updateValues()
+        case .rows: rebuild()
         }
+    }
+
+    /// Only values changed (the same properties in the same order): each
+    /// changed value's view is made again in place; the labels stay. A field
+    /// being edited keeps its text (its value comes back as the same row).
+    private func updateValues() {
+        guard values.count == items.count else { return rebuild() }
+        for (i, item) in items.enumerated() where i >= shownValues.count || shownValues[i] != item.value {
+            guard !values[i].isFirstResponder else { continue }
+            let v = valueView(item.def, item.value, index: i)
+            insertSubview(v, aboveSubview: values[i])
+            values[i].removeFromSuperview()
+            values[i] = v
+        }
+        shownValues = items.map(\.value)
+        setNeedsLayout()
     }
 
     /// Add Property (the page's … menu): New Property… opens the sheet; the
@@ -105,19 +127,50 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             addSubview(v)
             values.append(v)
         }
+        shownValues = items.map(\.value)
+        measuredLabels = nil
         setNeedsLayout()
         onHeightChange?()
     }
 
+    /// The longest label's width (its glyph, the gap and the name), measured once per rebuild.
+    private var measuredLabels: CGFloat?
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = Self.rowHeight
+        if measuredLabels == nil {
+            measuredLabels = labels.map { ceil($0.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: h)).width) }.max() ?? 0
+        }
+        // The label, 12 pt, then the value; never past 40 % of the width.
+        labelWidth = min((measuredLabels ?? 0) + 12, (bounds.width * 0.4).rounded(.down))
         for i in labels.indices {
-            labels[i].frame = CGRect(x: 0, y: CGFloat(i) * h, width: Self.labelWidth - 8, height: h)
-            values[i].frame = CGRect(x: Self.labelWidth, y: CGFloat(i) * h, width: bounds.width - Self.labelWidth, height: h)
+            labels[i].frame = CGRect(x: 0, y: CGFloat(i) * h, width: labelWidth - 8, height: h)
+            values[i].frame = CGRect(x: labelWidth, y: CGFloat(i) * h, width: bounds.width - labelWidth, height: h)
         }
         // The whole 30 pt under the grid takes the tap, not only the label's 24.
-        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h, width: Self.labelWidth + 60, height: 30)
+        add.frame = CGRect(x: 0, y: CGFloat(labels.count) * h, width: max(labelWidth, 112) + 60, height: 30)
+    }
+
+    // MARK: - 44 pt targets (S-28)
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: -Self.hitOutset).contains(point)
+    }
+
+    /// A tap in the rows goes to the nearest row's label or value (no gap
+    /// between them, 5 pt past the first and last row); Add Property below.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        let rowsHeight = CGFloat(labels.count) * Self.rowHeight
+        guard !labels.isEmpty, point.y < rowsHeight else {
+            return super.hitTest(point, with: event)
+        }
+        let row = min(labels.count - 1, max(0, Int(floor(point.y / Self.rowHeight))))
+        let target: UIView = point.x < labelWidth ? labels[row] : values[row]
+        // Inside the target's own rect, at the touch's x, so a field places its caret there.
+        let local = CGPoint(x: min(max(point.x - target.frame.minX, 0), target.bounds.width - 1), y: target.bounds.midY)
+        return target.hitTest(local, with: event) ?? target
     }
 
     private func labelMenu(_ i: Int) -> UIMenu {

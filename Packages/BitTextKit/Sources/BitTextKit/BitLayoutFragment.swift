@@ -58,6 +58,36 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         countLock.withLock { if skeleton { _ = skeletonLast.insert(src) } else { _ = skeletonLast.remove(src) } }
     }
 
+    /// What a fragment drew behind or over its text, for the check that measures decorations
+    /// against the glyphs beside them (`BitTextView.checkDecorations`). `rect` is in the fragment's
+    /// own coordinates; `range` the characters it belongs to.
+    struct Drawn {
+        var kind: String
+        var rect: CGRect
+        var range: NSRange
+    }
+    /// Set by the check while it draws a fragment into a scratch context; nil otherwise.
+    nonisolated(unsafe) static var recorder: ((Drawn) -> Void)?
+    private func record(_ kind: String, _ rect: CGRect, _ range: NSRange, at point: CGPoint) {
+        Self.recorder?(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range))
+    }
+
+    /// Where the glyph of the character at `index` starts on its line.
+    ///
+    /// `locationForCharacter(at:)` is where the caret goes, and TextKit puts the caret in the
+    /// middle of a kern that follows the character before (measured: a 5 pt kern moves the next
+    /// character's location by 2.5 pt and its glyph by 5). Everything drawn against glyphs
+    /// starts from here, or it sits half a kern off: chips touched their neighbours, and a
+    /// nested item's bullet or checkbox stood further from its text than a top-level one's.
+    static func glyphX(_ line: NSTextLineFragment, _ index: Int, in text: NSAttributedString) -> CGFloat {
+        var x = line.locationForCharacter(at: index).x
+        if index > line.characterRange.location, index - 1 < text.length,
+           let kern = text.attribute(.kern, at: index - 1, effectiveRange: nil) as? CGFloat {
+            x += kern / 2
+        }
+        return x
+    }
+
     private var containerWidth: CGFloat {
         textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
     }
@@ -185,6 +215,8 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
             guard bottom > top else { continue }
             let rect = CGRect(x: point.x - frame.minX + CGFloat(level) * quote.slot, y: top, width: width, height: bottom - top)
             context.addPath(Self.roundedRect(rect, top: starts ? width / 2 : 0, bottom: ends ? width / 2 : 0))
+            // The bar belongs to the marker's characters (the text after them is its neighbour).
+            if level == quote.depth - 1 { record("quote bar", rect, NSRange(location: 0, length: Self.markerLength(text)), at: point) }
         }
         context.fillPath()
     }
@@ -219,20 +251,16 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 // has its own room and touches no neighbour: a kern on the hidden markers around it, or
                 // (its markers showing, part of it) on the character before it and on its own last one.
                 // A chip that wraps is cut flush where the line breaks.
-                let ends = b == NSMaxRange(range)
-                let x0 = line.locationForCharacter(at: a).x - (a == range.location ? pad : 0)
-                var x1 = line.locationForCharacter(at: b).x
-                if ends {
-                    // A kern at the end of a paragraph has nothing after it to push: the position comes back without it.
-                    let atEnd = b >= text.length || (text.string as NSString).character(at: b) == 0x0A
-                    if !kind.isSource || atEnd { x1 += pad }
-                }
+                let x0 = Self.glyphX(line, a, in: text) - (a == range.location ? pad : 0)
+                var x1 = Self.glyphX(line, b, in: text)
+                if b == NSMaxRange(range), !kind.isSource { x1 += pad }
                 let baseline = line.typographicBounds.minY + line.glyphOrigin.y - offset
                 let ascent = font?.ascender ?? 12, descent = -(font?.descender ?? -3)
                 let rect = CGRect(x: point.x + line.typographicBounds.minX + max(0, x0),
                                   y: point.y + baseline - ascent - 1,
                                   width: x1 - max(0, x0), height: ascent + descent + 2)
                 guard rect.width > 0 else { continue }
+                record("chip (\(kind.rawValue))", rect, NSRange(location: a, length: b - a), at: point)
                 context.setFillColor(kind.isDate ? chipFill(.bitAccent) : resolve(.bitFill))
                 context.addPath(CGPath(roundedRect: rect, cornerWidth: min(EditorMetrics.chipRadius, rect.width / 2),
                                        cornerHeight: min(EditorMetrics.chipRadius, rect.height / 2), transform: nil))
@@ -251,7 +279,7 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
             for line in textLineFragments {
                 let lineRange = line.characterRange
                 guard range.location >= lineRange.location, range.location < NSMaxRange(lineRange) else { continue }
-                let x = point.x + line.typographicBounds.minX + line.locationForCharacter(at: range.location).x
+                let x = point.x + line.typographicBounds.minX + Self.glyphX(line, range.location, in: text)
                 let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
                 let rect = CGRect(x: x, y: baseline - font.ascender - 1, width: chip.width + 2 * pad, height: font.ascender - font.descender + 2)
                 let ink: PlatformColor = switch chip.tone {
@@ -259,6 +287,7 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 case .overdue: .systemRed
                 case .done: .bitSecondary
                 }
+                record("date chip", rect, range, at: point)
                 context.setFillColor(chip.tone == .done ? resolve(.bitFill) : chipFill(ink))
                 context.addPath(CGPath(roundedRect: rect, cornerWidth: EditorMetrics.chipRadius, cornerHeight: EditorMetrics.chipRadius, transform: nil))
                 context.fillPath()
@@ -298,13 +327,14 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
             for line in textLineFragments {
                 let lr = line.characterRange
                 guard range.location >= lr.location, range.location < NSMaxRange(lr) else { continue }
-                let x0 = line.locationForCharacter(at: range.location).x
+                let x0 = Self.glyphX(line, range.location, in: text)
                 let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
                 let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
                 // Centre the formula on the math axis (about half the x-height above the baseline).
                 let axis = baseline - size * 0.25
                 let rect = CGRect(x: point.x + line.typographicBounds.minX + x0 + 1, y: axis - image.size.height / 2,
                                   width: image.size.width, height: image.size.height)
+                record("inline math", rect, range, at: point)
                 fill(image, in: rect, color: ink, context: context)
             }
         }
@@ -437,8 +467,8 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 let a = max(range.location, lineRange.location)
                 let b = min(NSMaxRange(range), NSMaxRange(lineRange))
                 guard a < b else { continue }
-                let x0 = point.x + line.typographicBounds.minX + line.locationForCharacter(at: a).x
-                let x1 = point.x + line.typographicBounds.minX + line.locationForCharacter(at: b).x
+                let x0 = point.x + line.typographicBounds.minX + Self.glyphX(line, a, in: text)
+                let x1 = point.x + line.typographicBounds.minX + Self.glyphX(line, b, in: text)
                 let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
                 let y = baseline + max(2.5, -(font?.descender ?? -4) * 0.85)
                 let count = max(1, Int(((x1 - x0) - d) / step) + 1)
@@ -473,13 +503,32 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         ]))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
         let gap = (font.pointSize * 0.35).rounded()
-        let contentX = first.locationForCharacter(at: NSMaxRange(range)).x
+        let contentX = Self.glyphX(first, NSMaxRange(range), in: text)
         let x = point.x + first.typographicBounds.minX + contentX - gap - width
         let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
+        record("heading marker", CGRect(x: x, y: baseline - font.ascender, width: width, height: font.ascender - font.descender), range, at: point)
         context.setFillColor(resolve(color))
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = CGPoint(x: x, y: baseline)
         CTLineDraw(line, context)
+    }
+
+    /// How many characters at the start of a line are its block marker (hidden but as wide as
+    /// ever, or showing): up to the first character that has neither a mark nor the clear color.
+    private static func markerLength(_ text: NSAttributedString) -> Int {
+        var n = 0
+        while n < text.length {
+            let color = text.attribute(.foregroundColor, at: n, effectiveRange: nil) as? PlatformColor
+            #if os(macOS)
+            let alpha = color?.usingColorSpace(.deviceRGB)?.alphaComponent ?? 1
+            #else
+            var alpha: CGFloat = 1
+            color?.getWhite(nil, alpha: &alpha)
+            #endif
+            if alpha > 0.01, text.attribute(.bitDecoration, at: n, effectiveRange: nil) == nil { break }
+            n += 1
+        }
+        return n
     }
 
     // MARK: - Bullets and checkboxes
@@ -491,20 +540,23 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
             stop.pointee = true
             let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
             let size = mark.size
-            let x = point.x + first.typographicBounds.minX + first.locationForCharacter(at: range.location).x
+            let x = point.x + first.typographicBounds.minX + Self.glyphX(first, range.location, in: text)
             let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
             let centerY = baseline - EditorMetrics.markCenter(size: size)
 
             switch mark.kind {
             case .bullet:
-                ListMarks.drawBullet(center: CGPoint(x: x + EditorMetrics.bulletCenterX(size: size), y: centerY), size: size,
-                                     color: resolve(.bitSecondary), in: context)
+                let center = CGPoint(x: x + EditorMetrics.bulletCenterX(size: size), y: centerY)
+                let r = EditorMetrics.bulletRadius(size: size)
+                record("bullet", CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r), range, at: point)
+                ListMarks.drawBullet(center: center, size: size, color: resolve(.bitSecondary), in: context)
             case .task, .taskDone:
                 let checked = mark.kind == .taskDone
                 // On whole device pixels: a box at a fractional origin has edges of different weights.
                 let box = EditorMetrics.taskBox(x: x, centerY: centerY, size: size)
                 let device = context.convertToDeviceSpace(box.origin)
                 let origin = context.convertToUserSpace(CGPoint(x: device.x.rounded(), y: device.y.rounded()))
+                record("checkbox", CGRect(origin: origin, size: box.size), range, at: point)
                 ListMarks.drawTaskBox(CGRect(origin: origin, size: box.size), checked: checked,
                                       color: resolve(checked ? .bitAccent : .bitTertiary), in: context)
             }

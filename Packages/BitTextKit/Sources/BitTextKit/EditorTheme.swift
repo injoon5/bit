@@ -111,8 +111,10 @@ nonisolated public enum EditorMetrics {
     static let codeInset: CGFloat = 12
 
     /// How far left of the column a hanging heading marker may draw. Covers
-    /// `EditorTheme.hangMargin` (44 on the Mac).
-    static let hangReach: CGFloat = 64
+    /// `EditorTheme.hangMargin` (44 on the Mac) and the widest marker there is: `######` at the
+    /// body size is 60 pt and its gap 6 (at 64 its first `#` was cut by 1.5 pt, which the
+    /// decoration check found).
+    static let hangReach: CGFloat = 84
 
     /// A `bit-view` embed (M4): the room above and below its view inside the
     /// reserved line, the least height of the view, and the reserved height
@@ -166,6 +168,9 @@ nonisolated public enum EditorMetrics {
 
     /// The room a chip (a date, inline code) keeps on each side of its text, inside its fill.
     static let chipPad: CGFloat = 5
+    /// False only in `-BitShow overlaps:before`: chips draw their padding without reserving it in
+    /// the line, as they did before, so the check can be seen to catch it.
+    @_spi(Checks) public nonisolated(unsafe) static var reservesChipRoom = true
     static let chipRadius: CGFloat = 5
     /// The quote bar.
     static let quoteBarWidth: CGFloat = 3

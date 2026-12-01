@@ -672,6 +672,7 @@ final class MarkdownStyler {
     /// room goes before the first of them and after the chip's last character.
     private func chipPlan(_ style: LineStyle, lineSelection: Range<Int>?) -> ChipPlan {
         var plan = ChipPlan()
+        guard EditorMetrics.reservesChipRoom else { return plan }
         for run in style.runs where !run.range.isEmpty && !run.style.contains(.math) {
             if run.style.contains(.code) {
                 let ends = style.markers.filter { $0.kind == .inline

@@ -76,6 +76,18 @@ enum LaunchHooks {
         if !o.bench.isEmpty, let editor = library.navigationController?.topViewController as? EditorViewController {
             runBench(on: editor)
         }
+        // `-BitCaretAfter <text>` (as on the Mac): the caret after that text on the open page,
+        // the keyboard up, for screenshots of what shows at the caret.
+        if let needle = o.caretAfter, let editor = library.navigationController?.topViewController as? EditorViewController {
+            try? await Task.sleep(for: .milliseconds(700))
+            let found = (editor.textView.text as NSString).range(of: needle)
+            if found.location != NSNotFound {
+                let caret = NSRange(location: NSMaxRange(found), length: 0)
+                editor.textView.becomeFirstResponder()
+                editor.textView.selectedRange = caret
+                editor.textView.scrollRangeToVisible(caret)
+            }
+        }
         guard let what = o.show else { return }
         if what == "propreorder" || what == "addproperty" {
             // The properties grid's sheets (M5, 3-1 / 3-2), for screenshots.
@@ -109,6 +121,7 @@ enum LaunchHooks {
         case let m9 where M9Show.shows.contains(m9): Task { await M9Show.run(m9, library: library) }
         case let r where RendAShow.shows.contains(r): Task { await RendAShow.run(r, library: library) }
         case let r where RenderShow.shows.contains(r): Task { await RenderShow.run(r, library: library) }
+        case let d where DesignShow.shows.contains(d): Task { await DesignShow.run(d, library: library) }
         default: break
         }
     }

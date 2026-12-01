@@ -323,7 +323,7 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: if !showM7(what, in: wc), !showM9(what, in: wc), !showRendA(what, in: wc), !showRender(what, in: wc) { _ = showParity(what, in: wc) }
+        default: if !showM7(what, in: wc), !showM9(what, in: wc), !showRendA(what, in: wc), !showRender(what, in: wc), !showDesign(what, in: wc) { _ = showParity(what, in: wc) }
         }
     }
 

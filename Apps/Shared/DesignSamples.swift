@@ -71,4 +71,30 @@ enum DesignSamples {
             """
         _ = try? await store.createPage(body: body + "\n")
     }
+    /// "Overlaps" (made once on a `-BitSeed` store, `-BitShow overlaps`): what the editor draws
+    /// behind or over text, next to Latin and to Korean, at every heading and body size, in
+    /// every kind of block, and pushed along a line a word at a time so that some land at a
+    /// line's end and some at its start, whatever the width.
+    static func overlapsPage() async -> String? {
+        let title = "Overlaps"
+        if let page = App.page(matching: title) { return page.id }
+        var lines = ["# \(title)"]
+        let samples = ["Ship it @2026-12-04 then `code`, tight (@2026-12-04) and x`code`y.",
+                       "마감은 @2026-12-04 그리고 `코드` 입니다, 붙여서 (@2026-12-04) 할일`코드`끝."]
+        for sample in samples {
+            lines.append(sample)
+            for level in 1...6 { lines.append(String(repeating: "#", count: level) + " " + sample) }
+            lines += ["- " + sample, "  - " + sample, "1. " + sample, "10. " + sample, "- [ ] " + sample, "- [x] " + sample,
+                      "> " + sample, "> > " + sample, ""]
+        }
+        for n in 1...14 {
+            lines.append(String(repeating: "word ", count: n * 2) + "@2026-12-04 `a code span here` 그리고 @2026-12-25 끝.")
+        }
+        lines.append("Inline math $e^{i\\pi} + 1 = 0$ beside text, and tight$x^2$here.")
+        lines += ["", "| Book | Pages |", "| --- | --- |", "| Piranesi | 272 |", "Text right under the table."]
+        if let shelf = App.page(matching: "Bookshelf") {
+            lines += ["Text right over the embed.", CollectionEmbed.markdown(collection: shelf.id, view: "list"), "Text right under the embed."]
+        }
+        return try? await App.store.createPage(body: lines.joined(separator: "\n") + "\n").id
+    }
 }

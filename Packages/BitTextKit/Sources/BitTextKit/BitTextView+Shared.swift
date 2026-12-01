@@ -22,7 +22,11 @@ extension BitTextView {
     /// padding), and the engine on its storage.
     static func makeStack(theme: EditorTheme) -> (NSTextContainer, EditorEngine) {
         let contentStorage = NSTextContentStorage()
+        #if os(iOS)
+        let layoutManager: NSTextLayoutManager = BitTextLayoutManager()
+        #else
         let layoutManager = NSTextLayoutManager()
+        #endif
         contentStorage.addTextLayoutManager(layoutManager)
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
@@ -178,8 +182,9 @@ extension BitTextView {
 
     /// On for a check's or a bench's baseline run (`-BitRenderBefore YES`): the rendering as it
     /// was before steps C, D and F reached the iPhone. An arrival restyles its lines, the views
-    /// over the text are placed a turn after their lines move, and an image gives way to its
-    /// source while the caret is on its line.
+    /// over the text are placed a turn after their lines move, an image gives way to its
+    /// source while the caret is on its line, and UIKit draws every paragraph on screen again
+    /// on every scroll step (`FragmentSurfaces` off).
     @_spi(Checks) public static var rendersAsBefore = false
 
     // MARK: - Drawing a fragment again without laying it out

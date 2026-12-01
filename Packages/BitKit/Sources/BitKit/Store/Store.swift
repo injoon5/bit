@@ -852,15 +852,46 @@ private final class DailyObservation: Sendable {
     deinit { cancel() }
 }
 
+/// A table an observed fetch reads (`Store.observe(reading:)`).
+///
+/// An observation is told about every commit that changes one of its tables: any row, any
+/// column. The tables are declared, never worked out from what a fetch happened to read, so a
+/// fetch that reads a table only on some paths (a row's first image looks its blob up only when
+/// the row isn't cached) can't lose sight of it. What makes this safe is that no fetch reads a
+/// table it doesn't declare: `ObservationTests` runs every observed fetch with GRDB recording
+/// what it selects, and fails on a table that isn't declared.
+enum ObservedTable: String, Sendable, CaseIterable {
+    case page, task, link, blob, meta, outbox
+    case pageSearch = "page_search"
+
+    /// The search indexes that this table's triggers keep in step with it, in the same
+    /// transaction: a fetch that reads one of them is reading the table.
+    var indexes: [String] {
+        switch self {
+        case .page: ["page_fts"]
+        case .pageSearch: ["page_search_fts"]
+        default: []
+        }
+    }
+}
+
 extension Store {
 
-    /// `fetch` now and after every change to what it read, on the main actor.
+    /// `fetch` now and after every commit that changes one of `tables`, on the main actor.
     /// With `immediately` false, the first fetch runs off the main thread and
     /// arrives a moment later (a screen draws first, perf audit).
+    ///
+    /// The fetch after a commit runs on a reader, off the writer: a write returns as soon as
+    /// it is committed, however many screens are watching and however much they read. (When
+    /// the region was worked out from each fetch, GRDB had to run every live fetch on the
+    /// writer inside every commit: a cell edit in a 5,000-row collection took a second.)
+    /// Nothing is missed: the tables are whole and declared (`ObservedTable`), the value is
+    /// read after the commit that caused it, and GRDB fetches again when another commit
+    /// lands meanwhile, so the last value delivered is always the database's.
     @MainActor
-    func observe<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T, immediately: Bool = true,
-                                          onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
-        let c = start(fetch, immediately: immediately, onChange: onChange)
+    func observe<T: Sendable & Equatable>(reading tables: [ObservedTable], _ fetch: @escaping @Sendable (Database) throws -> T,
+                                          immediately: Bool = true, onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
+        let c = start(tables, fetch, immediately: immediately, onChange: onChange)
         return StoreObservation { c.cancel() }
     }
 
@@ -868,14 +899,15 @@ extension Store {
     /// journal): it runs again with the new `today` when the day changes, so
     /// no screen has to subscribe again at midnight.
     @MainActor
-    func observeDaily<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database, _ today: String) throws -> T,
+    func observeDaily<T: Sendable & Equatable>(reading tables: [ObservedTable],
+                                               _ fetch: @escaping @Sendable (Database, _ today: String) throws -> T,
                                                immediately: Bool = true,
                                                onChange: @escaping @MainActor (T) -> Void) -> StoreObservation {
         let daily = DailyObservation()
         let begin: @MainActor @Sendable (DailyObservation) -> Void = { [self] daily in
             let today = DailyNotes.today()
             daily.running.withLock { $0 = nil }
-            let c = start({ db in try fetch(db, today) }, immediately: immediately, onChange: onChange)
+            let c = start(tables, { db in try fetch(db, today) }, immediately: immediately, onChange: onChange)
             daily.running.withLock { $0 = c }
         }
         begin(daily)
@@ -886,10 +918,15 @@ extension Store {
         return StoreObservation { daily.cancel() }
     }
 
+    /// Tests see every observation that starts: its tables and its fetch (`ObservationTests`).
+    nonisolated(unsafe) static var onObservationStart: (@Sendable (_ tables: [ObservedTable], _ fetch: @escaping @Sendable (Database) throws -> any Sendable) -> Void)?
+
     @MainActor
-    private func start<T: Sendable & Equatable>(_ fetch: @escaping @Sendable (Database) throws -> T, immediately: Bool,
+    private func start<T: Sendable & Equatable>(_ tables: [ObservedTable], _ fetch: @escaping @Sendable (Database) throws -> T, immediately: Bool,
                                                 onChange: @escaping @MainActor (T) -> Void) -> AnyDatabaseCancellable {
-        let observation = ValueObservation.tracking(fetch).removeDuplicates()
+        Self.onObservationStart?(tables) { db in try fetch(db) }
+        let regions: [any DatabaseRegionConvertible] = tables.map { Table<Row>($0.rawValue) }
+        let observation = ValueObservation.tracking(regions: regions, fetch: fetch).removeDuplicates()
         let failed: @Sendable (Error) -> Void = { error in print("bit: observation failed: \(error)") }
         if immediately { return observation.start(in: pool, scheduling: .immediate, onError: failed, onChange: onChange) }
         return observation.start(in: pool, scheduling: .mainActor, onError: failed, onChange: onChange)
@@ -903,19 +940,19 @@ extension Store {
     /// Every live page except the template (tree, pinned, journal).
     @MainActor
     public func observeSummaries(_ onChange: @escaping @MainActor ([PageSummary]) -> Void) -> StoreObservation {
-        observe({ db in try Store.fetchSummaries(db) }, onChange: onChange)
+        observe(reading: [.page], { db in try Store.fetchSummaries(db) }, onChange: onChange)
     }
 
     @MainActor
     public func observePage(_ id: String, _ onChange: @escaping @MainActor (Page?) -> Void) -> StoreObservation {
-        observe({ db in try Page.fetchOne(db, key: id) }, onChange: onChange)
+        observe(reading: [.page], { db in try Page.fetchOne(db, key: id) }, onChange: onChange)
     }
 
     /// Pages linking to `id` (in their text or a page-link property, M6-5),
     /// plus pages mentioning `date` (for daily notes).
     @MainActor
     public func observeBacklinks(_ id: String, date: String?, _ onChange: @escaping @MainActor ([Backlink]) -> Void) -> StoreObservation {
-        observe({ db in try Self.fetchBacklinks(id, date: date, db) }, onChange: onChange)
+        observe(reading: [.page, .link], { db in try Self.fetchBacklinks(id, date: date, db) }, onChange: onChange)
     }
 
     public nonisolated func backlinks(_ id: String, date: String? = nil) -> [Backlink] {
@@ -939,7 +976,7 @@ extension Store {
     /// Recently edited pages (not daily notes), with a preview.
     @MainActor
     public func observeRecent(limit: Int = 12, _ onChange: @escaping @MainActor ([RecentPage]) -> Void) -> StoreObservation {
-        observe({ db in
+        observe(reading: [.page], { db in
             try Row.fetchAll(db, sql: """
                 SELECT \(PageSummary.columns), body, updatedAt FROM page
                 WHERE trashedAt IS NULL AND kind IN ('note', 'collection')
@@ -954,7 +991,7 @@ extension Store {
     /// unsent), not counting those held for a server feature (M6).
     @MainActor
     public func observeOutboxCount(_ onChange: @escaping @MainActor (Int) -> Void) -> StoreObservation {
-        observe({ db in
+        observe(reading: [.meta, .outbox], { db in
             let held = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.heldKey]).flatMap(Int.init) ?? 0
             return max(0, (try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0) - held)
         }, onChange: onChange)
@@ -963,7 +1000,7 @@ extension Store {
     /// Tops of trashed subtrees, newest first.
     @MainActor
     public func observeTrash(_ onChange: @escaping @MainActor ([TrashedPage]) -> Void) -> StoreObservation {
-        observe({ db in
+        observe(reading: [.page], { db in
             try Row.fetchAll(db, sql: """
                 SELECT \(PageSummary.columns), trashedAt FROM page
                 WHERE trashedAt IS NOT NULL AND kind != 'template'

@@ -70,6 +70,12 @@ public final class BitTextView: UITextView {
         wireEngine()
         // The caret on an image's line shows its source and keeps the image, under it.
         engine.keepsRevealedBlocks = !Self.rendersAsBefore
+        // Fragments keep what they drew across scroll steps (`FragmentSurfaces`); light and dark
+        // change how they draw without making new fragments.
+        FragmentSurfaces.install()
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (_: BitTextView, _: UITraitCollection) in
+            FragmentSurfaces.invalidate()
+        }
         proxy.owner = self
         delegate = proxy
         tapHandler.install(on: self)
@@ -264,6 +270,25 @@ public final class BitTextView: UITextView {
     }
 
     // MARK: - Overlays (title accessory, embeds, tables)
+
+    /// UIKit marks a fragment's view for display every time it configures it, on every scroll
+    /// step; `FragmentSurfaces` drops the mark when the view already holds that fragment's drawing.
+    override public func textViewportLayoutController(_ controller: NSTextViewportLayoutController,
+                                                      configureRenderingSurfaceFor textLayoutFragment: NSTextLayoutFragment) {
+        super.textViewportLayoutController(controller, configureRenderingSurfaceFor: textLayoutFragment)
+        FragmentSurfaces.didConfigure(textLayoutFragment, in: self)
+    }
+
+    override public func tintColorDidChange() {
+        super.tintColorDidChange()
+        FragmentSurfaces.invalidate()
+    }
+
+    /// Asking the text view itself to draw again still draws every fragment.
+    override public func setNeedsDisplay() {
+        FragmentSurfaces.invalidate()
+        super.setNeedsDisplay()
+    }
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
@@ -622,6 +647,7 @@ public final class BitTextView: UITextView {
     fileprivate func setSpellingVisible(_ on: Bool) {
         guard engine.layoutDelegate.showsSpelling != on else { return }
         engine.layoutDelegate.showsSpelling = on
+        FragmentSurfaces.invalidate()
         guard let tlm = textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return }
         tlm.invalidateLayout(for: viewport)
         tlm.textViewportLayoutController.layoutViewport()
@@ -1355,7 +1381,7 @@ public final class BitTextView: UITextView {
         return out
     }
 
-    func markForRedraw(_ view: UIView) { view.setNeedsDisplay() }
+    func markForRedraw(_ view: UIView) { FragmentSurfaces.redraw(view) }
 
     /// UIKit's views for the fragment of the line that starts at `location` (checks).
     @_spi(Checks) public func checkFragmentViews(at location: Int) -> [UIView] {

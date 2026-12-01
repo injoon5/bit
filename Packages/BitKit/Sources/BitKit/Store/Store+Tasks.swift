@@ -92,7 +92,7 @@ extension Store {
     /// The Tasks view's groups, kept current (also across midnight).
     @MainActor
     public func observeTasks(_ onChange: @escaping @MainActor (TaskGroups) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.openTasks(today: today, db: db) }, onChange: onChange)
+        observeDaily(reading: [.page, .task], { db, today in try Store.openTasks(today: today, db: db) }, onChange: onChange)
     }
 
     nonisolated func taskGroups(today: String = DailyNotes.today()) -> TaskGroups {
@@ -109,13 +109,13 @@ extension Store {
     @MainActor
     public func observeAgenda(_ iso: String, immediately: Bool = true,
                               _ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.agenda(iso, today: today, db: db) }, immediately: immediately, onChange: onChange)
+        observeDaily(reading: [.page, .task], { db, today in try Store.agenda(iso, today: today, db: db) }, immediately: immediately, onChange: onChange)
     }
 
     /// Today's agenda (the Today ring and count), the new day's after midnight.
     @MainActor
     public func observeTodaysAgenda(_ onChange: @escaping @MainActor ([TaskItem]) -> Void) -> StoreObservation {
-        observeDaily({ db, today in try Store.agenda(today, today: today, db: db) }, onChange: onChange)
+        observeDaily(reading: [.page, .task], { db, today in try Store.agenda(today, today: today, db: db) }, onChange: onChange)
     }
 
     nonisolated func agenda(_ iso: String, today: String) -> [TaskItem] {
@@ -164,15 +164,20 @@ extension Store {
             let canBeDone = Self.canMarkDone(schema)
             // A row's summary and properties only (perf audit): decoding whole pages (body, lineage,
             // clocks) cost ~50 µs a row, and the Tasks and agenda observations run this on every write.
-            for row in try Row.fetchAll(db, sql: """
+            var reader = PropsReader()
+            let rows = try Row.fetchCursor(db, sql: """
                 SELECT \(PageSummary.columns), props FROM page WHERE parentId = ? AND trashedAt IS NULL AND kind IN ('note', 'collection')
-                """, arguments: [c.id]) {
-                let props = try JSONDecoder().decode([String: PropValue].self, from: Data((row["props"] as String).utf8))
+                  AND props != '{}'
+                """, arguments: [c.id])
+            while let row = try rows.next() {
+                // The properties first (decoded once per change, `PropsReader`): most rows of a big collection have no date.
+                let props = try reader.read(row["id"], json: row["props"])
                 guard let d = dates.lazy.compactMap({ props[$0.key]?.coerced(to: .date).string }).first(where: { LineParser.isISODate($0) }) else { continue }
                 let summary = try PageSummary(row: row)
                 out.append((TaskItem(page: summary, line: -1, text: summary.displayTitle, due: d, checked: isDone(props, schema: schema),
                                      collection: c.displayTitle), canBeDone))
             }
+            reader.keep()
         }
         return out
     }

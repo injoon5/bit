@@ -295,7 +295,12 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
 /// The editor's task box as a control, made of layers so a tick can be seen:
 /// the box fills with the tint and settles on a spring, and its check draws
 /// itself. The same shapes `ListMarks.drawTaskBox` draws in the text.
-final class TaskBoxControl: UIControl {
+///
+/// A button, not a bare `UIControl`: UIKit gives a single tap on a button to
+/// the button, ahead of the tap recognizers around it (the list's own, which
+/// opens the task's page), and a button sends `.primaryActionTriggered` for it.
+/// A bare control gets neither, and its tap never ticked the box.
+final class TaskBoxControl: UIButton {
     static let side: CGFloat = 18
     private(set) var isChecked = false
     private let box = CAShapeLayer()
@@ -465,8 +470,9 @@ final class TaskListCell: UICollectionViewListCell {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func configure(_ task: TaskItem, group: TaskGroups.Group, today: String, animateCheck: Bool) {
+        // A checked box still takes its tap (and does nothing, `check` lets a lingering task be),
+        // as before: a tap there doesn't fall through and open the page.
         box.setChecked(task.checked, animated: animateCheck)
-        box.isUserInteractionEnabled = !task.checked
         box.accessibilityLabel = task.checked ? "Done" : "Mark as done"
         let text = task.text.isEmpty ? PageText.untitled : task.text
         let attributes: [NSAttributedString.Key: Any] = task.checked

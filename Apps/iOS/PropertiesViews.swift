@@ -246,8 +246,9 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             }
             return b
         case .date:
+            // In words ("Oct 2"); the sheet edits the ISO date (D-26).
             let text = value?.string ?? ""
-            let b = button(text, empty: text.isEmpty)
+            let b = button(text.isEmpty ? "" : ValueDates.words(text), empty: text.isEmpty)
             b.addAction(UIAction { [weak self] _ in
                 guard let host = self?.host else { return }
                 host.presentFitting(DateSheet(iso: value?.string) { iso in self?.grid.set(iso.map { .date($0) }, def) })

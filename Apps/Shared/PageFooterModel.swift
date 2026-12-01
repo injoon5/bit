@@ -26,6 +26,19 @@ final class PageFooterModel {
         static let mentionRows = 30
         #endif
 
+        /// Agenda tasks listed (asks-2); past them one row, "N more in Tasks",
+        /// opens Tasks. The header still counts them all.
+        static let agendaRows = 30
+
+        /// The agenda's rows shown, the first `agendaRows`.
+        var agendaShown: ArraySlice<TaskItem> { (agenda ?? []).prefix(Self.agendaRows) }
+
+        /// "12 more in Tasks" past the cap; nil when every task is listed.
+        var agendaMore: String? {
+            let more = (agenda?.count ?? 0) - Self.agendaRows
+            return more > 0 ? "\(more.formatted()) more in Tasks" : nil
+        }
+
         /// "2 of 5": the agenda's tasks done.
         var agendaProgress: String {
             "\(agenda?.filter(\.checked).count ?? 0) of \(agenda?.count ?? 0)"

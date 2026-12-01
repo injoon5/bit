@@ -6,6 +6,7 @@ import BitKit
 /// controls only: checkbox buttons and link-style buttons.
 final class PageFooterView: NSView {
     var onOpenPage: ((String) -> Void)?
+    var onOpenTasks: (() -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private var agenda: [TaskItem] = []
     private var mentions: [Mention] = []
@@ -45,7 +46,7 @@ final class PageFooterView: NSView {
         stack.addArrangedSubview(separator())
         if !agenda.isEmpty {
             stack.addArrangedSubview(header(PageFooterModel.Content.agendaTitle, detail: content.agendaProgress))
-            for (i, task) in agenda.enumerated() {
+            for (i, task) in content.agendaShown.enumerated() {
                 var views: [NSView]
                 if task.isRow {
                     // A dated collection row: the same checkbox (it marks the row done), its title opens it.
@@ -83,6 +84,7 @@ final class PageFooterView: NSView {
                 row.spacing = 8
                 stack.addArrangedSubview(row)
             }
+            if let more = content.agendaMore { stack.addArrangedSubview(moreButton(more)) }
             stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
         }
         if !content.backlinks.isEmpty {
@@ -168,6 +170,17 @@ final class PageFooterView: NSView {
         if small { b.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: b.font!]) }
         return b
     }
+
+    /// "N more in Tasks" past the agenda's cap: a quiet link to Tasks.
+    private func moreButton(_ title: String) -> NSButton {
+        let b = NSButton(title: title, target: self, action: #selector(openTasks(_:)))
+        b.isBordered = false
+        b.font = .systemFont(ofSize: NSFont.systemFontSize)
+        b.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: b.font!])
+        return b
+    }
+
+    @objc private func openTasks(_ sender: NSButton) { onOpenTasks?() }
 
     @objc private func openPage(_ sender: NSButton) {
         if let id = sender.identifier?.rawValue { onOpenPage?(id) }

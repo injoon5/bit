@@ -5,6 +5,7 @@ import BitKit
 /// "Unlinked Mentions" (4-1), each with its own rows.
 final class PageFooterView: UIView {
     var onOpenPage: ((String) -> Void)?
+    var onOpenTasks: (() -> Void)?
     var onLinkMention: ((Mention) -> Void)?
     private let stack = FooterColumn()
     private(set) var isEmpty = true
@@ -41,7 +42,8 @@ final class PageFooterView: UIView {
         stack.addArrangedSubview(line)
         if let agenda = content.agenda, !agenda.isEmpty {
             stack.addArrangedSubview(header(PageFooterModel.Content.agendaTitle, detail: content.agendaProgress))
-            for task in agenda { stack.addArrangedSubview(agendaRow(task)) }
+            for task in content.agendaShown { stack.addArrangedSubview(agendaRow(task)) }
+            if let more = content.agendaMore { stack.addArrangedSubview(moreRow(more)) }
         }
         if !content.backlinks.isEmpty {
             if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
@@ -95,6 +97,18 @@ final class PageFooterView: UIView {
         row.alignment = .center
         row.spacing = 8
         return row
+    }
+
+    /// "N more in Tasks" past the agenda's cap: a quiet row that opens Tasks.
+    private func moreRow(_ title: String) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.title = title
+        config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+        config.baseForegroundColor = .secondaryLabel
+        config.titleAlignment = .leading
+        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onOpenTasks?() })
+        b.contentHorizontalAlignment = .leading
+        return b
     }
 
     private func sourceButton(_ source: PageSummary, context: NSAttributedString) -> UIButton {

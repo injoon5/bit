@@ -182,11 +182,14 @@ class Tokens:
         self.n = 0
         self.written = {}       # token → (page id, writer)
         self.replaced = set()   # tokens a replace took out on purpose
+        self.kind = {}          # token → the action that wrote it
+        self.action = ""
 
     def new(self, page, writer, korean=None):
         self.n += 1
         t = f"tk{self.n:05d}"
         self.written[t] = (page, writer)
+        self.kind[t] = self.action
         if korean is None:
             korean = rng.random() < 0.4
         text = rng.choice(["한글 문장", "오늘의 메모", "가나다라 마바사", "동기화 시험"]) if korean else rng.choice(["a line", "sync soak", "plain text", "notes"])
@@ -272,12 +275,15 @@ class Soak:
     def act(self):
         i = rng.choice(self.inst)
         r = rng.random()
+        self.tok.action = next(name for bound, name in [(0.08, "create"), (0.30, "append"), (0.45, "replace"), (0.53, "body"),
+                                                        (0.60, "property"), (0.66, "row"), (0.74, "append_daily"), (0.82, "agent"),
+                                                        (2, "tree")] if r < bound)
         try:
             if r < 0.08:
                 parent = self.pick(i) if rng.random() < 0.3 else None
                 t1, l1 = self.tok.new("?", i.name)
                 t2, l2 = self.tok.new("?", i.name)
-                res = i.call("create_page", {"title": f"Soak {self.tok.n} 페이지", "body": f"{l1}\n\n{l2}\n",
+                res = i.call("create_page", {"markdown": f"# Soak {self.tok.n} 페이지\n\n{l1}\n\n{l2}\n",
                                              **({"parentId": parent["id"]} if parent else {})})
                 for t in (t1, t2):
                     self.tok.written[t] = (res["id"], i.name)
@@ -326,12 +332,16 @@ class Soak:
                     raise
                 self.count("body with baseUpdated")
             elif r < 0.60:
-                p = self.pick(i, ("note",))
-                if not p:
-                    return
-                i.call("set_property", {"id": p["id"], "name": rng.choice(["Status", "Mood", "점수"]),
-                                        "value": rng.choice(["Todo", "Doing", "Done", "좋음", None, 3, 7])})
-                self.count("property")
+                kinds = {p["id"]: p["kind"] for p in pages(i, live=False)}
+                rows = [p for p in pages(i) if p["kind"] == "note" and p["parentId"] == self.collection]
+                plain = [p for p in pages(i) if p["kind"] == "note" and kinds.get(p["parentId"]) != "collection"]
+                if rows and rng.random() < 0.5:
+                    i.call("set_property", {"id": rng.choice(rows)["id"], "name": "Status", "value": rng.choice(["Todo", "Doing", "Done", None])})
+                    self.count("row property")
+                elif plain:
+                    i.call("set_property", {"id": rng.choice(plain)["id"], "name": rng.choice(["Mood", "점수"]),
+                                            "value": rng.choice(["좋음", "fine", None, 3, 7])})
+                    self.count("property")
             elif r < 0.66:
                 t, line = self.tok.new("?", i.name)
                 res = i.call("create_page", {"title": f"Row {self.tok.n} 행", "parentId": self.collection})
@@ -586,9 +596,9 @@ class Soak:
         for b in bodies:
             for t in TOK.findall(b):
                 live_count[t] = live_count.get(t, 0) + 1
-        in_revs = set(t for _, _, b in sa[1] for t in TOK.findall(b))
+        # Versions a merge kept (the losing side of a conflict), not the body before an edit.
         with self.a.ro() as db:
-            in_revs |= set(t for (b,) in db.execute("select body from revision") for t in TOK.findall(b))
+            in_revs = set(t for (b,) in db.execute("select body from revision where reason in ('sync', 'conflict')") for t in TOK.findall(b))
         tombs = sa[4]
         lost, dups, kept_as_version, deleted = [], [], 0, 0
         for t, (page, who) in self.tok.written.items():
@@ -596,14 +606,22 @@ class Soak:
             if n > 1:
                 dups.append((t, n))
             if n == 0:
-                if t in in_revs:
-                    kept_as_version += 1
-                elif page in tombs or t in self.tok.replaced:
+                if page in tombs or t in self.tok.replaced:
                     deleted += 1
+                elif t in in_revs:
+                    kept_as_version += 1
                 else:
                     lost.append((t, page, who))
         log(f"lines written {len(self.tok.written)}; in a page {sum(1 for t in self.tok.written if live_count.get(t))}; "
-            f"only in a version {kept_as_version}; gone on purpose {deleted}; lost {len(lost)}; more than once {len(dups)}")
+            f"only in a merge's losing version {kept_as_version}; replaced or deleted for good on purpose {deleted}; lost {len(lost)}; more than once {len(dups)}")
+        by_kind = {}
+        for t, (page, who) in self.tok.written.items():
+            if live_count.get(t, 0) == 0 and t in in_revs and not (page in tombs or t in self.tok.replaced):
+                k = self.tok.kind.get(t, "?")
+                by_kind[k] = by_kind.get(k, 0) + 1
+        log("only in a losing version, by what wrote them", json.dumps(by_kind))
+        json.dump({"written": self.tok.written, "replaced": sorted(self.tok.replaced), "kind": self.tok.kind},
+                  open(os.path.join(S, "tokens.json"), "w"), ensure_ascii=False)
         for x in lost[:20]:
             log("  lost", x)
         for x in dups[:20]:

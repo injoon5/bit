@@ -1299,7 +1299,10 @@ private final class ListCell: NSTableCellView {
         title.stringValue = r.displayTitle
         title.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor
         meta.stringValue = text.isEmpty ? r.preview : text
-        date.stringValue = r.updatedAt.formatted(date: .abbreviated, time: .omitted)
+        // The date the row last changed: its tooltip says so (D-26).
+        let changed = ValueDates.words(DailyNotes.isoDate(r.updatedAt))
+        date.stringValue = changed
+        date.toolTip = "Changed \(changed)"
         needsLayout = true
     }
 

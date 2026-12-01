@@ -83,7 +83,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             box.state = value?.bool == true ? .on : .off
         case let button as NSButton:
             button.font = font
-            button.title = value?.display.isEmpty == false ? value!.display : "—"
+            // A date in words ("Oct 2"); the picker and the stored value stay ISO.
+            let shown = def.type == .date ? ValueDates.words(value?.display ?? "") : value?.display ?? ""
+            button.title = shown.isEmpty ? "—" : shown
             button.contentTintColor = value?.isEmpty == false ? .labelColor : .tertiaryLabelColor
         default: break
         }

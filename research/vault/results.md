@@ -18,10 +18,9 @@ No raw SQL, nothing deleted for good.
 
 - Kept 7: journal days 2026-11-28 to 2026-12-03 (6) and "English" (it was under "Essays": moved to the
   top level first so it didn't go with its parent).
-- Trashed 24 pages in 14 top-down calls (each a whole subtree, as the app's Move to Trash): Start here,
-  Essays (+3), Projects, Spikes (+1), Building bits, Reading log (collection, +6 rows), Winter reading,
-  Writing in bit, Tables and math, Photos and files, Kyoto in spring, 한국어로 쓰기, Who Benefits?,
-  올림픽이 남긴 것. No saved searches existed. The daily template stays. All of it is in the Trash for
+- Trashed 24 pages in 14 top-down calls (each a whole subtree, as the app's Move to Trash): the earlier
+  sample pages and the owner's other documents (titles not listed here: the repo is public), including one
+  collection with its 6 rows. No saved searches existed. The daily template stays. All of it is in the Trash for
   30 days (Restore brings any of it back).
 - Made: Examples (Writing, Links and backlinks, Photos, Trips [collection, 6 rows, views All trips /
   Coming up / Covers / Calendar], Travel board [two `bit-view` embeds] › Packing list, 제주 여행 준비,
@@ -32,6 +31,6 @@ No raw SQL, nothing deleted for good.
 
 - `-BitSnapshot` (drawn inside the app) shows gallery covers blank, the view tabs empty and the web-link
   arrow as a square; real window captures (`tools/shot.sh`) show them right.
-- A Trips unlinked mention from "English" (it says "trips") draws its title over its snippet.
+- A Trips unlinked mention from another page draws its title over its snippet.
 - Korean spellcheck flags a few correct words on 제주 여행 준비 (주, 따지지, 나오고, ㅈㅈㅇㅎ): the known
   false-positive to-do.

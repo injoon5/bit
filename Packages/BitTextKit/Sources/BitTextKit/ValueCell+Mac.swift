@@ -27,6 +27,21 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     private var collection: CollectionContext?
     private var onLoosePage = false
     private var popupOptions: [String]?
+    /// What the control was last set to show; a configure with the same is skipped (scrolling makes a screenful
+    /// at once). Cleared when the control changes under the pointer, so the next configure sets it again.
+    private struct Shown: Equatable {
+        var def: PropDef
+        var value: PropValue?
+        var font: NSFont
+        var family: PageFont
+        var padding: CGFloat
+        var numbersRight: Bool
+        /// A date reads without its year in this year (D-26): a new year shows it again.
+        var year: Int
+    }
+    private var shown: Shown?
+    /// What the control was last placed for: it moves only when one of these changes.
+    private var placed: (size: CGSize, padding: CGFloat, font: NSFont)?
 
     func configure(def: PropDef, value: PropValue?, row: String, theme: EditorTheme, padding: CGFloat, collection: CollectionContext?,
                    onLoosePage: Bool, numbersRight: Bool = true) {
@@ -37,6 +52,12 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         self.collection = collection
         self.onLoosePage = onLoosePage
         let font = BitFonts.font(theme.font, size: theme.tableFontSize)
+        let now = Shown(def: def, value: value, font: font, family: theme.font, padding: padding, numbersRight: numbersRight,
+                        year: def.type == .date ? DailyNotes.calendar.component(.year, from: Date()) : 0)
+        // Tags' menus also offer the vault's tags, and a page link's pills show the pages' current titles: those read the store.
+        let readsStore = def.type == .page || PageTags.isTagsProperty(def.name)
+        if now == shown, control != nil, !readsStore { return }
+        shown = now
         cellFont = font
         family = theme.font
         if kind != def.type || control == nil {
@@ -45,6 +66,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             pills = nil
             control = make(def.type)
             addSubview(control!)
+            placed = nil
             if def.type == .multiSelect || def.type == .page {
                 let p = PillsView()
                 p.onEdit = { [weak self] in self?.beginTokenEditing() }
@@ -92,6 +114,9 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         control?.setAccessibilityLabel(def.name)
         needsLayout = true
     }
+
+    /// The control now shows something the cell didn't set (a click, a pick, typing): the next configure sets it.
+    private func forgetShown() { shown = nil }
 
     private func make(_ type: PropType) -> NSView {
         switch type {
@@ -146,6 +171,8 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         super.layout()
         if !clipsToBounds { clipsToBounds = true }   // nothing in a cell draws into the next column
         guard let control else { return }
+        if let placed, placed.size == bounds.size, placed.padding == padding, placed.font == cellFont { return }
+        placed = (bounds.size, padding, cellFont)
         let h = min(bounds.height, (control as? NSControl)?.intrinsicContentSize.height ?? 20)
         var x = padding - 2, w = bounds.width - 2 * padding + 4
         if kind == .checkbox { let s = control.fittingSize; x = padding; w = s.width }
@@ -169,6 +196,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     }
 
     private func beginTokenEditing() {
+        forgetShown()
         guard let field = control as? NSTokenField, let def else { return }
         field.objectValue = def.type == .page ? (value?.pageRefs ?? []).map(PageToken.init) : (value?.strings ?? [])
         field.isHidden = false
@@ -180,6 +208,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
 
     /// Editing ended (its value already written): the pills come back with what the field holds.
     private func endTokenEditing() {
+        forgetShown()
         guard let field = control as? NSTokenField, let def else { return }
         let tokens = field.objectValue as? [Any] ?? []
         let items: [PillsView.Item]
@@ -196,6 +225,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     // MARK: - Edits
 
     private func set(_ new: PropValue?) {
+        forgetShown()
         guard let def else { return }
         CollectionSupport.set(new, type: def.type, onLoosePage: onLoosePage, row: rowId, key: def.key)
     }
@@ -205,6 +235,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
     }
 
     @objc private func picked(_ sender: NSPopUpButton) {
+        forgetShown()
         guard let def, let item = sender.selectedItem else { return }
         guard let option = item.representedObject as? String else {
             // New Option…
@@ -230,6 +261,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
 
     /// Text, number, URL and multi-select fields: written when editing ends.
     func controlTextDidEndEditing(_ obj: Notification) {
+        forgetShown()
         guard let def, let field = obj.object as? NSTextField else { return }
         if def.type == .page, let tokens = field as? NSTokenField {
             // Tokens are pages; a title nothing has is dropped.

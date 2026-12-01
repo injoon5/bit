@@ -159,44 +159,34 @@ extension Store {
         var conflicts = 0
         /// Pages re-created because a tombstone arrived over an unsent edit.
         var recovered: [String] = []
-        /// Pages whose parent was deleted for good (here or elsewhere): moved to the top level.
+        /// Pages moved to the top level as a local edit: their parent was deleted for good (here
+        /// or elsewhere), or a second page claimed their day (`claimDay`).
         var rehomed: [String] = []
+        /// Ops that couldn't be read or applied: parked (`parked_op`), tried again later.
+        var parked = 0
     }
 
-    /// Applies remote ops (seq order) and persists `lastSeq` in the same transaction.
+    /// Applies remote ops (seq order) and persists `lastSeq` in the same transaction. An op that
+    /// can't be read or applied (a constraint, a value this version can't take) is parked as it
+    /// came and tried again later, never dropped, and never stops the rest (a first sync used
+    /// to fail whole and retry forever). The batch applies in one savepoint; only if an op in
+    /// it fails is it applied again op by op, each in its own (a savepoint per op costs about
+    /// 15 % of a backlog).
     @discardableResult
     func applyRemote(_ ops: [SyncOp], lastSeq: Int?, from source: RemoteSource = .server) async throws -> RemoteResult {
         let result = try await pool.write { [self] db -> RemoteResult in
             var result = RemoteResult()
-            for op in ops {
-                guard op.entity == "page" || op.entity == "revision", let hlc = HLC(op.hlc) else { continue }
-                let now = self.nowMs()
-                self.clock.withLock { $0.receive(hlc, now: now) }
-                if source == .server, op.device == self.deviceId || (op.device.hasPrefix(Agent.devicePrefix) && Self.isInOutbox(op.opId, db: db)) {
-                    // Our own op, seen again (we reconnected before its ack): it is on the server.
-                    try Self.removeFromOutbox(op.opId, onServer: true, db: db)
-                    continue
+            do {
+                try db.inSavepoint {
+                    try self.applyAll(ops, source: source, isolated: false, db: db, result: &result)
+                    return .commit
                 }
-                let entity = op.entity == "revision" ? "revision" : "page"
-                let before = try Self.changeNumber(entity, op.id, db: db)
-                let merges = result.merged.count + result.recovered.count
-                if op.entity == "revision" {
-                    try Self.applyRevisionOp(op, db: db)
-                } else {
-                    try self.applyPageOp(op, hlc: hlc, source: source, db: db, result: &result)
-                }
-                result.applied += 1
-                // This op alone made the change (nothing of ours in it): who wrote it and from which
-                // state, so peers aren't offered what they have (M9-c).
-                if result.merged.count + result.recovered.count == merges,
-                   let after = try Self.changeNumber(entity, op.id, db: db), after != before {
-                    let origin: String
-                    switch source { case .server: origin = op.device; case .peer(let p): origin = p }
-                    try db.cachedStatement(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?")
-                        .execute(arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
-                }
+            } catch where Self.parks(error) {
+                result = RemoteResult()
+                try self.applyAll(ops, source: source, isolated: true, db: db, result: &result)
             }
-            if result.applied > 0 { result.rehomed = try self.rehomeOrphans(db: db) }
+            if result.applied > 0 { try self.retryParked(db: db, result: &result) }
+            if result.applied > 0 { result.rehomed += try self.rehomeOrphans(db: db) }
             let moved = Set(ops.filter { $0.entity == "page" && $0.fields["parentId"] != nil }.map(\.id))
             if !moved.isEmpty { result.rehomed += try self.breakLoops(moved, db: db) }
             try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
@@ -206,6 +196,69 @@ extension Store {
         // A merge result is a new local op: let the engine send it.
         if !result.merged.isEmpty || !result.recovered.isEmpty || !result.rehomed.isEmpty { localChangesContinuation.yield() }
         return result
+    }
+
+    private nonisolated func applyAll(_ ops: [SyncOp], source: RemoteSource, isolated: Bool, db: Database, result: inout RemoteResult) throws {
+        for op in ops {
+            guard op.entity == "page" || op.entity == "revision", let hlc = HLC(op.hlc) else {
+                // (Throws on the fast path, so the batch goes again op by op and nothing is half done.)
+                guard isolated else { throw ParkReason.unreadable }
+                try Self.park(op, source: source, error: op.entity == SyncOp.unreadableEntity ? Self.unreadable : Self.unknownEntity, db: db)
+                result.parked += 1
+                continue
+            }
+            let now = self.nowMs()
+            self.clock.withLock { $0.receive(hlc, now: now) }
+            if source == .server, op.device == self.deviceId || (op.device.hasPrefix(Agent.devicePrefix) && Self.isInOutbox(op.opId, db: db)) {
+                // Our own op, seen again (we reconnected before its ack): it is on the server.
+                try Self.removeFromOutbox(op.opId, onServer: true, db: db)
+                continue
+            }
+            if !isolated {
+                try applyOne(op, hlc: hlc, source: source, db: db, result: &result, track: true)
+            } else if try !applyIsolated(op, hlc: hlc, source: source, db: db, result: &result) {
+                result.parked += 1
+            }
+        }
+    }
+
+    /// One remote op in a savepoint: applied (true), or rolled back and parked (false).
+    nonisolated func applyIsolated(_ op: SyncOp, hlc: HLC, source: RemoteSource, db: Database,
+                                   result: inout RemoteResult, track: Bool = true) throws -> Bool {
+        var r = result
+        do {
+            try db.inSavepoint {
+                try self.applyOne(op, hlc: hlc, source: source, db: db, result: &r, track: track)
+                return .commit
+            }
+        } catch where Self.parks(error) {
+            try Self.park(op, source: source, error: String(describing: error), db: db)
+            return false
+        }
+        result = r
+        return true
+    }
+
+    private nonisolated func applyOne(_ op: SyncOp, hlc: HLC, source: RemoteSource, db: Database,
+                                      result: inout RemoteResult, track: Bool) throws {
+        let entity = op.entity == "revision" ? "revision" : "page"
+        let before = try Self.changeNumber(entity, op.id, db: db)
+        let ours = result.merged.count + result.recovered.count + result.rehomed.count
+        if op.entity == "revision" {
+            try Self.applyRevisionOp(op, db: db)
+        } else {
+            try self.applyPageOp(op, hlc: hlc, source: source, db: db, result: &result)
+        }
+        result.applied += 1
+        // This op alone made the change (nothing of ours in it): who wrote it and from which
+        // state, so peers aren't offered what they have (M9-c).
+        if track, result.merged.count + result.recovered.count + result.rehomed.count == ours,
+           let after = try Self.changeNumber(entity, op.id, db: db), after != before {
+            let origin: String
+            switch source { case .server: origin = op.device; case .peer(let p): origin = p }
+            try db.cachedStatement(sql: "UPDATE peer_change SET serverSeq = ?, origin = ?, prevSeq = ? WHERE entity = ? AND id = ?")
+                .execute(arguments: [source == .server ? op.seq : nil, origin, before, entity, op.id])
+        }
     }
 
     static func changeNumber(_ entity: String, _ id: String, db: Database) throws -> Int64? {
@@ -222,8 +275,9 @@ extension Store {
     /// behind compaction): each entity is applied as ops grouped by clock, so
     /// the same LWW and merge rules hold as for live ops.
     @discardableResult
-    func applySnapshot(_ entities: [SyncSnapshot.Entity], seq: Int) async throws -> RemoteResult {
-        var ops: [SyncOp] = []
+    func applySnapshot(_ entities: [SyncSnapshot.Entity], seq: Int, unreadable: [JSONValue] = []) async throws -> RemoteResult {
+        // An entity this version couldn't read is parked, and the rest bootstraps.
+        var ops = unreadable.map(SyncOp.init(unreadable:))
         for e in entities {
             // A page's last delete (M9-c): the tombstone, or the floor of a page made again since.
             // Fields newer than it follow (kept out of sight under a tombstone).
@@ -334,9 +388,12 @@ extension Store {
                     try Self.keepRevision(pageId: page.id, body: localNewer ? remoteBody : localBody, reason: .sync,
                                           device: localNewer ? op.device : deviceId, tx: tx(db))
                     result.conflicts += merge.conflicts
-                } else if !exact, Self.dropsLines(of: localBody, in: merge.text) {
+                }
+                if !exact, merge.conflicts == 0 || localNewer, Self.dropsLines(of: localBody, in: merge.text) {
                     // A base we had to guess (an older client's op): what ours had that the result
-                    // lacks may be lines the other side never saw. Kept as a version, never lost.
+                    // lacks may be lines the other side never saw. Kept as a version, never lost,
+                    // also when ours won a conflict elsewhere in the page (the version kept for
+                    // that is theirs; seed 3339).
                     try Self.keepRevision(pageId: page.id, body: localBody, reason: .sync, device: deviceId, tx: tx(db))
                 }
                 // Both bodies are in the result.
@@ -365,6 +422,9 @@ extension Store {
         page.title = PageText.title(fromBody: page.body)
         if page.clocks["body"] == op.hlc || local == nil { page.updatedAt = max(page.updatedAt, hlc.date) }
 
+        // A day another page has (the day is unique): one of them becomes a note.
+        let claimed = page.dailyDate
+        let givesUpDay = try claimDay(&page, old: local, db: db, result: &result)
         if let local {
             try page.updateChanges(db, from: local)
         } else {
@@ -372,6 +432,7 @@ extension Store {
         }
         try Self.reindexAfterChange(page, old: local, db: db)
         try Self.strip(stripped, from: op.id, db: db)
+        if givesUpDay, let claimed { try giveUpDay(page, claimed: claimed, db: db, result: &result) }
 
         if let mergedBody {
             // The merge result is a new local edit, newer than both sides.
@@ -501,8 +562,8 @@ extension Store {
 
     /// A conflict's losing version from another device (M3): kept once, by uid.
     private static func applyRevisionOp(_ op: SyncOp, db: Database) throws {
-        guard var r = RevisionFields.decode(op),
-              try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) == nil else { return }
+        guard try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) == nil else { return }
+        guard var r = RevisionFields.decode(op) else { throw ParkReason.unreadable }
         try r.insert(db)
     }
 

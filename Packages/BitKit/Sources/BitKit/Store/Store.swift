@@ -155,15 +155,26 @@ public actor Store {
     /// (body saves while typing would otherwise pile up). Merged fields take the
     /// newer HLC, which only makes our own latest write a little later. An
     /// agent's op never merges with yours (or yours with its): each says who wrote it.
+    /// A page row of ours older than the page's last delete (a page made again since).
+    private static func olderThanDelete(_ row: OutboxRow, db: Database) throws -> Bool {
+        guard row.entity == "page",
+              let floor = try String.fetchOne(db.cachedStatement(sql: "SELECT json_extract(clocks, '$.deleted') FROM page WHERE id = ?"),
+                                              arguments: [row.entityId]) else { return false }
+        return row.hlc < floor
+    }
+
     static func enqueue(entity: String, id: String, fields: [String: JSONValue], tx: Tx) throws {
         if var last = try OutboxRow.fetchOne(tx.db, sql: """
             SELECT * FROM outbox WHERE entity = ? AND entityId = ? ORDER BY seq DESC LIMIT 1
             """, arguments: [entity, id]), last.sentAt == nil, last.device == tx.device, last.fields["deleted"] == nil,
-            !(last.fields["kind"] != nil && last.fields["createdAt"] != nil), !(fields["kind"] != nil && fields["createdAt"] != nil) {
+            !(last.fields["kind"] != nil && last.fields["createdAt"] != nil), !(fields["kind"] != nil && fields["createdAt"] != nil),
+            try !olderThanDelete(last, db: tx.db) {
             // Never into a tombstone or a create, and a create never into another row: a create
             // keeps the clock of when the page was made (a newer one brings a deleted id back,
             // M2-15), and a page made again after a delete (today's note opened again) must reach
-            // the server as a create of its own, not inside the delete.
+            // the server as a create of its own, not inside the delete. Nor into a row older than
+            // the page's last delete: its values are gone from the page, and a newer clock would
+            // send them again (seed 5107).
             // A body's base stays the first edit's (the row's body grew from it).
             let base = last.fields["body"] != nil ? last.fields[Page.bodyBaseField] : fields[Page.bodyBaseField]
             // The coalesced body includes everything either row's body was made from.
@@ -378,9 +389,13 @@ public actor Store {
         var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason.rawValue)
         if reason.syncs {
             // A merge's loser is named by its text (M9): two devices that both merge the same
-            // two versions (a nearby device and the server) keep one revision, not two.
-            let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
-            if reason == .sync, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
+            // two versions (a nearby device and the server) keep one revision, not two. So is
+            // the body before an agent's edit (soak): agents on two devices editing the same
+            // version kept it twice, two identical entries in Revert To.
+            let named = reason == .sync || reason == .agent
+            let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body)
+                : reason == .agent ? PageID.agentRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
+            if named, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
             r.uid = uid
             try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,
                           fields: RevisionFields.encode(r),

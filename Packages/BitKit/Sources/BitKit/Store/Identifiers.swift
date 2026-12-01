@@ -55,6 +55,11 @@ public enum PageID {
         uuid5(namespace: dailyNamespace, name: "sync-revision\n\(pageId)\n\(body)")
     }
 
+    /// The uid of the body kept before an agent's edit (soak): the same on every device that keeps it.
+    static func agentRevision(pageId: String, body: String) -> String {
+        uuid5(namespace: dailyNamespace, name: "agent-revision\n\(pageId)\n\(body)")
+    }
+
     private static let dailyNamespace: [UInt8] = [
         0x6b, 0x69, 0x74, 0x2e, 0x62, 0x69, 0x74, 0x2d, 0x9d, 0x61, 0x69, 0x6c, 0x79, 0x2d, 0x6e, 0x73,
     ]

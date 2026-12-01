@@ -133,8 +133,8 @@ public actor SyncEngine {
                 if store.lastSeq == 0 {
                     let snap = try await transport.snapshot()
                     guard current() else { return }
-                    if !snap.entities.isEmpty || snap.seq > 0 {
-                        try await store.applySnapshot(snap.entities, seq: snap.seq)
+                    if !snap.entities.isEmpty || !snap.unreadable.isEmpty || snap.seq > 0 {
+                        try await store.applySnapshot(snap.entities, seq: snap.seq, unreadable: snap.unreadable)
                     }
                 }
                 guard current() else { return }
@@ -194,7 +194,7 @@ public actor SyncEngine {
             if !fresh.isEmpty || store.lastSeq != state.lastSeq {
                 let r = try await store.applyRemote(fresh, lastSeq: state.lastSeq)
                 if !fresh.isEmpty {
-                    log?("received \(fresh.count) ops lastSeq=\(state.lastSeq) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count)")
+                    log?("received \(fresh.count) ops lastSeq=\(state.lastSeq) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count) rehomed=\(r.rehomed.count) parked=\(r.parked)")
                 }
             }
             if state.hasGap { return .reconnect }   // a missed broadcast: ask again with ?since=

@@ -239,6 +239,15 @@ enum Schema {
                 DELETE FROM tombstone WHERE id IN (SELECT id FROM page);
                 """)
         }
+        m.registerMigration("v11-parked") { db in
+            // An op or snapshot entity from the server or a nearby device that couldn't be read
+            // or applied: kept as it came (`raw`, JSON) and tried again later, so one bad entity
+            // never stops the rest of a sync (a first sync used to retry forever).
+            try db.execute(sql: """
+                CREATE TABLE parked_op (opId TEXT PRIMARY KEY NOT NULL, source TEXT NOT NULL, raw TEXT NOT NULL,
+                                        error TEXT NOT NULL, at DATETIME NOT NULL);
+                """)
+        }
         return m
     }
 

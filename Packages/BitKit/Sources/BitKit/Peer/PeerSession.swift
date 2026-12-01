@@ -89,7 +89,7 @@ public actor PeerSession {
                 }
             }
             let r = try await store.applyPeer(ops, from: peer.device)
-            log?("peer \(peer.device): applied \(ops.count) ops up to \(upTo) merged=\(r.merged.count) conflicts=\(r.conflicts)")
+            log?("peer \(peer.device): applied \(ops.count) ops up to \(upTo) merged=\(r.merged.count) conflicts=\(r.conflicts) recovered=\(r.recovered.count) rehomed=\(r.rehomed.count) parked=\(r.parked)")
             guard await send(.ack(upTo: upTo, seq: store.lastSeq)) else { close(); return }
             // A merge made something new for the device.
             if !r.merged.isEmpty || !r.recovered.isEmpty || !r.rehomed.isEmpty { await push() }

@@ -266,7 +266,7 @@ final class JournalGapCell: NSTableCellView {
         button.attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: NSColor.tertiaryLabelColor, .font: button.font!,
         ])
-        button.toolTip = days.count == 1 ? "Write in \(DailyNotes.title(for: days[0]))" : "Write in one of these days"
+        button.toolTip = days.count == 1 ? "Write on \(DailyNotes.title(for: days[0]))" : "Write on one of these days"
         needsLayout = true
     }
 
@@ -297,7 +297,7 @@ final class JournalGapCell: NSTableCellView {
     private func daysMenu() -> NSMenu {
         let menu = NSMenu()
         for iso in days.prefix(JournalStream.menuLimit) {
-            let item = NSMenuItem(title: "Write in " + DailyNotes.title(for: iso), action: #selector(chose(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: "Write on " + DailyNotes.title(for: iso), action: #selector(chose(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = iso
             menu.addItem(item)

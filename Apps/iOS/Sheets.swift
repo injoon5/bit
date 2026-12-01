@@ -8,13 +8,16 @@ import BitTextKit
 /// cards, the editor's ⋯, collection rows, Tasks and search results. Up to
 /// four inline sections, destructive last: the page (Open, Pin, New Subpage,
 /// Move, Duplicate, Icon), what the screen adds (`content`), sharing (Open on <Device>
-/// while one is near, Share, Export, and the screen's `output`), then Move to
-/// Trash, which Undo takes back.
+/// while one is near, Share, Export (a submenu with the screen's `exports`), and
+/// the screen's `output`), then Move to Trash, which Undo takes back.
 enum PageActions {
     static func menu(for s: PageSummary, from vc: UIViewController, sourceView: UIView?,
                      open: (() -> Void)? = nil, onDeleted: @escaping () -> Void,
-                     content: [UIMenuElement] = [], output: [UIMenuElement] = []) -> UIMenu {
+                     content: [UIMenuElement] = [], exports: [UIMenuElement] = [], output: [UIMenuElement] = [],
+                     screenMenu: Bool = false) -> UIMenu {
         var top: [UIMenuElement] = []
+        /// Pin, Move and Duplicate: a screen's ⋯ shows them as one row of three (`screenMenu`).
+        var quick: [UIMenuElement] = []
         if let open {
             top.append(UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in open() })
         }
@@ -39,38 +42,48 @@ enum PageActions {
             }
             return UIMenu(children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: [trash])])
         }
-        top.append(UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
+        let pin = UIAction(title: s.pinned ? "Unpin" : "Pin", image: UIImage(systemName: s.pinned ? "pin.slash" : "pin")) { _ in
             Task { try? await App.store.setPinned(s.id, !s.pinned) }
-        })
+        }
+        top.append(pin)
+        quick.append(pin)
         if s.kind != .daily && s.kind != .template {
             top.append(UIAction(title: "New Subpage", image: UIImage(systemName: "plus")) { [weak vc] _ in
                 if let vc { PageHost.newPage(parent: s.id, from: vc) }
             })
-            top.append(UIAction(title: "Move…", image: UIImage(systemName: "folder")) { _ in
+            let move = UIAction(title: "Move…", image: UIImage(systemName: "folder")) { _ in
                 vc.present(UINavigationController(rootViewController: MovePageSheet(pageId: s.id)), animated: true)
-            })
+            }
+            top.append(move)
+            quick.append(move)
         }
         // As File ▸ Duplicate on the Mac (parity-3): the copy sits after the page and opens.
         if s.kind == .note || s.kind == .collection {
-            top.append(UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak vc] _ in
+            let duplicate = UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak vc] _ in
                 Task { @MainActor in
                     guard let copy = try? await App.store.duplicate(s.id) else { return }
                     vc?.navigationController?.pushViewController(PageRouter.controller(for: copy.id), animated: true)
                 }
-            })
+            }
+            top.append(duplicate)
+            quick.append(duplicate)
         }
         top.append(UIAction(title: "Icon & Color…", image: UIImage(systemName: "paintpalette")) { _ in
             let nav = UINavigationController(rootViewController: IconPickerSheet(pageId: s.id))
             nav.sheetPresentationController?.detents = [.medium(), .large()]
             vc.present(nav, animated: true)
         })
+        let markdown = UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
+            ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
+        }
+        // A screen with more ways out (a collection: CSV, Print) folds them into one Export submenu.
+        let export: UIMenuElement = exports.isEmpty ? markdown
+            : UIMenu(title: "Export", image: UIImage(systemName: "arrow.down.doc"), children: [markdown] + exports)
         let share = UIMenu(options: .displayInline, children: NearbyPresence.menuItems(pageId: s.id, from: vc) + [
             UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
                 ShareExport.share(s, from: vc, sourceView: sourceView)
             },
-            UIAction(title: "Export as Markdown", image: UIImage(systemName: "arrow.down.doc")) { _ in
-                ShareExport.markdown(rootId: s.id, name: s.displayTitle, from: vc, sourceView: sourceView)
-            },
+            export,
         ] + copyLink(s) + output)
         // Undo (shake, three fingers, ⌘Z) brings it back; no confirmation.
         let trash = UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak vc] _ in
@@ -79,7 +92,17 @@ enum PageActions {
             if vc?.canBecomeFirstResponder == true { vc?.becomeFirstResponder() }
             onDeleted()
         }
-        var sections = [UIMenu(options: .displayInline, children: top)]
+        var sections: [UIMenu]
+        var content = content
+        if screenMenu, quick.count == 3 {
+            // A screen's ⋯ is capped at about eleven rows (UIKit scrolls the rest out of
+            // sight): Pin, Move and Duplicate share one row, as Notes' ⋯ has its quick
+            // actions; the page's other items lead the content section.
+            sections = [UIMenu(options: .displayInline, preferredElementSize: .medium, children: quick)]
+            content = top.filter { e in !quick.contains { $0 === e } } + content
+        } else {
+            sections = [UIMenu(options: .displayInline, children: top)]
+        }
         if !content.isEmpty { sections.append(UIMenu(options: .displayInline, children: content)) }
         sections.append(share)
         if s.kind != .template { sections.append(UIMenu(options: .displayInline, children: [trash])) }

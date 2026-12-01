@@ -35,6 +35,8 @@ nonisolated struct LaunchOptions: Sendable {
     var seedM6: Bool
     /// `-BitSeedM7 YES`: M7's samples (headings and heading links, images with a width and captions, a gallery, versions).
     var seedM7: Bool
+    /// `-BitSeedElements YES`: "Markdown elements", every element the editor draws on one page (the design review).
+    var seedElements: Bool
     /// `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`: the feature tour.
     var demo: Bool
     var demoPhotos: String?
@@ -49,6 +51,8 @@ nonisolated struct LaunchOptions: Sendable {
     var appearance: String?
     /// `-BitBackground YES` (Mac): don't take focus from the person using the Mac.
     var background: Bool
+    /// `-BitWindowSize 900x700` (Mac): the first window's content size; its frame isn't saved (screenshots at a width).
+    var windowSize: CGSize?
     /// `-BitNoWindow YES` (Mac): no window at launch (the `bit` tool starting the app for a write, M8-1).
     var noWindow: Bool
     /// `-BitCollectionKind table|list|gallery|calendar`: the view every collection shows.
@@ -108,6 +112,7 @@ nonisolated struct LaunchOptions: Sendable {
         seedPages = d.integer(forKey: "BitSeedPages")
         seedM6 = d.bool(forKey: "BitSeedM6")
         seedM7 = d.bool(forKey: "BitSeedM7")
+        seedElements = d.bool(forKey: "BitSeedElements")
         demo = d.bool(forKey: "BitDemo")
         demoPhotos = d.string(forKey: "BitDemoPhotos")
         demoPDF = d.string(forKey: "BitDemoPDF")
@@ -116,6 +121,10 @@ nonisolated struct LaunchOptions: Sendable {
         appearance = d.string(forKey: "BitAppearance")
         background = d.bool(forKey: "BitBackground")
         noWindow = d.bool(forKey: "BitNoWindow")
+        windowSize = d.string(forKey: "BitWindowSize").flatMap { s in
+            let parts = s.split(separator: "x").compactMap { Double($0) }
+            return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil
+        }
         collectionKind = d.string(forKey: "BitCollectionKind").flatMap(CollectionView.Kind.init(rawValue:))
         collectionGroup = d.string(forKey: "BitCollectionGroup")
         delayImages = d.double(forKey: "BitDelayImages")

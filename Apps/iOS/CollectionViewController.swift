@@ -429,36 +429,45 @@ final class CollectionViewController: UICollectionViewController {
             toolbarItems = [sort, filter, item, .flexibleSpace(), add]
         }
 
-        // Views (M6-1): New View, then this view's Rename, Duplicate, Reorder, Delete.
+        // Views (M6-1): one View submenu (the current view's name under it): New View, this
+        // view's Rename, Duplicate and Reorder, Turn into Page, then Delete View.
         let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
-        var views: [UIMenuElement] = [
-            UIMenu(title: "New View", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
-                   children: CollectionSupport.uiMenu(CollectionSupport.newViewMenu(ctx)).children),
-        ]
-        views += CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
+        var edits = CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
         if snap.views.count > 1 {
-            views.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
+            edits.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
         }
-        views += CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children
-        // The view, the collection's properties and template, then the page's own
-        // menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in Page,
-        // Share, Print, Revert To, Move to Trash), with Turn into Page and CSV.
-        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIMenu(title: view.title, options: .displayInline, children: views),
+        let views = UIMenu(title: "View", subtitle: view.title, image: UIImage(systemName: view.kind.symbol), children: [
+            UIMenu(options: .displayInline, children: [
+                UIMenu(title: "New View", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+                       children: CollectionSupport.uiMenu(CollectionSupport.newViewMenu(ctx)).children),
+            ] + edits),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() },
+            ]),
+            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children),
+        ])
+        // The collection's properties (Add Property first, then each property) and the
+        // row template (M6-4: New starts a row from it), in one Properties submenu.
+        let properties = UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: [
             UIMenu(options: .displayInline, children: [
                 UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
                        children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
-                UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: snap.schema.map { def in
-                    CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
-                } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
-                    UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
-                }),
-            ] + CollectionSupport.uiMenu(
-                // Row template (M6-4): New starts a row from it.
+            ]),
+            UIMenu(options: .displayInline, children: snap.schema.map { def in
+                CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
+            } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
+                UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
+            }),
+            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(
                 CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
+        ])
+        // The page's own menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in
+        // Page, Share, Print, Revert To, Move to Trash), with the view, the properties and CSV
+        // in its sections; submenus keep it within the screen.
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self, let s = App.store.summary(self.collectionId) else { return completion([]) }
-                completion(self.pageMenu(s).children)
+                completion(self.pageMenu(s, extra: [views, properties]).children)
             },
         ]))
         let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
@@ -467,19 +476,20 @@ final class CollectionViewController: UICollectionViewController {
     }
 
     /// The page's own sections of ⋯ (`PageActions`, as in the editor).
-    private func pageMenu(_ s: PageSummary) -> UIMenu {
+    private func pageMenu(_ s: PageSummary, extra: [UIMenuElement]) -> UIMenu {
         PageActions.menu(for: s, from: self, sourceView: nil,
                          onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() },
-                      UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() }],
-            output: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
-                     UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
-                         guard let self else { return }
-                         session?.save()
-                         PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
-                     },
-                     PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
-                                            text: { [weak self] in self?.textView.text ?? "" })])
+            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() }]
+                + extra,
+            exports: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
+                      UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
+                          guard let self else { return }
+                          session?.save()
+                          PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
+                      }],
+            output: [PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
+                                            text: { [weak self] in self?.textView.text ?? "" })],
+            screenMenu: true)
     }
 
     /// ⋯ ▸ Find in Page: the stock find navigator over the page's text.

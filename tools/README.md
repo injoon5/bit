@@ -55,6 +55,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
 | `-BitSeedM6 YES` | M6's samples on the `-BitSeed` Bookshelf: author pages linked from an "Author page" column, a row template, named views (grouped by Status, a filtered list matching Any, a gallery grouped by Tags, a dated table, the calendar), tagged pages, three saved searches (Travel, Novels, Sync notes) |
 | `-BitSeedM7 YES` | M7's samples: "Kyoto in November" (headings, a link to its own heading and to "Packing list › Shoes", an image at 340 pt with a caption, a captioned gallery of three drawn photos, two earlier versions) and "Packing list". Mac `-BitShow split\|headinglink\|linkpreview\|imageresize\|imagedrag\|imagemenu\|revisiondiff` with `-BitPage "Kyoto in November"`; a sheet also goes to `<png>-sheet.png` with `-BitSnapshot` |
+| `-BitSeedElements YES` | "Markdown elements" (made once, on a `-BitSeed` store): every element the editor draws on one page (headings 1 to 6, Latin, Korean and mixed paragraphs, inline styles, lists, tasks, quotes, a callout, code, a table, a rule, an image with a caption, math, a footnote, the Bookshelf embed), for the design review's screenshots (research/design-review) |
 | `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
 
 **What shows**
@@ -65,6 +66,7 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 | `-BitFont ny\|sf` | The editor font (Mac: for pages without their own; iPhone: every editor until its page's settings change); also the `-BitExportPDF` face |
 | `-BitAppearance dark\|light` | Dark or light, whatever the system uses |
 | `-BitBackground YES` | Mac: launches without activating, so checks run while you use the Mac (the typing benchmark uses it) |
+| `-BitWindowSize <w>x<h>` | Mac: the first window's content size, e.g. `760x820`; the saved window frame is neither read nor written (screenshots at a width) |
 | `-BitNoWindow YES` | Mac: no window at launch (what the `bit` tool passes when it starts the app for a write); clicking the Dock icon opens today's note |
 | `-BitCollectionKind table\|list\|gallery\|calendar` | The view every collection shows |
 | `-BitCollectionGroup <property>` | iPhone `collection` bench: the view is grouped by that column (left out: not grouped) |

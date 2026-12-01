@@ -451,6 +451,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         cell.imageView?.contentTintColor = tint
         cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : i.kind == .tasks && tasksDue > 0 ? "\(tasksDue)" : ""
+        cell.sizeIconSlot(for: outlineView.effectiveRowSizeStyle)
         cell.setAccessibilityValue(i.kind == .today && todayLeft > 0 ? "\(todayLeft) tasks left" : nil)
         return cell
     }
@@ -777,8 +778,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 }
 
 /// A sidebar row: symbol, title and an optional trailing count (Today's tasks left).
+/// The count reads with the title: its font (with monospaced digits) at every
+/// sidebar size (S-1), and the emphasized text color when the row is selected (S-2).
 final class SidebarCell: NSTableCellView {
     let count = NSTextField(labelWithString: "")
+    private var iconWidth: NSLayoutConstraint!
 
     init() {
         super.init(frame: .zero)
@@ -796,6 +800,7 @@ final class SidebarCell: NSTableCellView {
         count.textColor = .secondaryLabelColor
         // The row's own size (your note): a count reads with the title, only quieter.
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        iconWidth = iv.widthAnchor.constraint(equalToConstant: 22)
         count.translatesAutoresizingMaskIntoConstraints = false
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(iv)
@@ -806,7 +811,7 @@ final class SidebarCell: NSTableCellView {
         NSLayoutConstraint.activate([
             iv.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             iv.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iv.widthAnchor.constraint(equalToConstant: 22),
+            iconWidth,
             text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
             count.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 6),
@@ -817,6 +822,31 @@ final class SidebarCell: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// One slot per sidebar size, so titles align at each (S-3): Small 18, Medium 22, Large 26.
+    func sizeIconSlot(for style: NSTableView.RowSizeStyle) {
+        let width: CGFloat = switch style {
+        case .small: 18
+        case .large: 26
+        default: 22
+        }
+        if iconWidth.constant != width { iconWidth.constant = width }
+    }
+
+    /// AppKit sets the title's font for the row size when the row is added; the count follows it.
+    override func layout() {
+        super.layout()
+        guard let font = textField?.font, count.font?.pointSize != font.pointSize || count.font?.familyName != font.familyName else { return }
+        let digits = font.fontDescriptor.addingAttributes([.featureSettings: [[
+            NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+            NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+        ]]])
+        count.font = NSFont(descriptor: digits, size: font.pointSize) ?? font
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { count.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor }
+    }
 }
 
 /// The sidebar's outline: Return and Delete (or ⌘⌫) act on the selected row.

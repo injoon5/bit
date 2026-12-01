@@ -64,6 +64,12 @@ there; use the narrow window or a wider embed to exercise it.
 
 ## Not done or partial
 
+- **Final confirming build pending.** Every commit through 9ec2c6b built both apps. The last two code commits
+  (5d65803, 34ea3d5) are the tree that built both apps at 10:08, minus three temporary `NSLog` lines; the soak run
+  held `build` from 14:26 for about 2.7 hours, so they haven't been rebuilt since the log lines went. Build both
+  before merging.
+- Commit 8ffef8f's Find hand-off alone didn't scroll (the stock find uses `UITextSearching`'s call, and the keyboard
+  guide had no frame); 9a931a2 and 5d65803 complete it. Squash the three if you like.
 - The Mac sideways wobble check (above): needs the screen unlocked.
 - Mac shots in the active window state (above).
 - iPhone Find in a journal day: the fix is the same code path as the collection page (verified there, `ios-collection-find-*`),

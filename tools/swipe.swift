@@ -1,8 +1,10 @@
 // A trackpad swipe against a running bit (research/perf/rend-a): scroll events
 // with phases, then momentum, at a point over that process's own window.
-// usage: swipe <pid> <x> <y> <dx> <dy> [steps]
+// usage: swipe <pid> <x> <y> <dx> <dy> [steps [dx2 dy2 steps2]]
 // x, y: global display coordinates (top left origin), as `-BitShow sideways` logs them;
 // dx, dy: pixels per event (negative dy scrolls down the page, as a finger moving up).
+// dx2 dy2 steps2: a second stretch of the same gesture (a swipe that turns), its momentum
+// from the second stretch.
 // It stops unless the topmost window under the point is that process's, so
 // nothing reaches another app.
 import AppKit
@@ -14,6 +16,8 @@ guard args.count >= 6, let pid = pid_t(args[1]), let x = Double(args[2]), let y 
     exit(2)
 }
 let steps = args.count > 6 ? Int(args[6]) ?? 24 : 24
+let turn: (dx: Int32, dy: Int32, steps: Int)? = args.count > 9
+    ? Int32(args[7]).flatMap { dx2 in Int32(args[8]).flatMap { dy2 in Int(args[9]).map { (dx2, dy2, $0) } } } : nil
 let point = CGPoint(x: x, y: y)
 
 func bringToFront() -> Bool {
@@ -65,10 +69,17 @@ for _ in 0..<steps {
     usleep(8_000)
     post(dx, dy, phase: 2, momentum: 0)
 }
+if let turn {
+    for _ in 0..<turn.steps {
+        usleep(8_000)
+        post(turn.dx, turn.dy, phase: 2, momentum: 0)
+    }
+}
 usleep(8_000)
 post(0, 0, phase: 4, momentum: 0)
-var mx = Double(dx), my = Double(dy)
-post(dx, dy, phase: 0, momentum: 1)
+let (ldx, ldy) = turn.map { ($0.dx, $0.dy) } ?? (dx, dy)
+var mx = Double(ldx), my = Double(ldy)
+post(ldx, ldy, phase: 0, momentum: 1)
 for _ in 0..<30 {
     usleep(8_000)
     mx *= 0.9
@@ -76,4 +87,4 @@ for _ in 0..<30 {
     post(Int32(mx.rounded()), Int32(my.rounded()), phase: 0, momentum: 2)
 }
 post(0, 0, phase: 0, momentum: 3)
-print("swiped \(dx) \(dy) at \(Int(x)) \(Int(y))")
+print("swiped \(dx) \(dy)" + (turn.map { " then \($0.dx) \($0.dy)" } ?? "") + " at \(Int(x)) \(Int(y))")

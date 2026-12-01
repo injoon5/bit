@@ -25,7 +25,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private(set) var table: PipeTable
     private var theme: EditorTheme
     private var order: [Int] = []
-    private let scroll = NSScrollView()
+    private let scroll = SidewaysScroller()
     let tableView: NSTableView = CellTableView()
     private let rules = RulesView()
     private var configuring = false

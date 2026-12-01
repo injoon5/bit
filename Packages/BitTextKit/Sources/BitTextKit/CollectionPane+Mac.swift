@@ -97,7 +97,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The month shown; nil = this month.
     private var month: MonthGrid?
 
-    let tableScroll = NSScrollView()
+    let tableScroll: NSScrollView = SidewaysScroller()
     let table = PaneTableView()
     private let rules = RulesView()
     private let addProperty = HoverButton(symbol: "plus", help: "Add Property")

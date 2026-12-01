@@ -174,22 +174,33 @@ nonisolated public enum EditorMetrics {
     /// False only in `-BitShow overlaps:before`: chips draw their padding without reserving it in
     /// the line, as they did before, so the check can be seen to catch it.
     @_spi(Checks) public nonisolated(unsafe) static var reservesChipRoom = true
+    /// False only in `-BitShow overlaps:before`: pills are padded from their glyphs' advances, as
+    /// they were, not from their ink, so the check can be seen to catch the uneven room.
+    @_spi(Checks) public nonisolated(unsafe) static var pillsFollowInk = true
+    /// False only in `-BitShow overlaps:before`: a highlight or a pill takes its height and its
+    /// baseline from the run it starts on, as it did, so the check can be seen to catch marks
+    /// that stand at different heights on one line.
+    @_spi(Checks) public nonisolated(unsafe) static var marksFollowLine = true
+    /// A pill (inline code, a date, a tag's or a link's chip): how far it reaches above the
+    /// line's baseline and below it, from the size of the line's own type. One height for every
+    /// pill on a line, whatever its own font; its middle is between the middle of an x and of a capital.
+    static func pillRise(size: CGFloat) -> CGFloat { (size * 0.86 * 2).rounded() / 2 }
+    static func pillDrop(size: CGFloat) -> CGFloat { (size * 0.27 * 2).rounded() / 2 }
     static let chipRadius: CGFloat = 5
     /// The quote bar.
     static let quoteBarWidth: CGFloat = 3
     /// How far a quote bar's end stands in from the top and bottom of its first and last line.
     static let quoteBarInset: CGFloat = 3
-    /// The corners of a code block and of a callout's tint.
+    /// The corners of a code block.
     static let blockRadius: CGFloat = 8
-    /// A callout: the room inside its tint above its first line and under its last, and at its right.
-    static let calloutPad: CGFloat = 6
-    static let calloutInset: CGFloat = 12
     /// A web link's arrow: its size over the text's, and the gap between the text and it.
     static func linkArrowSize(size: CGFloat) -> CGFloat { (size * 0.62).rounded() }
     static func linkArrowGap(size: CGFloat) -> CGFloat { max(1, (size * 0.1).rounded()) }
     /// The room after the arrow, before what follows the link.
     static let linkArrowTail: CGFloat = 1.5
-    /// A highlight's stroke reaches this far past its text, in room the line reserves.
+    /// A highlight's stroke reaches up to this far past the ink of its text, the same at both
+    /// ends. No room is reserved for it: the words stand as they would without the highlight,
+    /// and the reach is less where a glyph stands closer than this (`drawHighlights`).
     static let highlightBleed: CGFloat = 2
 
     /// The Mac's click target over the checkbox: the marker's characters up to its

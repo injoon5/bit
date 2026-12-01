@@ -95,15 +95,8 @@ public enum LineParser {
             style.quoteDepth = depth
             style.markers.append(HiddenMarker(range: 0..<contentStart, kind: .quote,
                                               revealRange: 0..<max(0, contentStart - 1)))
-            // `[!tip] Title`: a callout's header (when this is its quote's first line; the renderers
-            // and the editor decide that, a line doesn't know its neighbours).
-            var from = contentStart
-            if depth == 1, let (kind, end) = calloutHeader(line, at: contentStart) {
-                style.callout = kind
-                style.markers.append(HiddenMarker(range: contentStart..<end, kind: .callout, revealRange: contentStart..<end))
-                from = end
-            }
-            parseInline(line, from: from, into: &style)
+            // (bit has no callouts: `> [!tip] Title` is a quote, and `[!tip]` its text.)
+            parseInline(line, from: contentStart, into: &style)
             return (style, .normal)
         }
 
@@ -150,20 +143,6 @@ public enum LineParser {
         parseInline(line, from: 0, into: &style)
         if state == .image { style.isCaption = isWhollyEmphasized(line, style) }
         return (style, .normal)
-    }
-
-    /// `[!kind]` at `p` (letters only), an optional `+` or `-` (folded or open, as other apps write
-    /// it) and the spaces after: the kind, lowercased, and where the title starts.
-    static func calloutHeader(_ line: [UInt16], at p: Int) -> (String, Int)? {
-        guard p + 3 < line.count, line[p] == A.lbracket, line[p + 1] == A.bang else { return nil }
-        var i = p + 2
-        while i < line.count, line[i] < 0x80, isLetter(line[i]) { i += 1 }
-        guard i > p + 2, i < line.count, line[i] == A.rbracket else { return nil }
-        let kind = String(decoding: line[(p + 2)..<i], as: UTF16.self).lowercased()
-        i += 1
-        if i < line.count, line[i] == A.plus || line[i] == A.dash { i += 1 }
-        while i < line.count, line[i] == A.space || line[i] == A.tab { i += 1 }
-        return (kind, i)
     }
 
     /// `*…*` or `_…_` around the whole line (spaces aside): a caption after an image (M7-3).

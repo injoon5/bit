@@ -117,6 +117,7 @@ import UIKit
             stats.deferredWhileComposing += 1
             return
         }
+        updateBlockSelection(selection)
         // Markers reveal around a caret only. A range selection keeps the page
         // rendered; revealing every marker in it turned the page into raw markdown.
         let sel = selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
@@ -158,7 +159,6 @@ import UIKit
                 }
             }
         }
-        if textChanged { lines.formUnion(staleCalloutLines(around: lines)) }
         guard !lines.isEmpty else { return }
         // A caret that only moved: if it reveals and hides nothing, the lines look the same.
         if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
@@ -363,44 +363,30 @@ import UIKit
         return index
     }
 
-    // MARK: - Callouts
+    // MARK: - A selection over blocks
 
-    /// The quote line `i` belongs to: the lines of its run.
-    private func quoteRun(containing i: Int) -> Range<Int> {
-        let lines = document.lines
-        var lo = i, hi = i + 1
-        while lo > 0, lines[lo - 1].style.quoteDepth > 0 { lo -= 1 }
-        while hi < lines.count, lines[hi].style.quoteDepth > 0 { hi += 1 }
-        return lo..<hi
-    }
-
-    /// The callout quote line `i` is part of: its quote's first line is `[!kind] Title`.
-    private func callout(ofLine i: Int) -> (kind: CalloutKind, isHeader: Bool)? {
-        let run = quoteRun(containing: i)
-        guard let word = document.lines[run.lowerBound].style.callout else { return nil }
-        return (CalloutKind(word), i == run.lowerBound)
-    }
-
-    /// Quote lines whose callout is no longer the one they are styled as: a header typed,
-    /// changed or removed above them, or their quote joined to or cut from another. Looked for
-    /// around the changed lines only.
-    private func staleCalloutLines(around changed: IndexSet) -> IndexSet {
-        var out = IndexSet()
-        let lines = document.lines
-        var seen = IndexSet()
-        for r in changed.rangeView {
-            for j in [r.lowerBound, r.upperBound - 1, r.upperBound] where j >= 0 && j < lines.count && lines[j].style.quoteDepth > 0 {
-                let run = quoteRun(containing: j)
-                guard !seen.contains(run.lowerBound) else { continue }
-                seen.insert(run.lowerBound)
-                let now = callout(ofLine: run.lowerBound)?.kind
-                for l in run where !changed.contains(l) && lines[l].start < storage.length {
-                    let styled = (storage.attribute(.bitQuote, at: lines[l].start, effectiveRange: nil) as? QuoteDrawing)?.callout
-                    if styled != now { out.insert(l) }
-                }
-            }
+    /// A selection that covers an image, a formula, a table or an embed shows on the block: its
+    /// fragment tints what it draws (`BitLayoutFragment.drawBlockSelection`). Only the blocks the
+    /// selection gained or lost are drawn again; nothing is restyled.
+    private func updateBlockSelection(_ selection: NSRange?) {
+        let new = selection.flatMap { $0.length > 0 ? $0 : nil }
+        let old = layoutDelegate.selection
+        guard old != new else { return }
+        layoutDelegate.selection = new
+        let index = blocks
+        guard !index.tables.isEmpty || !index.embeds.isEmpty || !index.math.isEmpty || !index.attachments.isEmpty else { return }
+        var starts = Set<Int>()
+        for r in [old, new].compactMap({ $0 }) {
+            let touched = r.location..<NSMaxRange(r)
+            for b in index.tables where b.range.overlaps(touched) { starts.insert(b.lines.lowerBound) }
+            for b in index.embeds where b.range.overlaps(touched) { starts.insert(b.lines.lowerBound) }
+            for b in index.math where b.range.overlaps(touched) { starts.insert(b.lines.lowerBound) }
+            for b in index.attachments where b.range.overlaps(touched) { starts.insert(b.lines.lowerBound) }
         }
-        return out
+        for i in starts where i < document.lines.count {
+            let line = document.lines[i]
+            _ = onRedraw?(line.start..<max(line.start + 1, line.end))
+        }
     }
 
     // MARK: - Tables (D8) and embeds (M4)
@@ -703,11 +689,50 @@ import UIKit
     }
 
     /// Whether `range` (line-relative, on line `i`) is prose the user reads:
-    /// not a hidden marker (the `|p:id` of a link), code, a date, a link or math.
+    /// not a hidden marker (the `|p:id` of a link, a link's or an image's destination), code,
+    /// a date, a page link, a tag or math; and not something written for a machine in the
+    /// middle of a sentence (`isMachineText`).
     func isProse(line i: Int, _ range: Range<Int>) -> Bool {
-        let style = document.lines[i].style
+        let line = document.lines[i]
+        let style = line.style
         if style.markers.contains(where: { $0.range.overlaps(range) }) { return false }
-        return !style.runs.contains { !$0.style.isDisjoint(with: .notProse) && $0.range.overlaps(range) }
+        if style.runs.contains(where: { !$0.style.isDisjoint(with: Self.notProse) && $0.range.overlaps(range) }) { return false }
+        return !isMachineText(line: line, range)
+    }
+
+    private static let notProse = InlineStyle.notProse.union(.tag)
+
+    /// Whether `range` of `line` is in text no dictionary has: a URL or an address (`https://…`,
+    /// `www.…`, `blob:<hash>`, `mailto:…`, `name@host.com`), a word with a digit in it (`p0`,
+    /// a hash), an HTML tag (`<div class="…">`) or an entity (`&nbsp;`).
+    private func isMachineText(line: MarkdownDocument.Line, _ range: Range<Int>) -> Bool {
+        let string = storage.string as NSString
+        let lo = line.start, hi = min(line.end, string.length)
+        guard !range.isEmpty, range.lowerBound >= 0, lo + range.upperBound <= hi else { return false }
+        let from = lo + range.lowerBound, to = lo + range.upperBound
+        func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 || c == 0xA0 || c == 0x3000 }
+        // A digit in the word itself.
+        for i in from..<to where (0x30...0x39).contains(string.character(at: i)) { return true }
+        // The run of characters it stands in, between spaces.
+        var a = from, b = to
+        while a > lo, !isSpace(string.character(at: a - 1)) { a -= 1 }
+        while b < hi, !isSpace(string.character(at: b)) { b += 1 }
+        let token = string.substring(with: NSRange(location: a, length: b - a)).lowercased()
+        if ["://", "www.", "blob:", "mailto:", "file:", "data:"].contains(where: token.contains) { return true }
+        if let at = token.firstIndex(of: "@"), token[at...].contains("."), at != token.startIndex { return true }
+        // Inside `<…>`: a tag, its name and its attributes.
+        var open = from - 1
+        while open >= lo, string.character(at: open) != 0x3C, string.character(at: open) != 0x3E { open -= 1 }
+        if open >= lo, string.character(at: open) == 0x3C, open + 1 < hi {
+            let next = string.character(at: open + 1)
+            let startsTag = next == 0x2F || next == 0x21 || (0x41...0x5A).contains(next) || (0x61...0x7A).contains(next)
+            var close = to
+            while close < hi, string.character(at: close) != 0x3E, string.character(at: close) != 0x3C { close += 1 }
+            if startsTag, close < hi, string.character(at: close) == 0x3E { return true }
+        }
+        // `&name;`
+        if from > lo, string.character(at: from - 1) == 0x26, to < hi, string.character(at: to) == 0x3B { return true }
+        return false
     }
 
     /// The same for a range in the text (a system spelling result).
@@ -864,8 +889,7 @@ import UIKit
             styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
                          captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection),
                          quoteBefore: quoted && i > 0 ? document.lines[i - 1].style.quoteDepth : 0,
-                         quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0,
-                         callout: quoted ? callout(ofLine: i) : nil)
+                         quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0)
         }
         storage.endEditing()
         if touchedOverlay || overlaysMoved() { onOverlaysChanged?() }
@@ -911,6 +935,7 @@ import UIKit
     fileprivate func storageDidEdit(editedRange: NSRange, delta: Int) {
         let t0 = CACurrentMediaTime()
         layoutDelegate.activeLink = nil   // its range is of the text as it was
+        layoutDelegate.selection = nil
         editVersion += 1
         fade?.cancel()
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)

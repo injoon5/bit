@@ -5,7 +5,7 @@ import Foundation
 ///
 /// It walks the editor's parse like `TypstRenderer` does (`RenderPage`), so
 /// a shared page has the structure of its print: the title, then each line
-/// as its own paragraph (M0-1), headings, lists, tasks, quotes and callouts,
+/// as its own paragraph (M0-1), headings, lists, tasks, quotes,
 /// code, booktabs tables, galleries, footnotes, highlights. Math comes as SVG
 /// from the embedded Typst (`Options.math`), images through `Options.image`
 /// (the share's own copies). Every piece of text is escaped; links are only
@@ -172,10 +172,6 @@ public enum HTMLRenderer {
                     }
                 case .quote(let lines):
                     out += "<blockquote>\(paragraphs(lines))</blockquote>\n"
-                case .callout(let kind, let title, let lines):
-                    let heading = inline(title, LineParser.inline(title))
-                    let label = heading.isEmpty ? esc(calloutLabel(kind, korean: korean)) : heading
-                    out += "<aside class=\"callout \(esc(kind))\"><p class=\"callout-title\">\(label)</p>\(paragraphs(lines))</aside>\n"
                 case .code(let info, let lines, let closed, let embed):
                     let code = esc(lines.map(page.text(of:)).joined(separator: "\n"))
                     if let embed {
@@ -399,14 +395,6 @@ public enum HTMLRenderer {
         }
     }
 
-    static func calloutLabel(_ kind: String, korean: Bool) -> String {
-        let en = ["note": "Note", "tip": "Tip", "warning": "Warning", "important": "Important", "caution": "Caution",
-                  "abstract": "Abstract", "summary": "Summary", "info": "Info", "question": "Question", "quote": "Quote"]
-        let ko = ["note": "참고", "tip": "팁", "warning": "주의", "important": "중요", "caution": "경고",
-                  "abstract": "요약", "summary": "요약", "info": "정보", "question": "질문", "quote": "인용"]
-        return (korean ? ko[kind] : en[kind]) ?? kind.capitalized
-    }
-
     /// Escapes text for HTML content and attribute values.
     public static func esc(_ s: String) -> String {
         var out = ""
@@ -454,10 +442,6 @@ public enum HTMLRenderer {
         pre{background:var(--fill);border-radius:10px;padding:14px 16px;overflow-x:auto;margin:.8em 0}
         pre code{background:none;padding:0;font-size:.85em}
         blockquote{margin:.8em 0;padding:0 0 0 1em;border-left:3px solid var(--rule);color:var(--secondary)}
-        .callout{margin:1em 0;padding:12px 16px;border-radius:10px;background:var(--fill)}
-        .callout-title{font-weight:600;margin-bottom:.3em}
-        .callout.warning .callout-title,.callout.caution .callout-title{color:#c93400}
-        .callout.tip .callout-title{color:#248a3d}
         ul,ol{margin:.2em 0 .7em;padding-left:1.4em}
         li{margin:.15em 0}
         ul.tasks{list-style:none;padding-left:.2em}

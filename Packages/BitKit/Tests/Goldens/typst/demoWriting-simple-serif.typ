@@ -13,11 +13,11 @@ Every line is its own paragraph. Markdown shows as you type and hides when you m
 #bit-task(false, 0)[An overdue one shows there too, with its date #bit-date("2026-11-28")]
 #bit-task(true, 0)[Done tasks stay where you wrote them]
 
-= Quotes and callouts
+= Quotes
 
 #bit-quote[Simplicity is not the absence of clutter.]
 
-#bit-callout("tip", title: [Slash commands])[Type \/ at the start of a line for headings, tasks, tables, math, images, a divider or a collection view.]
+#bit-quote[Type \/ at the start of a line for headings, tasks, tables, math, images, a divider or a collection view.]
 
 = Code
 

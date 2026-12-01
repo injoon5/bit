@@ -25,6 +25,10 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
         var pressed: Bool
     }
     nonisolated(unsafe) var activeLink: ActiveLink?
+    /// The selection, when it is more than a caret: a block it covers (an image, a formula, a
+    /// table, an embed) tints itself, because its own text is 0.01 pt wide and the selection's
+    /// highlight has no width on it. Set by the engine, which has those blocks drawn again.
+    nonisolated(unsafe) var selection: NSRange?
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,
@@ -73,11 +77,15 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         var kind: String
         var rect: CGRect
         var range: NSRange
+        /// For a pill drawn whole on one line: where the ink of its text starts and ends (the
+        /// check compares the room on its two sides).
+        var ink: (minX: CGFloat, maxX: CGFloat)?
     }
     /// Set by the check while it draws a fragment into a scratch context; nil otherwise.
     nonisolated(unsafe) static var recorder: ((Drawn) -> Void)?
-    private func record(_ kind: String, _ rect: CGRect, _ range: NSRange, at point: CGPoint) {
-        Self.recorder?(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range))
+    private func record(_ kind: String, _ rect: CGRect, _ range: NSRange, at point: CGPoint, ink: (CGFloat, CGFloat)? = nil) {
+        Self.recorder?(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range,
+                             ink: ink.map { ($0.0 - point.x, $0.1 - point.x) }))
     }
 
     /// Where the glyph of the character at `index` starts on its line.
@@ -152,6 +160,7 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
             drawSpellingMarks(text, at: point, in: context)
             drawMath(text, at: point, in: context)
             drawAttachments(text, at: point, in: context)
+            drawBlockSelection(text, at: point, in: context)
             context.restoreGState()
         }
     }
@@ -218,24 +227,6 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         let spacing = style?.paragraphSpacing ?? 0
         let width = EditorMetrics.quoteBarWidth, inset = EditorMetrics.quoteBarInset
         let left = point.x - frame.minX
-        if let callout = quote.callout {
-            // A callout: one tinted block for the run, its bar the kind's color down its left
-            // edge. The first line carries the top corners, the last the bottom ones, and the
-            // tint stops before the space after the callout.
-            let starts = quote.before == 0, ends = quote.after == 0
-            let rect = CGRect(x: left, y: point.y, width: containerWidth, height: frame.height - (ends ? quote.outerGap : 0))
-            let radius = EditorMetrics.blockRadius
-            context.saveGState()
-            context.addPath(Self.roundedRect(rect, top: starts ? radius : 0, bottom: ends ? radius : 0))
-            context.clip()
-            context.setFillColor(resolve(callout.color).copy(alpha: isDark ? 0.14 : 0.09) ?? resolve(.bitFill))
-            context.fill(rect)
-            context.setFillColor(resolve(callout.color))
-            context.fill(CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height))
-            context.restoreGState()
-            record("callout bar", CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height), NSRange(location: 0, length: Self.markerLength(text)), at: point)
-            return
-        }
         guard quote.showsBars else { return }
         context.setFillColor(resolve(.bitTertiary))
         for level in 0..<quote.depth {
@@ -261,25 +252,32 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
     private func drawHighlights(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         text.enumerateAttribute(.bitHighlight, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let highlight = value as? HighlightDrawing else { return }
-            // The largest type in it decides the stroke's height (it may start with a collapsed
-            // marker, or hold code set smaller).
-            var size: CGFloat = 0
-            text.enumerateAttribute(.font, in: range) { font, _, _ in size = max(size, (font as? PlatformFont)?.pointSize ?? 0) }
-            if size < 1 { size = 16 }
-            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            // The same reach past the ink at both ends, and never into a neighbour: as far as
+            // the closer of the two glyphs beside it allows, `highlight.bleed` at most.
+            var bleed = highlight.bleed
+            if bleed > 0, EditorMetrics.pillsFollowInk {
+                bleed = max(0, min(bleed, inkRoom(before: range, in: text), inkRoom(after: range, in: text)))
+            }
             for line in textLineFragments {
                 let lineRange = line.characterRange
                 let a = max(range.location, lineRange.location)
                 let b = min(NSMaxRange(range), NSMaxRange(lineRange))
                 guard a < b else { continue }
                 let starts = a == range.location, ends = b == NSMaxRange(range)
-                let x0 = max(0, Self.glyphX(line, a, in: text) - (starts ? highlight.bleed : 0))
-                let x1 = Self.glyphX(line, b, in: text) + (ends ? highlight.bleed : 0)
+                var x0 = Self.glyphX(line, a, in: text) - (starts ? bleed : 0)
+                var x1 = Self.glyphX(line, b, in: text) + (ends ? bleed : 0)
+                let extent = Self.inkExtent(line, NSRange(location: a, length: b - a), in: text)
+                if EditorMetrics.pillsFollowInk, let ink = extent {
+                    // Where it wraps, a line's stroke ends with its last word and starts at the column's edge.
+                    x0 = starts ? ink.minX - bleed : max(0, ink.minX - bleed)
+                    x1 = ink.maxX + bleed
+                }
+                if !starts { x0 = max(0, x0) }
                 guard x1 - x0 > 1 else { continue }
-                let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
-                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0, y: baseline - size * 0.80,
-                                  width: x1 - x0, height: size * 1.04)
-                record("highlight", rect, NSRange(location: a, length: b - a), at: point)
+                let (y0, y1, size) = band(.highlight, text, range, line, at: point)
+                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0, y: y0, width: x1 - x0, height: y1 - y0)
+                record("highlight", rect, NSRange(location: a, length: b - a), at: point,
+                       ink: starts && ends && bleed > 0 ? extent.map { (point.x + line.typographicBounds.minX + $0.minX, point.x + line.typographicBounds.minX + $0.maxX) } : nil)
                 // A few numbers that stay the same for this stroke: from where it starts, not from chance.
                 var seed = UInt64(truncatingIfNeeded: a &* 2654435761 &+ Int(rect.width) &+ 17)
                 func wobble(_ amount: CGFloat) -> CGFloat {
@@ -317,6 +315,39 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         }
     }
 
+    // MARK: - A selection over a block
+
+    /// The selection's color over a block it covers: the images of a run, a display formula,
+    /// the room a table or an embed takes.
+    private func drawBlockSelection(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard let selection = layoutDelegate?.selection, text.length > 0 else { return }
+        let attachments = text.attribute(.bitAttachments, at: 0, effectiveRange: nil) as? AttachmentDrawing
+        let math = text.attribute(.bitMathBlock, at: 0, effectiveRange: nil) != nil
+        let overlay = (text.attribute(.bitTable, at: 0, effectiveRange: nil) as? String) == "t"
+        guard attachments != nil || math || overlay, let tlm = textLayoutManager, let start = textElement?.elementRange?.location else { return }
+        // Covered: the selection holds this line from its first character to its last (its line end aside).
+        let offset = tlm.offset(from: tlm.documentRange.location, to: start)
+        let end = offset + text.length - (text.string.hasSuffix("\n") ? 1 : 0)
+        guard selection.location <= offset, NSMaxRange(selection) >= end else { return }
+        let frame = layoutFragmentFrame
+        let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        #if os(macOS)
+        let color = resolve(.selectedTextBackgroundColor).copy(alpha: 0.5) ?? resolve(.bitFill)
+        #else
+        let color = resolve(.bitAccent).copy(alpha: 0.22) ?? resolve(.bitFill)
+        #endif
+        context.setFillColor(color)
+        if let attachments {
+            for r in attachments.rects {
+                context.addPath(CGPath(roundedRect: r.offsetBy(dx: point.x - frame.minX, dy: point.y), cornerWidth: 6, cornerHeight: 6, transform: nil))
+            }
+        } else {
+            let rect = CGRect(x: point.x - frame.minX, y: point.y, width: containerWidth, height: frame.height - (style?.paragraphSpacing ?? 0))
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        }
+        context.fillPath()
+    }
+
     // MARK: - The link under the pointer or a finger
 
     /// The part of the active link that is in this paragraph, and whether it is pressed.
@@ -331,18 +362,14 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
     /// A finger on a web link: a soft tint behind its text until the finger lifts.
     private func drawPressedLink(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         guard let (range, pressed) = activeLink(in: text), pressed else { return }
-        var size: CGFloat = 0
-        text.enumerateAttribute(.font, in: range) { font, _, _ in size = max(size, (font as? PlatformFont)?.pointSize ?? 0) }
-        if size < 1 { size = 16 }
-        let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
         context.setFillColor(resolve(.bitAccent).copy(alpha: isDark ? 0.26 : 0.16) ?? resolve(.bitFill))
         for line in textLineFragments {
             let lineRange = line.characterRange
             let a = max(range.location, lineRange.location), b = min(NSMaxRange(range), NSMaxRange(lineRange))
             guard a < b else { continue }
             let x0 = max(0, Self.glyphX(line, a, in: text) - 3), x1 = Self.glyphX(line, b, in: text) + 1.5
-            let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
-            let rect = CGRect(x: point.x + line.typographicBounds.minX + x0, y: baseline - size * 0.95, width: x1 - x0, height: size * 1.24)
+            let (top, bottom, _) = band(.press, text, range, line, at: point)
+            let rect = CGRect(x: point.x + line.typographicBounds.minX + x0, y: top, width: x1 - x0, height: bottom - top)
             context.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil))
         }
         context.fillPath()
@@ -350,44 +377,97 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - Symbols in the line
 
-    /// A web link's arrow after its text, and a callout's sign before its title: an SF Symbol in
-    /// the room the styler reserved, tinted, centered on the middle of the text's cap height.
+    /// A web link's arrow after its text: an SF Symbol in the room the styler reserved, in the
+    /// accent, centered on the middle of the text's cap height.
     private func drawSymbols(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         let scale = max(1, context.ctm.a.magnitude.rounded(.up))
-        for (key, trailing) in [(NSAttributedString.Key.bitLinkArrow, true), (.bitCalloutIcon, false)] {
-            text.enumerateAttribute(key, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-                guard let symbol = value as? SymbolDrawing,
-                      let image = SymbolImages.image(symbol.name, pointSize: symbol.pointSize, bold: symbol.bold, scale: scale) else { return }
-                // The arrow stands at the end of the room after its character; the sign at the start of the marker's.
-                let anchor = trailing ? NSMaxRange(range) : range.location
-                guard let line = textLineFragments.first(where: { NSLocationInRange(range.location, $0.characterRange) }) else { return }
-                let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
-                let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
-                var x = point.x + line.typographicBounds.minX + Self.glyphX(line, anchor, in: text)
-                if trailing { x -= image.size.width + EditorMetrics.linkArrowTail }
-                var middle = baseline - symbol.textSize * (trailing ? 0.37 : 0.35)
-                // Under the pointer the arrow leans the way it points: a point up and out (the room after it holds it).
-                if trailing, let active = self.activeLink(in: text), !active.pressed, NSLocationInRange(range.location, active.range) {
-                    x += 1
-                    middle -= 1
-                }
-                let rect = CGRect(x: x, y: (middle - image.size.height / 2), width: image.size.width, height: image.size.height)
-                record(trailing ? "link arrow" : "callout sign", rect, NSRange(location: anchor, length: 0), at: point)
-                let color = resolve(symbol.callout?.color ?? .bitAccent)
-                context.saveGState()
-                // The context is flipped (y down); the bitmap is upright.
-                context.translateBy(x: rect.minX, y: rect.maxY)
-                context.scaleBy(x: 1, y: -1)
-                let local = CGRect(origin: .zero, size: rect.size)
-                context.beginTransparencyLayer(in: local, auxiliaryInfo: nil)
-                context.draw(image.image, in: local)
-                context.setBlendMode(.sourceIn)
-                context.setFillColor(color)
-                context.fill(local)
-                context.endTransparencyLayer()
-                context.restoreGState()
+        text.enumerateAttribute(.bitLinkArrow, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let symbol = value as? SymbolDrawing,
+                  let image = SymbolImages.image(symbol.name, pointSize: symbol.pointSize, bold: symbol.bold, scale: scale),
+                  let line = textLineFragments.first(where: { NSLocationInRange(range.location, $0.characterRange) }) else { return }
+            // At the end of the room after its character.
+            let anchor = NSMaxRange(range)
+            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+            let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
+            var x = point.x + line.typographicBounds.minX + Self.glyphX(line, anchor, in: text) - image.size.width - EditorMetrics.linkArrowTail
+            var middle = baseline - symbol.textSize * 0.37
+            // Under the pointer the arrow leans the way it points: a point up and out (the room after it holds it).
+            if let active = self.activeLink(in: text), !active.pressed, NSLocationInRange(range.location, active.range) {
+                x += 1
+                middle -= 1
+            }
+            let rect = CGRect(x: x, y: middle - image.size.height / 2, width: image.size.width, height: image.size.height)
+            record("link arrow", rect, NSRange(location: anchor, length: 0), at: point)
+            context.saveGState()
+            // The context is flipped (y down); the bitmap is upright.
+            context.translateBy(x: rect.minX, y: rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            let local = CGRect(origin: .zero, size: rect.size)
+            context.beginTransparencyLayer(in: local, auxiliaryInfo: nil)
+            context.draw(image.image, in: local)
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(resolve(.bitAccent))
+            context.fill(local)
+            context.endTransparencyLayer()
+            context.restoreGState()
+        }
+    }
+
+    // MARK: - One height for the marks on a line
+
+    private enum Band { case highlight, pill, press }
+
+    /// The top and bottom of a mark behind the text of `line`: a highlight's stroke, a pill, the
+    /// tint under a pressed link. They come from the line (its baseline, and the size of the
+    /// paragraph's own type: `LineDrawing`, on every character), not from the run the mark
+    /// starts on. Before, a highlight that began with bold took its baseline from the collapsed
+    /// `**` (which has none) and stood lower than the highlight beside it, and a date's pill
+    /// and a code pill on one line had different tops. `size`: the type size the band is for.
+    private func band(_ band: Band, _ text: NSAttributedString, _ range: NSRange, _ line: NSTextLineFragment, at point: CGPoint,
+                      font: PlatformFont? = nil) -> (top: CGFloat, bottom: CGFloat, size: CGFloat) {
+        let origin = point.y + line.typographicBounds.minY + line.glyphOrigin.y
+        if EditorMetrics.marksFollowLine, let box = text.attribute(.bitLine, at: range.location, effectiveRange: nil) as? LineDrawing {
+            let baseline = origin - box.baselineOffset
+            switch band {
+            case .highlight: return (baseline - box.size * 0.80, baseline + box.size * 0.24, box.size)
+            case .pill: return (baseline - EditorMetrics.pillRise(size: box.size), baseline + EditorMetrics.pillDrop(size: box.size), box.size)
+            case .press: return (baseline - box.size * 0.95, baseline + box.size * 0.29, box.size)
             }
         }
+        // As it was (`-BitShow overlaps:before`): from the run the mark starts on.
+        let baseline = origin - (text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0)
+        if band == .pill {
+            let font = font ?? text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
+            return (baseline - (font?.ascender ?? 12) - 1, baseline - (font?.descender ?? -3) + 1, font?.pointSize ?? 16)
+        }
+        var size: CGFloat = 0
+        text.enumerateAttribute(.font, in: range) { font, _, _ in size = max(size, (font as? PlatformFont)?.pointSize ?? 0) }
+        if size < 1 { size = 16 }
+        return band == .highlight ? (baseline - size * 0.80, baseline + size * 0.24, size) : (baseline - size * 0.95, baseline + size * 0.29, size)
+    }
+
+    /// How far a mark over `range` can reach to the left of its ink before it comes within half
+    /// a point of the glyph before it on its line (no glyph there: as far as it likes).
+    private func inkRoom(before range: NSRange, in text: NSAttributedString) -> CGFloat {
+        guard let line = textLineFragments.first(where: { NSLocationInRange(range.location, $0.characterRange) }),
+              let own = Self.inkExtent(line, range, in: text) else { return .greatestFiniteMagnitude }
+        var i = range.location - 1
+        while i >= line.characterRange.location, !Self.drawsInk(text, i) { i -= 1 }
+        guard i >= line.characterRange.location,
+              let other = Self.inkExtent(line, NSRange(location: i, length: 1), in: text) else { return .greatestFiniteMagnitude }
+        return own.minX - other.maxX - 0.5
+    }
+
+    /// The same to the right of its ink, against the glyph after it.
+    private func inkRoom(after range: NSRange, in text: NSAttributedString) -> CGFloat {
+        let last = max(range.location, NSMaxRange(range) - 1)
+        guard let line = textLineFragments.first(where: { NSLocationInRange(last, $0.characterRange) }),
+              let own = Self.inkExtent(line, range, in: text) else { return .greatestFiniteMagnitude }
+        var i = NSMaxRange(range)
+        let end = min(NSMaxRange(line.characterRange), text.length)
+        while i < end, !Self.drawsInk(text, i) { i += 1 }
+        guard i < end, let other = Self.inkExtent(line, NSRange(location: i, length: 1), in: text) else { return .greatestFiniteMagnitude }
+        return other.minX - own.maxX - 0.5
     }
 
     // MARK: - Chips
@@ -405,12 +485,51 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         resolve(color).copy(alpha: isDark ? 0.18 : 0.12) ?? resolve(.bitFill)
     }
 
+    /// Where the ink of the characters of `range` that are on `line` starts and ends: the outline
+    /// of the first and of the last glyph that draws anything, not their advances. A pill is
+    /// padded from here, so the room left and right of its text is the same to the eye: by
+    /// advances, an `@` (a wide side bearing) stood further from its pill's edge than a `4` did.
+    static func inkExtent(_ line: NSTextLineFragment, _ range: NSRange, in text: NSAttributedString) -> (minX: CGFloat, maxX: CGFloat)? {
+        let lineRange = line.characterRange
+        var a = max(range.location, lineRange.location), b = min(NSMaxRange(range), NSMaxRange(lineRange), text.length) - 1
+        while a <= b, !drawsInk(text, a) { a += 1 }
+        while b >= a, !drawsInk(text, b) { b -= 1 }
+        guard a <= b else { return nil }
+        let string = text.string as NSString
+        let first = string.rangeOfComposedCharacterSequence(at: a), last = string.rangeOfComposedCharacterSequence(at: b)
+        guard let left = glyphInk(text, first), let right = glyphInk(text, last) else { return nil }
+        return (glyphX(line, first.location, in: text) + left.minX, glyphX(line, last.location, in: text) + right.maxX)
+    }
+
+    private static func drawsInk(_ text: NSAttributedString, _ i: Int) -> Bool {
+        let c = (text.string as NSString).character(at: i)
+        if c == 0x20 || c == 0x09 || c == 0x0A || c == 0xA0 { return false }
+        return ((text.attribute(.font, at: i, effectiveRange: nil) as? PlatformFont)?.pointSize ?? 16) >= 1
+    }
+
+    /// A glyph's outline along its line, from its origin. Kept by font and character: the same
+    /// few glyphs end every chip on a page, and a fragment asks at every draw.
+    private static func glyphInk(_ text: NSAttributedString, _ range: NSRange) -> (minX: CGFloat, maxX: CGFloat)? {
+        guard let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont else { return nil }
+        let key = InkKey(font: ObjectIdentifier(font), size: font.pointSize, character: (text.string as NSString).substring(with: range))
+        if let known = inkLock.withLock({ inkCache[key] }) { return known }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: key.character, attributes: [.font: font]))
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard !bounds.isNull, bounds.width > 0 else { return nil }
+        inkLock.withLock {
+            if inkCache.count > 4000 { inkCache.removeAll(keepingCapacity: true) }
+            inkCache[key] = (bounds.minX, bounds.maxX)
+        }
+        return (bounds.minX, bounds.maxX)
+    }
+    private struct InkKey: Hashable { let font: ObjectIdentifier; let size: CGFloat; let character: String }
+    nonisolated(unsafe) private static var inkCache: [InkKey: (minX: CGFloat, maxX: CGFloat)] = [:]
+    private static let inkLock = NSLock()
+
     private func drawChips(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         let pad = EditorMetrics.chipPad
         text.enumerateAttribute(.bitChip, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let kind = (value as? String).flatMap(ChipKind.init(rawValue:)) else { return }
-            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
-            let offset = text.attribute(.baselineOffset, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
             for line in textLineFragments {
                 let lineRange = line.characterRange
                 let a = max(range.location, lineRange.location)
@@ -420,16 +539,27 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 // has its own room and touches no neighbour: a kern on the hidden markers around it, or
                 // (its markers showing, part of it) on the character before it and on its own last one.
                 // A chip that wraps is cut flush where the line breaks.
-                let x0 = Self.glyphX(line, a, in: text) - (a == range.location ? pad : 0)
-                var x1 = Self.glyphX(line, b, in: text)
-                if b == NSMaxRange(range), !kind.isSource { x1 += pad }
-                let baseline = line.typographicBounds.minY + line.glyphOrigin.y - offset
-                let ascent = font?.ascender ?? 12, descent = -(font?.descender ?? -3)
-                let rect = CGRect(x: point.x + line.typographicBounds.minX + max(0, x0),
-                                  y: point.y + baseline - ascent - 1,
-                                  width: x1 - max(0, x0), height: ascent + descent + 2)
+                let starts = a == range.location, ends = b == NSMaxRange(range)
+                let roomLeft = Self.glyphX(line, a, in: text) - (starts ? pad : 0)
+                let roomRight = Self.glyphX(line, b, in: text) + (ends && !kind.isSource ? pad : 0)
+                var x0 = roomLeft, x1 = roomRight
+                // Inside that room the fill is measured from the ink: `pad` from the outline of the
+                // first glyph and `pad` from the outline of the last. (At the end of a paragraph the
+                // room after the chip isn't laid out at all: nothing follows it to push.)
+                let ink = Self.inkExtent(line, NSRange(location: a, length: b - a), in: text)
+                if EditorMetrics.pillsFollowInk, let ink {
+                    let endsParagraph = b >= text.length || (text.string as NSString).character(at: b) == 0x0A
+                    // (A chip that starts a wrapped line has its room on the line before: its padding
+                    // hangs in the margin, and its text stays on the column's edge.)
+                    if starts { x0 = a == lineRange.location ? ink.minX - pad : max(roomLeft, ink.minX - pad) }
+                    if ends { x1 = endsParagraph ? ink.maxX + pad : min(roomRight, ink.maxX + pad) }
+                }
+                if !starts { x0 = max(0, x0) }
+                let (top, bottom, _) = band(.pill, text, range, line, at: point)
+                let rect = CGRect(x: point.x + line.typographicBounds.minX + x0, y: top, width: x1 - x0, height: bottom - top)
                 guard rect.width > 0 else { continue }
-                record("chip (\(kind.rawValue))", rect, NSRange(location: a, length: b - a), at: point)
+                record("chip (\(kind.rawValue))", rect, NSRange(location: a, length: b - a), at: point,
+                       ink: starts && ends ? ink.map { (point.x + line.typographicBounds.minX + $0.minX, point.x + line.typographicBounds.minX + $0.maxX) } : nil)
                 context.setFillColor(kind.isDate ? chipFill(.bitAccent) : resolve(.bitFill))
                 context.addPath(CGPath(roundedRect: rect, cornerWidth: min(EditorMetrics.chipRadius, rect.width / 2),
                                        cornerHeight: min(EditorMetrics.chipRadius, rect.height / 2), transform: nil))
@@ -450,23 +580,29 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 guard range.location >= lineRange.location, range.location < NSMaxRange(lineRange) else { continue }
                 let x = point.x + line.typographicBounds.minX + Self.glyphX(line, range.location, in: text)
                 let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y - offset
-                let rect = CGRect(x: x, y: baseline - font.ascender - 1, width: chip.width + 2 * pad, height: font.ascender - font.descender + 2)
+                let (top, bottom, _) = band(.pill, text, range, line, at: point, font: font)
+                let rect = CGRect(x: x, y: top, width: chip.width + 2 * pad, height: bottom - top)
                 let ink: PlatformColor = switch chip.tone {
                 case .accent: .bitAccent
                 case .overdue: .systemRed
                 case .done: .bitSecondary
                 }
-                record("date chip", rect, range, at: point)
-                context.setFillColor(chip.tone == .done ? resolve(.bitFill) : chipFill(ink))
-                context.addPath(CGPath(roundedRect: rect, cornerWidth: EditorMetrics.chipRadius, cornerHeight: EditorMetrics.chipRadius, transform: nil))
-                context.fillPath()
                 let label = CTLineCreateWithAttributedString(NSAttributedString(string: chip.label, attributes: [
                     NSAttributedString.Key(kCTFontAttributeName as String): font,
                     NSAttributedString.Key(kCTForegroundColorAttributeName as String): resolve(ink),
                 ]))
+                // The label's ink is centered in the pill, so "Today" (a T with almost no side
+                // bearing) and "Friday" have the same room on both sides.
+                let outline = CTLineGetBoundsWithOptions(label, .useGlyphPathBounds)
+                let centered = EditorMetrics.pillsFollowInk && !outline.isNull && outline.width > 0
+                let textX = centered ? rect.minX + (rect.width - outline.width) / 2 - outline.minX : rect.minX + pad
+                record("date chip", rect, range, at: point, ink: centered ? (textX + outline.minX, textX + outline.maxX) : (textX + max(0, outline.minX), textX + outline.maxX))
+                context.setFillColor(chip.tone == .done ? resolve(.bitFill) : chipFill(ink))
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: EditorMetrics.chipRadius, cornerHeight: EditorMetrics.chipRadius, transform: nil))
+                context.fillPath()
                 context.saveGState()
                 context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                context.textPosition = CGPoint(x: x + pad, y: baseline)
+                context.textPosition = CGPoint(x: textX, y: baseline)
                 CTLineDraw(label, context)
                 context.restoreGState()
             }

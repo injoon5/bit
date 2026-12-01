@@ -45,8 +45,8 @@ enum DesignSamples {
             > several lines,
             > > with a nested quote inside.
 
-            > [!tip] A callout
-            > Its body, on the next line.
+            > [!tip] bit has no callouts: this is the quote's text.
+            > Its second line.
 
             ```swift
             let greeting = "Hello, 세계"
@@ -91,7 +91,11 @@ enum DesignSamples {
             lines.append(String(repeating: "word ", count: n * 2) + "@2026-12-04 `a code span here` 그리고 @2026-12-25 끝.")
             lines.append(String(repeating: "word ", count: n * 2) + "[a link of a few words](https://example.com) ==a highlight of a few words== 끝.")
         }
-        lines += ["> [!tip] A tip with `code` and [a link](https://example.com)", "> Its body, ==marked==.", "", "> [!warning] 주의", "> 본문 @2026-12-04.", ""]
+        lines += ["> A quote with `code` and [a link](https://example.com)", "> Its second line, ==marked==.", "", "> 인용 @2026-12-04 (@2026-12-04).", ""]
+        // Marks of one kind on one line, each starting on a different run, and one that wraps.
+        let level = ["Level: ==plain== and ==**bold** first== and ==_italic_ first== and ==`code` first== and ==[a link](https://example.com) first==, then one that wraps: ==a stroke that starts on one line and **runs on** to the next, however wide the page is, with `code` in it and more words after that==, a date @2026-12-04, `code` and **`bold code`**.",
+                     "한 줄에: ==보통== 과 ==**굵게** 먼저== 와 ==_기울여_ 먼저== 와 ==`코드` 먼저== 와 ==[링크](https://example.com) 먼저== 그리고 긴 것: ==한 줄에서 시작해 **다음 줄**까지 이어지는 형광펜, 창이 아무리 넓어도 `코드`와 함께 끝까지 이어집니다==, 날짜 @2026-12-04, `코드` 와 **`굵은 코드`**."]
+        for sample in level { lines += [sample, "## " + sample, "- " + sample, "> " + sample, ""] }
         lines.append("Inline math $e^{i\\pi} + 1 = 0$ beside text, and tight$x^2$here.")
         lines += ["", "| Book | Pages |", "| --- | --- |", "| Piranesi | 272 |", "Text right under the table."]
         if let shelf = App.page(matching: "Bookshelf") {
@@ -100,7 +104,7 @@ enum DesignSamples {
         return try? await App.store.createPage(body: lines.joined(separator: "\n") + "\n").id
     }
     /// "Links and highlights" (made once on a `-BitSeed` store): web links, highlights, struck
-    /// text and callouts, in Latin and Korean, in a heading, a list and a quote, and long enough
+    /// text and quotes, in Latin and Korean, in a heading, a list and a quote, and long enough
     /// to wrap, for the design review's screenshots.
     static func linksPage() async -> String? {
         let title = "Links and highlights"
@@ -114,21 +118,73 @@ enum DesignSamples {
             - A list item with [a link](https://example.com), ==a highlight==, ==**bold** in a highlight== and ~~struck text~~.
             - [ ] A task with [a link](https://example.com) @2026-12-04
 
-            > [!tip] A tip
-            > With a body line, [a link](https://example.com) and ==a highlight== inside.
-
-            > [!warning] Careful
-            > A second kind, 한국어 본문과 함께.
-
-            > [!note]
-            > A note with no title of its own.
-
-            > [!caution] Mind this
-            > And a fourth.
+            > A quote with [a link](https://example.com) and ==a highlight== inside,
+            > over two lines.
 
             > A plain quote,
             > > with a quote in it.
             """
+        // A page link too, for the clicks' check and the preview's (to a page longer than a preview holds).
+        let other = (App.page(matching: elementsTitle) ?? App.page(matching: "Bookshelf")).map {
+            "\nA page link to \(PageLink.markdown(id: $0.id, title: "the other page")) in a line of text.\n\nA tall line with a link, to click high and low: [a link in a heading's line](https://example.com/tall)."
+        } ?? ""
+        return try? await App.store.createPage(body: body + other + "\n").id
+    }
+    /// The words `nonWordsPage` misspells in prose (to be marked) and the ones that are not
+    /// words at all (never to be marked).
+    static let misspelled = ["sentense", "mispelled"]
+    static let nonWords = ["exampel", "qwertzu", "asdfgh", "zxcvbn", "somone", "a7f1d7c31aa85f51347d27fae0b72dfdede4f5d99f3ba69e0be92b834f8c3eb7",
+                           "zxcvqw", "p0", "codde", "spann", "mathh", "taggword", "classs", "wrappr", "nbspp", "funcc", "brokken", "fraac"]
+    /// "Not words" (made once on a `-BitSeed` store): a misspelling in prose, and everything a
+    /// page holds that isn't prose (addresses, `blob:` references, link and image destinations,
+    /// code, math, a tag, a date, a page link, HTML), each with letters no dictionary has.
+    static func nonWordsPage() async -> String? {
+        let title = "Not words"
+        if let page = App.page(matching: title) { return page.id }
+        let hash = nonWords[5]
+        let link = (App.page(matching: "Bookshelf") ?? App.page(matching: elementsTitle)).map { PageLink.markdown(id: $0.id, title: "qwertzu asdfgh") } ?? ""
+        let body = """
+            # \(title)
+            A sentense with a mispelled word, to be marked.
+            See https://exampel.com/qwertzu/asdfgh and www.exampel.org/zxcvbn or mailto:somone@exampel.com, or write to somone@exampel.com.
+            A reference, blob:\(hash), in a line of text.
+            A [web link](https://exampel.com/zxcvqw) and ![p0.jpg](blob:\(hash)) inline.
+            Inline `codde spann` and $mathh^2$ and #taggword and @2026-12-04 and \(link).
+            Some <div classs="wrappr">markup</div> and &nbspp; here.
+            ![p0.jpg](blob:\(hash))
+            ```swift
+            funcc brokken() {}
+            ```
+            $$
+            \\fraac{a}{b}
+            $$
+            """
         return try? await App.store.createPage(body: body + "\n").id
+    }
+    /// "Prints" (made once on a `-BitSeed` store): a small collection whose rows are four pages
+    /// with a photo and three with text only (Latin, Korean, a long one), for the gallery cards'
+    /// screenshots (`-BitShow gallery`, with `-BitCollectionKind gallery`).
+    static func printsShelf() async -> String? {
+        let title = "Prints"
+        if let page = App.page(matching: title) { return page.id }
+        guard let shelf = try? await App.store.createCollection(title: title) else { return nil }
+        let photos = SamplePhotos.make()
+        let captions = ["Temple at dusk": "The stage in the last light.", "Moss garden": "After the rain, before the crowds.",
+                        "Raked sand": "Fifteen stones, never all in view.", "Pond in winter": "A heron, standing very still."]
+        for (photo, entry) in zip(photos, captions.sorted { $0.key > $1.key }) {
+            guard let row = try? await App.store.addRow(to: shelf.id, title: entry.key),
+                  let image = try? await App.store.addBlob(photo.data, mime: photo.mime, name: photo.name) else { continue }
+            _ = try? await App.store.updateBody(row.id, body: "# \(entry.key)\n\(image)\n\(entry.value)\n")
+        }
+        let notes = [
+            ("Notes on paper", "Cotton rag holds a deeper black than anything coated. It wants a slower print and a day to dry.\nMat board: four ply, off-white, never bright white.\nSign in pencil, bottom right, under the image."),
+            ("인화 메모", "면지는 코팅지보다 검정이 깊다. 천천히 뽑고 하루 말린다.\n매트는 4겹, 미색으로.\n서명은 연필로, 사진 아래 오른쪽에."),
+            ("To frame", "- [ ] Order two 40 × 50 frames\n- [ ] Pick up the mats"),
+        ]
+        for (name, text) in notes {
+            guard let row = try? await App.store.addRow(to: shelf.id, title: name) else { continue }
+            _ = try? await App.store.updateBody(row.id, body: "# \(name)\n\(text)\n")
+        }
+        return shelf.id
     }
 }

@@ -6,8 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// SF Symbols as images the layout fragment can draw into its context: a web link's arrow, a
-/// callout's sign. Rendered once per name, size, weight and scale (black on clear; the fragment
+/// SF Symbols as images the layout fragment can draw into its context (a web link's arrow). Rendered once per name, size, weight and scale (black on clear; the fragment
 /// tints it), and kept.
 nonisolated enum SymbolImages {
     struct Image: @unchecked Sendable {

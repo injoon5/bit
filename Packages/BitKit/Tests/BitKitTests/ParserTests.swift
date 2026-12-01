@@ -73,13 +73,23 @@ import Testing
         #expect(visible == "See the docs, marked well and gone; not [this](mailto:a@b.c), [^1] or a == b == c.")
     }
 
-    /// `> [!tip] Title`: the kind is on the line and `[!tip] ` is a marker that hides.
-    @Test func calloutHeaders() {
-        let doc = MarkdownDocument("T\n> [!Tip] Read this\n> [!warning]- Folded\n> plain [!note] inside\n> > [!tip] nested")
-        let lines = doc.lines.map(\.style)
-        #expect(lines.map(\.callout) == [nil, "tip", "warning", nil, nil])
-        #expect(lines[1].markers.map(\.range) == [0..<2, 2..<9])
-        #expect(lines[2].markers.last?.range == 2..<14)
+    /// bit has no callouts: `> [!tip] Title` is a quote whose text is `[!tip] Title`, on every surface.
+    @Test func calloutSyntaxStaysPlainTextInAQuote() {
+        let s = "T\n> [!tip] Read **this**\n> and this"
+        let doc = MarkdownDocument(s)
+        let line = doc.lines[1]
+        #expect(line.style.block == .quote)
+        #expect(line.style.markers.map(\.kind).filter { $0 != .inline } == [.quote])
+        let units = Array(Array(s.utf16)[line.start..<line.end])
+        let visible = line.style.visiblePieces(units).map { piece -> String in
+            switch piece { case .text(let t): t; case .run(let t, _): t }
+        }.joined()
+        #expect(visible == "[!tip] Read this")
+        // Share pages and print: a plain quote, the words as typed.
+        let html = HTMLRenderer.render(s).html
+        #expect(html.contains("<blockquote>") && html.contains("[!tip] Read <strong>this</strong>") && !html.contains("class=\"callout"))
+        let typst = TypstRenderer.render(s, options: TypstRenderer.Options(template: .simple))
+        #expect(typst.contains("#bit-quote[") && typst.contains("!tip") && !typst.contains("bit-callout("))
     }
 
     @Test func inlineRunsAndMarkers() throws {

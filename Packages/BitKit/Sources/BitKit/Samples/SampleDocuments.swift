@@ -60,8 +60,7 @@ public enum SampleDocuments {
 
     Good tools are **quiet**. They show up when you need them and *disappear* the rest of the time. 좋은 도구는 조용하다. Mixed lines like this one should keep **one baseline** — 한글과 English가 섞여도.
 
-    > [!note] Rule of thumb
-    > If a feature needs a tutorial, it probably belongs in a different app.
+    > **Rule of thumb.** If a feature needs a tutorial, it probably belongs in a different app.
 
     ## What I kept from each app
     - Notion: calm layout, nested pages
@@ -99,7 +98,6 @@ public enum SampleDocuments {
     # 올림픽이 남긴 것
     2026년 10월 답사 둘째 날 아침, 숙소를 나선 버스가 횡계 시가지를 지났다. 길가 1층 가게 중에는 간판은 걸려 있는데 문이 닫힌 곳이 여럿 보였다. 같은 대회의 또 다른 개최지인 강릉은 평일 낮에도 사람이 많았다. 두 곳의 차이가 *어디에서* 생겼는지 알아보려고 모둠의 이동 기록과 통계연보를 모았다.[^1]
 
-    > [!abstract]
     > 대관령면 숙박·음식점업은 2017년보다 사업체 수가 17% 늘었지만 종사자 수는 41% 줄었다. 경기장의 위치와 크기, 유지비를 맡을 주체는 **대회가 끝난 뒤를 기준으로** 정했어야 한다.
 
     ## 탐구 동기

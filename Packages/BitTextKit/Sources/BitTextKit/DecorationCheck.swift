@@ -20,7 +20,12 @@ import UIKit
 /// date in words, bullets and checkboxes, the quote bar, a hanging heading marker, an inline
 /// formula. Each is measured against the ink of the glyph before it and after it on its line,
 /// and against the edge of its fragment's drawing surface. Nothing may touch a neighbour, and
-/// nothing may be cut.
+/// nothing may be cut. A pill (a chip, a date, a highlight) must also have the same room left and
+/// right of its text, measured from the ink of its first and last glyph, within half a point.
+/// And the marks of one kind in a paragraph (its highlights; its pills) stand at one height:
+/// the same top and the same bottom from their line's baseline, within half a point, whatever
+/// run each starts on (bold, italic, code, a link, a collapsed marker) and on whichever line of
+/// a wrapped paragraph it is.
 ///
 /// The rects are the ones the fragments really draw: each fragment is drawn into a scratch
 /// context while `BitLayoutFragment.recorder` listens. With `revealing`, every line is also
@@ -52,6 +57,8 @@ extension BitTextView {
             BitLayoutFragment.recorder = nil
             let surface = fragment.renderingSurfaceBounds.insetBy(dx: -0.5, dy: -0.5)
             let quote = String(text.string.prefix(28)).replacingOccurrences(of: "\n", with: "")
+            // The first mark of each family in the paragraph: the rest must stand as it does.
+            var heights: [String: (top: CGFloat, bottom: CGFloat, kind: String)] = [:]
             for d in drawn {
                 report.measured += 1
                 report.kinds[d.kind, default: 0] += 1
@@ -59,9 +66,28 @@ extension BitTextView {
                 if !surface.contains(d.rect) {
                     report.failures.append("\(where_): cut by its fragment's surface (\(Self.show(d.rect)) outside \(Self.show(surface)))")
                 }
+                // A pill's text has the same room on both sides, measured from its ink.
+                if let ink = d.ink {
+                    let left = ink.minX - d.rect.minX, right = d.rect.maxX - ink.maxX
+                    if abs(left - right) > Self.tolerance {
+                        report.failures.append("\(where_): \(Self.pt(left)) pt of room left of its text, \(Self.pt(right)) pt right")
+                    }
+                }
                 guard let line = fragment.textLineFragments.first(where: { NSLocationInRange(d.range.location, $0.characterRange) })
                         ?? fragment.textLineFragments.first else { continue }
                 let lineRange = line.characterRange
+                // Its top and bottom from its line's baseline, against the first of its family.
+                if let family = d.kind == "highlight" ? "highlight" : d.kind.contains("chip") ? "pill" : nil {
+                    let baseline = line.typographicBounds.minY + line.glyphOrigin.y
+                    let top = d.rect.minY - baseline, bottom = d.rect.maxY - baseline
+                    if let first = heights[family] {
+                        if abs(top - first.top) > Self.tolerance || abs(bottom - first.bottom) > Self.tolerance {
+                            report.failures.append("\(where_): its top is \(Self.pt(top - first.top)) pt and its bottom \(Self.pt(bottom - first.bottom)) pt off the \(first.kind) before it in the paragraph")
+                        }
+                    } else {
+                        heights[family] = (top, bottom, d.kind)
+                    }
+                }
                 // The glyph before it on its line, and the one after.
                 var before = d.range.location - 1
                 while before >= lineRange.location, !Self.isInk(text, before) { before -= 1 }

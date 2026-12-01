@@ -1,26 +1,17 @@
 import Foundation
 
 /// The parts of bit's markdown that `LineParser` leaves to its readers:
-/// callouts (a quote's first line), footnotes, dividers, how far a list item
+/// footnotes, dividers, how far a list item
 /// nests, and the links and highlights inside plain text. Print and share
 /// pages read them here, so the two agree (the editor reads dividers too).
 public enum Dialect {
 
     // MARK: - Blocks
 
-    private static let calloutHeader = try! NSRegularExpression(pattern: #"^\[!([A-Za-z]+)\][+-]?\s*"#)
     /// `[^id]`, the id captured.
     private static let footnoteRef = #"\[\^([^\]\s]+)\]"#
     private static let footnoteDefinition = try! NSRegularExpression(pattern: "^" + footnoteRef + #":\s*"#)
     private static let footnoteRefOrDefinition = try! NSRegularExpression(pattern: footnoteRef + "(:?)")
-
-    /// `[!kind] Title` (`[!kind]-` folded, `+` open) at the start of a quote's
-    /// first line: the kind, lowercased, and the title after it.
-    static func callout(_ content: String) -> (kind: String, title: String)? {
-        let ns = content as NSString
-        guard let m = calloutHeader.firstMatch(in: content, range: NSRange(location: 0, length: ns.length)) else { return nil }
-        return (ns.substring(with: m.range(at: 1)).lowercased(), ns.substring(from: m.range.upperBound))
-    }
 
     /// A `[^id]: text` line: the id and the note.
     static func footnote(_ line: String) -> (id: String, text: String)? {

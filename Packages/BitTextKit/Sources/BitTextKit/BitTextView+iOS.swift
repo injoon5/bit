@@ -908,18 +908,35 @@ public final class BitTextView: UITextView {
                 return .task(line: doc.lineIndex(containing: offset))
             }
         }
-        guard let charRange = characterRange(at: point) else { return nil }
-        let index = self.offset(from: beginningOfDocument, to: charRange.start)
-        // Only a tap on the glyphs counts (characterRange returns the nearest one).
-        guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
-        switch engine.target(at: index) {
-        case .page(let id)?: return .page(id)
-        case .heading(let id, let heading)?: return .heading(page: id, heading: heading)
-        case .date(let iso)?: return .date(iso)
-        case .tag(let tag)? where callbacks.openTag != nil: return .tag(tag)
-        case .web(let url)?: return .web(url)
-        default: return nil   // a checkbox counts where it's drawn (above), not by its characters
+        // A link, a date or a tag: anywhere on its text, the full height of its lines. Not one
+        // whose source shows (the caret is on it): a tap in it moves the caret, to edit it.
+        // (A checkbox counts where it's drawn, above, not by its characters.)
+        guard let hit = linkHit(at: point, insertion: offset), !(isFirstResponder && showsSource(hit)) else { return nil }
+        return hit.target
+    }
+
+    /// What a tap at `point` would open (checks).
+    @_spi(Checks) public func checkTapTarget(at point: CGPoint) -> String? {
+        tapTarget(at: point).map { String(describing: $0) }
+    }
+
+    /// The first link of the page whose text has `needle`: the rects of its lines, and the end of its text (checks).
+    @_spi(Checks) public func checkLinkRects(containing needle: String) -> (rects: [CGRect], end: Int) {
+        let string = engine.storage.string as NSString
+        let found = string.range(of: needle)
+        guard found.location != NSNotFound else { return ([], 0) }
+        let paragraph = string.paragraphRange(for: found)
+        var range = NSRange()
+        for key in [NSAttributedString.Key.bitLink, .bitURL] where engine.storage.attribute(key, at: found.location, longestEffectiveRange: &range, in: paragraph) != nil {
+            return (lineRects(for: range), NSMaxRange(found))
         }
+        return ([], 0)
+    }
+
+    /// The titles of the long-press menu at `point` (checks): nil when no menu would show.
+    @_spi(Checks) public func checkLinkMenuTitles(at point: CGPoint) -> [String]? {
+        linkMenuHandler.owner = self
+        return linkMenuHandler.actions(at: point)?.map(\.title)
     }
 
     fileprivate func handleTap(_ target: EditorEngine.Target, at point: CGPoint) {
@@ -1127,23 +1144,10 @@ public final class BitTextView: UITextView {
     }
 
     /// Touch and hold a page link: the app's menu for it (a preview of the
-    /// page, at the heading for a heading link; Open, Copy Link). Committing
-    /// the preview opens the link as a tap does.
-    public var linkMenu: ((_ pageId: String, _ heading: String?) -> UIContextMenuConfiguration?)?
-
-    /// The page link drawn at `point` (only on its glyphs), and its range.
-    fileprivate func pageLink(at point: CGPoint) -> (target: EditorEngine.Target, id: String, heading: String?, range: NSRange)? {
-        guard !engine.document.lines.isEmpty, let charRange = characterRange(at: point) else { return nil }
-        let index = offset(from: beginningOfDocument, to: charRange.start)
-        guard index < engine.storage.length, firstRect(for: charRange).insetBy(dx: -2, dy: -4).contains(point) else { return nil }
-        // The longest range within the line: the short lookup stops where other attributes
-        // change (bold inside the link), and the menu would lift only part of the link.
-        var range = NSRange()
-        let line = (engine.storage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0))
-        guard let link = engine.storage.attribute(.bitLink, at: index, longestEffectiveRange: &range, in: line) as? String,
-              let t = PageLink.target(link) else { return nil }
-        return (t.heading.map { .heading(page: t.id, heading: $0) } ?? .page(t.id), t.id, t.heading, range)
-    }
+    /// page, at the heading for a heading link; Open, Copy Link), ending in the
+    /// `edit` action it is handed (Edit Link). Committing the preview opens the
+    /// link as a tap does.
+    public var linkMenu: ((_ pageId: String, _ heading: String?, _ edit: UIAction) -> UIContextMenuConfiguration?)?
 
     /// The lines a link's text covers, for the menu's lifted preview.
     fileprivate func linkPreview(_ range: NSRange) -> UITargetedPreview? {
@@ -1155,16 +1159,100 @@ public final class BitTextView: UITextView {
         return UITargetedPreview(view: self, parameters: params)
     }
 
+    /// A web link's preview in its menu: its text, and under it where it goes.
+    private final class WebLinkPreview: UIViewController {
+        private let text: String, address: String
+        init(text: String, address: String) {
+            self.text = text
+            self.address = address
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func loadView() {
+            let title = UILabel()
+            title.text = text
+            title.font = .preferredFont(forTextStyle: .headline)
+            title.numberOfLines = 2
+            let where_ = UILabel()
+            where_.text = address
+            where_.font = .preferredFont(forTextStyle: .subheadline)
+            where_.textColor = .secondaryLabel
+            where_.numberOfLines = 2
+            where_.lineBreakMode = .byTruncatingMiddle
+            let stack = UIStackView(arrangedSubviews: [title, where_])
+            stack.axis = .vertical
+            stack.spacing = 3
+            stack.isLayoutMarginsRelativeArrangement = true
+            stack.directionalLayoutMargins = .init(top: 14, leading: 16, bottom: 14, trailing: 16)
+            let root = UIView()
+            root.backgroundColor = .secondarySystemGroupedBackground
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(stack)
+            NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: root.topAnchor), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                                         stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor)])
+            view = root
+            let width: CGFloat = 300
+            let height = stack.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+            preferredContentSize = CGSize(width: width, height: ceil(height))
+        }
+    }
+
     private final class LinkMenuHandler: NSObject, UIContextMenuInteractionDelegate {
         weak var owner: BitTextView?
         private var current: (target: EditorEngine.Target, range: NSRange)?
 
+        /// The link at `location`: a page link or a web link, anywhere on its text.
+        private func link(at location: CGPoint) -> LinkHit? {
+            guard let owner, owner.markedTextRange == nil, let position = owner.closestPosition(to: location),
+                  let hit = owner.linkHit(at: location, insertion: owner.offset(from: owner.beginningOfDocument, to: position)), hit.isLink else { return nil }
+            return hit
+        }
+
+        /// Edit Link: the caret goes into the link, the keyboard comes up, and its source shows.
+        private func editAction(_ hit: LinkHit) -> UIAction {
+            UIAction(title: "Edit Link", image: UIImage(systemName: "pencil")) { [weak owner] _ in
+                owner?.becomeFirstResponder()
+                owner?.editLink(hit)
+            }
+        }
+
+        /// A web link's menu, as the system's for a link: Open Link, Copy Link, Share…, and Edit Link.
+        fileprivate func actions(at location: CGPoint) -> [UIAction]? {
+            guard let owner, let hit = link(at: location) else { return nil }
+            guard case .web(let link) = hit.target else { return [editAction(hit)] }
+            return [
+                UIAction(title: "Open Link", image: UIImage(systemName: "safari")) { [weak owner] _ in _ = owner?.open(hit.target) },
+                UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = link },
+                UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak owner] _ in
+                    guard let owner, let url = URL(string: link), var top = owner.window?.rootViewController else { return }
+                    while let next = top.presentedViewController { top = next }
+                    let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    share.popoverPresentationController?.sourceView = owner
+                    share.popoverPresentationController?.sourceRect = owner.lineRects(for: hit.range).first ?? .zero
+                    top.present(share, animated: true)
+                },
+                editAction(hit),
+            ]
+        }
+
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            guard let owner, let make = owner.linkMenu, owner.markedTextRange == nil,
-                  let hit = owner.pageLink(at: location) else { return nil }
+            guard let owner, let hit = link(at: location) else { return nil }
             current = (hit.target, hit.range)
-            return make(hit.id, hit.heading)
+            switch hit.target {
+            case .page(let id): return owner.linkMenu?(id, nil, editAction(hit))
+            case .heading(let id, let heading): return owner.linkMenu?(id, heading, editAction(hit))
+            case .web(let link):
+                // Its preview is a card with the link's text and its address (no page is loaded: bit has no web views).
+                guard let actions = actions(at: location) else { return nil }
+                var text = (owner.engine.storage.string as NSString).substring(with: hit.range)
+                if text.hasSuffix("]") { text.removeLast() }
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: { WebLinkPreview(text: text, address: link) }) { _ in UIMenu(children: actions) }
+            default: return nil
+            }
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,

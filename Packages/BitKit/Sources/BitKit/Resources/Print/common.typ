@@ -47,31 +47,6 @@
 #let bit-quote(body) = block(above: 1em, below: 1em, inset: (left: 1em, y: 0.15em),
   stroke: (left: 0.12em + bit-rule-color), text(fill: luma(60), body))
 
-// Callouts (`> [!note] Title`): a tinted block with a coloured edge.
-#let bit-callout-colors = (
-  note: rgb("#3f6fd8"), info: rgb("#3f6fd8"), tip: rgb("#2f9e6e"), success: rgb("#2f9e6e"), important: rgb("#8b5cf6"),
-  warning: rgb("#d98a1c"), caution: rgb("#d64545"), danger: rgb("#d64545"), question: rgb("#d98a1c"), quote: luma(120),
-  abstract: rgb("#2a9db0"), summary: rgb("#2a9db0"), example: rgb("#8b5cf6"), todo: rgb("#3f6fd8"),
-)
-#let bit-callout-names = (note: "Note", info: "Info", tip: "Tip", success: "Done", important: "Important", warning: "Warning",
-  caution: "Caution", danger: "Danger", question: "Question", quote: "Quote", abstract: "Abstract", summary: "Summary",
-  example: "Example", todo: "To do")
-#let bit-callout-names-ko = (note: "메모", info: "정보", tip: "팁", success: "완료", important: "중요", warning: "주의",
-  caution: "경고", danger: "위험", question: "질문", quote: "인용", abstract: "요약", summary: "요약", example: "예시", todo: "할 일")
-#let bit-callout-name(kind) = context {
-  let names = if text.lang == "ko" { bit-callout-names-ko } else { bit-callout-names }
-  names.at(kind, default: upper(kind))
-}
-#let bit-callout(kind, title: none, body) = {
-  let c = bit-callout-colors.at(kind, default: luma(120))
-  let name = if title != none and title != [] { title } else { bit-callout-name(kind) }
-  block(above: 1.1em, below: 1.1em, width: 100%, inset: (x: 0.9em, y: 0.75em), radius: 0.25em,
-    fill: c.lighten(92%), stroke: (left: 0.18em + c), {
-      text(weight: "bold", fill: c.darken(15%), name)
-      if body != [] { v(0.35em, weak: true); body }
-    })
-}
-
 // Tables: booktabs rules, no vertical lines; the header in bold.
 #let bit-table(columns: auto, count: 1, align: auto, header: (), ..rows) = {
   let cols = if columns == auto { count } else { columns }

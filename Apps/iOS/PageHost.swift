@@ -41,7 +41,7 @@ enum PageHost {
         // Touch and hold a link (M7-2): the page's start (at the heading for a
         // heading link), read-only; Open, Copy Page Link.
         textView.callbacks.openHeading = { id, heading in openHeading(id, heading) }
-        textView.linkMenu = { id, heading in
+        textView.linkMenu = { id, heading, edit in
             guard let s = App.store.summary(id) else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: {
                 PagePreviewController(pageId: id, start: true, heading: heading)
@@ -56,7 +56,10 @@ enum PageHost {
                         let here = id == pageId()
                         UIPasteboard.general.string = heading.map { PageLink.markdown(id: id, title: here ? nil : title, heading: $0) }
                             ?? PageLink.markdown(id: id, title: title)
+                        Haptics.success()
+                        CopyToast.show("Page Link Copied", in: nil)
                     },
+                    edit,
                 ])
             })
         }

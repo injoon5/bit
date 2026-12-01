@@ -119,10 +119,6 @@ public enum MarkerKind: Sendable, Hashable {
     case task(checked: Bool)
     /// `> `: keeps its width; the editor draws a bar instead.
     case quote
-    /// The `[!kind] ` at the start of a quote line. The editor hides it like inline syntax when
-    /// the line is its quote's first (a callout's header, shown as the kind's symbol); on any
-    /// other line it is text, and readers of the visible text always keep it.
-    case callout
 }
 
 public struct HiddenMarker: Sendable, Hashable {
@@ -154,9 +150,6 @@ public struct LineStyle: Sendable, Hashable {
     public var isCaption = false
     /// A `.quote` line's depth: 1 for `> text`, 2 for `> > text` (a quote in a quote). 0 on other lines.
     public var quoteDepth = 0
-    /// On a quote line that starts `[!kind]` (a callout's header when it is the first line of
-    /// its quote): the kind, lowercased ("tip"). The `[!kind] ` itself is a hidden marker.
-    public var callout: String? = nil
 
     public init(block: BlockKind, isTitle: Bool = false, contentStart: Int = 0,
                 runs: [StyleRun] = [], markers: [HiddenMarker] = []) {
@@ -181,7 +174,7 @@ extension LineStyle {
     public func visiblePieces(_ line: [UInt16]) -> [Piece] {
         var hidden = [Bool](repeating: false, count: line.count)
         for i in 0..<min(contentStart, line.count) { hidden[i] = true }
-        for m in markers where m.kind != .callout { for i in m.range where i < line.count { hidden[i] = true } }
+        for m in markers { for i in m.range where i < line.count { hidden[i] = true } }
         var out: [Piece] = []
         var i = 0
         var runIndex = 0

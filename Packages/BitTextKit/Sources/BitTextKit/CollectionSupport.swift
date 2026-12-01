@@ -558,6 +558,7 @@ public enum CollectionSupport {
         switch v.type {
         case .checkbox: return v.bool ? "✓" : ""
         case .page: return v.display(titles: title(of:))
+        case .date: return ValueDates.words(v.display)
         default: return v.formatted
         }
     }

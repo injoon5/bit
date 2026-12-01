@@ -2,7 +2,7 @@
 
 Machine: macOS 27.3, Xcode 27.3 beta 2, iPhone 17 Simulator (iOS 27.3).
 Branch `m7` (from `m6`): 18 commits plus merges, from `m7-a` (BitKit model, share pages, Mac UI; Opus) and `m7-b` (iPhone UI and
-polish; Opus). The plan: [plan.md](plan.md). Per-platform reports: [results-mac.md](results-mac.md), [results-iphone.md](results-iphone.md).
+polish; Opus). The plan: [plan.md](../archive/plans/m7-plan.md). Per-platform reports: [results-mac.md](results-mac.md), [results-iphone.md](results-iphone.md).
 Decisions M7-1…M7-20 are in PLAN §15h. Screenshots: [screenshots/](screenshots/) (Mac ones partly real window captures now that
 Screen Time no longer shields bit).
 

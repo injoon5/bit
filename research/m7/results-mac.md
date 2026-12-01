@@ -1,6 +1,6 @@
 # M7 results, Mac and model (m7-a), 2026-11-30
 
-Machine: macOS 27.3, Xcode 27.3 beta 2. Branch `m7-a` from `m7` (89dad6a). The lead's plan: [plan.md](plan.md).
+Machine: macOS 27.3, Xcode 27.3 beta 2. Branch `m7-a` from `m7` (89dad6a). The lead's plan: [plan.md](../archive/plans/m7-plan.md).
 
 Commits:
 - `c9708dc` **BitKit: M7 model** (heading links, page start, image width and captions, gallery moves, revision diff): the

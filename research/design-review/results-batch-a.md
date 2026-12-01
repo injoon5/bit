@@ -1,6 +1,6 @@
 # Design batch A: the Mac's screens around the editor (results)
 
-Opus, branch `design-a` (from `perf` at 16dc927, the `asks` merge). The brief: `research/design-review/briefs/batch-a-mac.md`
+Opus, branch `design-a` (from `perf` at 16dc927, the `asks` merge). The brief: `research/archive/briefs/design-batch-a-mac.md`
 on `design` (the findings D-n in `review.md`, S-n in `second-pass.md`). Four items from the owner came in mid-batch and
 went first (§2). Captures are real windows of a scratch instance (`tools/shot.sh <pid>`, `-BitSeed YES -BitSeedM6 YES
 -BitSeedM7 YES -BitSeedElements YES -BitWindowSize 1180x820`), light and dark, under

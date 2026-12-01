@@ -11,7 +11,7 @@ of them is in this branch's code:
 - the lead's embed and image-reveal checks;
 - the seamless/friction walk.
 
-What reading the code showed for them is in [handoff-rendering-iphone.md](handoff-rendering-iphone.md).
+What reading the code showed for them is in [handoff-rendering-iphone.md](../archive/briefs/perf-handoff-rendering-iphone.md).
 
 ## Commits
 

@@ -9,7 +9,7 @@ Captures are iPhone 17 Simulator (iOS 27.3, 402 pt, 3x) through the T3 device to
 (`designb.sqlite`: `-BitSeed YES -BitSeedM6 YES -BitSeedM7 YES -BitSeedElements YES -BitSeedJournal 20`;
 `big.sqlite`: `-BitSeed YES -BitSeedCollection 60`; `empty-b.sqlite` / `empty-c.sqlite`: nothing). All in
 [after/batch-b/](after/batch-b/); "before" is the review's own shot in [shots/](shots/) unless a file is in
-[after/batch-b/before/](after/batch-b/before/) (taken on the `perf` build before this batch). PNGs over 400 KB were
+after/batch-b/before/ (removed in the repo cleanup; in git history) (taken on the `perf` build before this batch). PNGs over 400 KB were
 reduced to 256 colors (Pillow), as the review's shots were; nothing was scaled.
 
 ## What changed

@@ -1,7 +1,7 @@
 # M6 results, iPhone half (m6-b)
 
 Date: 2026-11-30. Branch `m6-b` (from `m6` at 938a611), with m6-a's model commit `0063f4e` merged. iPhone 17 Simulator (iOS 27.3),
-Release builds, scratch stores only (`-BitDatabase` in the app's tmp). Read with [plan.md](plan.md) (M6-1 … M6-9).
+Release builds, scratch stores only (`-BitDatabase` in the app's tmp). Read with [plan.md](../archive/plans/m6-plan.md) (M6-1 … M6-9).
 m6-a's Mac half (through `3a2f85f`) is merged too (`5493d37`), so `m6-b` merges into `m6` without conflicts; both apps build and
 the 63 BitKit tests pass at the head.
 
@@ -94,7 +94,7 @@ subpage with its front matter as properties and its link in the text.
 
 Release, iPhone 17 Simulator, interleaved A/B runs against the M6 base build (`f1d7eab`: `m6` plus the bench page) on the same
 store, so machine noise hits both. m6-a held `mac-app` (Mac snapshots) during some runs; `bench` was held by one agent at a time.
-Raw JSON: [bench-iphone/](bench-iphone/) (`ab-*` embeds, `m5-*` base collection, `m6-*` this branch).
+Raw JSON: bench-iphone/ (removed in the repo cleanup; in git history) (`ab-*` embeds, `m5-*` base collection, `m6-*` this branch).
 
 **A page with two embedded 500-row collections** ("Big embeds": a table block and a gallery block)
 

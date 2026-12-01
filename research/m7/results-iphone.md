@@ -2,7 +2,7 @@
 
 Date: 2026-11-30. Branch `m7-b` from `m7` (89dad6a), with m7-a's model (`c9708dc`, `db33e91`) and its whole Mac half (through
 `df3db40`) merged, so `m7-b` merges into `m7` cleanly. iPhone 17 Simulator (iOS 27.3), Release builds, scratch stores only
-(`-BitDatabase` in the app's tmp). At the head the 67 BitKit tests pass and both apps build. Read with [plan.md](plan.md)
+(`-BitDatabase` in the app's tmp). At the head the 67 BitKit tests pass and both apps build. Read with [plan.md](../archive/plans/m7-plan.md)
 (M7-1 … M7-8) and [results-mac.md](results-mac.md).
 
 ## Tally
@@ -93,7 +93,7 @@ drag lift, sheet).
 Release, iPhone 17 Simulator, the M7 base build (`m7` 89dad6a plus only the "Photos" seed hook, as the M6 agent did) and
 `m7-b` alternated on the same stores, three rounds, holding the `bench` lock (the agent-device runner closed). The Simulator's display
 link runs at 120 Hz in `pagescroll`/step work (8.33 ms budget) and 60 Hz in the journal sweep. Raw JSON:
-[bench-iphone/](bench-iphone/) (`base-*`, `m7b-*`; `m7b-editoropen-1…3` is the build before the change below, `4…6` after).
+bench-iphone/ (removed in the repo cleanup; in git history) (`base-*`, `m7b-*`; `m7b-editoropen-1…3` is the build before the change below, `4…6` after).
 
 **"Photos"**, the `pagescroll` page: 12 sections, each a single image (every third at 240 pt) with a caption and a captioned
 gallery of three, 48 images, 24 captions.

@@ -7,7 +7,7 @@ Branch `m9` (from `m8`). Three Opus agents worked on it:
 - `m9-b`: the iPhone side and the end-to-end matrix.
 - `m9-c`: the fuzz leftovers, delete semantics, peer echo, plus a read-only Fable review of the merge base.
 
-The plan is in [plan.md](plan.md). Each agent's details are in [results-mac.md](results-mac.md),
+The plan is in [plan.md](../archive/plans/m9-plan.md). Each agent's details are in [results-mac.md](results-mac.md),
 [results-iphone.md](results-iphone.md) and [results-sync.md](results-sync.md). Decisions M9-1…M9-7, M9-a1…a11,
 M9-B1…B6 and M9-c1…c9 are in PLAN §15j.
 
@@ -145,5 +145,5 @@ server. Nearby sync starts once it's updated.
 
 ## Next
 
-The optimization audit ([../perf/plan.md](../perf/plan.md)) with the owner's UI to-dos, then the repo cleanup, then
+The optimization audit ([../perf/plan.md](../archive/plans/perf-plan.md)) with the owner's UI to-dos, then the repo cleanup, then
 the screenshot sweep and Fable's design review.

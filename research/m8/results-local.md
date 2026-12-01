@@ -1,6 +1,6 @@
 # M8 results, agent A (local): the tool layer, socket, `bit` CLI, `bit mcp`, bulk import
 
-Branch `m8-a` from `m8` (77bb820). Plan: [plan.md](plan.md). Items M8-1, M8-2, M8-6, M8-7 (local), M8-8, M8-9 (m8-a's
+Branch `m8-a` from `m8` (77bb820). Plan: [plan.md](../archive/plans/m8-plan.md). Items M8-1, M8-2, M8-6, M8-7 (local), M8-8, M8-9 (m8-a's
 half), plus two owner items added during the batch (a GitHub-style revision diff; no Keychain prompts).
 
 ## Tally

@@ -2,7 +2,7 @@
 
 > Personal software for one person (you). Never a product. Installed from Xcode only.
 > Draft 1 includes your answers. Where you didn't pick, I took my recommendation and marked it **(default)**. Change anything by saying so.
-> Mockups: [Design/mac.html](Design/mac.html) · [Design/iphone-home.html](Design/iphone-home.html) · [components-mac](Design/components-mac.html) · [components-ios](Design/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
+> Mockups: [Design/mac.html](research/archive/design-mockups/mac.html) · [Design/iphone-home.html](research/archive/design-mockups/iphone-home.html) · [components-mac](research/archive/design-mockups/components-mac.html) · [components-ios](research/archive/design-mockups/components-ios.html) (round 1 is in [Design/round1/](Design/round1/))
 > **M0 is done.** Results, measurements and open checks: [research/m0/results.md](research/m0/results.md). Decisions made during M0 are in §15.
 > **M1 is done** (local notes on Mac and iPhone): [research/m1/results.md](research/m1/results.md). Decisions M1-1…M1-25 are in §15b.
 > **M3 is done** on branch `m3`: decisions M3-1…M3-19 in §15d, [results](research/m3/results.md).
@@ -50,7 +50,7 @@
 | D15 | Nearby | Handoff + Network.framework P2P sync + presence signals (Q41) **(default)**; scheduled late |
 | D16 | Build tool | XcodeGen (simple YAML, easy for me to edit headless) |
 | D17 | Daily notes | One page per day; **editable** daily template (Q21); tasks with a date show up in that day's note (Q20 b) |
-| D18 | Visual direction | **Mac: A · Quiet, with the stock glass sidebar (like Finder)** ([mac.html](Design/mac.html)). B's opaque flush sidebar was dropped after M0: on macOS 27 the stock sidebar is already flush and full height, and stock wins. **iPhone: A · Library + Recent cards** ([iphone-home.html](Design/iphone-home.html)). System accent. Page icons only in sidebar and lists |
+| D18 | Visual direction | **Mac: A · Quiet, with the stock glass sidebar (like Finder)** ([mac.html](research/archive/design-mockups/mac.html)). B's opaque flush sidebar was dropped after M0: on macOS 27 the stock sidebar is already flush and full height, and stock wins. **iPhone: A · Library + Recent cards** ([iphone-home.html](research/archive/design-mockups/iphone-home.html)). System accent. Page icons only in sidebar and lists |
 | D19 | Aliases (Q23) | **No.** One parent per page |
 
 > Mockups are **directions, not specs**. Where the SDK's native component behaves or looks a bit different, the native one wins, unless it breaks something important (then we discuss).
@@ -223,7 +223,7 @@ Typst, A4, themes first: **Essay** and **Report**. Content only (Q44).
 - System New York, SF and SD Gothic Neo are read from the OS on both platforms, plus the bundled Nanum.
 - Speed: 35–140 ms per note.
 - Cost: about 55 MB of binary per app. Trim in M3.
-→ **I need your examples:** the project folder has none yet. Drop them into `Design/print-examples/` (PDFs or photos are fine).
+→ **I need your examples:** the project folder has none yet. Drop them into `research/archive/design-mockups/print-examples/` (PDFs or photos are fine).
 
 ---
 
@@ -313,7 +313,7 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 - **Q-J.** Do untitled quick notes go to a top-level "Inbox" page, or into today's daily note?
 - **Q-K.** Korean in New York pages: serif (AppleMyungjo) or sans (Apple SD Gothic Neo)?
 - **Q-L.** Domain: `bit.ij5.dev` OK?
-- **Q-M.** Print examples → `Design/print-examples/`.
+- **Q-M.** Print examples → `research/archive/design-mockups/print-examples/`.
 
 ---
 
@@ -713,7 +713,7 @@ Goal: the rest of the writing surface. Everything stays "text is text": the stor
    - With the caret inside the table on the Mac, the raw pipes show (the live-preview rule).
    - **Tests:** the pipe/attribute parser and the round trip.
 3. **Print themes (§9):**
-   - **Essay** and **Report** as Typst templates, with your examples in `Design/print-examples/` (still empty: please add a few).
+   - **Essay** and **Report** as Typst templates, with your examples in `research/archive/design-mockups/print-examples/` (still empty: please add a few).
    - The Hangul synthetic oblique in Typst (§16 follow-up).
    - Trim typst-assets (~55 MB per app).
 4. **Math:** `$…$` / `$$…$$`. SwiftMath in attachment views on screen, Typst math in print. The markers hide like the others; the source shows around the caret.
@@ -764,7 +764,7 @@ Goal: scripts and agents read and write your notes through a proper API (§7), n
    - Photos that are still loading (not downloaded or decoded yet) show a real skeleton: a quiet static placeholder at the image's final size and shape (the gallery's 4:3 cells, a single image at its own aspect from the stored pixel size), in the editor, galleries, collection cards and embeds. **No shimmer** or other animation (your note). The image fades in once over it when it arrives, without moving the text.
    - "Due today" in daily notes uses round radio-style circles on iPhone: use checkboxes, the same square box the editor draws for `- [ ]` (your note). Check the Mac footer matches too.
    - Then the same audit for the rest of the M4 surfaces (properties grid, embeds, share sheet) on Mac and iPhone.
-7. **Polish from *Best-in-Class iOS App* (Jordan Morgan; your PDF `best-in-class-ios-58.pdf` in the repo root, local only, not committed).** Read the chapters below (PDF page numbers), write a short digest of what applies in `research/m5/best-in-class.md`, then apply what fits. Skip Book One (accessibility, your call), onboarding, in-app purchases, App Clips, CloudKit.
+7. **Polish from *Best-in-Class iOS App* (Jordan Morgan; your PDF `best-in-class-ios-58.pdf` in the repo root, local only, not committed).** Read the chapters below (PDF page numbers), write a short digest of what applies in `research/archive/brainstorm/best-in-class.md`, then apply what fits. Skip Book One (accessibility, your call), onboarding, in-app purchases, App Clips, CloudKit.
    - *Design (Book Two):* Navigation p449, Bars p468, Modality p491, Feedback p504, Color p519, Copy p540, Playfulness p550, Gestures p562, Device Considerations p571, Feeling at Home p584, Keep or Cut p596.
    - *User experience (Book Three):* Launch Time p626, Scrolling Performance p652, Quick Look p674, Search p705, Loading States p721, State Restoration p735, Micro Animations p790, Haptics p801, Undo and Redo p811, Context Menus p830, Reloading Data and empty views p855, Hardware Keyboards p876, Text that Works p923, SF Symbols p944, Getting Data In and Out p967, Your App's Website and Open Graph p998 (share pages).
    - *Frameworks (Book Four):* AirPrint p1030, Dark Mode p1101, Drag and Drop p1114, Multiple Windows p1204, Siri Shortcuts p1290, Share and Action Extensions p1307, Spotlight p1324, Quick Actions p1337, VisionKit p1355.

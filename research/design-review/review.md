@@ -155,7 +155,7 @@ finger.
 
 **If time allows:** the selection tint over blocks (D-20).
 
-### 2.2 Opus, batch A: Mac ([briefs/batch-a-mac.md](briefs/batch-a-mac.md))
+### 2.2 Opus, batch A: Mac ([briefs/batch-a-mac.md](../archive/briefs/design-batch-a-mac.md))
 
 S-1, S-2, S-3 (sidebar); S-10 (resizable diff sheet); S-12, S-13, S-14 (Open Quickly, after `asks`); S-15, S-16
 (swatches); S-24 (calendar hover); S-32, S-33 (table and value cells); S-34, S-35 (filter editor); D-24 and D-25
@@ -163,7 +163,7 @@ S-1, S-2, S-3 (sidebar); S-10 (resizable diff sheet); S-12, S-13, S-14 (Open Qui
 (mentions, with the shared snippet fix S-31); D-33 (list rows); the audit's #18 and #21 checked and fixed if still
 there.
 
-### 2.3 Opus, batch B: iPhone ([briefs/batch-b-iphone.md](briefs/batch-b-iphone.md))
+### 2.3 Opus, batch B: iPhone ([briefs/batch-b-iphone.md](../archive/briefs/design-batch-b-iphone.md))
 
 S-17, S-18, S-19 (Library); S-21, S-22, S-23, S-26, S-27 (collection screen); S-28, S-29, S-30 (properties grid);
 D-24 on the iPhone (the same pill); D-26 on the iPhone (uses batch A's shared formatter, or adds it if A hasn't

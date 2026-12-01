@@ -2,7 +2,7 @@
 
 Machine: macOS 27.3, Xcode 27.3 beta 2, iPhone 17 Simulator (iOS 27.3).
 Branch `m6` (from `m5` = `main` at 949813c): 14 commits plus merges, from `m6-a` (BitKit model, server whitelist, Mac UI; Opus)
-and `m6-b` (iPhone UI and editable embeds; Opus). The lead's plan: [plan.md](plan.md). Per-platform reports with every detail:
+and `m6-b` (iPhone UI and editable embeds; Opus). The lead's plan: [plan.md](../archive/plans/m6-plan.md). Per-platform reports with every detail:
 [results-mac.md](results-mac.md), [results-iphone.md](results-iphone.md). Decisions M6-1…M6-18 are in PLAN §15g.
 Screenshots: [screenshots/](screenshots/) (Mac ones are drawn in-app, `-BitSnapshot`, so stock segmented controls, push buttons
 and the predicate editor's popups don't show; those were checked by logs: `-BitShow collectionbar`, `-BitShow filters:<view>`).

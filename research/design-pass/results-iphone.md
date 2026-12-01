@@ -1,7 +1,7 @@
 # Design pass, iPhone half: results
 
 Date: 2026-11-30. Branch `worktree-agent-af35b0a76500c9c6b` (from `m5` at 77124a6). Simulator: iPhone 17, iOS 27.3,
-scratch stores only (`-BitDatabase` in the app's tmp). Read with [native.md](native.md) (TOP 30, Part B) and [wave.md](wave.md).
+scratch stores only (`-BitDatabase` in the app's tmp). Read with [native.md](native.md) (TOP 30, Part B) and [wave.md](../archive/brainstorm/wave.md).
 The Mac half and the shared SwiftUI Settings form belong to the other agent; here only how the iPhone presents Settings changed.
 
 ## Tally
@@ -56,7 +56,7 @@ Nothing in the "must stay still" list moves: typing, the suggestion strip, keybo
 
 ## Benchmarks (Release, iPhone 17 Simulator, same machine, busy with the Mac agent's builds)
 
-Before: 1227e84 (m5 plus the two new benches). After: da6ad08. Raw JSON in [bench-iphone/](bench-iphone/) (`before-*`, `final-*`; `lazy-*` is the bar made lazily without the prewarm, `warm-*` with it).
+Before: 1227e84 (m5 plus the two new benches). After: da6ad08. Raw JSON in bench-iphone/ (removed in the repo cleanup; in git history) (`before-*`, `final-*`; `lazy-*` is the bar made lazily without the prewarm, `warm-*` with it).
 
 | | Before | After |
 |---|---|---|

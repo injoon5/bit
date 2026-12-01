@@ -3,7 +3,7 @@
 Machine: macOS 27.3, Xcode 27.3 beta 2, iPhone 17 Simulator (iOS 27.3).
 Branch `m8` (from `m7`), from `m8-a` (the local side: tool layer, socket, `bit` CLI, MCP over stdio, bulk import, the
 GitHub-style diff, stable Mac signing; Opus) and `m8-b` (the remote side: agent tokens, the Worker's agent API and `/mcp`,
-Settings ▸ Agents, iPhone fixes; Opus). The plan: [plan.md](plan.md). Details, transcripts and curl examples:
+Settings ▸ Agents, iPhone fixes; Opus). The plan: [plan.md](../archive/plans/m8-plan.md). Details, transcripts and curl examples:
 [results-local.md](results-local.md), [results-remote.md](results-remote.md). Decisions M8-1…M8-25 are in PLAN §15i.
 **Worker deployed** (version 9539dfc6, with your standing OK): features now end with `agents`.
 

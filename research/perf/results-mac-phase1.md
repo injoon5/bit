@@ -11,7 +11,7 @@ stays as committed.
 - [baseline-mac.md](baseline-mac.md): every Mac bench, three runs each, with how and when they were taken.
 - [candidates-mac.md](candidates-mac.md): ranked, each with its numbers, hot frames, root cause, fix size and risk. The
   top five for phase 2 are at the top.
-- [handoff-rendering-mac.md](handoff-rendering-mac.md): what perf-a found on the embed-height and image-reveal bugs,
+- [handoff-rendering-mac.md](../archive/briefs/perf-handoff-rendering-mac.md): what perf-a found on the embed-height and image-reveal bugs,
   plus two uncompiled check hooks, for the rendering track.
 
 ## Caveat: Screen Time downtime
@@ -89,7 +89,7 @@ ExtraBold. Before, it was Regular, and Bold only from 600.
 - **The sideways-scroll wobble and the friction walk.** Not started.
 - **The two rendering bugs** (the embed height after a view switch; text under an image line going blank). Read in code,
   not reproduced or fixed. The likely root cause of the embed bug, a cross-write of `embedHeights` in `layoutEmbeds`, is
-  in [handoff-rendering-mac.md](handoff-rendering-mac.md).
+  in [handoff-rendering-mac.md](../archive/briefs/perf-handoff-rendering-mac.md).
 
 ## New bench hooks (`5e6fa66`, `2d92403`)
 

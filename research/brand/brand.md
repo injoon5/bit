@@ -188,7 +188,7 @@ Why A:
 - It gives the glass something real to do. A translucent caret over an opaque ring is one clear layered detail, where B and C
   only have flat pieces sitting side by side.
 
-The working sheets are in [explorations/process/](explorations/process/): the first b on blue, the version with the caret and
+The working sheets are in explorations/process/ (removed in the repo cleanup; in git history): the first b on blue, the version with the caret and
 ring apart (it reads "lo"), six colourways, layer order and glass, caret colours, materials and centring, wordmark weights, and
 the tuning of the clear and tinted renditions.
 

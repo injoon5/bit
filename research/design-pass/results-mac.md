@@ -1,7 +1,7 @@
 # Design pass, Mac half: results
 
 Date: 2026-11-30. Branch `worktree-agent-a793300692e87b7f8`, from `m5` at 77124a6. Audit: [native.md](native.md) (TOP 30),
-motion rules: [wave.md](wave.md). Every launch used a scratch store with `-BitBackground YES` and quit by itself; no HID
+motion rules: [wave.md](../archive/brainstorm/wave.md). Every launch used a scratch store with `-BitBackground YES` and quit by itself; no HID
 events, no AppleScript. Screenshots are the in-app snapshot (`-BitSnapshot`), which cannot draw stock checkboxes,
 layer-backed cards, glass toolbar items, menus or SwiftUI; where it can't draw something, the check is logged instead
 (`-BitShow designcheck | menus | findbar | sidebarend`, see "Checks" below).

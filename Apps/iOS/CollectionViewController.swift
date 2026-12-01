@@ -209,7 +209,7 @@ final class CollectionViewController: UICollectionViewController {
         let showsBar = textView.isFirstResponder && keyboardOverlap > 120
         let barSpace: CGFloat = showsBar ? FormattingBar.height + 4 : 0
         // The toolbar's inset is the system's; the keyboard's covers it.
-        collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace
+        collectionView.contentInset.bottom = max(0, keyboardOverlap - collectionView.safeAreaInsets.bottom) + barSpace + calendarBottom
         setBarVisible(showsBar)
         DispatchQueue.main.async { self.revealCaret() }
     }
@@ -220,6 +220,10 @@ final class CollectionViewController: UICollectionViewController {
         guard !caret.isNull, !caret.isInfinite else { return }
         collectionView.scrollRectToVisible(collectionView.convert(caret, from: textView).insetBy(dx: 0, dy: -16), animated: true)
     }
+
+    /// The calendar's day rows and New Page end 12 pt clear of the floating
+    /// toolbar (whose height the safe area already holds; D-28).
+    private var calendarBottom: CGFloat { current.kind == .calendar ? 12 : 0 }
 
     private func setBarVisible(_ show: Bool) {
         if show && !barHost.isMade {
@@ -272,6 +276,7 @@ final class CollectionViewController: UICollectionViewController {
         collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
         if layoutKind != current.kind {
             layoutKind = current.kind
+            if keyboardOverlap == 0 { collectionView.contentInset.bottom = calendarBottom }
             collectionView.setCollectionViewLayout(layout(for: current.kind), animated: false)
             // A new view starts at its left edge (the list/gallery left a stale sideways offset).
             collectionView.contentOffset.x = -collectionView.adjustedContentInset.left

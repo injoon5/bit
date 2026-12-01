@@ -11,11 +11,11 @@ import BitKit
 ///   chevrons (and Today, off the current month) end on the last column's.
 /// - The months scroll sideways, a page each (the previous, this and the next
 ///   month are laid out; after a page turn they're re-centered).
-/// - Always six full weeks (the neighbouring months' days dimmed), so the
-///   grid never changes height. Hairlines between week rows only. Today is a
-///   filled accent circle, the chosen day a quiet fill.
-/// - A day's rows are compact chips under the number (the row's icon color,
-///   else the accent), two at most, then "+N".
+/// - As many weeks as the month spans (five or six; the neighbouring months'
+///   days dimmed): the cell's height follows them (D-28). Hairlines between
+///   week rows only. Today is a filled accent circle, the chosen day a ring.
+/// - A day's rows are dots under the number in the accent, up to three
+///   (more show three), as Calendar marks a day with events.
 final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
     static let id = "calendar"
     var onPick: ((String) -> Void)?
@@ -38,9 +38,12 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
 
     static let headerHeight: CGFloat = 44
     static let weekdayHeight: CGFloat = 22
-    static let rowHeight: CGFloat = 74
+    static let rowHeight: CGFloat = 52
     static let dayTitleHeight: CGFloat = 40
-    static var height: CGFloat { headerHeight + weekdayHeight + 6 * rowHeight + dayTitleHeight }
+    /// The weeks the shown month spans (five or six; four for a February that starts the week).
+    private var weeks = 6
+    static func height(weeks: Int) -> CGFloat { headerHeight + weekdayHeight + CGFloat(weeks) * rowHeight + dayTitleHeight }
+    var height: CGFloat { Self.height(weeks: weeks) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -98,12 +101,12 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
 
     override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority h: UILayoutPriority,
                                           verticalFittingPriority v: UILayoutPriority) -> CGSize {
-        CGSize(width: targetSize.width, height: Self.height)
+        CGSize(width: targetSize.width, height: height)
     }
 
     override func preferredLayoutAttributesFitting(_ attrs: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let a = super.preferredLayoutAttributesFitting(attrs)
-        a.size.height = Self.height
+        a.size.height = height
         return a
     }
 
@@ -111,6 +114,12 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
         self.month = month
         self.byDay = byDay
         self.chosen = selected
+        let weeks = month.weekCount
+        if weeks != self.weeks {
+            self.weeks = weeks
+            // The list resizes the cell (self-sizing invalidation): the day's rows move up or down with it.
+            invalidateIntrinsicContentSize()
+        }
         for (l, letter) in zip(weekdays, month.weekdays(Calendar.current.veryShortStandaloneWeekdaySymbols)) { l.text = letter }
         updateTitle(month)
         for (i, p) in pages.enumerated() {
@@ -174,13 +183,14 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
             l.frame = CGRect(x: edges[i], y: y, width: edges[i + 1] - edges[i], height: Self.weekdayHeight)
         }
         y += Self.weekdayHeight
-        let gridHeight = 6 * Self.rowHeight
+        let gridHeight = CGFloat(weeks) * Self.rowHeight
         let oldWidth = pager.bounds.width
         pager.frame = CGRect(x: 0, y: y, width: b.width, height: gridHeight)
         pager.contentSize = CGSize(width: b.width * 3, height: gridHeight)
         for (i, p) in pages.enumerated() {
             p.margins = (left, b.width - right)
-            p.frame = CGRect(x: b.width * CGFloat(i), y: 0, width: b.width, height: gridHeight)
+            // A neighbouring month with more weeks shows its last one once it is the month shown.
+            p.frame = CGRect(x: b.width * CGFloat(i), y: 0, width: b.width, height: CGFloat(p.weeks) * Self.rowHeight)
         }
         if oldWidth != b.width || (!pager.isDragging && !pager.isDecelerating && pager.contentOffset.x == 0) { recenter() }
         y += gridHeight
@@ -188,12 +198,13 @@ final class CalendarMonthCell: UICollectionViewCell, UIScrollViewDelegate {
     }
 }
 
-/// One month of six full weeks, on the cell's column model.
+/// One month's weeks, on the cell's column model.
 final class CalendarMonthPage: UIView {
     var onPick: ((String) -> Void)?
     var margins: (left: CGFloat, right: CGFloat) = (16, 16) { didSet { setNeedsLayout() } }
     private var days: [CalendarDayView] = []
     private var rules: [UIView] = []
+    private(set) var weeks = 6
 
     /// The eight column edges between `left` and `right` (`MonthGrid.columnEdge`).
     static func columnEdges(left: CGFloat, right: CGFloat, scale: CGFloat) -> [CGFloat] {
@@ -224,9 +235,14 @@ final class CalendarMonthPage: UIView {
 
     func configure(month: MonthGrid, byDay: [String: [CollectionRow]], selected: String) {
         let todayISO = DailyNotes.today()
-        for (d, day) in zip(days, month.days) {
+        weeks = month.weekCount
+        for (i, (d, day)) in zip(days, month.days).enumerated() {
+            d.isHidden = i >= weeks * 7
+            guard !d.isHidden else { continue }
             d.configure(iso: day.iso, inMonth: day.inMonth, isToday: day.iso == todayISO, isSelected: day.iso == selected, rows: byDay[day.iso] ?? [])
         }
+        for (i, r) in rules.enumerated() { r.isHidden = i >= weeks - 1 }
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -246,86 +262,89 @@ final class CalendarMonthPage: UIView {
     }
 }
 
-/// One day of the month grid: the number centered at the top (a fixed
-/// baseline), then up to two row chips and "+N".
+/// One day of the month grid: the number in a 34 pt circle (today filled
+/// with the accent, the chosen day ringed), then a dot in the accent for each
+/// of the day's pages, three at most.
 final class CalendarDayView: UIControl {
     private(set) var iso: String?
     private let circle = UIView()
     private let number = UILabel()
-    private let chips = [ChipLabel(), ChipLabel()]
-    private let more = UILabel()
-    static let circleSize: CGFloat = 30
+    private let dots = [UIView(), UIView(), UIView()]
+    static let circleSize: CGFloat = 34
+    static let dotSize: CGFloat = 5
+    static let dotGap: CGFloat = 3
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         circle.layer.cornerRadius = Self.circleSize / 2
         number.textAlignment = .center
-        more.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        more.textColor = .secondaryLabel
-        more.textAlignment = .center
-        for v in [circle, number, more] + chips as [UIView] {
+        for d in dots {
+            d.layer.cornerRadius = Self.dotSize / 2
+            d.backgroundColor = .tintColor
+        }
+        for v in [circle, number] + dots as [UIView] {
             v.isUserInteractionEnabled = false
             addSubview(v)
         }
         isAccessibilityElement = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: CalendarDayView, _: UITraitCollection) in view.updateRing() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private var isToday = false
+    private var isChosen = false
+
     func configure(iso: String, inMonth: Bool, isToday: Bool, isSelected: Bool, rows: [CollectionRow]) {
         self.iso = iso
+        self.isToday = isToday
+        isChosen = isSelected
         number.text = "\(Int(iso.suffix(2)) ?? 0)"
-        number.font = .monospacedDigitSystemFont(ofSize: 17, weight: isToday ? .semibold : .regular)
-        number.textColor = isToday ? .white : inMonth ? .label : .tertiaryLabel
-        circle.backgroundColor = isToday ? .tintColor : isSelected ? .secondarySystemFill : .clear
-        let shown = min(2, rows.count)
-        for (i, chip) in chips.enumerated() {
-            guard i < shown else { chip.isHidden = true; continue }
-            let r = rows[i]
-            let tint = IconColor.platformColor(r.iconColor) ?? .tintColor
-            chip.isHidden = false
-            chip.text = r.displayTitle
-            chip.textColor = tint
-            chip.backgroundColor = tint.withAlphaComponent(0.15)
-            chip.alpha = inMonth ? 1 : 0.5
+        number.font = .monospacedDigitSystemFont(ofSize: 17, weight: isToday || isSelected ? .semibold : .regular)
+        number.textColor = isToday ? .white : isSelected ? .tintColor : inMonth ? .label : .tertiaryLabel
+        circle.backgroundColor = isToday ? .tintColor : .clear
+        updateRing()
+        let shown = min(dots.count, rows.count)
+        for (i, d) in dots.enumerated() {
+            d.isHidden = i >= shown
+            d.alpha = inMonth ? 1 : 0.4
         }
-        more.isHidden = rows.count <= 2
-        more.text = "+\(rows.count - 2)"
         let date = DailyNotes.date(fromISO: iso)?.formatted(date: .complete, time: .omitted) ?? iso
         accessibilityLabel = rows.isEmpty ? date : "\(date), \(rows.count == 1 ? "1 page" : "\(rows.count) pages")"
         accessibilityTraits = isSelected ? [.button, .selected] : .button
         setNeedsLayout()
     }
 
+    /// The chosen day's ring (a layer color, so resolved for light or dark).
+    private func updateRing() {
+        let ringed = isChosen && !isToday
+        circle.layer.borderWidth = ringed ? 1.5 : 0
+        circle.layer.borderColor = ringed ? tintColor.resolvedColor(with: traitCollection).cgColor : nil
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateRing()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
         let s = Self.circleSize
-        circle.frame = CGRect(x: ((b.width - s) / 2).rounded(), y: 4, width: s, height: s)
+        circle.frame = CGRect(x: ((b.width - s) / 2).rounded(), y: 3, width: s, height: s)
         number.frame = circle.frame
-        var y = circle.frame.maxY + 4
-        for chip in chips where !chip.isHidden {
-            chip.frame = CGRect(x: 2, y: y, width: b.width - 4, height: 15)
-            y += 17
+        let shown = dots.filter { !$0.isHidden }
+        let total = CGFloat(shown.count) * Self.dotSize + CGFloat(max(0, shown.count - 1)) * Self.dotGap
+        var x = ((b.width - total) / 2).rounded()
+        for d in shown {
+            d.frame = CGRect(x: x, y: circle.frame.maxY + 4, width: Self.dotSize, height: Self.dotSize)
+            x += Self.dotSize + Self.dotGap
         }
-        more.frame = CGRect(x: 2, y: y - 1, width: b.width - 4, height: 13)
     }
 }
 
-/// A row's chip: one line, 11 pt medium, a tinted fill with 4 pt corners.
-final class ChipLabel: UILabel {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        font = .systemFont(ofSize: 11, weight: .medium)
-        lineBreakMode = .byClipping
-        layer.cornerRadius = 4
-        layer.cornerCurve = .continuous
-        layer.masksToBounds = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func drawText(in rect: CGRect) { super.drawText(in: rect.insetBy(dx: 3, dy: 0)) }
+extension MonthGrid {
+    /// The weeks this month spans in its grid (its last day's row, plus one).
+    var weekCount: Int { (days.lastIndex(where: \.inMonth) ?? 41) / 7 + 1 }
 }

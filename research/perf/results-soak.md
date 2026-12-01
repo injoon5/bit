@@ -48,7 +48,7 @@ which no view would show. Nothing is shown to the user, as with every other sync
 | No peers (with the first fixes) | 10,000 pass, 4,672 s |
 | With peers (with the first fixes) | 9,999 pass, 1 fail (3696, caused by the first 5107 fix), 4,885 s |
 | With peers, at the head | 10,000 pass, 4,921 s |
-| No peers, at the head | running when this was written; see the final message |
+| No peers, at the head | 10,000 pass, 4,927 s |
 
 - **3339 (a typed line lost).** An older client sent a body op with no base and no lineage. The receiving device
   merged it from a guessed base, and that base held a line the older client had never seen, so the merge removed

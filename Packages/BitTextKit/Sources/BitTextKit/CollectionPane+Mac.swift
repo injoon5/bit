@@ -63,7 +63,9 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         var folded: Bool
         var rows: [CollectionRow]
     }
-    private var columns: [PropDef] = []
+    private var columns: [PropDef] = [] { didSet { columnsByKey = Dictionary(columns.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a }) } }
+    /// `columns` by key, for the cells (a lookup per cell while scrolling).
+    private var columnsByKey: [String: PropDef] = [:]
     private var observation: StoreObservation?
 
     let bar = NSStackView()
@@ -1064,7 +1066,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             cell.button.action = #selector(openRow(_:))
             return cell
         }
-        guard let def = columns.first(where: { $0.key == key }) else { return nil }
+        guard let def = columnsByKey[key] else { return nil }
         let value = r.value(def)
         // One reuse pool per type: a cell never swaps its control while scrolling.
         let cell = reuse(tableView, "value." + def.type.rawValue) { ValueCell() }

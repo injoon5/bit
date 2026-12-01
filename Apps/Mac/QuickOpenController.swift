@@ -5,7 +5,8 @@ import BitKit
 /// an `NSSearchField` and an `NSTableView`. Empty query = recently opened.
 /// ↩ opens here, ⌘↩ in a new window, esc closes. `#` alone lists every tag
 /// with its page count (M6-6; picking one searches it); the last row saves
-/// the query as a saved search (M6-8, also ⌘S).
+/// the query as a saved search (M6-8, also ⌘S). That row is never selected
+/// by default: ↩ saves only once you've clicked or arrowed onto it.
 final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = QuickOpenController()
 
@@ -55,8 +56,8 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
                              styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: true)
         panel.onSave = { [weak self] in self?.saveSearch() }
         panel.isFloatingPanel = true
-        // A `-BitShow quickopen` check keeps it up while the app is in the background (screenshots).
-        panel.hidesOnDeactivate = LaunchOptions.current.show?.hasPrefix("quickopen") != true
+        // A `-BitShow quickopen` or `quicksave` check keeps it up while the app is in the background (screenshots).
+        panel.hidesOnDeactivate = !["quickopen", "quicksave"].contains { LaunchOptions.current.show?.hasPrefix($0) == true }
         panel.hasShadow = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -185,14 +186,19 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     var searchCompleted: (() -> Void)?
 
     /// The rows for `query`. The full-text hits arriving after the title
-    /// matches keep the row you moved to.
+    /// matches keep the row you moved to. The first page or tag is selected,
+    /// never Save Search: with no match yet nothing is, and ↩ does nothing.
     private func show(tags: [TagCount], pages: [SearchResult], query q: String, keepSelection: Bool) {
         let selected = keepSelection && results.indices.contains(table.selectedRow) ? Self.key(results[table.selectedRow]) : nil
         results = tags.map(Row.tag) + pages.map(Row.page)
+        let first: Int? = results.isEmpty ? nil : 0
         if !q.isEmpty, q != "#" { results.append(.save(q)) }
         table.reloadData()
-        let row = selected.flatMap { key in results.firstIndex { Self.key($0) == key } } ?? 0
-        if !results.isEmpty { table.selectRowIndexes([row], byExtendingSelection: false) }
+        if let row = selected.flatMap({ key in results.firstIndex { Self.key($0) == key } }) ?? first {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
         fitToResults()
     }
 
@@ -233,13 +239,32 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         search()
     }
 
+    /// Checks: a key the field's editor handles (↩ ↑ ↓), as `doCommandBy` gets it.
+    func sendCommandForCheck(_ selector: Selector) {
+        _ = control(field, textView: field.currentEditor() as? NSTextView ?? NSTextView(), doCommandBy: selector)
+    }
+
+    /// Checks: the selected row (`page:`, `tag:`, `save`, or `none`) and the row count.
+    var selectionForCheck: String {
+        guard results.indices.contains(table.selectedRow) else { return "none of \(results.count)" }
+        let row = switch results[table.selectedRow] {
+        case .page(let r): "page:" + r.summary.displayTitle
+        case .tag(let t): "tag:" + t.tag
+        case .save: "save"
+        }
+        return "\(row) of \(results.count)"
+    }
+
+    var isShownForCheck: Bool { panel?.isVisible == true }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         // ↑ ↓ wrap around, like Spotlight (your note).
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             guard !results.isEmpty else { return true }
-            let delta = selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1
-            let row = (table.selectedRow + delta + results.count) % results.count
+            let down = selector == #selector(NSResponder.moveDown(_:))
+            // From no selection, ↓ goes to the first row and ↑ to the last.
+            let row = table.selectedRow < 0 ? (down ? 0 : results.count - 1) : (table.selectedRow + (down ? 1 : -1) + results.count) % results.count
             table.selectRowIndexes([row], byExtendingSelection: false)
             table.scrollRowToVisible(row)
             return true
@@ -266,7 +291,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     }
 
     private func open(newWindow: Bool) {
-        guard results.indices.contains(table.selectedRow) else { return }
+        guard results.indices.contains(table.selectedRow) else { NSSound.beep(); return }
         let id: String
         switch results[table.selectedRow] {
         case .tag(let t):

@@ -211,6 +211,7 @@ enum LaunchHooks {
                 benchLog("menu \(top.title): " + m.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.keyEquivalent.isEmpty ? "" : "[\(Self.keyName($0))]") + ($0.isEnabled ? "" : "(off)") + ($0.state == .on ? "✓" : "") }.joined(separator: ", "))
             }
         case "quickopen": QuickOpenController.shared.show(for: wc, query: options.query ?? "")
+        case "quicksave": quickSaveCheck(wc)
         case _ where what.hasPrefix("view:"):
             // M6-1: the open collection shows the view with this name.
             wc.editor.collectionPaneForMenus?.showView(titled: String(what.dropFirst(5)))

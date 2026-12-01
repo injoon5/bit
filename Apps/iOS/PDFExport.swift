@@ -29,6 +29,8 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     private var collection: UICollectionView!
     private let preview = UIImageView()
     private let detail = UILabel()
+    /// Under the font choice: why a template without one has it off.
+    private let fontNote = UILabel()
 
     init(pageId: String?, markdown: String, font: PageFont) {
         self.pageId = pageId
@@ -92,11 +94,25 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
             renderAll()
         }, for: .valueChanged)
         fontControl.translatesAutoresizingMaskIntoConstraints = false
-        detail.setContentCompressionResistancePriority(.required, for: .vertical)
-        detail.setContentHuggingPriority(.required, for: .vertical)
+        fontNote.font = .preferredFont(forTextStyle: .caption1)
+        fontNote.textColor = .secondaryLabel
+        fontNote.textAlignment = .center
+        fontNote.text = " "
+        fontNote.translatesAutoresizingMaskIntoConstraints = false
+        // The preview is what gives way: the rendered page's image asked for its own
+        // height at the same priority as the font choice, which was squeezed to a hairline.
+        preview.setContentCompressionResistancePriority(.defaultLow - 1, for: .vertical)
+        preview.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        preview.setContentHuggingPriority(.defaultLow - 1, for: .vertical)
+        preview.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        for v in [detail, fontControl, fontNote] as [UIView] {
+            v.setContentCompressionResistancePriority(.required, for: .vertical)
+            v.setContentHuggingPriority(.required, for: .vertical)
+        }
         view.addSubview(preview)
         view.addSubview(detail)
         view.addSubview(fontControl)
+        view.addSubview(fontNote)
         view.addSubview(collection)
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -109,11 +125,16 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
             detail.bottomAnchor.constraint(equalTo: fontControl.topAnchor, constant: -12),
             fontControl.centerXAnchor.constraint(equalTo: g.centerXAnchor),
             fontControl.widthAnchor.constraint(equalToConstant: 240),
-            fontControl.bottomAnchor.constraint(equalTo: collection.topAnchor, constant: -16),
+            fontControl.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            fontNote.topAnchor.constraint(equalTo: fontControl.bottomAnchor, constant: 6),
+            fontNote.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 20),
+            fontNote.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -20),
+            fontNote.bottomAnchor.constraint(equalTo: collection.topAnchor, constant: -10),
             preview.topAnchor.constraint(equalTo: g.topAnchor, constant: 16),
             preview.bottomAnchor.constraint(equalTo: detail.topAnchor, constant: -14),
             preview.centerXAnchor.constraint(equalTo: g.centerXAnchor),
             preview.widthAnchor.constraint(equalTo: preview.heightAnchor, multiplier: 210.0 / 297.0),
+            preview.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, constant: -40),
         ])
         renderAll()
     }
@@ -150,8 +171,9 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func show(_ t: PrintTemplate) {
+        // Off with the stock disabled look (still readable), and the reason under it.
         fontControl.isEnabled = t.hasFontChoice
-        fontControl.alpha = t.hasFontChoice ? 1 : 0.4
+        fontNote.text = t.hasFontChoice ? " " : "\(t.title) sets its own font."
         guard let pdf = pdfs[key(t)] else { preview.image = nil; return }
         preview.image = PDFRendering.thumbnail(pdf, width: 600)
         detail.text = "\(t.title) — \(t.summary)\n\(PDFRendering.pageCount(pdf))"

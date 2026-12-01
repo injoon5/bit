@@ -263,8 +263,8 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             let b = v as! UIButton
             let text = CollectionSupport.text(value)
             var c = UIButton.Configuration.plain()
-            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], maxWidth: max(20, b.bounds.width)) {
-                c.image = pills          // tags as pills (your note)
+            if def.type == .multiSelect, let pills = TagPills.image(value?.strings ?? [], font: .systemFont(ofSize: 16), maxWidth: max(20, b.bounds.width)) {
+                c.image = pills          // tags as pills (D-24)
             } else {
                 c.title = text.isEmpty ? "—" : text
             }

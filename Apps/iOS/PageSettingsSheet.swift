@@ -41,8 +41,10 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             let face = font == .newYork ? (base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 34) } ?? base) : base
             var config = UIButton.Configuration.gray()
             config.attributedTitle = AttributedString("Aa", attributes: AttributeContainer([.font: face]))
-            config.attributedSubtitle = AttributedString(font.title,
-                                                         attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .footnote)]))
+            // Each face's name in that face: "New York" in New York (the owner's note).
+            let footnote = UIFont.preferredFont(forTextStyle: .footnote)
+            let nameFont = font == .newYork ? (footnote.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: footnote.pointSize) } ?? footnote) : footnote
+            config.attributedSubtitle = AttributedString(font.title, attributes: AttributeContainer([.font: nameFont]))
             config.titleAlignment = .center
             config.titlePadding = 2
             config.cornerStyle = .large

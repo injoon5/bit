@@ -87,6 +87,7 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
         collection.delegate = self
         collection.translatesAutoresizingMaskIntoConstraints = false
 
+        styleFontNames()
         fontControl.selectedSegmentIndex = PrintFont.allCases.firstIndex(of: printFont) ?? 0
         fontControl.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -168,6 +169,24 @@ final class PrintPickerController: UIViewController, UICollectionViewDataSource,
                 if t == selected { show(t) }
             }
         }
+    }
+
+    /// "New York" is set in New York (the system serif), as a font menu shows
+    /// each face. A segment can't take its own font, so its title is drawn into
+    /// a template image the control tints like its text (the owner's note).
+    private func styleFontNames() {
+        let size: CGFloat = 15
+        let sans = UIFont.systemFont(ofSize: size, weight: .medium)
+        fontControl.setTitleTextAttributes([.font: sans], for: .normal)
+        guard let i = PrintFont.allCases.firstIndex(of: .serif),
+              let serif = sans.fontDescriptor.withDesign(.serif).map({ UIFont(descriptor: $0, size: size) }) else { return }
+        let title = NSAttributedString(string: PrintFont.serif.title, attributes: [.font: serif, .foregroundColor: UIColor.black])
+        let bounds = title.boundingRect(with: CGSize(width: 400, height: 100), options: [.usesLineFragmentOrigin], context: nil)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: ceil(bounds.width), height: ceil(serif.lineHeight))).image { _ in
+            title.draw(at: .zero)
+        }.withRenderingMode(.alwaysTemplate)
+        image.accessibilityLabel = PrintFont.serif.title
+        fontControl.setImage(image, forSegmentAt: i)
     }
 
     private func show(_ t: PrintTemplate) {

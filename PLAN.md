@@ -279,6 +279,7 @@ Git: one `main` branch plus a short-lived branch per milestone (Q61). Tests only
 | M7 ✓ | Editor and links (§21): heading links, link previews, image width and captions, gallery reorder, Mac split view, revision diff, share previews, iPhone polish. Built on branch `m7`: [results](research/m7/results.md), decisions in §15h. Deployed |
 | M8 ✓ | Agent API (§7, §20, §21): `bit` CLI and MCP on the Mac, the same tools remotely (`/api/agent`, `/mcp`) with agent tokens, bulk import for Obsidian/Notion, a GitHub-style revision diff. Built on branch `m8`: [results](research/m8/results.md), decisions in §15i. Deployed |
 | M9 ✓ | Nearby (D15): peer-to-peer sync over Bonjour/AWDL with a vault key, Open on <Device>, Handoff; sync made convergent under a 2,000-seed fuzz (lineage merge bases, delete as a floor). Built on branch `m9`: [results](research/m9/results.md), decisions in §15j. Deployed |
+| P2 ✓ | Polish after M9 on branch `perf`: performance, rendering (A to H on both apps), platform parity, sync soak, the owner's asks, the design review. Decisions in §15k |
 | M10 | iPad (proposed): the Library as a split view, `buildMenu` shortcuts, drag and drop between windows, scenes per window |
 
 ---
@@ -610,6 +611,38 @@ Still open: Q-F (sidebar selection style), Q-G (backlinks collapsed?), Q-M (prin
 | M9-c7 | Moves that form a loop are broken on apply (the newest move goes to the top level); tree queries stop on any loop | Two devices moving pages under each other looped until memory ran out |
 | M9-c8 | Unsent edits to a page deleted elsewhere are still sent (hidden), and the text is also recovered as a new page | A peer may already have the edit |
 | M9-c9 | When several newest common bodies exist, the base is their recursive merge, only when both lineages prove this device holds all of them; otherwise the lines they share | Two edits of one paragraph side by side went from 133 to 34 seeds in 2,000 without breaking convergence (design from a Fable review) |
+
+## 15k. Decisions made after M9 (performance, rendering, parity, sync soak, design review)
+
+Work on branch `perf` (2026-11-30 to 12-01). Details and proof in the results named; the owner's own calls are marked.
+
+| # | Decision | Why / where |
+|---|---|---|
+| perf-1 | Writes never wait for the screens: every observation names the tables it reads and refetches on a reader after the commit; collections read rows as rows (fable-2-1) | A cell edit at 5,000 rows went from 0.7 s to 2 ms. `research/perf/results-phase2-fable.md` |
+| perf-2 | Only the gallery cards on screen are built; the Mac pane reloads only changed rows; the 500-row table configures only what changed | The 5,000-card gallery opens in 0.16 s, not 11 s. `results-phase2-fable.md`, branch `table` |
+| perf-3 | iPhone scrolling stops redrawing drawn paragraphs through one guarded private-class method with a stock fallback; `-BitShow pixels` guards it (fable-2-3) | 9.7 ms to 0.4 ms a step |
+| perf-4 | Sort keys grow logarithmically and `midpoint` is iterative; the Worker's copy matches the Swift one | `results-phase2-opus.md` |
+| perf-5 | Leftover speed items wait until asked (owner): typing restyle skips, the image pipeline, embed views, the paragraph style cache, final baselines | Only felt problems now |
+| render-1 | Block geometry has one owner: embed heights, a second layout pass when the view grows, redraw without restyle, overlays placed in the same pass, one record per block, exact layout after edits, reveal keeps the image (A to H), on both apps | The owner's embed overlap and blank-below-image bugs. `results-rendering.md` |
+| agent-1 | The Worker remembers the exact version it handed each agent token per page, so a `baseUpdated` in a frozen millisecond applies or merges (changes M8-4) | A 409 on `update_page`. `results-agentfix.md` |
+| asks-1 | Open Quickly never selects Save Search by default; Return with no match beeps (owner) | Searches were saved by accident. `results-asks.md` |
+| asks-2 | Due today shows 30 rows, then "N more in Tasks", which opens Tasks unfiltered (owner, perf-c-1) | Mac launch 1.15 s to 0.61 s |
+| asks-3 | An agent's burst keeps one revision: no new `agent` revision while the newest is the same agent's and under 10 minutes old, locally and on the Worker; a human edit starts a new burst (owner; changes M8-12) | 100 appends left 100 revisions |
+| asks-4 | Every iPhone sheet that can sit at a partial height is opaque, through one helper (owner; replaces rend-a-1) | Glass at a partial detent read as broken |
+| asks-5 | A page session treats any of its own saves still in flight as its echo (fable-2-2) | Fast typing could briefly go back |
+| sync-1 | A first sync can't get stuck: a failing batch reruns op by op, and the failing op is parked (`parked_op`) and retried; two pages for one day keep the day's own page, the other becomes a note | One bad entity stopped every new device. `results-soak.md` |
+| sync-2 | One revision for one agent base, named by its text, on devices and the Worker | Duplicate "before the agent's edit" entries |
+| parity-1 to 9 | The one-platform-only features are on both: subpages under the text on the Mac, undo for trash and moves, Duplicate, reading time, the collection page menu, New Page from an embed, New Task, the page menu everywhere, default font and width | `research/parity/results.md` |
+| design-1 | No callouts: `> [!kind]` is a plain quote on every surface (owner) | The owner removed the feature |
+| design-2 | Web links show their text with an `arrow.up.right` mark; a click or tap anywhere on a link's line opens it; option-click, arrows or a click beside it edit; the menu has Open, Edit and Copy Link (owner) | "do what standards do" |
+| design-3 | Highlights are a marker stroke; pills and highlights on a line share its vertical extent; pills are padded equally from their ink; no decoration may overlap a neighbor (`-BitShow overlaps`) (owner) | The date chip under "@", the low bold highlight |
+| design-4 | Never spellcheck what isn't prose (URLs, `blob:`, code, math, tags, dates, HTML) on the Mac; the iPhone can't filter by range | `research/design-review/review.md` |
+| design-5 | Tasks is one line a task with a New Task row on both apps; link copy is a capsule with a toast; gallery cards redone with tighter rows | The owner's Tasks and link-copy notes |
+| design-6 | Pinned pages lead Pages (Mac sidebar and iPhone Library) with the pin at the row's right edge, which unpins; long titles fade instead of ending in an ellipsis (owner) | `results-batch-a.md`, `results-batch-b.md` |
+| design-7 | A sideways scroller hands a swipe to the page once vertical travel clearly dominates; momentum keeps its axis; one rule for both apps (owner) | `results-batch-a.md` |
+| design-8 | Dates in cells and chips read as words (`ValueDates` in BitTextKit); one tag pill style everywhere | `results-batch-a.md`, `results-batch-b.md` |
+| design-9 | Opening a 20,000-word note styles about 10 % slower (3 to 4 ms), accepted for the new marks | `review.md` section 3 |
+| known | Three Mac render checks (`embedswitch`, `blockheights`, `blockviews`) fail on `perf` since the design-a merge; not investigated (the owner stopped testing) | `review.md` section 3 |
 
 ## 16. M1 plan (done)
 

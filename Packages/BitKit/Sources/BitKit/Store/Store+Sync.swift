@@ -450,18 +450,15 @@ extension Store {
     private nonisolated func applyDelete(_ op: SyncOp, db: Database, result: inout RemoteResult) throws {
         if let tomb = try Self.tombstone(op.id, db: db) {
             guard op.hlc > tomb.hlc else { return }
-            try Self.dropUnsent(op.id, olderThan: op.hlc, db: db)
             try Self.setTombstone(op.id, hlc: op.hlc, hidden: tomb.hidden.filter { $0.value.clock > op.hlc }, db: db)
             return
         }
         guard var page = try Page.fetchOne(db, key: op.id) else {
-            try Self.dropUnsent(op.id, olderThan: op.hlc, db: db)
             try Self.setTombstone(op.id, hlc: op.hlc, db: db)
             return
         }
         if let floor = page.clocks["deleted"], floor >= op.hlc { return }
         if let created = page.clocks["createdAt"], created > op.hlc {
-            try Self.dropUnsent(op.id, olderThan: op.hlc, db: db)
             let old = page
             for key in page.clocks.keys where key.hasPrefix(Page.propsPrefix) && page.clocks[key]! < op.hlc {
                 page.props.removeValue(forKey: String(key.dropFirst(Page.propsPrefix.count)))
@@ -478,16 +475,7 @@ extension Store {
             result.recovered.append(page.id)
         }
         try Self.purge(op.id, db: db)
-        try Self.dropUnsent(op.id, olderThan: op.hlc, db: db)
         try Self.setTombstone(op.id, hlc: op.hlc, hidden: hidden, db: db)
-    }
-
-    /// Our unsent rows for a page that are older than a delete that just arrived: the server drops
-    /// them (the delete is a floor), and left in the outbox a later edit would coalesce into one
-    /// and send its old values again with a new clock, a value the page itself no longer has
-    /// (seed 5107: a property set before the delete came back on the server only).
-    private static func dropUnsent(_ id: String, olderThan hlc: String, db: Database) throws {
-        try db.execute(sql: "DELETE FROM outbox WHERE entity = 'page' AND entityId = ? AND sentAt IS NULL AND hlc < ?", arguments: [id, hlc])
     }
 
     /// What of `page` is newer than a delete at `d`, as the server will have it (our outbox rows

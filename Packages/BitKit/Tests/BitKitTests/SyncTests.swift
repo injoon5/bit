@@ -79,6 +79,31 @@ import Testing
         #expect(store.parkedCount == 2)
     }
 
+    /// Agents on two devices that edit the same version keep the body before their edits once,
+    /// not twice (soak: two identical "before the agent's edit" entries in Revert To).
+    @Test func agentsEditingOneVersionKeepItOnce() async throws {
+        let clock = SimClock()
+        let a = try Store.sim("aaaa0001", clock: clock), b = try Store.sim("bbbb0002", clock: clock)
+        func deliver(_ from: Store, to: Store) async throws {
+            let rows = from.pendingOps(includeInFlight: true, limit: 1_000)
+            try await from.acknowledge(rows.map { SyncAck(opId: $0.opId, seq: 1) })
+            try await to.applyRemote(rows.map(\.op), lastSeq: nil)
+        }
+        let page = try await a.createPage(title: "Plan", body: "# Plan\n\nfirst\n")
+        try await deliver(a, to: b)
+        clock.advance(1_000)
+        for (s, line) in [(a, "from a"), (b, "from b")] {
+            try await Store.$agent.withValue("claude") {
+                _ = try await s.modify(page.id) { p, tx in p.setBody(p.body + line + "\n", now: tx.now) }
+            }
+        }
+        try await deliver(a, to: b)
+        try await deliver(b, to: a)
+        for s in [a, b] {
+            #expect(s.revisionBodies(page.id).filter { $0 == "# Plan\n\nfirst\n" }.count == 1)
+        }
+    }
+
     @Test func hybridClockOrdersAfterRemoteAndSortsAsString() {
         var mac = HybridClock(node: "mac")
         var phone = HybridClock(node: "iphone")

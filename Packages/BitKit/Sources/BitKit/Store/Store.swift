@@ -378,9 +378,13 @@ public actor Store {
         var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason.rawValue)
         if reason.syncs {
             // A merge's loser is named by its text (M9): two devices that both merge the same
-            // two versions (a nearby device and the server) keep one revision, not two.
-            let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
-            if reason == .sync, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
+            // two versions (a nearby device and the server) keep one revision, not two. So is
+            // the body before an agent's edit (soak): agents on two devices editing the same
+            // version kept it twice, two identical entries in Revert To.
+            let named = reason == .sync || reason == .agent
+            let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body)
+                : reason == .agent ? PageID.agentRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
+            if named, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
             r.uid = uid
             try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,
                           fields: RevisionFields.encode(r),

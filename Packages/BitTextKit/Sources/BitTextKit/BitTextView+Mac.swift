@@ -793,6 +793,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     // MARK: - Spelling
 
+    /// Every spelling and grammar mark AppKit shows is set through here, whoever asked for it
+    /// (the checker's results, a recheck after an edit, ours). None lands on text that isn't
+    /// prose: an image's line, an embed's, a hidden marker. Their text is 0.01 pt wide, so a
+    /// mark on it showed as one stray dot at the left edge under the block.
+    public override func setSpellingState(_ value: Int, range charRange: NSRange) {
+        if value != 0, charRange.length > 0, !engine.isProse(charRange) { return }
+        super.setSpellingState(value, range: charRange)
+    }
+
     /// No spelling marks on what markdown hides or never shows as prose
     /// (`EditorEngine.isProse`). Plus bit's own Korean checks (M3-1): 몇일 →
     /// 며칠, 할수있다 → 할 수 있다. They are added to the system's results for

@@ -1,5 +1,6 @@
 import UIKit
 import QuartzCore
+import CryptoKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
@@ -25,13 +26,18 @@ import BitKit
 ///   off screen; stepping back down, none on screen may still be its skeleton.
 /// - `overlaylag`: a line typed above a table and an embed, then the layout pass the display
 ///   cycle would run: each view's distance from its line in that same frame must be 0.
+/// - `pixels`: six pages scrolled down and up in 24 pt steps, edited, and switched to dark and
+///   light, with what is on screen hashed along the way; the hashes with and without
+///   `-BitRenderBefore YES` must be the same.
+/// - `find`: Find in Page on the sample page with `-BitQuery` (default "the"), then a scroll, held
+///   for a screenshot of the highlights.
 /// - `reveal[:small|:hold]`: the caret onto the single image's line of "Photos and files" (its
 ///   source shows, the image stays drawn under it) and away again. `:hold` stops with the
 ///   caret on the line, for a screenshot.
 @MainActor
 enum RenderShow {
     static let shows: Set<String> = ["surfaces", "embedswitch", "blockviews", "layoutrepair", "layoutrepair:off", "decode", "decode:scroll",
-                                     "overlaylag", "reveal", "reveal:small", "reveal:hold"]
+                                     "overlaylag", "reveal", "reveal:small", "reveal:hold", "pixels", "find"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         let before = BitTextView.rendersAsBefore ? " (the rendering before C, D and F)" : ""
@@ -44,6 +50,8 @@ enum RenderShow {
         case "decode": await decode(library)
         case "decode:scroll": await decodeScroll(library)
         case "overlaylag": await overlayLag(library)
+        case "pixels": await pixels(library)
+        case "find": await find(library)
         default: await reveal(library, variant: what.split(separator: ":").dropFirst().first.map(String.init))
         }
     }
@@ -138,6 +146,91 @@ enum RenderShow {
         return (views.count, classes, views)
     }
 
+    // MARK: - find
+
+    /// Find in Page on the sample page with a query, then a scroll: the highlights are for a screenshot.
+    private static func find(_ library: LibraryViewController) async {
+        func log(_ s: String) { Self.log("find", s) }
+        guard let page = App.page(matching: SampleDocuments.Titles.sample) else { return log("no sample page") }
+        let editor = await open(page.id, in: library, settle: 1500)
+        let tv = editor.textView
+        tv.findInteraction?.searchText = LaunchOptions.current.query ?? "the"
+        tv.findInteraction?.presentFindNavigator(showingReplace: false)
+        await pause(1500)
+        tv.contentOffset.y += 180
+        await pause(600)
+        log("navigator visible \(tv.findInteraction?.isFindNavigatorVisible ?? false), page y \(Int(tv.contentOffset.y)); holding")
+    }
+
+    // MARK: - pixels
+
+    /// What is on screen, hashed, while pages are scrolled the way a finger scrolls them (24 pt
+    /// steps, down and back up), after an edit, and in dark and light. Run once with
+    /// `-BitRenderBefore YES` and once without: the same hashes mean the same pixels at every
+    /// sampled position, so no paragraph kept a drawing it should have replaced.
+    private static func pixels(_ library: LibraryViewController) async {
+        func log(_ s: String) { Self.log("pixels", s) }
+        func hash(_ tv: BitTextView) -> String {
+            let size = tv.bounds.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                tv.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+            }
+            let digest = SHA256.hash(data: image.pngData() ?? Data())
+            return digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        }
+        let titles = [SampleDocuments.Titles.sample, SampleDocuments.Titles.long, "Photos and files", "Two photos", "Block views", "Two embeds"]
+        for title in titles {
+            guard let page = App.store.summaries().first(where: { $0.title == title }) else { log("\(title): no such page"); continue }
+            let editor = await open(page.id, in: library, settle: 2500)
+            let tv = editor.textView
+            tv.showsVerticalScrollIndicator = false
+            tv.showsHorizontalScrollIndicator = false
+            let top = -tv.adjustedContentInset.top
+            func sweep(to end: CGFloat, by delta: CGFloat) -> [String] {
+                var out: [String] = []
+                var y = tv.contentOffset.y, n = 0
+                while delta > 0 ? y < end : y > end {
+                    y = delta > 0 ? min(end, y + delta) : max(end, y + delta)
+                    tv.contentOffset = CGPoint(x: 0, y: y)
+                    tv.layoutIfNeeded()
+                    CATransaction.flush()
+                    n += 1
+                    if n % 25 == 0 { out.append(hash(tv)) }
+                }
+                out.append(hash(tv))
+                return out
+            }
+            let bottom = min(max(top, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom), top + 7200)
+            let dropped = FragmentSurfaces.dropped
+            let down = sweep(to: bottom, by: 24)
+            let up = sweep(to: top, by: -24)
+            // An edit (a line typed in after the title, then taken out again before it is saved), and dark and light.
+            let at = (tv.text as NSString).lineRange(for: NSRange(location: 0, length: 0)).upperBound
+            tv.apply(TextEdit(range: at..<at, replacement: "A typed line with **bold** and `code`.\n", selection: at..<at))
+            tv.layoutIfNeeded()
+            // (A turn, so the views over the text are on their lines in both modes: this check is about the text's own drawing.)
+            await pause(60)
+            let edited = hash(tv)
+            tv.undoManager?.undo()
+            tv.layoutIfNeeded()
+            let undone = hash(tv)
+            tv.window?.overrideUserInterfaceStyle = .dark
+            await pause(400)
+            let dark = hash(tv)
+            tv.window?.overrideUserInterfaceStyle = .light
+            await pause(400)
+            let light = hash(tv)
+            tv.window?.overrideUserInterfaceStyle = .unspecified
+            log("\(title): down \(down.joined(separator: " ")); up \(up.joined(separator: " ")); edited \(edited); undone \(undone); dark \(dark); light \(light) "
+                + "[marks dropped \(FragmentSurfaces.dropped - dropped)]")
+            library.navigationController?.popViewController(animated: false)
+            await pause(500)
+        }
+        log("done")
+    }
+
     // MARK: - surfaces
 
     private static func surfaces(_ library: LibraryViewController) async {
@@ -220,6 +313,8 @@ enum RenderShow {
         CATransaction.flush()
         await pause(300)
         var draws: [Int] = [], keptViews: [Int] = [], counts: [Int] = []
+        let dropped0 = FragmentSurfaces.dropped, passed0 = FragmentSurfaces.passed
+        let configured0 = FragmentSurfaces.configured, marks0 = FragmentSurfaces.marks
         var before = Set(fragmentViews(of: tv).views.map(ObjectIdentifier.init))
         for _ in 0..<12 {
             let d0 = BitTextView.drawCounts.all
@@ -232,7 +327,9 @@ enum RenderShow {
             counts.append(now.count)
             before = now
         }
-        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews)")
+        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews); "
+            + "display marks dropped \(FragmentSurfaces.dropped - dropped0), let through \(FragmentSurfaces.passed - passed0); "
+            + "hook installed \(FragmentSurfaces.installed), surfaces configured \(FragmentSurfaces.configured - configured0), marks seen \(FragmentSurfaces.marks - marks0)")
         log("done")
     }
 

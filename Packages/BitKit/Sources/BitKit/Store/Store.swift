@@ -30,6 +30,8 @@ public actor Store {
     /// first trip to the background.
     nonisolated var localChanges: AsyncStream<Void> { localChangesContinuation.stream() }
     nonisolated let localChangesContinuation = LocalChanges()
+    /// The body clock each page's last agent body write left (asks-3): a burst goes on while it's still the page's.
+    nonisolated let agentBodies = AgentBodies()
 
     public init(url: URL) throws {
         try self.init(url: url, device: nil, nowMs: nil)
@@ -94,6 +96,7 @@ public actor Store {
         let hlc: HLC
         let device: String
         let now: Date
+        let agentBodies: AgentBodies
         /// Written by an agent (M8-2): its ops carry `agent-<name>`.
         var isAgent: Bool { device.hasPrefix(Agent.devicePrefix) }
     }
@@ -117,7 +120,7 @@ public actor Store {
         let now = nowMs()
         let hlc = clock.withLock { $0.tick(now: now) }
         try Self.setMeta("hlc", hlc.description, db: db)
-        return Tx(db: db, hlc: hlc, device: device ?? deviceId, now: Date(timeIntervalSince1970: Double(now) / 1000))
+        return Tx(db: db, hlc: hlc, device: device ?? deviceId, now: Date(timeIntervalSince1970: Double(now) / 1000), agentBodies: agentBodies)
     }
 
     /// Saves `page` (new or changed from `old`), stamps the changed fields'
@@ -129,9 +132,13 @@ public actor Store {
         // A property removed: `props.<key>: null` (its clock stays, so an older set loses).
         for key in before.keys where after[key] == nil { changed[key] = .null }
         guard !changed.isEmpty else { return }
-        // An agent's change to a body keeps the body before it (M8-2), so Revert To undoes it.
-        if tx.isAgent, let old, old.body != page.body, !old.body.isEmpty {
-            try keepRevision(pageId: page.id, body: old.body, reason: .agent, device: tx.device, tx: tx)
+        // An agent's change to a body keeps the body before it (M8-2), so Revert To undoes it;
+        // a burst of its changes keeps one, the body from before the burst (asks-3).
+        if tx.isAgent, let old, old.body != page.body {
+            if !old.body.isEmpty, try !continuesAgentBurst(old, tx: tx) {
+                try keepRevision(pageId: page.id, body: old.body, reason: .agent, device: tx.device, tx: tx)
+            }
+            tx.agentBodies.wrote(page.id, device: tx.device, clock: tx.hlc.description)
         }
         if changed["body"] != nil {
             // The body this edit started from (M9) and its lineage (M9-c): other devices merge from
@@ -372,6 +379,21 @@ public actor Store {
     /// A conflict's loser also goes to the other devices (M3).
     public func addRevision(_ id: String, body: String, reason: Revision.Reason) async throws {
         try await write { tx in try Self.keepRevision(pageId: id, body: body, reason: reason, device: tx.device, tx: tx) }
+    }
+
+    /// How long an agent's burst of body changes keeps one revision (asks-3).
+    static let agentBurst: TimeInterval = 10 * 60
+
+    /// An agent's body change that continues its burst (asks-3, the Worker's `Writer.setBody`
+    /// does the same): the page's newest revision is this agent's, under `agentBurst` old, and
+    /// nobody else changed the body since the agent last did (its body clock is still the
+    /// agent's last write here). That revision already holds the body from before the burst.
+    static func continuesAgentBurst(_ old: Page, tx: Tx) throws -> Bool {
+        guard let clock = old.clocks["body"], tx.agentBodies.lastWrite(old.id, device: tx.device) == clock,
+              let newest = try RevisionRow.fetchOne(tx.db, sql: "SELECT * FROM revision WHERE pageId = ? ORDER BY at DESC, id DESC LIMIT 1",
+                                                    arguments: [old.id]) else { return false }
+        return newest.reason == Revision.Reason.agent.rawValue && newest.device == tx.device
+            && tx.now.timeIntervalSince(newest.at) < agentBurst
     }
 
     static func keepRevision(pageId: String, body: String, reason: Revision.Reason, device: String, tx: Tx) throws {
@@ -1025,5 +1047,19 @@ final class LocalChanges: Sendable {
 
     func yield() {
         for c in continuations.withLock({ Array($0.values) }) { c.yield() }
+    }
+}
+
+/// The body clock an agent's last body change left on each page (asks-3), in memory:
+/// a relaunch starts a new burst.
+final class AgentBodies: Sendable {
+    private let last = Mutex<[String: (device: String, clock: String)]>([:])
+
+    func wrote(_ pageId: String, device: String, clock: String) {
+        last.withLock { $0[pageId] = (device, clock) }
+    }
+
+    func lastWrite(_ pageId: String, device: String) -> String? {
+        last.withLock { $0[pageId].flatMap { $0.device == device ? $0.clock : nil } }
     }
 }

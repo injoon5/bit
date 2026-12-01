@@ -4,7 +4,8 @@
  * the Vault's snapshot (`entities`); writes are ops the Vault sequences and
  * broadcasts as the agent's own device (`agent-<name>`), whole-field values
  * as the apps send them, so a device merges them like any remote edit (M2).
- * A body change is preceded by a `revision` op (reason `agent`, M8-5).
+ * A body change is preceded by a `revision` op (reason `agent`, M8-5), one
+ * per burst (asks-3, `AGENT_BURST_MS`).
  */
 
 import {
@@ -121,6 +122,8 @@ export interface AgentContext {
   handedOut(pageId: string, hlc: string): void;
   /** The body clock this agent was last handed for the page, or null. */
   lastHanded(pageId: string): string | null;
+  /** The page's newest revision (by `at`) without its body, or null. */
+  newestRevision(pageId: string): { at: number; reason: string; device: string } | null;
   /** Today's ISO date where the agent is (Cloudflare's guess from its IP), else UTC. */
   today: string;
 }
@@ -449,8 +452,13 @@ export function createFields(f: {
   return out;
 }
 
+/** How long an agent's burst of body changes keeps one revision (asks-3, `Store.agentBurst`). */
+export const AGENT_BURST_MS = 10 * 60_000;
+
 export class Writer {
   ops: Op[] = [];
+  /** Pages this call already kept a revision of. */
+  private revised = new Set<string>();
   /** Pages this call made or changed, as the snapshot will hold them (later steps of the same call read them). */
   constructor(readonly v: Vault, readonly hlc: string, readonly now: number) {}
 
@@ -475,12 +483,29 @@ export class Writer {
     this.op("revision", crypto.randomUUID().toLowerCase(), { pageId, body, at: this.now, reason, device: this.v.ctx.device });
   }
 
+  /**
+   * An agent's change that continues its burst keeps no revision (asks-3, `Store.continuesAgentBurst`):
+   * the page's newest revision is this agent's, under `AGENT_BURST_MS` old, and nobody else changed
+   * the body since the agent last did (the body's clock is still this agent's). That revision already
+   * holds the body from before the burst.
+   */
+  private continuesBurst(p: PageRec): boolean {
+    const device = this.v.ctx.device;
+    if (this.revised.has(p.id)) return true;
+    if (!p.clocks.body?.endsWith("-" + device)) return false;
+    const newest = this.v.ctx.newestRevision(p.id);
+    return !!newest && newest.reason === "agent" && newest.device === device && this.now - newest.at < AGENT_BURST_MS;
+  }
+
   /** A body change, after its revision. */
   setBody(p: PageRec, body: string) {
     const old = this.v.body(p);
     const next = normalizedBody(body);
     if (next === old) return false;
-    this.revision(p.id, old);
+    if (!this.continuesBurst(p)) {
+      this.revision(p.id, old);
+      this.revised.add(p.id);
+    }
     // The body it was made from and that body's lineage (M9-c), so devices merge from what both had.
     const fields: Record<string, unknown> = { body: next, bodyVV: bodyLineage(p) };
     if (p.clocks.body) fields.bodyBase = p.clocks.body;

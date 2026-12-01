@@ -11,4 +11,5 @@ test script, so the local and the remote `import` agree.
   page, relative `%20` links to `.md` and `.csv` files, an image in a page's folder).
 - `<name>/expected.json`: what an import of that folder into an empty vault (no `parentId`) makes.
 
-The rules and the shape of `expected.json` are in `RULES.md`.
+The rules and the shape of `expected.json` are in `RULES.md`, with the rule for the revisions an
+agent's changes keep (local and remote alike).

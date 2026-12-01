@@ -366,14 +366,18 @@ final class IconPickerViewController: FittingPopoverViewController, NSCollection
             fill.setFill()
             NSBezierPath(ovalIn: dot).fill()
             if selected {
+                // Reminders' ring: 2 pt in the secondary label color, visible in dark too (S-16).
                 let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-                ring.lineWidth = 1.5
-                NSColor.tertiaryLabelColor.setStroke()
+                ring.lineWidth = 2
+                NSColor.secondaryLabelColor.setStroke()
                 ring.stroke()
             }
             if c == nil {
-                // "Default" follows the accent; mark it so it reads as automatic.
-                let config = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold).applying(.init(paletteColors: [.white]))
+                // "Default" follows the accent; mark it so it reads as automatic. On a light
+                // accent (yellow, a light graphite) the "A" is dark, as white would vanish (S-15): the
+                // light appearance's label color, since dark's `labelColor` is white again.
+                let mark: NSColor = Self.luminance(fill) > 0.6 ? NSColor.black.withAlphaComponent(0.85) : .white
+                let config = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold).applying(.init(paletteColors: [mark]))
                 if let a = NSImage(systemSymbolName: "a", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                     a.draw(in: NSRect(x: rect.midX - a.size.width / 2, y: rect.midY - a.size.height / 2,
                                       width: a.size.width, height: a.size.height))
@@ -381,6 +385,13 @@ final class IconPickerViewController: FittingPopoverViewController, NSCollection
             }
             return true
         }
+    }
+
+    /// WCAG relative luminance of `color` as it resolves now (drawing runs in the view's appearance).
+    private static func luminance(_ color: NSColor) -> CGFloat {
+        guard let c = color.usingColorSpace(.sRGB) else { return 0 }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
     }
 
     private func selectCurrentSymbol() {

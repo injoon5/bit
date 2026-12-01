@@ -56,25 +56,9 @@ A paragraph right after a list.
 
 Second line of the quote.]
 
-#bit-callout("note", title: [])[A note without a title.]
+#bit-quote[\[!tip\] bit has no callouts: this is the quote's text
 
-#bit-callout("tip", title: [A tip title with #strong[bold]])[Tip body.
-
-Second tip line.]
-
-#bit-callout("warning", title: [Folded warning])[Careful.]
-
-#bit-callout("abstract", title: [Summary first])[The abstract body.]
-
-#bit-callout("success", title: [])[Done well.]
-
-#bit-callout("custom", title: [Custom kind])[Unknown kinds fall back.]
-
-#bit-callout("summary", title: [])[A second summary\-like callout.
-
-
-
-\[!note\] Not a callout header on a later line.]
+and its second line.]
 
 ```swift
 let x = "<tag> & \"quotes\""

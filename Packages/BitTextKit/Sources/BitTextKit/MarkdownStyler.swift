@@ -23,7 +23,7 @@ import UIKit
 ///   up with the text. On iPhone they show inline.
 final class MarkdownStyler {
 
-    var theme: EditorTheme { didSet { if theme != oldValue { widths.removeAll() } } }
+    var theme: EditorTheme { didSet { if theme != oldValue { widths.removeAll(); words.removeAll(); taskFonts.removeAll() } } }
 
     /// iPhone: bit's own Korean spelling marks (the Mac adds them to the system checker instead).
     var spelling: SpellingMarks?
@@ -49,6 +49,16 @@ final class MarkdownStyler {
     /// Text widths by font and string (`width(_:font:)`).
     private var widths: [String: CGFloat] = [:]
 
+    /// The one `LineDrawing` for a size and offset.
+    private var lineDrawings: [SIMD2<Double>: LineDrawing] = [:]
+    private func lineDrawing(size: CGFloat, baselineOffset: CGFloat) -> LineDrawing {
+        let key = SIMD2(Double(size), Double(baselineOffset))
+        if let known = lineDrawings[key] { return known }
+        let made = LineDrawing(size: size, baselineOffset: baselineOffset)
+        lineDrawings[key] = made
+        return made
+    }
+
     func context(for style: LineStyle) -> LineContext {
         let block = style.block
         let isTitle = style.isTitle
@@ -69,9 +79,12 @@ final class MarkdownStyler {
             .font: font,
             .foregroundColor: PlatformColor.bitText,
             .baselineOffset: baselineOffset,
+            .bitLine: lineDrawing(size: size, baselineOffset: baselineOffset),
         ]
         if isTitle { base[.kern] = -0.022 * size }
         else if case .heading = block { base[.kern] = -0.012 * size }
+        // The smallest heading is also the quietest.
+        if case .heading(let level) = block, level >= 6, !isTitle { base[.foregroundColor] = PlatformColor.bitSecondary }
         if case .codeFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
         if case .mathFence = block { base[.foregroundColor] = PlatformColor.bitTertiary }
         if case .task(_, true) = block { base[.foregroundColor] = PlatformColor.bitSecondary }
@@ -103,8 +116,9 @@ final class MarkdownStyler {
     /// Restyles one line of `storage`. `selection` decides which markers are revealed.
     /// `captionTail`: on a caption line, how far the image above it ends short of the column's right edge (it centers under the image).
     /// `below`: an attachment run this line (the last of its source lines) keeps drawn under itself.
+    /// `quoteBefore`, `quoteAfter`: the quote depth of the line before and after (0: not a quote), so a quote's bars join theirs.
     func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil, captionTail: CGFloat = 0,
-               below: AttachmentDrawing? = nil) {
+               below: AttachmentDrawing? = nil, quoteBefore: Int = 0, quoteAfter: Int = 0) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)
@@ -138,14 +152,33 @@ final class MarkdownStyler {
         }
 
         var base = ctx.base
-        let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage, captionTail: captionTail)
+        let edge = Self.blockEdge(of: line)
+        let (paragraph, slotKern) = paragraphStyle(for: style, ctx: ctx, line: line, storage: storage, captionTail: captionTail, edge: edge)
         base[.paragraphStyle] = paragraph
         switch style.block {
-        case .code, .codeFence, .math, .mathFence, .mathLine: base[.bitBlock] = BlockDecoration.code.rawValue
-        case .quote: base[.bitBlock] = BlockDecoration.quote.rawValue
+        case .code, .codeFence, .math, .mathFence, .mathLine:
+            base[.bitBlock] = BlockDecoration.code.rawValue
+            base[.bitBlockEdge] = edge.rawValue
+        case .quote:
+            base[.bitQuote] = QuoteDrawing(depth: max(1, style.quoteDepth), before: quoteBefore, after: quoteAfter,
+                                           slot: EditorMetrics.quoteSlot(size: ctx.size))
         default: break
         }
         storage.setAttributes(base, range: full)
+        let lineSelection = selection.map { ($0.lowerBound - line.start)..<($0.upperBound - line.start) }
+        // A fence (``` or ~~~) is its block's padding: its marks collapse and its language stays as a
+        // small label, until the caret is on the line.
+        if case .codeFence = style.block, line.length > 0,
+           !(lineSelection.map { $0.lowerBound <= line.length && $0.upperBound >= 0 } ?? false) {
+            let units = (storage.string as NSString).utf16Units(in: line.start..<line.end)
+            var n = 0
+            while n < units.count, n < 3, units[n] == 0x20 { n += 1 }
+            if n < units.count {
+                let mark = units[n]
+                while n < units.count, units[n] == mark { n += 1 }
+                storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear], range: NSRange(location: line.start, length: n))
+            }
+        }
 
         // Checked tasks: strike through the words, up to the last one before a date
         // (not the space before the date chip, not the chip).
@@ -183,18 +216,85 @@ final class MarkdownStyler {
                                  range: NSRange(location: line.start, length: style.contentStart))
         }
 
+        // Chips (inline code, dates) keep room on each side of their text, inside their fill. The
+        // room is a kern on the hidden markers at their ends, set with the marker itself, so it
+        // costs no write of its own. A date reads in words: see `dateChipAttributes`.
+        // (A line without runs has no chip and no highlight: most lines of a long page.)
+        let chips = style.runs.isEmpty ? ChipPlan() : chipPlan(style, lineSelection: lineSelection)
         for run in style.runs {
             let range = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
-            storage.setAttributes(attributes(for: run.style, payload: run.payload, ctx: ctx, base: base), range: range)
+            var attributes = attributes(for: run.style, payload: run.payload, ctx: ctx, base: base)
+            if run.style.contains(.highlight) {
+                attributes[.bitHighlight] = HighlightDrawing(bleed: chips.shownHighlights.contains { $0.overlaps(run.range) } ? 0 : EditorMetrics.highlightBleed)
+            }
+            if chips.dates.contains(run.range.lowerBound), let iso = run.payload {
+                // The first character reserves the chip's width; the rest are collapsed behind it.
+                let (first, rest) = dateChipAttributes(iso, block: style.block, ctx: ctx, from: attributes)
+                storage.setAttributes(first, range: NSRange(location: range.location, length: 1))
+                storage.setAttributes(rest, range: NSRange(location: range.location + 1, length: range.length - 1))
+            } else if let kind = chips.sources[run.range.lowerBound] {
+                var attributes = attributes
+                attributes[.bitChip] = kind.rawValue
+                storage.setAttributes(attributes, range: range)
+            } else {
+                storage.setAttributes(attributes, range: range)
+            }
         }
 
-        let lineSelection = selection.map { ($0.lowerBound - line.start)..<($0.upperBound - line.start) }
+        // A task's marker is set small, so `- [ ] ` fits the slot every list mark shares, shown or not.
+        let emptyTask = style.contentStart >= line.length
         for marker in style.markers {
             let range = NSRange(location: line.start + marker.range.lowerBound, length: marker.range.count)
             let revealed = lineSelection.map { marker.isRevealed(by: $0) } ?? false
-            storage.setAttributes(markerAttributes(marker, revealed: revealed, style: style, ctx: ctx,
-                                                   base: base, storage: storage, absolute: range),
-                                  range: range)
+            var attributes = markerAttributes(marker, revealed: revealed, style: style, ctx: ctx,
+                                              base: base, storage: storage, absolute: range)
+            if let room = chips.padded[marker.range.lowerBound], marker.range.count > 0 {
+                attributes[.kern] = room / CGFloat(marker.range.count)
+            }
+            if !revealed, marker.kind == .inline, let within = chips.highlights.first(where: { $0.lowerBound < marker.range.lowerBound && marker.range.upperBound < $0.upperBound }) {
+                // A hidden marker inside a highlight (the `**` of bold text in it): the stroke runs on through it.
+                attributes[.bitHighlight] = HighlightDrawing(bleed: chips.shownHighlights.contains(within) ? 0 : EditorMetrics.highlightBleed)
+            }
+            if let kind = chips.sourceMarkers[marker.range.lowerBound] {
+                // The caret is on the chip: its marker shows, inside the chip.
+                attributes[.bitChip] = kind.rawValue
+                if kind == .dateSource { attributes[.font] = dateFont(ctx) }
+            }
+            if isTask(marker.kind) {
+                let body = attributes[.font]
+                attributes[.font] = taskMarkerFont(ctx)
+                storage.setAttributes(attributes, range: range)
+                // A task line with nothing after its marker keeps one character in the line's own
+                // font, so its baseline is where it will be once there is text.
+                if emptyTask, let body, range.length > 1 {
+                    storage.addAttribute(.font, value: body, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
+                }
+            } else {
+                storage.setAttributes(attributes, range: range)
+            }
+        }
+        // A web link ends in a small diagonal arrow. The `]` that closes its text (hidden, and never
+        // broken from the text before it) reserves the room, a kern, so the arrow can't wrap away
+        // from the link; it carries the link too, so a click on the arrow is a click on the link.
+        // The text's underline stops where the text does. Not while the caret is on the link: then
+        // its source shows.
+        let hasWebLink = style.runs.contains { $0.style.contains(.url) }
+        for marker in style.markers where hasWebLink && marker.kind == .inline && marker.range.lowerBound > 0 && !marker.range.isEmpty
+            && !(lineSelection.map { marker.isRevealed(by: $0) } ?? false) {
+            guard let url = style.runs.first(where: { $0.style.contains(.url) && $0.range.upperBound == marker.range.lowerBound })?.payload else { continue }
+            let heavy = ctx.weight.rawValue >= PlatformFontWeight.semibold.rawValue
+            let pointSize = EditorMetrics.linkArrowSize(size: ctx.size)
+            let width = SymbolImages.size("arrow.up.right", pointSize: pointSize, bold: heavy).width
+            var extra: [NSAttributedString.Key: Any] = [
+                .bitLinkArrow: SymbolDrawing(name: "arrow.up.right", pointSize: pointSize, bold: heavy, width: width, textSize: ctx.size),
+                .kern: EditorMetrics.linkArrowGap(size: ctx.size) + width + EditorMetrics.linkArrowTail,
+                .bitURL: url,
+                .baselineOffset: ctx.baselineOffset,
+            ]
+            #if os(macOS)
+            if let link = URL(string: url) { extra[.link] = link }
+            #endif
+            storage.addAttributes(extra, range: NSRange(location: line.start + marker.range.lowerBound, length: 1))
         }
         // Inline math (M3): with the caret away, the source collapses and its
         // first character's kern reserves the formula's width; the fragment
@@ -238,6 +338,13 @@ final class MarkdownStyler {
             storage.addAttribute(.kern, value: kern, range: range)
         }
         if let below { storage.addAttribute(.bitAttachmentsBelow, value: below, range: full) }
+        // A chip that shows its source keeps its room outside its markers: after its last
+        // character, and on the character before its first (added to any kern that one has).
+        for index in chips.roomAfter where index >= 0 && index < line.length {
+            let at = line.start + index
+            let kern = storage.attribute(.kern, at: at, effectiveRange: nil) as? CGFloat ?? 0
+            storage.addAttribute(.kern, value: kern + EditorMetrics.chipPad, range: NSRange(location: at, length: 1))
+        }
     }
 
     // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
@@ -286,11 +393,19 @@ final class MarkdownStyler {
             for r in [open, close] where r.length > 0 {
                 storage.addAttributes([.font: BitFonts.hidden, .foregroundColor: PlatformColor.clear], range: r)
             }
-            storage.addAttributes([.font: small, .foregroundColor: PlatformColor.bitAccent,
-                                   .baselineOffset: (ctx.baselineOffset + ctx.size * 0.32).rounded()],
-                                  range: NSRange(location: line.start + id.location, length: id.length))
+            if isDefinition {
+                // The note's own number stands on the line, at the note's size (raised, as a
+                // reference is, it floated a third of a line above the text it starts).
+                storage.addAttributes([.font: BitFonts.font(theme.font, size: (ctx.size * 0.88).rounded(), weight: .semibold),
+                                       .foregroundColor: PlatformColor.bitAccent],
+                                      range: NSRange(location: line.start + id.location, length: id.length))
+            } else {
+                storage.addAttributes([.font: small, .foregroundColor: PlatformColor.bitAccent,
+                                       .baselineOffset: (ctx.baselineOffset + ctx.size * 0.32).rounded()],
+                                      range: NSRange(location: line.start + id.location, length: id.length))
+            }
             if isDefinition, NSMaxRange(whole) < ns.length {
-                storage.addAttribute(.kern, value: 4, range: NSRange(location: line.start + NSMaxRange(id), length: 1))
+                storage.addAttribute(.kern, value: (ctx.size * 0.4).rounded(), range: NSRange(location: line.start + NSMaxRange(id), length: 1))
             }
         }
     }
@@ -322,6 +437,22 @@ final class MarkdownStyler {
             a[.foregroundColor] = PlatformColor.bitAccent
             a[.bitChip] = ChipKind.date.rawValue
         }
+        if style.contains(.strike) {
+            a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            a[.strikethroughColor] = PlatformColor.bitSecondary
+            a[.foregroundColor] = PlatformColor.bitSecondary
+        }
+        if style.contains(.url), let payload {
+            // A link out of bit: the accent, over a fine underline of its own color (page links
+            // stay the text's color: they go nowhere).
+            a[.foregroundColor] = PlatformColor.bitAccent
+            a[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            a[.underlineColor] = PlatformColor.bitAccent.withAlphaComponent(0.32)
+            a[.bitURL] = payload
+            #if os(macOS)
+            if let url = URL(string: payload) { a[.link] = url }
+            #endif
+        }
         if style.contains(.tag) {
             a[.foregroundColor] = PlatformColor.bitAccent
             #if os(macOS)
@@ -351,6 +482,7 @@ final class MarkdownStyler {
             .font: BitFonts.hidden,
             .foregroundColor: PlatformColor.clear,
             .paragraphStyle: base[.paragraphStyle] as Any,
+            .bitLine: base[.bitLine] as Any,
         ]
         switch marker.kind {
         case .linkTarget:
@@ -365,6 +497,8 @@ final class MarkdownStyler {
             a[.link] = nil
             a[.bitLink] = nil
             a[.bitDate] = nil
+            a[.bitURL] = nil
+            a[.strikethroughStyle] = nil
             return a
 
         case .heading:
@@ -389,14 +523,17 @@ final class MarkdownStyler {
             var a = base
             a[.strikethroughStyle] = nil
             a[.foregroundColor] = revealed ? PlatformColor.bitTertiary : PlatformColor.clear
-            // A revealed `>` stands in for the quote bar; drawing both put the
-            // bar right under the caret. (The fragment reads .bitBlock at the
+            // A revealed `>` stands in for the quote's bars; drawing both put a
+            // bar right under the caret. (The fragment reads .bitQuote at the
             // line's first character, which is this marker.)
-            if revealed, case .quote = marker.kind { a[.bitBlock] = nil }
+            if revealed, case .quote = marker.kind, var quote = a[.bitQuote] as? QuoteDrawing {
+                quote.showsBars = false
+                a[.bitQuote] = quote
+            }
             if !revealed {
                 switch marker.kind {
-                case .bullet: a[.bitDecoration] = DecorationKind.bullet.rawValue
-                case .task(let checked): a[.bitDecoration] = (checked ? DecorationKind.taskDone : .task).rawValue
+                case .bullet: a[.bitDecoration] = MarkDrawing(kind: .bullet, size: ctx.size)
+                case .task(let checked): a[.bitDecoration] = MarkDrawing(kind: checked ? .taskDone : .task, size: ctx.size)
                 default: break
                 }
             }
@@ -409,7 +546,7 @@ final class MarkdownStyler {
     /// The paragraph style for a line, plus the kern (at an absolute location)
     /// that pads its block marker to a fixed slot.
     private func paragraphStyle(for style: LineStyle, ctx: LineContext, line: MarkdownDocument.Line,
-                                storage: NSTextStorage, captionTail: CGFloat = 0) -> (NSParagraphStyle, (Int, CGFloat)?) {
+                                storage: NSTextStorage, captionTail: CGFloat = 0, edge: BlockEdge = []) -> (NSParagraphStyle, (Int, CGFloat)?) {
         let p = NSMutableParagraphStyle()
         var slotKern: (Int, CGFloat)? = nil
         // The text container is the column itself; nothing is indented into a margin.
@@ -434,14 +571,23 @@ final class MarkdownStyler {
             let indentText = substring(storage, line, 0..<marker.range.lowerBound)
             let indentWidth = visualIndent(indentText, ctx: ctx)
             let markerText = substring(storage, line, marker.range)
-            let natural = width(markerText, font: ctx.font)
-            // The slot is sized from the widest spelling of the marker, so
-            // `- [x] ` and `- [ ] ` (or `-`, `*`, `+`) line up.
+            // Bullets, numbers and tasks share one slot (`EditorMetrics.listIndent`), so a mixed
+            // list has one text edge. A marker wider than the slot (an odd font) widens its own line.
+            let natural: CGFloat
             let slot: CGFloat
             switch marker.kind {
-            case .bullet: slot = max(natural, width("- ", font: ctx.font), EditorMetrics.bulletSlot(size: ctx.size))
-            case .quote: slot = max(natural, width("> ", font: ctx.font), EditorMetrics.quoteSlot(size: ctx.size))
-            default: slot = max(natural, width("- [x] ", font: ctx.font), EditorMetrics.taskSlot(size: ctx.size))
+            case .bullet:
+                natural = width(markerText, font: ctx.font)
+                slot = max(natural, EditorMetrics.listIndent(size: ctx.size))
+            case .quote:
+                natural = width(markerText, font: ctx.font)
+                slot = max(natural, EditorMetrics.quoteSlot(size: ctx.size) * CGFloat(max(1, style.quoteDepth)))
+            default:
+                // The marker is set small (its last character in the line's own font when nothing follows it: see `apply`).
+                natural = style.contentStart >= line.length
+                    ? width(String(markerText.dropLast()), font: taskMarkerFont(ctx)) + width(String(markerText.suffix(1)), font: ctx.font)
+                    : width(markerText, font: taskMarkerFont(ctx))
+                slot = max(natural, EditorMetrics.listIndent(size: ctx.size))
             }
             // Pad the marker's last character so the slot is the same whether
             // the marker is hidden (drawn glyph) or revealed (raw text).
@@ -451,18 +597,24 @@ final class MarkdownStyler {
             p.headIndent = indentWidth + slot
 
         case .ordered:
+            // The numeral is right-aligned: its period ends one space before the list's text edge,
+            // so 9. and 10. end together and the text after them starts where a bullet's does.
             let prefix = substring(storage, line, 0..<style.contentStart)
-            let natural = width(prefix.trimmingCharacters(in: .whitespaces) + " ", font: ctx.font)
+            let numeral = width(prefix.trimmingCharacters(in: .whitespaces), font: ctx.font)
+            let space = width(" ", font: ctx.font)
             let lead = visualIndent(String(prefix.prefix(while: { $0 == " " || $0 == "\t" })), ctx: ctx)
-            let slot = max(natural, EditorMetrics.orderedSlot(size: ctx.size))
+            let slot = max(numeral + space, EditorMetrics.listIndent(size: ctx.size))
+            p.firstLineHeadIndent = slot - numeral - space
             p.headIndent = lead + slot
-            slotKern = (line.start + style.contentStart - 1, slot - natural)
 
         case .code, .codeFence, .math, .mathFence, .mathLine:
             p.firstLineHeadIndent = EditorMetrics.codeInset
             p.headIndent = EditorMetrics.codeInset
             p.tailIndent = -EditorMetrics.codeInset
-            p.paragraphSpacing = 0
+            // Half a line of air after the block; its background stops before it. A little room
+            // above the first line (the fence, or its language), inside the background.
+            p.paragraphSpacing = edge.contains(.bottom) ? (theme.bodySize * 0.5).rounded() : 0
+            if edge.contains(.top) { p.paragraphSpacingBefore = (theme.bodySize * 0.3).rounded() }
 
         case .blank, .tableRow, .tableDelimiter, .tableAttributes, .image:
             p.paragraphSpacing = 0
@@ -477,19 +629,23 @@ final class MarkdownStyler {
         return (p, slotKern)
     }
 
-    /// Width of one nesting level: a bullet slot. Two leading spaces are one level
-    /// in bit's markdown (three under an ordered item), so a space is half a slot.
+    /// Width of one nesting level: the list indent, so a nested item's mark starts where its parent's text does.
     private func levelWidth(_ ctx: LineContext) -> CGFloat {
         max(width("- ", font: ctx.font), EditorMetrics.bulletSlot(size: ctx.size))
     }
 
+    /// How many levels deep `spaces` leading spaces put a list item: two spaces a level, as print
+    /// and share pages count them (`Dialect.listDepth`), so the three spaces an item under "1. "
+    /// takes are one level, not one and a half. A single space is half a level.
+    private func levels(_ spaces: Int) -> CGFloat { spaces == 1 ? 0.5 : CGFloat(spaces / 2) }
+
     private func visualIndent(_ leading: String, ctx: LineContext) -> CGFloat {
         guard !leading.isEmpty else { return 0 }
         guard leading.allSatisfy({ $0 == " " }) else { return width(leading, font: ctx.font) }
-        return (CGFloat(leading.count) * levelWidth(ctx) / 2).rounded()
+        return (levels(leading.count) * levelWidth(ctx)).rounded()
     }
 
-    /// The kern that makes each leading space of a nested list item half a slot wide.
+    /// The kern that spreads a nested list item's leading spaces over its levels' width.
     private func indentKern(for style: LineStyle, ctx: LineContext, line: MarkdownDocument.Line,
                             storage: NSTextStorage) -> (NSRange, CGFloat)? {
         switch style.block {
@@ -501,11 +657,151 @@ final class MarkdownStyler {
         let text = substring(storage, line, 0..<min(line.length, 64))
         let spaces = text.prefix { $0 == " " }.count
         guard spaces > 0, text.dropFirst(spaces).first != "\t" else { return nil }
-        let kern = levelWidth(ctx) / 2 - width(" ", font: ctx.font)
+        let kern = (levels(spaces) * levelWidth(ctx)).rounded() / CGFloat(spaces) - width(" ", font: ctx.font)
         return (NSRange(location: line.start, length: spaces), kern)
     }
 
     private func isTask(_ kind: MarkerKind) -> Bool { if case .task = kind { return true }; return false }
+
+    private func taskMarkerFont(_ ctx: LineContext) -> PlatformFont {
+        if let f = taskFonts[ctx.size] { return f }
+        let f = BitFonts.font(.sfPro, size: EditorMetrics.taskMarkerSize(size: ctx.size))
+        taskFonts[ctx.size] = f
+        return f
+    }
+    private var taskFonts: [CGFloat: PlatformFont] = [:]
+
+    /// Which ends of its block a code or math line is: an opening fence is the top, a closing
+    /// one the bottom, a one-line `$$x$$` both.
+    static func blockEdge(of line: MarkdownDocument.Line) -> BlockEdge {
+        switch line.style.block {
+        case .codeFence:
+            if case .fenced = line.startState { return .bottom }
+            return .top
+        case .mathFence:
+            return line.startState == .math ? .bottom : .top
+        case .mathLine:
+            return [.top, .bottom]
+        default:
+            return []
+        }
+    }
+
+    // MARK: - Chips
+
+    /// The digits of a date in its chip: SF, semibold, every digit as wide as the next.
+    private func dateFont(_ ctx: LineContext) -> PlatformFont {
+        let size = (ctx.size * 0.84).rounded()
+        if let f = dateFonts[size] { return f }
+        let f = PlatformFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+        dateFonts[size] = f
+        return f
+    }
+    private var dateFonts: [CGFloat: PlatformFont] = [:]
+
+    /// Today, and a date in words as its chip shows it. Both are kept: formatting a date costs
+    /// tens of microseconds, and a long page of dated tasks asked for each of them at every
+    /// restyle (6 ms of the 20,000-word note's open). Today is read again once a minute.
+    private func dateWords(_ iso: String, font: PlatformFont) -> (today: String, label: String, width: CGFloat) {
+        let minute = Int(Date().timeIntervalSinceReferenceDate / 60)
+        if minute != wordsMinute {
+            wordsMinute = minute
+            let now = DailyNotes.today()
+            if now != wordsToday { wordsToday = now; words.removeAll(keepingCapacity: true) }
+        }
+        if let known = words[iso] { return (wordsToday, known.label, known.width) }
+        let label = DailyNotes.dueWords(iso, today: wordsToday)
+        let labelWidth = ceil(width(label, font: font))
+        words[iso] = (label, labelWidth)
+        return (wordsToday, label, labelWidth)
+    }
+    private var words: [String: (label: String, width: CGFloat)] = [:]
+    private var wordsToday = ""
+    private var wordsMinute = -1
+
+    /// What a line's chips need from its runs and markers.
+    struct ChipPlan {
+        /// Hidden markers (by their start) that carry room after them (a kern): a chip's padding.
+        var padded: [Int: CGFloat] = [:]
+        /// Every highlight on the line (its span, `==` included), and those whose `==` show.
+        var highlights: [Range<Int>] = []
+        var shownHighlights: [Range<Int>] = []
+        /// Date runs (by their start) that read in words.
+        var dates = Set<Int>()
+        /// Runs (by their start) and markers (by theirs) of a chip the caret is on: its
+        /// markers show and are part of the chip.
+        var sources: [Int: ChipKind] = [:]
+        var sourceMarkers: [Int: ChipKind] = [:]
+        /// Characters (line-relative) that get `chipPad` after them: the one before such a chip, and its last.
+        var roomAfter: [Int] = []
+    }
+
+    /// A chip keeps `EditorMetrics.chipPad` on each side of its text, inside its fill, and that
+    /// room is reserved in the line (a kern), never drawn over a neighbour. Before, the fill
+    /// reached past the glyphs into whatever stood next to them: the space before a date, or the
+    /// `@` the caret had just shown.
+    ///
+    /// With its markers hidden, the room is a kern on them (a code span's backticks; a date in
+    /// words reserves its own). With the caret on it, the markers show inside the chip, and the
+    /// room goes before the first of them and after the chip's last character.
+    private func chipPlan(_ style: LineStyle, lineSelection: Range<Int>?) -> ChipPlan {
+        var plan = ChipPlan()
+        guard EditorMetrics.reservesChipRoom else { return plan }
+        for run in style.runs where !run.range.isEmpty && !run.style.contains(.math) {
+            if run.style.contains(.code) {
+                let ends = style.markers.filter { $0.kind == .inline
+                    && ($0.range.lowerBound == run.range.lowerBound || $0.range.upperBound == run.range.upperBound) }
+                if let sel = lineSelection, ends.contains(where: { $0.isRevealed(by: sel) }) {
+                    plan.sources[run.range.lowerBound] = .codeSource
+                    for m in ends { plan.sourceMarkers[m.range.lowerBound] = .codeSource }
+                    plan.roomAfter += [run.range.lowerBound - 1, run.range.upperBound - 1]
+                } else {
+                    for m in ends { plan.padded[m.range.lowerBound] = EditorMetrics.chipPad }
+                }
+            } else if run.style.contains(.date) {
+                guard let lead = style.markers.first(where: { $0.kind == .inline && $0.range.upperBound == run.range.lowerBound }) else { continue }
+                if let sel = lineSelection, lead.isRevealed(by: sel) {
+                    plan.sources[run.range.lowerBound] = .dateSource
+                    plan.sourceMarkers[lead.range.lowerBound] = .dateSource
+                    plan.roomAfter += [lead.range.lowerBound - 1, run.range.upperBound - 1]
+                } else if run.range.count == 10 {
+                    plan.dates.insert(run.range.lowerBound)
+                }
+            }
+        }
+        // Highlights: the stroke runs a little past its text, over the space that is there
+        // anyway (no room is reserved: the words keep their own spacing).
+        for marker in style.markers where marker.kind == .inline && marker.range.count == 2 {
+            guard let span = marker.revealRange, span.lowerBound == marker.range.lowerBound,
+                  style.runs.contains(where: { $0.style.contains(.highlight) && $0.range.lowerBound == span.lowerBound }) else { continue }
+            plan.highlights.append(span)
+            if let sel = lineSelection, marker.isRevealed(by: sel) { plan.shownHighlights.append(span) }
+        }
+        return plan
+    }
+
+    /// A date in words ("Fri, Dec 4", "Tomorrow"): its ISO text collapses, its first character
+    /// reserves the chip's width and the fragment draws the chip there. With the caret on it
+    /// the ISO text shows, as a chip.
+    private func dateChipAttributes(_ iso: String, block: BlockKind, ctx: LineContext,
+                                    from attributes: [NSAttributedString.Key: Any]) -> (first: [NSAttributedString.Key: Any], rest: [NSAttributedString.Key: Any]) {
+        let font = dateFont(ctx)
+        let (today, label, labelWidth) = dateWords(iso, font: font)
+        let tone: DateChipDrawing.Tone
+        switch block {
+        case .task(_, true): tone = .done
+        case .task(_, false): tone = iso < today ? .overdue : .accent
+        default: tone = .accent
+        }
+        var rest = attributes
+        rest[.font] = BitFonts.hidden
+        rest[.foregroundColor] = PlatformColor.clear
+        rest[.bitChip] = nil
+        rest[.bitDateChip] = DateChipDrawing(label: label, fontSize: font.pointSize, width: labelWidth, tone: tone)
+        var first = rest
+        first[.kern] = labelWidth + 2 * EditorMetrics.chipPad
+        return (first, rest)
+    }
 
     private func substring(_ storage: NSTextStorage, _ line: MarkdownDocument.Line, _ r: Range<Int>) -> String {
         (storage.string as NSString).substring(with: NSRange(location: line.start + r.lowerBound, length: r.count))
@@ -550,6 +846,7 @@ final class MarkdownStyler {
         a[.link] = nil
         a[.bitLink] = nil
         a[.bitDate] = nil
+        a[.bitURL] = nil
         return a
     }
 }

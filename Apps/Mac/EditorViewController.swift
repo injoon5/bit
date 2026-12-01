@@ -88,6 +88,12 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         textView.callbacks.openPage = { [weak self] id in self?.onOpenPage?(id) }
         textView.callbacks.openHeading = { [weak self] id, heading in self?.onOpenHeading?(id, heading) }
+        // Copy Link on a page link: the link as it is written anywhere (one inside this page keeps its short form).
+        textView.callbacks.pageLink = { [weak self] id, heading in
+            guard let s = App.store.summary(id) else { return nil }
+            let here = id == self?.session?.pageId
+            return heading.map { PageLink.markdown(id: id, title: here ? nil : s.displayTitle, heading: $0) } ?? PageLink.markdown(id: id, title: s.displayTitle)
+        }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
         textView.callbacks.importMarkdownFiles = { [weak self] urls in
             // Subpages of this page (rows of a collection); a daily note's go to the top level.
@@ -392,10 +398,15 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     func showSettings(pageId: String, from item: NSToolbarItem?, window: MainWindowController) {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = PageSettingsViewController(pageId: pageId, text: textView.string, window: window)
+        let settings = PageSettingsViewController(pageId: pageId, text: textView.string, window: window)
+        pageSettingsForChecks = settings
+        popover.contentViewController = settings
         if let item { popover.show(relativeTo: item) }
         else { popover.show(relativeTo: NSRect(x: view.bounds.maxX - 60, y: view.bounds.maxY - 10, width: 1, height: 1), of: view, preferredEdge: .minY) }
     }
+
+    /// The Aa popover that is up (screenshots, `-BitShow copylink`).
+    weak var pageSettingsForChecks: PageSettingsViewController?
 
     func setFocusMode(_ on: Bool) {
         NSAnimationContext.runAnimationGroup { ctx in

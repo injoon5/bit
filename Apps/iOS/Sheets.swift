@@ -136,6 +136,7 @@ enum PageActions {
         return [UIAction(title: "Copy Share Link", image: UIImage(systemName: "link")) { _ in
             UIPasteboard.general.url = ShareService.url(slug)
             Haptics.success()
+            CopyToast.show("Share Link Copied", in: nil)
         }]
     }
 }
@@ -166,10 +167,53 @@ final class PagePreviewController: UIViewController {
         tv.load(start ? PageStart(body: body, heading: heading, maxLines: 16).markdown : body)
         if let font = App.store.page(pageId)?.font.flatMap(PageFont.init(rawValue:)) { tv.setPage(font: font) }
         tv.textContainerInset.bottom = 16
-        view = tv
         // A short page gets a short preview (up to the usual 420 pt), not a card of blank space.
         let fit = tv.sizeThatFits(CGSize(width: preferredContentSize.width, height: .greatestFiniteMagnitude)).height
         preferredContentSize.height = min(420, max(120, ceil(fit)))
+        guard fit > 421 else { view = tv; return }
+        // More page than the preview holds: its last lines blur and fade out, not a hard cut.
+        let root = SoftBottomView(text: tv)
+        view = root
+    }
+}
+
+/// Holds a preview's text where it is cut off: a progressive blur over its bottom
+/// (`BottomBlur`), fading into the page's background.
+private final class SoftBottomView: UIView {
+    private let text: UIView
+    private let fade = CAGradientLayer()
+    private var laidOut = CGSize.zero
+
+    init(text: UIView) {
+        self.text = text
+        super.init(frame: .zero)
+        backgroundColor = text.backgroundColor ?? .systemBackground
+        text.frame = bounds
+        text.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(text)
+        layer.addSublayer(fade)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SoftBottomView, _) in view.laidOut = .zero; view.setNeedsLayout() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != laidOut, bounds.height > 1 else { return }
+        laidOut = bounds.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        text.layer.filters = BottomBlur.filter(height: bounds.height, scale: traitCollection.displayScale, opaque: true).map { [$0] }
+        // The text is on its own background, so it fades into that color, not into nothing.
+        let color = (backgroundColor ?? .systemBackground).resolvedColor(with: traitCollection)
+        let part = min(0.9, BottomBlur.reach * 0.7 / bounds.height)
+        fade.frame = bounds
+        fade.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0.45).cgColor, color.cgColor]
+        fade.locations = [0, NSNumber(value: Double(1 - part)), NSNumber(value: Double(1 - part * 0.4)), 1]
+        fade.startPoint = CGPoint(x: 0.5, y: 0)
+        fade.endPoint = CGPoint(x: 0.5, y: 1)
+        CATransaction.commit()
     }
 }
 

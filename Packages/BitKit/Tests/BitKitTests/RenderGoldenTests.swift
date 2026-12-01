@@ -189,10 +189,9 @@ enum Fixtures {
         - [ ] An overdue one shows there too, with its date @2026-11-28
         - [x] Done tasks stay where you wrote them
 
-        ## Quotes and callouts
+        ## Quotes
         > Simplicity is not the absence of clutter.
 
-        > [!tip] Slash commands
         > Type / at the start of a line for headings, tasks, tables, math, images, a divider or a collection view.
 
         ## Code
@@ -238,12 +237,9 @@ enum Fixtures {
         # 한국어로 쓰기
         bit은 한글 입력을 그대로 받아들입니다. 맞춤법 검사기가 자주 틀리는 표현을 알려 줍니다. 예를 들어 몇일 뒤에 만나자고 했는데 금새 잊어버렸다. 밑줄이 그어진 말을 눌러 고칠 수 있습니다.
         검색은 띄어쓰기를 무시합니다. '할수있다'로 찾아도 할 수 있다가 나옵니다. 초성만 입력해도 됩니다(ㅎㄱ → 한국어).
-        > [!note] 원고지 매수
         > Aa를 누르면 글자 수와 단어 수를 볼 수 있습니다.
-        > [!note]
         ## 할 일
         - [ ] 결론 다시 쓰기 @2026-11-30
-        > [!warning]
         > 경고 본문
         """
 
@@ -308,29 +304,8 @@ enum Fixtures {
         > A plain quote with *emphasis*.
         > Second line of the quote.
 
-        > [!note]
-        > A note without a title.
-
-        > [!tip] A tip title with **bold**
-        > Tip body.
-        > Second tip line.
-
-        > [!warning]- Folded warning
-        > Careful.
-
-        > [!abstract] Summary first
-        > The abstract body.
-
-        > [!success]
-        > Done well.
-
-        > [!custom] Custom kind
-        > Unknown kinds fall back.
-
-        > [!summary]
-        > A second summary-like callout.
-        >
-        > [!note] Not a callout header on a later line.
+        > [!tip] bit has no callouts: this is the quote's text
+        > and its second line.
 
         ```swift
         let x = "<tag> & \"quotes\""

@@ -38,6 +38,60 @@ import Testing
         #expect(title.markers.first?.kind == .heading)
     }
 
+    /// `> >` is a quote in a quote: every `>` belongs to the marker (none shows as text) and the line knows its depth.
+    @Test func nestedQuotesHaveADepth() {
+        let doc = MarkdownDocument("T\n> one\n> > two\n>> two again\n>>>three\nplain")
+        let lines = doc.lines.map(\.style)
+        #expect(lines.map(\.quoteDepth) == [0, 1, 2, 2, 3, 0])
+        #expect(lines.map(\.contentStart) == [0, 2, 4, 3, 3, 0])
+        #expect(lines[2].markers.first?.range == 0..<4)
+        #expect(lines[2].markers.first?.kind == .quote)
+    }
+
+    /// `[text](https://…)`, `==highlight==` and `~~strike~~` are runs with hidden markers, so the
+    /// editor shows them as print and share pages do; what is inside them is still parsed.
+    @Test func webLinksHighlightsAndStrikes() {
+        let s = "See [the **docs**](https://example.com/a?b=1), ==marked *well*== and ~~gone~~; not [this](mailto:a@b.c), [^1] or a == b == c."
+        let line = MarkdownDocument(s).lines[0].style
+        func runs(_ style: InlineStyle) -> [String] { line.runs.filter { $0.style.contains(style) }.map { text(s, $0.range) } }
+        #expect(runs(.url) == ["the ", "**docs**"])
+        #expect(line.runs.filter { $0.style.contains(.url) }.allSatisfy { $0.payload == "https://example.com/a?b=1" })
+        #expect(runs(.strong) == ["**docs**"])
+        #expect(runs(.highlight).joined() == "==marked *well*==")
+        #expect(runs(.strike) == ["~~gone~~"])
+        // The markers that hide: `[`, `](url)`, the `==` and `~~` pairs (and the emphasis inside).
+        let hidden = Set(line.markers.map { text(s, $0.range) })
+        #expect(hidden.isSuperset(of: ["[", "](https://example.com/a?b=1)", "==", "~~"]))
+        // A mailto link, a footnote and spaced `==` stay text.
+        #expect(!line.runs.contains { text(s, $0.range).contains("this") && $0.style.contains(.url) })
+        #expect(!hidden.contains("](mailto:a@b.c)"))
+        #expect(line.markers.filter { text(s, $0.range) == "==" }.count == 2)
+        // What a reader sees: the markers gone.
+        let visible = line.visiblePieces(Array(s.utf16)).map { piece -> String in
+            switch piece { case .text(let t): t; case .run(let t, _): t }
+        }.joined()
+        #expect(visible == "See the docs, marked well and gone; not [this](mailto:a@b.c), [^1] or a == b == c.")
+    }
+
+    /// bit has no callouts: `> [!tip] Title` is a quote whose text is `[!tip] Title`, on every surface.
+    @Test func calloutSyntaxStaysPlainTextInAQuote() {
+        let s = "T\n> [!tip] Read **this**\n> and this"
+        let doc = MarkdownDocument(s)
+        let line = doc.lines[1]
+        #expect(line.style.block == .quote)
+        #expect(line.style.markers.map(\.kind).filter { $0 != .inline } == [.quote])
+        let units = Array(Array(s.utf16)[line.start..<line.end])
+        let visible = line.style.visiblePieces(units).map { piece -> String in
+            switch piece { case .text(let t): t; case .run(let t, _): t }
+        }.joined()
+        #expect(visible == "[!tip] Read this")
+        // Share pages and print: a plain quote, the words as typed.
+        let html = HTMLRenderer.render(s).html
+        #expect(html.contains("<blockquote>") && html.contains("[!tip] Read <strong>this</strong>") && !html.contains("class=\"callout"))
+        let typst = TypstRenderer.render(s, options: TypstRenderer.Options(template: .simple))
+        #expect(typst.contains("#bit-quote[") && typst.contains("!tip") && !typst.contains("bit-callout("))
+    }
+
     @Test func inlineRunsAndMarkers() throws {
         let s = "Good **quiet** 도구는 *조용*하다 [[Craft|p:01J9]] @2026-11-29 `**x**` #essay"
         let line = MarkdownDocument(s).lines[1 - 1].style   // line 0 is the title; that's fine for inline

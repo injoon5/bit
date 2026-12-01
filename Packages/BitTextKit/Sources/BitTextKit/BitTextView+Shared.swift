@@ -187,6 +187,139 @@ extension BitTextView {
     /// on every scroll step (`FragmentSurfaces` off).
     @_spi(Checks) public static var rendersAsBefore = false
 
+    // MARK: - Links: where they are, and what a click or tap on one does
+
+    /// Something in the text that opens on a click or tap, and the range of its text.
+    struct LinkHit: Equatable {
+        var target: EditorEngine.Target
+        var range: NSRange
+        /// A page link or a web link (a date or a tag opens too, but has no link of its own to edit or copy).
+        var isLink: Bool {
+            switch target { case .page, .heading, .web: true; default: false }
+        }
+    }
+
+    /// Set by checks: takes what would have opened (a page, a URL in the browser), so nothing real does.
+    @_spi(Checks) public static var checkOpener: ((String) -> Void)?
+
+    /// The rects of `range`, one for each line it is on, each as tall as its line: the whole
+    /// line height, not the glyphs' own box (the view's coordinates).
+    func lineRects(for range: NSRange) -> [CGRect] {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: range.location) else { return [] }
+        var out: [CGRect] = []
+        let origin = textOrigin
+        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            guard let paragraph = fragment.textElement as? NSTextParagraph, let first = paragraph.elementRange?.location else { return false }
+            let text = paragraph.attributedString
+            let base = tlm.offset(from: tlm.documentRange.location, to: first)
+            let frame = fragment.layoutFragmentFrame
+            for line in fragment.textLineFragments {
+                let on = line.characterRange
+                let a = max(range.location - base, on.location), b = min(NSMaxRange(range) - base, NSMaxRange(on))
+                guard a < b else { continue }
+                let x0 = BitLayoutFragment.glyphX(line, a, in: text), x1 = BitLayoutFragment.glyphX(line, b, in: text)
+                let bounds = line.typographicBounds
+                out.append(CGRect(x: origin.x + frame.minX + bounds.minX + min(x0, x1), y: origin.y + frame.minY + bounds.minY,
+                                  width: abs(x1 - x0), height: bounds.height))
+            }
+            return false
+        }
+        return out
+    }
+
+    /// What opens at `point`: a page link, a web link, a date or a tag whose text is there.
+    /// Anywhere on its run counts, over the full height of its lines (before, only the lower
+    /// part of the glyphs did). `index`: the insertion point nearest to `point`.
+    func linkHit(at point: CGPoint, insertion index: Int) -> LinkHit? {
+        let length = engine.storage.length
+        guard length > 0, !engine.document.lines.isEmpty else { return nil }
+        let string = engine.storage.string as NSString
+        for i in [index, index - 1] where i >= 0 && i < length {
+            let paragraph = string.paragraphRange(for: NSRange(location: i, length: 0))
+            var range = NSRange()
+            var target: EditorEngine.Target?
+            if let link = engine.storage.attribute(.bitLink, at: i, longestEffectiveRange: &range, in: paragraph) as? String, let t = PageLink.target(link) {
+                target = t.heading.map { .heading(page: t.id, heading: $0) } ?? .page(t.id)
+            } else if let url = engine.storage.attribute(.bitURL, at: i, longestEffectiveRange: &range, in: paragraph) as? String {
+                target = .web(url)
+            } else if let iso = engine.storage.attribute(.bitDate, at: i, longestEffectiveRange: &range, in: paragraph) as? String {
+                target = .date(iso)
+            } else if callbacks.openTag != nil {
+                let line = engine.document.lines[engine.document.lineIndex(containing: i)]
+                if let run = line.style.runs.first(where: { $0.style.contains(.tag) && $0.range.contains(i - line.start) }), let tag = run.payload {
+                    target = .tag(tag)
+                    range = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
+                }
+            }
+            guard let target, range.length > 0 else { continue }
+            if lineRects(for: range).contains(where: { $0.insetBy(dx: -1, dy: 0).contains(point) }) { return LinkHit(target: target, range: range) }
+        }
+        return nil
+    }
+
+    /// Whether the source of the link or date at `range` shows (the caret is on it): then it is
+    /// being edited, and a click or tap in it moves the caret as in any text.
+    func showsSource(_ hit: LinkHit) -> Bool {
+        guard hit.range.location > 0, hit.range.location <= engine.storage.length else { return false }
+        if case .tag = hit.target { return false }
+        let font = engine.storage.attribute(.font, at: hit.range.location - 1, effectiveRange: nil) as? PlatformFont
+        return (font?.pointSize ?? 0) >= 1
+    }
+
+    /// Edit Link: the caret goes to the end of the link's text, so its source shows.
+    func editLink(_ hit: LinkHit) {
+        var end = NSMaxRange(hit.range)
+        // A web link's range ends with the hidden `]` its arrow stands on.
+        if case .web = hit.target, end > hit.range.location, (engine.storage.string as NSString).character(at: end - 1) == 0x5D { end -= 1 }
+        textSelection = NSRange(location: end, length: 0)
+    }
+
+    /// What Copy Link puts on the pasteboard: a web link's URL; for a page link, the link the
+    /// owner writes for it (`callbacks.pageLink`), or else its own source (`[[Title|p:id]]`).
+    func linkText(_ hit: LinkHit) -> String? {
+        switch hit.target {
+        case .web(let url): return url
+        case .page(let id): if let text = callbacks.pageLink?(id, nil) { return text }
+        case .heading(let id, let heading): if let text = callbacks.pageLink?(id, heading) { return text }
+        default: return nil
+        }
+        let line = engine.document.lines[engine.document.lineIndex(containing: hit.range.location)]
+        // The link's whole source: the span its opening marker is revealed by.
+        guard let span = line.style.markers.last(where: { line.start + $0.range.upperBound <= hit.range.location && $0.kind == .inline })?.revealRange,
+              line.start + span.upperBound <= engine.storage.length else { return nil }
+        return (engine.storage.string as NSString).substring(with: NSRange(location: line.start + span.lowerBound, length: span.count))
+    }
+
+    // MARK: - The link under the pointer or a finger
+
+    /// The web link at `index` (or just before it): the whole range of its text.
+    func webLinkRange(at index: Int) -> NSRange? {
+        let length = engine.storage.length
+        for i in [index, index - 1] where i >= 0 && i < length {
+            var range = NSRange()
+            if engine.storage.attribute(.bitURL, at: i, longestEffectiveRange: &range, in: NSRange(location: 0, length: length)) != nil { return range }
+        }
+        return nil
+    }
+
+    /// Makes `range` the active web link (nil: none) and has the lines it is on, and the lines
+    /// the last one was on, drawn again. Nothing is restyled or laid out.
+    func setActiveLink(_ range: NSRange?, pressed: Bool) {
+        let delegate = engine.layoutDelegate
+        let new = range.map { BitTextLayoutDelegate.ActiveLink(range: $0, pressed: pressed) }
+        let old = delegate.activeLink
+        guard old != new else { return }
+        delegate.activeLink = new
+        let length = engine.storage.length
+        for r in [old?.range, range].compactMap({ $0 }) where r.location < length && !engine.document.lines.isEmpty {
+            for i in engine.document.lineIndices(touching: r.location..<min(NSMaxRange(r), length)) {
+                let line = engine.document.lines[i]
+                _ = redrawFragments(in: line.start..<line.end)
+            }
+        }
+    }
+
     // MARK: - Drawing a fragment again without laying it out
 
     /// Draws the fragment of the block that starts at `range` again, with its layout left
@@ -557,6 +690,10 @@ extension BitTextView {
     /// selection stays where it was. False when there was nothing to do.
     @discardableResult
     func open(_ target: EditorEngine.Target) -> Bool {
+        if let opener = Self.checkOpener {
+            opener(String(describing: target))
+            return true
+        }
         switch target {
         case .page(let id): callbacks.openPage?(id)
         case .heading(let id, let heading):
@@ -564,6 +701,13 @@ extension BitTextView {
         case .date(let iso): callbacks.openDate?(iso)
         case .attachment(let src): callbacks.openAttachment?(src)
         case .tag(let tag): callbacks.openTag?(tag)
+        case .web(let link):
+            guard let url = URL(string: link) else { return false }
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection

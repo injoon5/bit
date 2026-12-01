@@ -194,7 +194,9 @@ final class OutlineRowView: UIControl {
         highlight.frame = b.insetBy(dx: -8, dy: 2)
         let x = CGFloat(depth) * BitLook.bulletSlot
         dot.frame = CGRect(x: x, y: 0, width: BitLook.bulletSlot, height: b.height)
-        plus.frame = CGRect(x: x - 1, y: 0, width: BitLook.bodySize * 0.6 + 2, height: b.height)
+        // The plus stands where a row's dot does.
+        let plusWidth = BitLook.bodySize * 0.6 + 2
+        plus.frame = CGRect(x: (x + BitLook.bulletCenterX - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
         var right = b.width
         if !chevron.isHidden {
             chevron.frame = CGRect(x: right - 36, y: 0, width: 44, height: b.height)

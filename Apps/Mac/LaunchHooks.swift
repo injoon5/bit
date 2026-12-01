@@ -324,12 +324,12 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: if !showM7(what, in: wc), !showM9(what, in: wc), !showRendA(what, in: wc), !showRender(what, in: wc) { _ = showParity(what, in: wc) }
+        default: if !showM7(what, in: wc), !showM9(what, in: wc), !showRendA(what, in: wc), !showRender(what, in: wc), !showDesign(what, in: wc) { _ = showParity(what, in: wc) }
         }
     }
 
     /// The caret after `needle`, or a selection from there through the end of `through`.
-    private static func placeCaret(in editor: EditorViewController, after needle: String, selectingThrough through: String? = nil) {
+    static func placeCaret(in editor: EditorViewController, after needle: String, selectingThrough through: String? = nil) {
         let textView = editor.textView
         let text = textView.string as NSString
         let r = text.range(of: needle)

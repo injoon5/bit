@@ -2,7 +2,7 @@ import Foundation
 
 /// Print templates (PLAN §9, M3). Each is a Typst file in `Resources/Print`
 /// that styles the same body markup, so every template handles headings,
-/// lists, tasks, quotes and callouts, code, tables, math, images, footnotes
+/// lists, tasks, quotes, code, tables, math, images, footnotes
 /// and links, in Korean, English or both.
 public enum PrintTemplate: String, Sendable, CaseIterable, Codable {
     case simple, report, speech, letter, handout
@@ -177,7 +177,6 @@ public enum TypstRenderer {
 
     static func body(_ page: RenderPage, _ o: Options, lines range: Range<Int>? = nil) -> String {
         var out = ""
-        var abstract: String? = nil
         func inl(_ i: Int) -> String { inline(page.units(of: i), page.style(of: i), o, footnotes: page.footnotes) }
 
         for block in page.blocks(in: range) {
@@ -201,15 +200,6 @@ public enum TypstRenderer {
                 if last { out += "\n" }
             case .quote(let lines):
                 out += "#bit-quote[\(lines.map(inl).joined(separator: "\n\n"))]\n\n"
-            case .callout(let kind, let title, let lines):
-                let callout = "#bit-callout(\(quotedString(kind)), title: [\(inline(title, LineParser.inline(title), o, footnotes: page.footnotes))])"
-                    + "[\(lines.map(inl).joined(separator: "\n\n"))]\n\n"
-                if o.template == .report, abstract == nil, kind == "abstract" || kind == "summary" {
-                    // AMS: the abstract sits right under the title, wherever it is in the page.
-                    abstract = callout
-                } else {
-                    out += callout
-                }
             case .code(let info, let lines, let closed, _):
                 out += "```\(info.split(separator: " ").first.map(String.init) ?? "")\n"
                 // Raw blocks only end at a matching fence, so content stays verbatim.
@@ -237,7 +227,7 @@ public enum TypstRenderer {
                 break
             }
         }
-        return (abstract ?? "") + out
+        return out
     }
 
     /// An image width in points of the column as a share of print's column (the editor's standard column is 680 pt).
@@ -288,6 +278,10 @@ public enum TypstRenderer {
         var s = plain(text, footnotes: footnotes)
         if style.contains(.emphasis) { s = "#emph[\(s)]" }
         if style.contains(.strong) { s = "#strong[\(s)]" }
+        // What the parser reads now (the editor shows them too); the output is what `plain` wrote for them.
+        if style.contains(.strike) { s = "#strike[\(s)]" }
+        if style.contains(.highlight) { s = "#bit-highlight[\(s)]" }
+        if style.contains(.url), let url = run.payload { s = "#link(\(quotedString(url)))[\(s)]" }
         if style.contains(.link) { s = "#bit-link[\(s)]" }
         return s
     }

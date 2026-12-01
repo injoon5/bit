@@ -7,7 +7,8 @@ import BitKit
 /// the store shows it there, it shows there only, never twice.
 @MainActor
 final class TaskLinger {
-    static let duration: Duration = .seconds(1)
+    /// (A `var` for screenshots of the ticked state, `-BitShow tasks:tick`.)
+    static var duration: Duration = .seconds(1)
 
     /// The groups to show, in order, without the empty ones.
     private(set) var shown: [(group: TaskGroups.Group, items: [TaskItem])] = []

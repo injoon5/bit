@@ -76,6 +76,95 @@ nonisolated extension NSAttributedString.Key {
     static let bitHangingMarker = NSAttributedString.Key("bit.hangingMarker")
     /// On a date chip's text: the ISO date it links to (the day's note).
     static let bitDate = NSAttributedString.Key("bit.date")
+    /// On a code or math line: which ends of its block it is (`BlockEdge.rawValue`), for the rounded corners.
+    static let bitBlockEdge = NSAttributedString.Key("bit.blockEdge")
+    /// On a quote line: its bars (a `QuoteDrawing`).
+    static let bitQuote = NSAttributedString.Key("bit.quote")
+    /// On a date shown in words (a `DateChipDrawing`): its ISO text is collapsed, its first
+    /// character reserves the chip's width, and the fragment draws the chip there.
+    static let bitDateChip = NSAttributedString.Key("bit.dateChip")
+    /// On a web link's text (`[text](https://…)`): its URL, a `String`.
+    static let bitURL = NSAttributedString.Key("bit.url")
+    /// On the last character of a web link's text: the arrow drawn after it (a `SymbolDrawing`),
+    /// in the room that character's kern reserves.
+    static let bitLinkArrow = NSAttributedString.Key("bit.linkArrow")
+    /// On highlighted text (`==text==`): the marker stroke behind it (a `HighlightDrawing`).
+    static let bitHighlight = NSAttributedString.Key("bit.highlight")
+    /// On every character of a line of text: the line's own measures (a `LineDrawing`).
+    static let bitLine = NSAttributedString.Key("bit.line")
+}
+
+/// The size of a line's own type and how far its baseline is raised in its line height,
+/// whatever font a run in it has. Marks drawn behind the text (a highlight, a pill) take
+/// their top and bottom from it, so every one on a line stands at the same height: a mark
+/// that starts on bold, on code or on a collapsed marker is no higher or lower than one on
+/// plain text.
+///
+/// An object, one for each size and offset in use (`MarkdownStyler.lineDrawing`), not a value
+/// boxed anew for every line: it is on every character of the page, and a fresh box a line
+/// cost a 20,000-word page 5 ms of its styling (the text storage compares attribute values to
+/// join runs, and two boxes are compared through Swift's `Hashable`; one object is itself).
+nonisolated final class LineDrawing: NSObject, Sendable {
+    let size: CGFloat
+    let baselineOffset: CGFloat
+    init(size: CGFloat, baselineOffset: CGFloat) {
+        self.size = size
+        self.baselineOffset = baselineOffset
+    }
+}
+
+/// An SF Symbol the fragment draws in room a kern reserves (a web link's arrow).
+nonisolated struct SymbolDrawing: Hashable, Sendable {
+    var name: String
+    /// The symbol's point size, and whether it is set heavy (beside heading text).
+    var pointSize: CGFloat
+    var bold: Bool
+    /// The symbol's width; the text size it sits beside (for its place on the line).
+    var width: CGFloat
+    var textSize: CGFloat
+}
+
+/// A highlight's stroke.
+nonisolated struct HighlightDrawing: Hashable, Sendable {
+    /// How far the stroke runs past its text at each end (room the styler reserved), 0 when its `==` show.
+    var bleed: CGFloat
+}
+
+/// A list mark drawn in place of a hidden marker, and the text size it is drawn for (the
+/// marker's own characters may be set smaller).
+nonisolated struct MarkDrawing: Hashable, Sendable {
+    var kind: DecorationKind
+    var size: CGFloat
+}
+
+/// Which ends of a code or math block a line is.
+nonisolated struct BlockEdge: OptionSet, Hashable, Sendable {
+    let rawValue: Int
+    static let top = BlockEdge(rawValue: 1)
+    static let bottom = BlockEdge(rawValue: 2)
+}
+
+/// A quote line's bars: one for each `>` of its depth, each joined to the bar of the line
+/// before and after when that line is as deep, and round where its run ends.
+nonisolated struct QuoteDrawing: Hashable, Sendable {
+    var depth: Int
+    /// The depth of the line before and of the line after (0: not a quote).
+    var before: Int
+    var after: Int
+    /// The indent of one level.
+    var slot: CGFloat
+    /// False on a line whose `>` shows (the caret is on it): the marker stands in for the bars.
+    var showsBars = true
+}
+
+/// A date shown in words in its chip.
+nonisolated struct DateChipDrawing: Hashable, Sendable {
+    enum Tone: Sendable { case accent, overdue, done }
+    var label: String
+    var fontSize: CGFloat
+    /// The label's width; the chip is this plus `EditorMetrics.chipPad` on each side.
+    var width: CGFloat
+    var tone: Tone
 }
 
 #if os(macOS)
@@ -118,5 +207,12 @@ nonisolated extension PlatformColor {
 }
 
 nonisolated enum DecorationKind: String { case bullet, task, taskDone }
-nonisolated enum ChipKind: String { case date, code }
+/// A chip's fill. `code`, `date`: the chip's own text, its markers hidden, room kept by a kern on
+/// them. `codeSource`, `dateSource`: the caret is on it and its markers show; they are part of the
+/// chip (the range covers them), with room kept before the first and after the last.
+nonisolated enum ChipKind: String {
+    case date, code, dateSource, codeSource
+    var isSource: Bool { self == .dateSource || self == .codeSource }
+    var isDate: Bool { self == .date || self == .dateSource }
+}
 nonisolated enum BlockDecoration: String { case code, quote, rule }

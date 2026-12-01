@@ -30,6 +30,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     public var onOpen: ((String) -> Void)?
     /// The app's Open in New Window, for every pane (rows' right-click menu).
     nonisolated(unsafe) public static var openInNewWindow: ((String) -> Void)?
+    /// A row's page link went to the pasteboard (its menu's Copy Page Link): the app says so, in the pane's window.
+    nonisolated(unsafe) public static var didCopyLink: ((NSWindow?) -> Void)?
     /// The app's Move to Trash (Edit ▸ Undo puts the row back), for every pane.
     nonisolated(unsafe) public static var trash: ((String) -> Void)?
     /// The rows or the view changed: the host lays out again (`fittingHeight`).
@@ -614,10 +616,19 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     private func galleryHeight(_ width: CGFloat) -> CGFloat {
         let perRow = max(1, Int((width + 12) / (Self.card.width + 12)))
+        let card = galleryCardHeight
         return sections.reduce(0) { h, s in
-            h + (s.group == nil ? 0 : Self.galleryHeaderHeight) + CGFloat((s.rows.count + perRow - 1) / perRow) * (Self.card.height + 12)
+            h + (s.group == nil ? 0 : Self.galleryHeaderHeight) + CGFloat((s.rows.count + perRow - 1) / perRow) * (card + 12)
         }
     }
+
+    /// Whether any card of the gallery has a line of properties under its title. When none
+    /// has, the cards are that line shorter: a blank line kept for it put a title nearer to the
+    /// next row's card than to its own.
+    private var galleryShowsMeta: Bool {
+        sections.contains { $0.rows.contains { !CollectionSupport.metaLine($0, columns: columns, max: 2, checkedAsName: false).isEmpty } }
+    }
+    private var galleryCardHeight: CGFloat { Self.card.height - (galleryShowsMeta ? 0 : GalleryCard.metaHeight) }
 
     public override func layout() {
         super.layout()
@@ -674,7 +685,8 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
             // Cards fill the row edge to edge, 12 pt apart.
             if let flow = gallery.collectionViewLayout as? NSCollectionViewFlowLayout {
                 let itemWidth = ((w - 12 * CGFloat(perRow - 1)) / CGFloat(perRow)).rounded(.down)
-                if abs(flow.itemSize.width - itemWidth) > 0.5 { flow.itemSize = CGSize(width: itemWidth, height: Self.card.height) }
+                let itemSize = CGSize(width: itemWidth, height: galleryCardHeight)
+                if abs(flow.itemSize.width - itemWidth) > 0.5 || flow.itemSize.height != itemSize.height { flow.itemSize = itemSize }
                 let header = sections.first?.group == nil ? NSSize.zero : NSSize(width: w, height: Self.galleryHeaderHeight)
                 if flow.headerReferenceSize != header { flow.headerReferenceSize = header }
             }
@@ -936,6 +948,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         // (rows: every page the view shows, grouped or not)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(PageLink.markdown(id: id, title: r.displayTitle), forType: .string)
+        Self.didCopyLink?(window)
     }
 
     @objc private func menuTrashRow() {
@@ -1414,44 +1427,41 @@ final class GalleryScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }
 
-/// A gallery card: the first image (cropped) or the first lines, the title, two properties.
+/// A gallery card: a tile with the title and two properties under it. The tile is the page's
+/// first image, or the page itself in small (`PageTile`). It casts a soft shadow (tinted by its
+/// photo), and under the pointer it lifts and tilts a few degrees toward it, with a highlight
+/// that follows.
 final class GalleryCard: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("card")
-    /// A plain layer, aspect-filled (NSImageView aspect-fits and insets).
-    private let image = NSView()
-    private let skeleton = SkeletonView()
-    private let preview = NSTextField(wrappingLabelWithString: "")
     private let titleField = NSTextField(labelWithString: "")
     private let meta = NSTextField(labelWithString: "")
-    private var src: String?
     /// The image whose skeleton is showing: when it arrives, it fades in once.
     private var waitingFor: String?
+    private var card: CardView? { view as? CardView }
 
     override func loadView() {
         let box = CardView()
-        image.wantsLayer = true
-        image.layer?.contentsGravity = .resizeAspectFill
-        image.layer?.masksToBounds = true
-        preview.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        preview.textColor = .secondaryLabelColor
-        preview.maximumNumberOfLines = 5
         titleField.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         titleField.lineBreakMode = .byTruncatingTail
         meta.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         meta.textColor = .secondaryLabelColor
         meta.lineBreakMode = .byTruncatingTail
-        for v in [skeleton, image, preview, titleField, meta] { box.addSubview(v) }
+        box.addSubview(titleField)
+        box.addSubview(meta)
         box.layoutHandler = { [weak self] b in self?.layoutCard(b) }
         view = box
     }
 
-    /// The image box's height, at the top of the card.
-    static let imageHeight: CGFloat = 112
+    /// The room under the tile for the title and the properties, and the properties' part of it.
+    static let labelHeight: CGFloat = 46
+    static let metaHeight: CGFloat = 18
+    /// The tile's height, at the top of the card.
+    static var imageHeight: CGFloat { MacCollectionPane.card.height - labelHeight }
 
     /// The decode size (long side, pixels) that fills a card `width` wide: the
     /// cards fill their row, so they are wider than `MacCollectionPane.card`,
-    /// and the image is cropped to fill the box, so a tall or wide image needs
-    /// its long side larger than the box's.
+    /// and the image is cropped to fill the tile, so a tall or wide image needs
+    /// its long side larger than the tile's.
     static func maxPixel(_ src: String, width: CGFloat) -> CGFloat {
         let box = CGSize(width: width, height: imageHeight)
         var points = max(box.width, box.height)
@@ -1464,90 +1474,303 @@ final class GalleryCard: NSCollectionViewItem {
 
     func configure(_ r: CollectionRow, meta text: String, width: CGFloat) {
         titleField.stringValue = r.displayTitle
+        titleField.textColor = r.title.isEmpty ? .tertiaryLabelColor : .labelColor
         meta.stringValue = text
-        src = r.firstImage
-        preview.stringValue = r.preview
-        skeleton.isHidden = true
         if let src = r.firstImage {
             // `maxPixel` reads the header (describe), which also starts a download of a blob another device added.
             let max = Self.maxPixel(src, width: width)
             if let cg = Attachments.cachedImage(src, maxPixel: max) {
-                image.layer?.contents = cg
-                if waitingFor == src, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                    // Over the skeleton, once, without moving anything.
-                    let fade = CABasicAnimation(keyPath: "opacity")
-                    fade.fromValue = 0
-                    fade.toValue = 1
-                    fade.duration = Attachments.fadeDuration
-                    image.layer?.add(fade, forKey: "fade")
-                    skeleton.isHidden = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Attachments.fadeDuration) { [weak self] in
-                        if self?.waitingFor == nil { self?.skeleton.isHidden = true }
-                    }
-                }
+                // Over the skeleton, once, without moving anything.
+                card?.show(image: cg, key: src, fading: waitingFor == src && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
                 waitingFor = nil
             } else {
-                image.layer?.contents = nil
-                skeleton.isHidden = false
+                card?.showSkeleton()
                 waitingFor = src
                 Attachments.request(src, maxPixel: max)
             }
         } else {
             waitingFor = nil
+            card?.show(page: r.displayTitle, preview: r.preview)
         }
-        image.isHidden = r.firstImage == nil
-        preview.isHidden = r.firstImage != nil
         view.setAccessibilityLabel(r.displayTitle)
         view.needsLayout = true
     }
 
     private func layoutCard(_ b: NSView) {
         let w = b.bounds.width
-        let top = Self.imageHeight
-        image.frame = CGRect(x: 0, y: b.bounds.height - top, width: w, height: top)
-        skeleton.frame = image.frame
-        preview.frame = CGRect(x: 12, y: b.bounds.height - top + 4, width: w - 24, height: top - 12)
-        titleField.frame = CGRect(x: 12, y: 30, width: w - 24, height: 18)
-        meta.frame = CGRect(x: 12, y: 12, width: w - 24, height: 15)
+        // The tile keeps its height; a card without the properties' line is that much shorter (the pane sizes it).
+        let label = b.bounds.height - Self.imageHeight
+        card?.tileFrame = CGRect(x: 0, y: label, width: w, height: Self.imageHeight)
+        titleField.frame = CGRect(x: 2, y: label - 26, width: w - 4, height: 18)
+        meta.frame = CGRect(x: 2, y: 3, width: w - 4, height: 15)
+        meta.isHidden = label < Self.labelHeight - 1
     }
 
-    override var isSelected: Bool { didSet { (view as? CardView)?.highlighted = isSelected } }
+    override var isSelected: Bool { didSet { card?.highlighted = isSelected } }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        card?.rest(animated: false)
+    }
 }
 
-/// A photo still loading in a card: the skeleton (`Skeleton`), static.
-final class SkeletonView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        Skeleton.draw(in: bounds, radius: 0, fill: NSColor.quaternarySystemFill.cgColor,
-                      glyph: NSColor.tertiaryLabelColor.withAlphaComponent(0.35).cgColor, in: ctx)
+/// What a tile draws when it isn't a photo: the page in small, or a photo's skeleton.
+nonisolated private final class TileContentLayer: CALayer {
+    enum Content { case none, page(title: String, preview: String), skeleton }
+    var content = Content.none { didSet { setNeedsDisplay() } }
+    var colors = PageTile.Colors(paper: .white, title: .black, text: CGColor(gray: 0.4, alpha: 1)) { didSet { setNeedsDisplay() } }
+    var skeletonFill = CGColor(gray: 0.5, alpha: 0.1), skeletonGlyph = CGColor(gray: 0.5, alpha: 0.3)
+
+    override func draw(in context: CGContext) {
+        switch content {
+        case .none: break
+        case .page(let title, let preview):
+            PageTile.draw(title: title, preview: preview, in: bounds, colors: colors, yDown: false, context: context)
+        case .skeleton:
+            Skeleton.draw(in: bounds, radius: 0, fill: skeletonFill, glyph: skeletonGlyph, in: context)
+        }
     }
 }
 
 private final class CardView: NSView {
     var layoutHandler: ((NSView) -> Void)?
     var highlighted = false { didSet { needsDisplay = true } }
+    /// Where the tile sits in the card (the labels are under it).
+    var tileFrame: CGRect = .zero { didSet { if tileFrame != oldValue { placeLayers() } } }
+
+    static let radius: CGFloat = 12
+    /// Casts the tile's shadow (the tile itself is clipped to its corners).
+    private let glow = CALayer()
+    private let tilt = CALayer()
+    private let clip = CALayer()
+    private let content = TileContentLayer()
+    private let image = CALayer()
+    private let shine = CAGradientLayer()
+    private let ring = CAShapeLayer()
+    private var tone: CGColor?
+    private var imageKey: String?
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
     override var wantsUpdateLayer: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.masksToBounds = true
-        layer?.borderWidth = 1
+        layer?.masksToBounds = false
+        glow.shadowOffset = CGSize(width: 0, height: -2)
+        glow.shadowRadius = 5
+        clip.cornerRadius = Self.radius
+        clip.cornerCurve = .continuous
+        clip.masksToBounds = true
+        image.contentsGravity = .resizeAspectFill
+        image.masksToBounds = true
+        // A soft highlight that follows the pointer over the tile.
+        shine.type = .radial
+        shine.colors = [CGColor(gray: 1, alpha: 0.26), CGColor(gray: 1, alpha: 0)]
+        shine.startPoint = CGPoint(x: 0.5, y: 0.5)
+        shine.endPoint = CGPoint(x: 1, y: 1)
+        shine.opacity = 0
+        ring.fillColor = nil
+        layer?.addSublayer(glow)
+        layer?.addSublayer(tilt)
+        tilt.addSublayer(clip)
+        clip.addSublayer(content)
+        clip.addSublayer(image)
+        clip.addSublayer(shine)
+        tilt.addSublayer(ring)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    // MARK: What the tile shows
+
+    func show(page title: String, preview: String) {
+        imageKey = nil
+        tone = nil
+        image.isHidden = true
+        image.contents = nil
+        content.content = .page(title: title, preview: preview)
+        needsDisplay = true
+    }
+
+    func showSkeleton() {
+        imageKey = nil
+        tone = nil
+        image.isHidden = true
+        image.contents = nil
+        content.content = .skeleton
+        needsDisplay = true
+    }
+
+    func show(image cg: CGImage, key: String, fading: Bool) {
+        image.isHidden = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        image.contents = cg
+        CATransaction.commit()
+        if fading {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = Attachments.fadeDuration
+            image.add(fade, forKey: "fade")
+        } else {
+            content.content = .none
+        }
+        guard imageKey != key else { return }
+        imageKey = key
+        tone = ImageTone.cached(key)
+        needsDisplay = true
+        if tone == nil {
+            ImageTone.tone(of: cg, key: key) { [weak self] color in
+                guard let self, self.imageKey == key else { return }
+                self.tone = color
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    // MARK: Layers
+
+    private func placeLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let local = CGRect(origin: .zero, size: tileFrame.size)
+        glow.frame = tileFrame
+        // Drawn in from the sides: the gallery clips at its own edges, and the first and last card of a row stand on them.
+        glow.shadowPath = CGPath(roundedRect: local.insetBy(dx: 6, dy: 2), cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        tilt.bounds = local
+        tilt.position = CGPoint(x: tileFrame.midX, y: tileFrame.midY)
+        clip.frame = local
+        content.frame = local
+        image.frame = local
+        shine.bounds = CGRect(x: 0, y: 0, width: local.width * 1.6, height: local.width * 1.6)
+        ring.frame = local
+        ring.path = CGPath(roundedRect: local.insetBy(dx: 0.5, dy: 0.5), cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        let scale = window?.backingScaleFactor ?? 2
+        content.contentsScale = scale
+        CATransaction.commit()
+        content.setNeedsDisplay()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        placeLayers()
+    }
+
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
-        layer?.borderColor = (highlighted ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            content.colors = PageTile.Colors(paper: (dark ? NSColor.controlBackgroundColor : NSColor.textBackgroundColor).cgColor,
+                                             title: NSColor.labelColor.cgColor, text: NSColor.secondaryLabelColor.cgColor)
+            content.skeletonFill = NSColor.quaternarySystemFill.cgColor
+            content.skeletonGlyph = NSColor.tertiaryLabelColor.withAlphaComponent(0.35).cgColor
+            // A photo's card glows its photo's color underneath; a page's casts a plain glow.
+            glow.shadowColor = tone ?? NSColor.black.cgColor
+            glow.shadowOpacity = restingShadowOpacity(dark: dark)
+            ring.strokeColor = (highlighted ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
+            ring.lineWidth = highlighted ? 2 : 1
+        }
+        CATransaction.commit()
+    }
+
+    private func restingShadowOpacity(dark: Bool) -> Float {
+        if tone != nil { return dark ? 0.5 : 0.42 }
+        return dark ? 0.5 : 0.12
     }
 
     override func layout() {
         super.layout()
         layoutHandler?(self)
+    }
+
+    // MARK: Under the pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { follow(event) }
+    override func mouseMoved(with event: NSEvent) { follow(event) }
+    override func mouseExited(with event: NSEvent) { rest(animated: true) }
+
+    /// The tile lifts and leans toward the pointer; its highlight sits under it.
+    private func follow(_ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard tileFrame.width > 1, tileFrame.insetBy(dx: -2, dy: -2).contains(p) else { return rest(animated: true) }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let x = (p.x - tileFrame.midX) / (tileFrame.width / 2), y = (p.y - tileFrame.midY) / (tileFrame.height / 2)
+        var transform = CATransform3DIdentity
+        if !reduce {
+            transform.m34 = -1 / 700
+            let lean = CGFloat.pi / 180 * 4
+            transform = CATransform3DRotate(transform, -y * lean, 1, 0, 0)
+            transform = CATransform3DRotate(transform, x * lean, 0, 1, 0)
+            transform = CATransform3DScale(transform, 1.03, 1.03, 1)
+        }
+        CATransaction.begin()
+        // The first move eases in; after that the tile keeps up with the pointer.
+        CATransaction.setAnimationDuration(hovering ? 0.08 : 0.22)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        tilt.removeAnimation(forKey: "rest")
+        tilt.transform = transform
+        shine.position = CGPoint(x: p.x - tileFrame.minX, y: p.y - tileFrame.minY)
+        shine.opacity = 1
+        glow.shadowRadius = 12
+        glow.shadowOffset = CGSize(width: -x * 3, height: -6 - y * 2)
+        CATransaction.commit()
+        hovering = true
+    }
+
+    /// Back down, on a spring.
+    func rest(animated: Bool) {
+        guard hovering || !animated else { return }
+        hovering = false
+        let from = tilt.presentation()?.transform ?? tilt.transform
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tilt.transform = CATransform3DIdentity
+        glow.shadowRadius = 5
+        glow.shadowOffset = CGSize(width: 0, height: -2)
+        CATransaction.commit()
+        shine.opacity = 0
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = from
+        spring.toValue = CATransform3DIdentity
+        spring.mass = 1
+        spring.stiffness = 260
+        spring.damping = 20
+        spring.duration = spring.settlingDuration
+        tilt.add(spring, forKey: "rest")
+    }
+
+    /// Screenshots (`-BitShow gallery:hover`): as with the pointer a third of the way in from the tile's top left.
+    func checkHover() {
+        guard let window else { return }
+        let p = convert(CGPoint(x: tileFrame.minX + tileFrame.width * 0.3, y: tileFrame.maxY - tileFrame.height * 0.3), to: nil)
+        if let event = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                          context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
+            follow(event)
+        }
+    }
+}
+
+extension MacCollectionPane {
+    /// Screenshots: the gallery's first card as under the pointer.
+    @_spi(Checks) public func checkHoverFirstCard() -> Bool {
+        guard let item = gallery.visibleItems().min(by: { ($0.view.frame.minY, $0.view.frame.minX) < ($1.view.frame.minY, $1.view.frame.minX) }),
+              let card = item.view as? CardView else { return false }
+        card.checkHover()
+        return true
     }
 }
 #endif

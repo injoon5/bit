@@ -54,10 +54,9 @@ extension Store {
             - [ ] An overdue one shows there too, with its date @\(day(-1))
             - [x] Done tasks stay where you wrote them
 
-            ## Quotes and callouts
+            ## Quotes
             > Simplicity is not the absence of clutter.
 
-            > [!tip] Slash commands
             > Type / at the start of a line for headings, tasks, tables, math, images, a divider or a collection view.
 
             ## Code
@@ -117,7 +116,6 @@ extension Store {
             # 한국어로 쓰기
             bit은 한글 입력을 그대로 받아들입니다. 맞춤법 검사기가 자주 틀리는 표현을 알려 줍니다. 예를 들어 몇일 뒤에 만나자고 했는데 금새 잊어버렸다. 밑줄이 그어진 말을 눌러 고칠 수 있습니다.
             검색은 띄어쓰기를 무시합니다. '할수있다'로 찾아도 할 수 있다가 나옵니다. 초성만 입력해도 됩니다(ㅎㄱ → 한국어).
-            > [!note] 원고지 매수
             > Aa를 누르면 글자 수와 단어 수를 볼 수 있습니다.
             ## 할 일
             - [ ] 결론 다시 쓰기 @\(day(1))
@@ -136,7 +134,7 @@ extension Store {
         let start = try await createPage(body: """
             # \(SampleDocuments.Titles.demoStart)
             A tour of bit. Each page shows a part of it; everything here is ordinary notes, so change or delete anything.
-            - \(PageLink.markdown(id: writing.id, title: "Writing in bit")): the everyday syntax, tasks, callouts, footnotes
+            - \(PageLink.markdown(id: writing.id, title: "Writing in bit")): the everyday syntax, tasks, quotes, footnotes
             - \(PageLink.markdown(id: tables.id, title: "Tables and math")): tables you edit like a spreadsheet, formulas
             - \(PageLink.markdown(id: shelf.id, title: "Reading log")): a collection, with properties, table / list / gallery, sort and filter
             - \(PageLink.markdown(id: winter.id, title: "Winter reading")): a collection shown inside a page

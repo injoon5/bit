@@ -39,7 +39,6 @@ struct RenderPage {
         /// Consecutive `>` lines.
         case quote(lines: Range<Int>)
         /// A quote whose first line is `[!kind] Title`, and the lines under it.
-        case callout(kind: String, title: [UInt16], lines: Range<Int>)
         /// A fenced block: its info string (`swift`, `bit-view …`) and lines;
         /// `closed` is false when the page ends inside it. `embed`: the
         /// collection it shows, when the editor reads it as an embed.
@@ -95,12 +94,7 @@ struct RenderPage {
             case .quote:
                 var k = n
                 while k < lines.count, lines[k].style.block == .quote { k += 1 }
-                let first = String(decoding: units[(lines[n].start + lines[n].style.contentStart)..<lines[n].end], as: UTF16.self)
-                if let (kind, title) = Dialect.callout(first) {
-                    out.append(.callout(kind: kind, title: Array(title.utf16), lines: (n + 1)..<k))
-                } else {
-                    out.append(.quote(lines: n..<k))
-                }
+                out.append(.quote(lines: n..<k))
                 n = k
             case .image:
                 var k = n

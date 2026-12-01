@@ -28,6 +28,9 @@ public struct BitTextViewCallbacks {
     /// A heading link was clicked or tapped (M7-1): the page id and the heading's
     /// text as the link names it. Without it, heading links open through `openPage`.
     public var openHeading: ((_ pageId: String, _ heading: String) -> Void)?
+    /// Copy Link on a page link: the markdown link to write for that page (and heading).
+    /// Without it, the link's own source is copied.
+    public var pageLink: ((_ pageId: String, _ heading: String?) -> String?)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
     /// An inline `#tag` was clicked or tapped (the tag, without `#`): its search (M6-6).

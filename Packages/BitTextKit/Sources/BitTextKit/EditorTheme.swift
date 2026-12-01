@@ -67,9 +67,14 @@ public struct EditorTheme: Sendable, Equatable {
             case 1: return (bodySize * 1.6).rounded()
             case 2: return (bodySize * 1.32).rounded()
             case 3: return (bodySize * 1.13).rounded()
-            default: return bodySize
+            // Levels 4 to 6 step down too (they were one line: the body size, semibold).
+            case 4: return bodySize
+            case 5: return (bodySize * 0.94).rounded()
+            default: return (bodySize * 0.88).rounded()
             }
-        case .code, .codeFence, .math, .mathFence, .mathLine: return (bodySize * 0.88).rounded()
+        // A fence is the block's padding (and its language, as a small label): set smaller than the code.
+        case .codeFence: return (bodySize * 0.76).rounded()
+        case .code, .math, .mathFence, .mathLine: return (bodySize * 0.88).rounded()
         default: return bodySize
         }
     }
@@ -109,8 +114,10 @@ nonisolated public enum EditorMetrics {
     static let codeInset: CGFloat = 12
 
     /// How far left of the column a hanging heading marker may draw. Covers
-    /// `EditorTheme.hangMargin` (44 on the Mac).
-    static let hangReach: CGFloat = 64
+    /// `EditorTheme.hangMargin` (44 on the Mac) and the widest marker there is: `######` at the
+    /// body size is 60 pt and its gap 6 (at 64 its first `#` was cut by 1.5 pt, which the
+    /// decoration check found).
+    static let hangReach: CGFloat = 84
 
     /// A `bit-view` embed (M4): the room above and below its view inside the
     /// reserved line, the least height of the view, and the reserved height
@@ -132,33 +139,79 @@ nonisolated public enum EditorMetrics {
     static func captionSize(bodySize: CGFloat) -> CGFloat { (bodySize * 0.8).rounded() }
     static func captionLineHeight(bodySize: CGFloat) -> CGFloat { (captionSize(bodySize: bodySize) * 1.4).rounded() }
 
-    /// The least width of a block marker's slot at a font size: the text after
-    /// the marker starts this far in.
-    public static func bulletSlot(size: CGFloat) -> CGFloat { (size * 1.25).rounded() }
+    // MARK: List marks: one text edge
+
+    /// How far in the text of a list item starts, for a bullet, a number and a task alike, so
+    /// a mixed list has one left edge. A nested item adds the same again.
+    public static func listIndent(size: CGFloat) -> CGFloat { (size * 1.75).rounded() }
+    /// The room between a bullet or a checkbox and the text after it.
+    public static func listGap(size: CGFloat) -> CGFloat { (size * 0.5).rounded() }
+    /// The slot of a bullet's marker (`- `): the text after it starts this far in.
+    public static func bulletSlot(size: CGFloat) -> CGFloat { listIndent(size: size) }
+    /// A quote's indent, for each `>` of its depth.
     static func quoteSlot(size: CGFloat) -> CGFloat { (size * 1.0).rounded() }
-    static func taskSlot(size: CGFloat) -> CGFloat { (size * 1.7).rounded() }
-    static func orderedSlot(size: CGFloat) -> CGFloat { (size * 1.6).rounded() }
+    /// The size a task's marker (`- [ ] `) is set at, so it fits the slot whether it shows or not.
+    static func taskMarkerSize(size: CGFloat) -> CGFloat { (size * 0.72).rounded() }
 
-    /// A bullet: a dot this far into its slot, on the middle of the cap height.
-    public static func bulletCenterX(size: CGFloat) -> CGFloat { size * 0.3 }
+    /// A bullet: a dot that ends `listGap` before the text.
+    public static func bulletCenterX(size: CGFloat) -> CGFloat { listIndent(size: size) - listGap(size: size) - bulletRadius(size: size) }
     public static func bulletRadius(size: CGFloat) -> CGFloat { max(2.2, size * 0.15) }
+    /// Where marks sit on their line: this far above the baseline. Between the middle of the
+    /// Latin cap height (0.35 em) and of a Hangul syllable (0.39 em), so a box sits level beside both.
+    public static func markCenter(size: CGFloat) -> CGFloat { size * 0.37 }
 
-    /// A task's checkbox, drawn at the start of its slot (`x`), on the middle of the cap height.
+    /// A task's checkbox: its right edge `listGap` before the text (`x`: where the marker's slot starts).
     public static func taskBoxSide(size: CGFloat) -> CGFloat { (size * 0.95).rounded() }
     static func taskBox(x: CGFloat, centerY: CGFloat, size: CGFloat) -> CGRect {
         let side = taskBoxSide(size: size)
-        return CGRect(x: x + 1, y: centerY - side / 2, width: side, height: side)
+        return CGRect(x: x + listIndent(size: size) - listGap(size: size) - side, y: centerY - side / 2, width: side, height: side)
     }
 
-    /// The Mac's click target over the checkbox: the marker's first characters
-    /// (`- [`), not the gap before the text, where a click places the caret.
-    static let taskClickCharacters = 3
+    // MARK: Chips, quotes, code
+
+    /// The room a chip (a date, inline code) keeps on each side of its text, inside its fill.
+    static let chipPad: CGFloat = 5
+    /// False only in `-BitShow overlaps:before`: chips draw their padding without reserving it in
+    /// the line, as they did before, so the check can be seen to catch it.
+    @_spi(Checks) public nonisolated(unsafe) static var reservesChipRoom = true
+    /// False only in `-BitShow overlaps:before`: pills are padded from their glyphs' advances, as
+    /// they were, not from their ink, so the check can be seen to catch the uneven room.
+    @_spi(Checks) public nonisolated(unsafe) static var pillsFollowInk = true
+    /// False only in `-BitShow overlaps:before`: a highlight or a pill takes its height and its
+    /// baseline from the run it starts on, as it did, so the check can be seen to catch marks
+    /// that stand at different heights on one line.
+    @_spi(Checks) public nonisolated(unsafe) static var marksFollowLine = true
+    /// A pill (inline code, a date, a tag's or a link's chip): how far it reaches above the
+    /// line's baseline and below it, from the size of the line's own type. One height for every
+    /// pill on a line, whatever its own font; its middle is between the middle of an x and of a capital.
+    static func pillRise(size: CGFloat) -> CGFloat { (size * 0.86 * 2).rounded() / 2 }
+    static func pillDrop(size: CGFloat) -> CGFloat { (size * 0.27 * 2).rounded() / 2 }
+    static let chipRadius: CGFloat = 5
+    /// The quote bar.
+    static let quoteBarWidth: CGFloat = 3
+    /// How far a quote bar's end stands in from the top and bottom of its first and last line.
+    static let quoteBarInset: CGFloat = 3
+    /// The corners of a code block.
+    static let blockRadius: CGFloat = 8
+    /// A web link's arrow: its size over the text's, and the gap between the text and it.
+    static func linkArrowSize(size: CGFloat) -> CGFloat { (size * 0.62).rounded() }
+    static func linkArrowGap(size: CGFloat) -> CGFloat { max(1, (size * 0.1).rounded()) }
+    /// The room after the arrow, before what follows the link.
+    static let linkArrowTail: CGFloat = 1.5
+    /// A highlight's stroke reaches up to this far past the ink of its text, the same at both
+    /// ends. No room is reserved for it: the words stand as they would without the highlight,
+    /// and the reach is less where a glyph stands closer than this (`drawHighlights`).
+    static let highlightBleed: CGFloat = 2
+
+    /// The Mac's click target over the checkbox: the marker's characters up to its
+    /// bracket (`- [ ]`), not the gap before the text, where a click places the caret.
+    static let taskClickCharacters = 5
 
     /// The iPhone's tap target around the checkbox, from the rect of the
     /// marker's slot: the box at its start plus some slop, not the gap before
     /// the text, where a tap places the caret.
-    static func taskTapRect(slot: CGRect) -> CGRect {
-        let side = (slot.height * 0.7).rounded()
-        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: side + 12, height: slot.height + 12)
+    static func taskTapRect(slot: CGRect, size: CGFloat) -> CGRect {
+        let box = taskBox(x: slot.minX, centerY: slot.midY, size: size)
+        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: box.maxX - slot.minX + 10, height: slot.height + 12)
     }
 }

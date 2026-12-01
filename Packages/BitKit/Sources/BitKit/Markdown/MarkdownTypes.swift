@@ -79,6 +79,12 @@ public struct InlineStyle: OptionSet, Sendable, Hashable {
     public static let embed = InlineStyle(rawValue: 1 << 6)
     /// `$…$`: the run is the LaTeX between the dollars (payload: the LaTeX).
     public static let math = InlineStyle(rawValue: 1 << 7)
+    /// `[text](https://…)`: the run is the text (payload: the URL). A link out of bit, unlike `.link`.
+    public static let url = InlineStyle(rawValue: 1 << 8)
+    /// `==text==`.
+    public static let highlight = InlineStyle(rawValue: 1 << 9)
+    /// `~~text~~`.
+    public static let strike = InlineStyle(rawValue: 1 << 10)
 
     /// Runs whose text isn't prose: code, math, a date, a page link.
     public static let notProse: InlineStyle = [.code, .math, .date, .link]
@@ -142,6 +148,8 @@ public struct LineStyle: Sendable, Hashable {
     /// A line directly after an image line that is wholly emphasized (`*A caption*`, M7-3):
     /// that image's (or gallery's) caption. The block stays `.paragraph`.
     public var isCaption = false
+    /// A `.quote` line's depth: 1 for `> text`, 2 for `> > text` (a quote in a quote). 0 on other lines.
+    public var quoteDepth = 0
 
     public init(block: BlockKind, isTitle: Bool = false, contentStart: Int = 0,
                 runs: [StyleRun] = [], markers: [HiddenMarker] = []) {

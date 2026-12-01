@@ -30,6 +30,7 @@ extension BitTextView {
     func updateHover(_ event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         updateImageHandle(at: p)
+        updateWebLinkHover(at: p)
         guard let onHoverLink else { return }
         let link = hoveredLink(at: p)
         if link != lastHoveredLink {
@@ -41,10 +42,54 @@ extension BitTextView {
     /// The pointer left the text: no handle, no link.
     func endHover() {
         if !(imageHandle?.isDragging ?? false) { imageHandle?.isHidden = true }
+        clearWebLinkHover()
         if lastHoveredLink != nil {
             lastHoveredLink = nil
             onHoverLink?(nil)
         }
+    }
+
+    /// A web link under the pointer answers: its underline at the full accent (a rendering
+    /// attribute: the text and its layout are untouched) and its arrow a point up and out.
+    private func updateWebLinkHover(at p: NSPoint) {
+        var range: NSRange?
+        let index = characterIndexForInsertion(at: p)
+        if index != NSNotFound, let found = webLinkRange(at: index), let rect = rect(for: found), rect.insetBy(dx: -1, dy: -2).contains(p) {
+            range = found
+        }
+        guard range != hoveredWebLink else { return }
+        clearWebLinkHover()
+        guard let range, let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(cm.documentRange.location, offsetBy: range.location),
+              let end = cm.location(start, offsetBy: range.length), let textRange = NSTextRange(location: start, end: end) else { return }
+        hoveredWebLink = range
+        tlm.addRenderingAttribute(.underlineColor, value: NSColor.controlAccentColor, for: textRange)
+        setActiveLink(range, pressed: false)
+    }
+
+    /// The first web link of the page as if the pointer were on it (checks and screenshots).
+    @_spi(Checks) public func checkHoverFirstWebLink() -> Bool {
+        var found: NSRange?
+        engine.storage.enumerateAttribute(.bitURL, in: NSRange(location: 0, length: engine.storage.length)) { value, range, stop in
+            if value != nil { found = range; stop.pointee = true }
+        }
+        guard let found, let rect = rect(for: found) else { return false }
+        updateWebLinkHover(at: NSPoint(x: rect.minX + 4, y: rect.midY))
+        return hoveredWebLink != nil
+    }
+
+    func clearWebLinkHover() {
+        guard let range = hoveredWebLink else { return }
+        hoveredWebLink = nil
+        if let tlm = textLayoutManager, let cm = tlm.textContentManager {
+            let length = engine.storage.length
+            let location = min(range.location, length), count = min(range.length, length - location)
+            if let start = cm.location(cm.documentRange.location, offsetBy: location), let end = cm.location(start, offsetBy: count),
+               let textRange = NSTextRange(location: start, end: end) {
+                tlm.removeRenderingAttribute(.underlineColor, for: textRange)
+            }
+        }
+        setActiveLink(nil, pressed: false)
     }
 
     private func hoveredLink(at p: NSPoint) -> HoveredLink? {

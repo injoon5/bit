@@ -4,7 +4,7 @@ import Foundation
 /// completion UI as `[[` and `@`. Every command is a plain markdown edit, so
 /// storage stays the text you'd have typed.
 public enum SlashCommand: String, Sendable, CaseIterable {
-    case table, task, heading, subheading, bullet, numbered, quote, callout, code, math, inlineMath, date, image, collection, divider, link
+    case table, task, heading, subheading, bullet, numbered, quote, code, math, inlineMath, date, image, collection, divider, link
 
     public var title: String {
         switch self {
@@ -15,7 +15,6 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .bullet: "Bulleted List"
         case .numbered: "Numbered List"
         case .quote: "Quote"
-        case .callout: "Callout"
         case .code: "Code Block"
         case .math: "Math Block"
         case .inlineMath: "Inline Math"
@@ -37,7 +36,6 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .bullet: "list.bullet"
         case .numbered: "list.number"
         case .quote: "text.quote"
-        case .callout: "exclamationmark.bubble"
         case .code: "chevron.left.forwardslash.chevron.right"
         case .math: "function"
         case .inlineMath: "x.squareroot"
@@ -59,7 +57,6 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .bullet: "-"
         case .numbered: "1."
         case .quote: ">"
-        case .callout: "> [!note]"
         case .code: "```"
         case .math: "$$"
         case .inlineMath: "$x$"
@@ -81,7 +78,6 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .bullet: ["list", "ul", "목록"]
         case .numbered: ["ol", "번호"]
         case .quote: ["blockquote", "인용"]
-        case .callout: ["note", "admonition", "알림"]
         case .code: ["pre", "코드"]
         case .math: ["equation", "latex", "tex", "수식"]
         case .inlineMath: ["equation", "수식"]
@@ -176,9 +172,6 @@ extension EditCommands {
         case .bullet: return line.style.isTitle ? nil : prefix("- ")
         case .numbered: return line.style.isTitle ? nil : prefix("1. ")
         case .quote: return line.style.isTitle ? nil : prefix("> ")
-        case .callout:
-            if line.style.isTitle { return nil }
-            return isEmpty ? prefix("> [!note] ") : block("> [!note] ", caretAt: 10)
         case .table:
             let t = "| Column | Column |\n| --- | --- |\n|  |  |"
             return block(t, caretAt: 2)

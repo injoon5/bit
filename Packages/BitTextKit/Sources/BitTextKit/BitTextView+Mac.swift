@@ -33,6 +33,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
     var lastHoveredLink: HoveredLink?
+    /// The web link under the pointer: its underline comes up to the full accent and its arrow leans out.
+    var hoveredWebLink: NSRange?
     /// The corner handle over a hovered image, the image pan and its drag (M7-3, M7-4).
     var imageHandle: ImageResizeHandle?
     var imagePan: NSPanGestureRecognizer?
@@ -155,6 +157,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Checks send clicks in-process, where there is no current event: this makes a
     /// selection change count as a click's (no "keep the caret on screen" pass after it).
     @_spi(Checks) public var checkActsAsMouse = false
+    /// The characters `setSpellingState` marked and hasn't cleared (`checkSpellingMarks`).
+    var checkSpellingMarked = IndexSet()
 
     @_spi(Checks) public var layoutReport: LayoutReport {
         var r = LayoutReport(frameHeight: frame.height, visibleMaxY: visibleRect.maxY, usageMaxY: 0, viewportEnd: 0,
@@ -316,6 +320,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func didChangeText() {
+        clearWebLinkHover()
         super.didChangeText()
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
@@ -719,12 +724,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     private var attachmentClick: NSClickGestureRecognizer?
 
-    /// A click on an image or a file chip opens it (Quick Look). A recognizer
-    /// that begins only over an attachment, not a `mouseDown` override (that
+    /// A click on an image or a file chip opens it (Quick Look), and a click on a link, a date
+    /// or a tag opens that. A recognizer
+    /// that begins only over one of them, not a `mouseDown` override (that
     /// would put all of NSTextView's 27 selection gestures in compatibility mode).
     private func installAttachmentClicks() {
         let click = NSClickGestureRecognizer(target: self, action: #selector(attachmentClicked(_:)))
         click.delegate = self
+        // A press that turns into a drag is the text's: it selects, from where the press was.
+        click.delaysPrimaryMouseButtonEvents = true
         addGestureRecognizer(click)
         attachmentClick = click
     }
@@ -732,17 +740,36 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     public func gestureRecognizerShouldBegin(_ g: NSGestureRecognizer) -> Bool {
         if g === imagePan { return imagePanShouldBegin(g) }
         guard g === attachmentClick else { return true }
-        return attachment(at: g.location(in: self)) != nil
+        let p = g.location(in: self)
+        return attachment(at: p) != nil || clickableLink(at: p) != nil
     }
 
     /// The image pan looks only at presses on an image, so every other click reaches the text at once.
+    /// The click that opens looks only at plain clicks on an attachment or a link: with ⌥, ⇧ or ⌃
+    /// held the click is the text's (⌥-click puts the caret in a link, to edit it).
     public func gestureRecognizer(_ g: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        if g === attachmentClick {
+            guard event.modifierFlags.intersection([.option, .shift, .control]).isEmpty else { return false }
+            let p = convert(event.locationInWindow, from: nil)
+            return attachment(at: p) != nil || clickableLink(at: p) != nil
+        }
         guard g === imagePan else { return true }
         return isEditable && imageHit(at: convert(event.locationInWindow, from: nil)) != nil
     }
 
-    @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) {
-        if let src = attachment(at: g.location(in: self)) { open(.attachment(src)) }
+    @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) { openClick(at: g.location(in: self)) }
+
+    private func openClick(at p: NSPoint) {
+        if let src = attachment(at: p) { open(.attachment(src)) } else if let hit = clickableLink(at: p) { open(hit.target) }
+    }
+
+    /// The link, date or tag a click at `p` opens: anywhere on its text, the full height of its
+    /// lines. Not one whose source shows: the caret is on it, it is being edited, and a click
+    /// in it moves the caret.
+    func clickableLink(at p: NSPoint) -> LinkHit? {
+        let index = characterIndexForInsertion(at: p)
+        guard index != NSNotFound, let hit = linkHit(at: p, insertion: index), !showsSource(hit) else { return nil }
+        return hit
     }
 
     // MARK: - Cursors (PLAN §20.6)
@@ -773,25 +800,82 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         updateHover(event)
         if let c = overlayCursor(event) { c.set(); return }
         super.mouseMoved(with: event)
-        // An image or a file chip opens on click: the pointing hand, not the I-beam.
-        if !engine.attachmentRuns.isEmpty, attachment(at: convert(event.locationInWindow, from: nil)) != nil {
-            NSCursor.pointingHand.set()
-        }
+        setOpeningCursor(event)
     }
 
     override public func cursorUpdate(with event: NSEvent) {
         if let c = overlayCursor(event) { c.set(); return }
         super.cursorUpdate(with: event)
+        setOpeningCursor(event)
+    }
+
+    /// ⌥ went down or up over a link: the pointer follows (the I-beam with ⌥: that click edits).
+    override public func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window, window.isKeyWindow else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard visibleRect.contains(p), overlayCursor(event) == nil, clickableLink(at: p) != nil else { return }
+        (event.modifierFlags.contains(.option) ? NSCursor.iBeam : NSCursor.pointingHand).set()
+    }
+
+    /// What opens on a click shows the pointing hand, not the I-beam: an image or a file chip,
+    /// and a link, a date or a tag anywhere on its text, over the full height of its lines
+    /// (AppKit's own link cursor covers only the lower part of the glyphs). With ⌥ held a click
+    /// edits, and the I-beam says so.
+    private func setOpeningCursor(_ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if !engine.attachmentRuns.isEmpty, attachment(at: p) != nil { return NSCursor.pointingHand.set() }
+        guard clickableLink(at: p) != nil else { return }
+        (event.modifierFlags.contains(.option) ? NSCursor.iBeam : NSCursor.pointingHand).set()
     }
 
     // MARK: - Links, dates, checkboxes
 
+    /// AppKit's own link click (a plain click on a link opens through `attachmentClicked`
+    /// first; this is what is left: a click with a modifier, or on a link whose source shows).
+    /// ⌥-click, and a click in a link being edited, put the caret where the click was.
     override public func clicked(onLink link: Any, at charIndex: Int) {
-        guard let url = link as? URL, EditorLinkURL.isEditorLink(url) else { return super.clicked(onLink: link, at: charIndex) }
-        if let target = engine.target(at: charIndex) { open(target) }
+        let event = NSApp.currentEvent
+        let p = event.map { convert($0.locationInWindow, from: nil) }
+        if let p, let hit = linkHit(at: p, insertion: characterIndexForInsertion(at: p)),
+           event?.modifierFlags.contains(.option) == true || showsSource(hit) {
+            let at = characterIndexForInsertion(at: p)
+            return setSelectedRange(NSRange(location: at == NSNotFound ? charIndex : at, length: 0))
+        }
+        if let target = engine.target(at: charIndex) { open(target) } else { super.clicked(onLink: link, at: charIndex) }
     }
 
     // MARK: - Spelling
+
+    /// Every spelling and grammar mark AppKit shows is set through here, whoever asked for it
+    /// (the checker's results, a recheck after an edit, ours). None lands on text that isn't
+    /// prose: an image's line, an embed's, a hidden marker. Their text is 0.01 pt wide, so a
+    /// mark on it showed as one stray dot at the left edge under the block.
+    public override func setSpellingState(_ value: Int, range charRange: NSRange) {
+        if value != 0, charRange.length > 0, !engine.isProse(charRange) { return }
+        if charRange.length > 0, NSMaxRange(charRange) <= engine.storage.length {
+            if value != 0 { checkSpellingMarked.insert(integersIn: charRange.location..<NSMaxRange(charRange)) }
+            else { checkSpellingMarked.remove(integersIn: charRange.location..<NSMaxRange(charRange)) }
+        }
+        super.setSpellingState(value, range: charRange)
+    }
+
+    /// The characters under a spelling or grammar mark, as the view shows them (checks): the
+    /// marks AppKit keeps on the layout (its rendering attributes), and, where it keeps none
+    /// there, the ones that went through `setSpellingState`.
+    @_spi(Checks) public var checkSpellingMarks: IndexSet {
+        var marked = IndexSet()
+        if let tlm = textLayoutManager {
+            tlm.enumerateRenderingAttributes(from: tlm.documentRange.location, reverse: false) { tlm, attributes, range in
+                if let state = attributes[.spellingState] as? Int, state != 0 {
+                    let a = tlm.offset(from: tlm.documentRange.location, to: range.location), b = tlm.offset(from: tlm.documentRange.location, to: range.endLocation)
+                    if b > a { marked.insert(integersIn: a..<b) }
+                }
+                return true
+            }
+        }
+        return marked.isEmpty ? checkSpellingMarked : marked
+    }
 
     /// No spelling marks on what markdown hides or never shows as prose
     /// (`EditorEngine.isProse`). Plus bit's own Korean checks (M3-1): 몇일 →
@@ -854,7 +938,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if let images = imageMenu(at: convert(event.locationInWindow, from: nil)) { return images }
         let menu = super.menu(for: event)
         if let menu {
+            let linked = addLinkItems(to: menu, at: convert(event.locationInWindow, from: nil))
             addFormatSubmenu(to: menu)
+            // (The link's items stay first.)
+            if linked > 0 { for item in menu.items.prefix(linked + 1).reversed() { menu.removeItem(item); menu.insertItem(item, at: 0) } }
             // The owner's own commands first (a journal day: Open Page).
             let own = callbacks.contextItems?() ?? []
             if !own.isEmpty {
@@ -896,6 +983,112 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         items += [ignore, learn, .separator()]
         for (n, item) in items.enumerated() { menu.insertItem(item, at: n) }
         return menu
+    }
+
+    /// Right-click on a page link or a web link: Open Link, Edit Link (the caret goes into it and
+    /// its source shows) and Copy Link, first in the menu. AppKit's own link items, which lead
+    /// its menu (Open With, Copy Link: they act on the `.link` value, which for a page link is
+    /// bit's own stand-in URL), go. Returns how many items it put in (0: no link there).
+    @discardableResult
+    private func addLinkItems(to menu: NSMenu, at p: NSPoint) -> Int {
+        let index = characterIndexForInsertion(at: p)
+        guard index != NSNotFound, let hit = linkHit(at: p, insertion: index), hit.isLink else { return 0 }
+        func isSystemLink(_ item: NSMenuItem) -> Bool {
+            guard let action = item.action.map(NSStringFromSelector) else { return false }
+            return action == "openLink:" || action == "copyLink:" || action.contains("LinkFromMenu")
+        }
+        if let end = menu.items.lastIndex(where: isSystemLink),
+           menu.items[...end].allSatisfy({ isSystemLink($0) || $0.isSeparatorItem || $0.hasSubmenu }) {
+            // The whole leading section (its submenu, Open With, lists apps for the URL).
+            for _ in 0...end { menu.removeItem(at: 0) }
+        } else {
+            for item in menu.items where isSystemLink(item) { menu.removeItem(item) }
+        }
+        while menu.items.first?.isSeparatorItem == true { menu.removeItem(at: 0) }
+        let items = [("Open Link", #selector(openLinkFromMenu(_:))), ("Edit Link", #selector(editLinkFromMenu(_:))),
+                     ("Copy Link", #selector(copyLinkFromMenu(_:)))].map { title, action in
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = LinkMenuTarget(hit)
+            return item
+        }
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+        for item in items.reversed() { menu.insertItem(item, at: 0) }
+        return items.count
+    }
+
+    final class LinkMenuTarget: NSObject {
+        let hit: LinkHit
+        init(_ hit: LinkHit) { self.hit = hit }
+    }
+
+    @objc private func openLinkFromMenu(_ sender: NSMenuItem) {
+        if let hit = (sender.representedObject as? LinkMenuTarget)?.hit { open(hit.target) }
+    }
+
+    @objc private func editLinkFromMenu(_ sender: NSMenuItem) {
+        guard let hit = (sender.representedObject as? LinkMenuTarget)?.hit else { return }
+        window?.makeFirstResponder(self)
+        editLink(hit)
+    }
+
+    @objc private func copyLinkFromMenu(_ sender: NSMenuItem) {
+        guard let hit = (sender.representedObject as? LinkMenuTarget)?.hit, let text = linkText(hit) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// A press, its moves and its release (`events`), taken as the window and the click
+    /// recognizer take them (checks). A check's window is in the background, where a first
+    /// click through `NSWindow.sendEvent` would bring it forward over the person's work, and a
+    /// recognizer can't be fed events from outside the window's dispatch. So the recognizer's
+    /// part is stood in for: its delegate is asked whether it attempts the press (the real
+    /// question, with the real event); a press it attempts that ends without a move is a
+    /// click, and opens what the recognizer's action opens; a press it doesn't attempt, or one
+    /// that moves (the recognizer fails), goes to the text, with the rest of the events waiting
+    /// in the app's queue as a real mouse's do. Returns who took it.
+    @_spi(Checks) public func checkPress(_ events: [NSEvent]) -> String {
+        guard let down = events.first, let click = attachmentClick else { return "nothing" }
+        let rest = Array(events.dropFirst())
+        let p = convert(down.locationInWindow, from: nil)
+        if gestureRecognizer(click, shouldAttemptToRecognizeWith: down), !rest.contains(where: { $0.type == .leftMouseDragged }) {
+            openClick(at: p)
+            return "the click recognizer"
+        }
+        guard !rest.isEmpty else { return "nothing" }
+        for event in rest { NSApp.postEvent(event, atStart: false) }
+        checkActsAsMouse = true
+        mouseDown(with: down)
+        checkActsAsMouse = false
+        return "the text"
+    }
+
+    /// The titles of the right-click menu at `p` (checks).
+    @_spi(Checks) public func checkMenuTitles(at p: NSPoint) -> [String] {
+        guard let window, let event = NSEvent.mouseEvent(with: .rightMouseDown, location: convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return [] }
+        return (menu(for: event)?.items ?? []).map { $0.isSeparatorItem ? "-" : $0.title + ($0.target === self ? "" : " [\($0.action.map(NSStringFromSelector) ?? "")]") }
+    }
+
+    /// The menu's Edit Link at `p`, as chosen (checks). False when there is no link there.
+    @_spi(Checks) public func checkEditLink(at p: NSPoint) -> Bool {
+        let index = characterIndexForInsertion(at: p)
+        guard index != NSNotFound, let hit = linkHit(at: p, insertion: index), hit.isLink else { return false }
+        editLink(hit)
+        return true
+    }
+
+    /// The first link of the page whose text has `needle`: the rects of its lines (checks).
+    @_spi(Checks) public func checkLinkRects(containing needle: String) -> [CGRect] {
+        let string = engine.storage.string as NSString
+        let found = string.range(of: needle)
+        guard found.location != NSNotFound else { return [] }
+        let paragraph = string.paragraphRange(for: found)
+        var range = NSRange()
+        for key in [NSAttributedString.Key.bitLink, .bitURL] where engine.storage.attribute(key, at: found.location, longestEffectiveRange: &range, in: paragraph) != nil {
+            return lineRects(for: range)
+        }
+        return []
     }
 
     final class KoreanFix: NSObject {

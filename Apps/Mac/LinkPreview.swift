@@ -136,9 +136,66 @@ final class PagePreviewViewController: NSViewController {
         let root = HoverExitView(frame: NSRect(origin: .zero, size: size))
         root.onExit = { [weak self] in self?.onExit?() }
         scroll.autoresizingMask = [.width, .height]
-        root.addSubview(scroll)
+        // More page than the popover holds: its last lines blur and fade out, not a hard cut.
+        if height > Self.maxHeight + 1 {
+            let soft = SoftBottomView(frame: root.bounds)
+            soft.autoresizingMask = [.width, .height]
+            soft.addSubview(scroll)
+            soft.follow(scroll)
+            root.addSubview(soft)
+        } else {
+            root.addSubview(scroll)
+        }
         view = root
         preferredContentSize = size
+    }
+}
+
+/// Holds the preview's text where it is cut off: a progressive blur and a fade over its bottom
+/// (`BottomBlur`), gone once the text is scrolled to its end.
+private final class SoftBottomView: NSView {
+    private weak var scroll: NSScrollView?
+    private var soft = false
+    private var laidOut = CGSize.zero
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func follow(_ scroll: NSScrollView) {
+        self.scroll = scroll
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    }
+
+    @objc private func scrolled() { update() }
+
+    override func layout() {
+        super.layout()
+        update()
+    }
+
+    private func update() {
+        guard let layer, let scroll, let document = scroll.documentView else { return }
+        // Text left under the bottom edge.
+        let more = document.frame.height - scroll.contentView.bounds.maxY > 1 || document.frame.height <= scroll.contentView.bounds.height + 1
+        guard more != soft || laidOut != bounds.size else { return }
+        soft = more
+        laidOut = bounds.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if more {
+            layer.filters = BottomBlur.filter(height: bounds.height, scale: window?.backingScaleFactor ?? 2, opaque: false).map { [$0] }
+            layer.mask = BottomBlur.fadeMask(bounds: bounds, bottomIsZero: true)
+        } else {
+            layer.filters = nil
+            layer.mask = nil
+        }
+        CATransaction.commit()
     }
 }
 

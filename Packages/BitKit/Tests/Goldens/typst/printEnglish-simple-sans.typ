@@ -6,7 +6,7 @@ Most of my notes apps wanted me to build a system before I could write a sentenc
 
 Good tools are #strong[quiet]. They show up when you need them and #emph[disappear] the rest of the time. 좋은 도구는 조용하다. Mixed lines like this one should keep #strong[one baseline] — 한글과 English가 섞여도.
 
-#bit-callout("note", title: [Rule of thumb])[If a feature needs a tutorial, it probably belongs in a different app.]
+#bit-quote[#strong[Rule of thumb.] If a feature needs a tutorial, it probably belongs in a different app.]
 
 = What I kept from each app
 

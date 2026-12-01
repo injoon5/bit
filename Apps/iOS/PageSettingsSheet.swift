@@ -96,28 +96,13 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         shareLabel.font = .preferredFont(forTextStyle: .body)
         let modeRow = row([shareLabel, UIView(), share])
 
-        linkLabel.font = .preferredFont(forTextStyle: .callout)
-        linkLabel.textColor = .secondaryLabel
-        linkLabel.lineBreakMode = .byTruncatingMiddle
-        // The link gives way (truncates in the middle); the copy button never leaves the card.
-        linkLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let copy = UIButton(configuration: .plain(), primaryAction: UIAction { [weak self] _ in
+        // The link is the control: tap it to copy (`LinkCapsule`).
+        capsule.onCopy = { [weak self] in
             guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
             UIPasteboard.general.url = ShareService.url(slug)
-            self.copied()
-        })
-        copy.configuration?.image = UIImage(systemName: "square.on.square")   // doc.on.doc's folded corner read as a dent
-        // Same size as the pop-up's chevron column, on the card's 16 pt edge.
-        copy.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .regular)
-        copy.configuration?.baseForegroundColor = .tintColor
-        copy.configuration?.contentInsets = .zero
-        copy.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        copy.setContentCompressionResistancePriority(.required, for: .horizontal)
-        copy.accessibilityLabel = "Copy Share Link"
-        copy.setContentHuggingPriority(.required, for: .horizontal)
-        copyButton = copy
-        let linkLine = row([linkLabel, copy])
-        linkLine.spacing = 12
+        }
+        let linkLine = row([capsule])
+        linkLine.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 8, trailing: 12)
 
         func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> UIButton {
             var c = UIButton.Configuration.plain()
@@ -236,15 +221,6 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         return wrap
     }
 
-    /// Copy: the icon turns into a check for a moment.
-    private func copied() {
-        Haptics.success()
-        copyButton?.configuration?.image = UIImage(systemName: "checkmark")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.copyButton?.configuration?.image = UIImage(systemName: "square.on.square")
-        }
-    }
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let height = content.frame.maxY + 12
@@ -256,17 +232,23 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
     // MARK: - Share
 
-    private let linkLabel = UILabel()
+    private let capsule = LinkCapsule()
     private let linkSection = UIStackView()
     private let caption = UILabel()
     private let captionWrap = UIView()
     private var updateButton: UIButton?
-    private var copyButton: UIButton?
+
+    /// Screenshots (`-BitShow copylink`): the link row as for a shared page, and its capsule right after a copy.
+    func showLinkForChecks(copied: Bool) {
+        showLink(ShareSetting(mode: .live, slug: "on-writing-slowly"))
+        view.layoutIfNeeded()
+        if copied { capsule.show(copied: true) }
+    }
 
     private func showLink(_ setting: ShareSetting?) {
         linkSection.isHidden = setting == nil
         updateButton?.isHidden = setting?.mode != .snapshot
-        if let setting { linkLabel.text = ShareService.displayLink(setting.slug) }
+        if let setting { capsule.link = ShareService.displayLink(setting.slug) }
         let meaning: String = switch setting?.mode {
         case nil: "Only you can see this page."
         case .snapshot: "Anyone with the link sees the page as it was when you shared it. Update publishes your changes."

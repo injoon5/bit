@@ -169,7 +169,7 @@ enum MainMenu {
         let insert = NSMenu(title: "Insert")
         let groups: [[(SlashCommand, String)]] = [
             [(.date, "Date…"), (.table, "Table"), (.image, "Image or PDF…"), (.collection, "Collection View…")],
-            [(.code, "Code Block"), (.math, "Math Block"), (.inlineMath, "Inline Math"), (.callout, "Callout"), (.divider, "Divider")],
+            [(.code, "Code Block"), (.math, "Math Block"), (.inlineMath, "Inline Math"), (.divider, "Divider")],
         ]
         for (n, group) in groups.enumerated() {
             if n > 0 { insert.addItem(.separator()) }

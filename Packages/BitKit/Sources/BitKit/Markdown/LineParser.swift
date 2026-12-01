@@ -84,9 +84,18 @@ public enum LineParser {
         if c == A.gt, indent <= 3 {
             var contentStart = p + 1
             if contentStart < line.count, line[contentStart] == A.space { contentStart += 1 }
+            // `> >`: a quote in a quote, each `>` with its optional space.
+            var depth = 1
+            while contentStart < line.count, line[contentStart] == A.gt {
+                depth += 1
+                contentStart += 1
+                if contentStart < line.count, line[contentStart] == A.space { contentStart += 1 }
+            }
             var style = LineStyle(block: .quote, contentStart: contentStart)
+            style.quoteDepth = depth
             style.markers.append(HiddenMarker(range: 0..<contentStart, kind: .quote,
                                               revealRange: 0..<max(0, contentStart - 1)))
+            // (bit has no callouts: `> [!tip] Title` is a quote, and `[!tip]` its text.)
             parseInline(line, from: contentStart, into: &style)
             return (style, .normal)
         }
@@ -375,6 +384,56 @@ public enum LineParser {
             i = close + 2
         }
 
+        // 2b. Web links: `[text](https://…)`. The text is the link; `[` and `](url)` hide. What
+        // is inside the text is parsed as usual (a link's text can be bold).
+        i = start
+        while i < line.count {
+            guard !protected[i], line[i] == A.lbracket else { i += 1; continue }
+            if i > start, line[i - 1] == A.backslash { i += 1; continue }
+            var j = i + 1
+            while j < line.count, line[j] != A.rbracket, line[j] != A.lbracket { j += 1 }
+            guard j < line.count, line[j] == A.rbracket, !protected[j], j > i + 1,
+                  j + 1 < line.count, line[j + 1] == A.lparen, isWebURL(line, at: j + 2) else { i += 1; continue }
+            var k = j + 2
+            while k < line.count, line[k] != A.rparen, !isWhitespace(line[k]) { k += 1 }
+            guard k < line.count, line[k] == A.rparen else { i = j + 1; continue }
+            let span = i..<(k + 1)
+            intervals.append(Interval(range: (i + 1)..<j, style: .url, payload: String(decoding: line[(j + 2)..<k], as: UTF16.self)))
+            markers.append(HiddenMarker(range: i..<(i + 1), kind: .inline, revealRange: span))
+            markers.append(HiddenMarker(range: j..<(k + 1), kind: .inline, revealRange: span))
+            protect(i..<(i + 1))
+            protect(j..<(k + 1))
+            i = k + 1
+        }
+
+        // 2c. `==highlight==` and `~~strike~~`: the marks hide, and what is between them is
+        // parsed as usual.
+        for (mark, markStyle) in [(A.equals, InlineStyle.highlight), (A.tilde, InlineStyle.strike)] {
+            i = start
+            while i + 2 < line.count {
+                guard !protected[i], !protected[i + 1], line[i] == mark, line[i + 1] == mark,
+                      line[i + 2] != mark, !isWhitespace(line[i + 2]), !(i > start && line[i - 1] == mark) else { i += 1; continue }
+                var j = i + 3
+                var close: Int? = nil
+                while j + 1 < line.count {
+                    if !protected[j], !protected[j + 1], line[j] == mark, line[j + 1] == mark, !isWhitespace(line[j - 1]),
+                       !(j + 2 < line.count && line[j + 2] == mark) {
+                        close = j
+                        break
+                    }
+                    j += 1
+                }
+                guard let close else { i += 2; continue }
+                let span = i..<(close + 2)
+                intervals.append(Interval(range: span, style: markStyle))
+                markers.append(HiddenMarker(range: i..<(i + 2), kind: .inline, revealRange: span))
+                markers.append(HiddenMarker(range: close..<(close + 2), kind: .inline, revealRange: span))
+                protect(i..<(i + 2))
+                protect(close..<(close + 2))
+                i = close + 2
+            }
+        }
+
         // 3. Dates, tags, and emphasis delimiters in one pass.
         var delimiters: [Delimiter] = []
         i = start
@@ -498,6 +557,15 @@ public enum LineParser {
         return runs
     }
 
+    /// `http://` or `https://` at `i`.
+    static func isWebURL(_ line: [UInt16], at i: Int) -> Bool {
+        for prefix in ["https://", "http://"] {
+            let units = Array(prefix.utf16)
+            if i + units.count < line.count, Array(line[i..<(i + units.count)]) == units { return true }
+        }
+        return false
+    }
+
     /// `YYYY-MM-DD` starting at `i`, not followed by an alphanumeric. Returns the end index.
     private static func dateEnd(_ line: [UInt16], at i: Int) -> Int? {
         guard isISODate(line, at: i) else { return nil }
@@ -582,6 +650,7 @@ enum A {
     static let zero: UInt16 = 0x30
     static let nine: UInt16 = 0x39
     static let colon: UInt16 = 0x3A
+    static let equals: UInt16 = 0x3D
     static let dollar: UInt16 = 0x24
     static let gt: UInt16 = 0x3E
     static let at: UInt16 = 0x40

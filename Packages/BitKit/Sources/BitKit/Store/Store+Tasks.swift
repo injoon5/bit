@@ -249,6 +249,19 @@ extension Store {
     /// Checks a task wherever it lives, or unchecks a checked one: a line is
     /// toggled (a repeating one moves to its next date), a row is marked done
     /// or not.
+    /// A task written from Tasks' New Task row: a `- [ ] text` line at the end of a day's note.
+    /// Due that day unless the text carries a date of its own (`@2026-12-04`), so it shows under
+    /// Today, right where it was typed, and not at the far end under No Date.
+    @discardableResult
+    public func addTask(_ text: String, on iso: String = DailyNotes.today()) async throws -> Page {
+        let text = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let units = Array(("- [ ] " + text).utf16)
+        let dated = LineParser.parse(units, state: .normal, isFirstLine: false).0.runs.contains { $0.style.contains(.date) }
+        let line = "- [ ] " + text + (dated ? "" : " @\(iso)")
+        let day = try await dailyPage(iso)
+        return try await modify(day.id) { page, tx in page.setBody(AgentTools.appending(line, to: page.body), now: tx.now) }
+    }
+
     public func toggle(_ item: TaskItem) async throws {
         if item.isRow {
             try await setRowDone(item.page.id, !item.checked)

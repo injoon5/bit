@@ -61,29 +61,7 @@
   }
   set par(spacing: 0.58em, first-line-indent: (amount: 1.2em, all: true), justify: true, leading: 0.72em)
   v(29pt, weak: true)
-  // A leading `> [!abstract]` callout is the abstract (요약): see bit-callout below.
   body
-}
-
-// The abstract, AMS style: small, inset, a bold run-in label.
-#let bit-callout(kind, title: none, body) = {
-  if kind in ("abstract", "summary") {
-    block(above: 4pt, below: 24pt, {
-      set text(size: 7.97pt)
-      set par(first-line-indent: 0pt)
-      show: pad.with(x: 35pt)
-      context strong(if text.lang == "ko" [요약. ] else [Abstract. ])
-      if title != none and title != [] { title; [ ] }
-      body
-    })
-  } else {
-    let c = bit-callout-colors.at(kind, default: luma(120))
-    block(above: 11.5pt, below: 11.5pt, width: 100%, inset: (left: 0.8em, y: 0.2em), stroke: (left: 0.1em + c), {
-      set par(first-line-indent: 0pt)
-      strong({ if title != none and title != [] { title } else { bit-callout-name(kind) }; [. ] })
-      body
-    })
-  }
 }
 
 // Tables: like the template's `tbl` (rules above and below, a thin one under the header).

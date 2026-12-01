@@ -374,12 +374,16 @@ final class CollectionViewController: UICollectionViewController {
             let edge = self?.collectionView.layoutMargins.left ?? 16
             let width = env.container.effectiveContentSize.width - 2 * edge
             let tileWidth = ((width - 14 * CGFloat(perRow - 1)) / CGFloat(perRow)).rounded(.down)
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tileWidth), heightDimension: .absolute(CardCell.height(width: tileWidth))))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(CardCell.height(width: tileWidth))),
+            // A row's cards and the next row's stand 14 pt apart, under the title (and the properties, when any card has them).
+            let columns = self?.columns ?? []
+            let meta = self?.sections.contains { $0.rows.contains { !CollectionSupport.metaLine($0, columns: columns, max: 2).isEmpty } } ?? true
+            let height = CardCell.height(width: tileWidth, meta: meta)
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tileWidth), heightDimension: .absolute(height)))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)),
                                                            subitems: Array(repeating: item, count: perRow))
             group.interItemSpacing = .fixed(14)
             let s = NSCollectionLayoutSection(group: group)
-            s.interGroupSpacing = 18
+            s.interGroupSpacing = 14
             s.contentInsets = .init(top: 4, leading: edge, bottom: grouped ? 12 : 24, trailing: edge)
             if grouped {
                 let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(44)),

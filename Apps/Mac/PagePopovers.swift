@@ -119,15 +119,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         share.selectItem(at: ShareService.modeIndex(setting))
         share.isEnabled = SyncController.shared.isSignedIn
         share.toolTip = SyncController.shared.isSignedIn ? nil : "Sign in to sync (Settings) to share pages"
-        linkField.isSelectable = true
-        linkField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        linkField.textColor = .secondaryLabelColor
-        linkField.lineBreakMode = .byTruncatingMiddle
-        linkField.maximumNumberOfLines = 1
-        let copy = NSButton(title: "Copy", target: self, action: #selector(copyLink))
-        copy.controlSize = .small
-        copy.toolTip = "Copy Share Link"
-        copy.setAccessibilityLabel("Copy Share Link")
+        // The link is the control: click it to copy (`LinkCapsule`).
+        capsule.onCopy = { [weak self] in self?.copyLink() }
         let edit = NSButton(title: "Edit…", target: self, action: #selector(editLink))
         edit.controlSize = .small
         update.title = "Update"
@@ -135,9 +128,8 @@ final class PageSettingsViewController: FittingPopoverViewController {
         update.action = #selector(updateSnapshot)
         update.controlSize = .small
         update.toolTip = "Upload the page as it is now"
-        linkRow.setViews([linkField, copy, edit, update], in: .leading)
+        linkRow.setViews([capsule, edit, update], in: .leading)
         linkRow.spacing = 6
-        linkField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         showLink(setting)
 
         let grid = NSGridView(views: [
@@ -198,16 +190,22 @@ final class PageSettingsViewController: FittingPopoverViewController {
 
     // MARK: - Share
 
-    private let linkField = NSTextField(labelWithString: "")
+    private let capsule = LinkCapsule()
     private let linkRow = NSStackView()
     private let update = NSButton()
+
+    /// Screenshots (`-BitShow copylink`): the link row as for a shared page, and its capsule right after a copy.
+    func showLinkForChecks(copied: Bool) {
+        showLink(ShareSetting(mode: .live, slug: "on-writing-slowly"))
+        view.layoutSubtreeIfNeeded()
+        if copied { capsule.checkShowCopied() }
+    }
 
     private func showLink(_ setting: ShareSetting?) {
         linkRow.isHidden = setting == nil
         update.isHidden = setting?.mode != .snapshot
         if let setting {
-            linkField.stringValue = ShareService.displayLink(setting.slug)
-            linkField.toolTip = ShareService.url(setting.slug).absoluteString
+            capsule.link = ShareService.displayLink(setting.slug)
         }
     }
 
@@ -215,7 +213,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         showLink(ShareService.shared.setMode(ShareService.modes[sender.indexOfSelectedItem].mode, for: pageId))
     }
 
-    @objc private func copyLink() {
+    private func copyLink() {
         guard let slug = ShareSetting(page?.share)?.slug else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(ShareService.url(slug).absoluteString, forType: .string)

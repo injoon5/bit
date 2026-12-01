@@ -141,20 +141,24 @@ final class PageFooterView: UIView {
         context.addAttributes([.foregroundColor: UIColor.label,
                                .font: UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)], range: NSRange(m.contextRange))
         let open = sourceButton(m.source, context: context)
-        var lc = UIButton.Configuration.gray()
-        lc.title = "Link"
-        lc.cornerStyle = .capsule
-        lc.buttonSize = .small
+        // A quiet glyph at the row's end, not a push button that outweighs the mention (D-29).
+        var lc = UIButton.Configuration.plain()
+        lc.image = UIImage(systemName: "link.badge.plus", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+        lc.baseForegroundColor = .secondaryLabel
+        lc.contentInsets = .zero
         let link = UIButton(configuration: lc, primaryAction: UIAction { [weak self] _ in
             Haptics.tick()
             self?.onLinkMention?(m)
         })
+        link.contentHorizontalAlignment = .trailing
         link.accessibilityLabel = "Link “\(m.text)” in \(m.source.displayTitle)"
+        link.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        link.heightAnchor.constraint(equalToConstant: 44).isActive = true
         link.setContentHuggingPriority(.required, for: .horizontal)
         link.setContentCompressionResistancePriority(.required, for: .horizontal)
         let row = UIStackView(arrangedSubviews: [open, link])
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = 4
         return row
     }
 

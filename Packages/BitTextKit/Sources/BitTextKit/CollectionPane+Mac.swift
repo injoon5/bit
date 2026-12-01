@@ -1455,8 +1455,7 @@ final class GalleryScrollView: NSScrollView {
 
 /// A gallery card: a tile with the title and two properties under it. The tile is the page's
 /// first image, or the page itself in small (`PageTile`). It casts a soft shadow (tinted by its
-/// photo), and under the pointer it lifts and tilts a few degrees toward it, with a highlight
-/// that follows.
+/// photo), and under the pointer it leans a few degrees toward it, its shadow lifting.
 final class GalleryCard: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("card")
     private let titleField = NSTextField(labelWithString: "")
@@ -1571,7 +1570,6 @@ private final class CardView: NSView {
     private let clip = CALayer()
     private let content = TileContentLayer()
     private let image = CALayer()
-    private let shine = CAGradientLayer()
     private let ring = CAShapeLayer()
     private var tone: CGColor?
     private var imageKey: String?
@@ -1591,19 +1589,12 @@ private final class CardView: NSView {
         clip.masksToBounds = true
         image.contentsGravity = .resizeAspectFill
         image.masksToBounds = true
-        // A soft highlight that follows the pointer over the tile.
-        shine.type = .radial
-        shine.colors = [CGColor(gray: 1, alpha: 0.26), CGColor(gray: 1, alpha: 0)]
-        shine.startPoint = CGPoint(x: 0.5, y: 0.5)
-        shine.endPoint = CGPoint(x: 1, y: 1)
-        shine.opacity = 0
         ring.fillColor = nil
         layer?.addSublayer(glow)
         layer?.addSublayer(tilt)
         tilt.addSublayer(clip)
         clip.addSublayer(content)
         clip.addSublayer(image)
-        clip.addSublayer(shine)
         tilt.addSublayer(ring)
     }
 
@@ -1672,7 +1663,6 @@ private final class CardView: NSView {
         clip.frame = local
         content.frame = local
         image.frame = local
-        shine.bounds = CGRect(x: 0, y: 0, width: local.width * 1.6, height: local.width * 1.6)
         ring.frame = local
         ring.path = CGPath(roundedRect: local.insetBy(dx: 0.5, dy: 0.5), cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
         let scale = window?.backingScaleFactor ?? 2
@@ -1737,10 +1727,12 @@ private final class CardView: NSView {
         var transform = CATransform3DIdentity
         if !reduce {
             transform.m34 = -1 / 700
-            let lean = CGFloat.pi / 180 * 4
+            // A small lean, and a slight shrink so the leaning edge never grows past the tile's
+            // own frame: the gallery clips at its edges, and a card there must not be cut.
+            let lean = CGFloat.pi / 180 * 3
             transform = CATransform3DRotate(transform, -y * lean, 1, 0, 0)
             transform = CATransform3DRotate(transform, x * lean, 0, 1, 0)
-            transform = CATransform3DScale(transform, 1.03, 1.03, 1)
+            transform = CATransform3DScale(transform, 0.975, 0.975, 1)
         }
         CATransaction.begin()
         // The first move eases in; after that the tile keeps up with the pointer.
@@ -1748,8 +1740,6 @@ private final class CardView: NSView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         tilt.removeAnimation(forKey: "rest")
         tilt.transform = transform
-        shine.position = CGPoint(x: p.x - tileFrame.minX, y: p.y - tileFrame.minY)
-        shine.opacity = 1
         glow.shadowRadius = 12
         glow.shadowOffset = CGSize(width: -x * 3, height: -6 - y * 2)
         CATransaction.commit()
@@ -1767,7 +1757,6 @@ private final class CardView: NSView {
         glow.shadowRadius = 5
         glow.shadowOffset = CGSize(width: 0, height: -2)
         CATransaction.commit()
-        shine.opacity = 0
         guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let spring = CASpringAnimation(keyPath: "transform")
         spring.fromValue = from

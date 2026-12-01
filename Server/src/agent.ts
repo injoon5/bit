@@ -8,7 +8,7 @@
  */
 
 import {
-  between, coerce, parseFrontMatter, dailyBody, dailyId, dailyTemplateId, formatNumber, headingLinkMarkdown, inlineTags, isISODate, isTagsProperty,
+  agentRevisionId, between, coerce, parseFrontMatter, dailyBody, dailyId, dailyTemplateId, formatNumber, headingLinkMarkdown, inlineTags, isISODate, isTagsProperty,
   linkMarkdown, merge, normalizedBody, PAGE_REF, pageFromMarkdown, plainLine, propDisplay, propIsEmpty, propNumber, propStrings,
   PROP_TYPES, quoted, splitTitle, tagValues, titleOf, uuid7, yamlKey, yamlValue,
   type PageRef, type PropDef, type PropType, type PropValue,
@@ -472,7 +472,9 @@ export class Writer {
   /** M8-5: the body before an agent changes it, kept on every device (Revert To). */
   revision(pageId: string, body: string, reason = "agent") {
     if (!body) return;
-    this.op("revision", crypto.randomUUID().toLowerCase(), { pageId, body, at: this.now, reason, device: this.v.ctx.device });
+    // The body before an agent's edit is named by its text (as on devices): kept once however many keep it.
+    const id = reason === "agent" ? agentRevisionId(pageId, body) : crypto.randomUUID().toLowerCase();
+    this.op("revision", id, { pageId, body, at: this.now, reason, device: this.v.ctx.device });
   }
 
   /** A body change, after its revision. */

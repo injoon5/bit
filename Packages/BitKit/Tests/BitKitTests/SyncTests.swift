@@ -102,6 +102,8 @@ import Testing
         for s in [a, b] {
             #expect(s.revisionBodies(page.id).filter { $0 == "# Plan\n\nfirst\n" }.count == 1)
         }
+        // The Worker names the ones its agents keep the same way (`agentRevisionId`).
+        #expect(PageID.agentRevision(pageId: "page", body: "# Plan\n\nfirst\n") == "b2681b92-4f78-51cc-8471-e1b204bd52f4")
     }
 
     @Test func hybridClockOrdersAfterRemoteAndSortsAsString() {

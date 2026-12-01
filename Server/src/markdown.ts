@@ -547,6 +547,41 @@ async function uuid5(name: string): Promise<string> {
 
 /** `PageID.daily`: the same id on every device for a day. */
 export const dailyId = (iso: string) => uuid5(`daily-${iso}`);
+/** SHA-1, synchronous (a write mustn't await between reading a page and committing: another
+ *  request could run in between). Only for UUIDv5 names. */
+function sha1(data: Uint8Array): Uint8Array {
+  const words = new Uint32Array((((data.length + 8) >> 6) + 1) * 16);
+  for (let i = 0; i < data.length; i++) words[i >> 2] |= data[i] << (24 - (i % 4) * 8);
+  words[data.length >> 2] |= 0x80 << (24 - (data.length % 4) * 8);
+  words[words.length - 1] = data.length * 8;
+  const h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+  const w = new Uint32Array(80);
+  const rotl = (x: number, n: number) => (x << n) | (x >>> (32 - n));
+  for (let o = 0; o < words.length; o += 16) {
+    for (let t = 0; t < 80; t++) w[t] = t < 16 ? words[o + t] : rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+    let [a, b, c, d, e] = h;
+    for (let t = 0; t < 80; t++) {
+      const f = t < 20 ? (b & c) | (~b & d) : t < 40 ? b ^ c ^ d : t < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+      const k = t < 20 ? 0x5a827999 : t < 40 ? 0x6ed9eba1 : t < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+      const tmp = (rotl(a, 5) + f + e + k + w[t]) >>> 0;
+      e = d; d = c; c = rotl(b, 30) >>> 0; b = a; a = tmp;
+    }
+    h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0; h[4] = (h[4] + e) >>> 0;
+  }
+  const out = new Uint8Array(20);
+  h.forEach((v, i) => { out[i * 4] = v >>> 24; out[i * 4 + 1] = (v >>> 16) & 0xff; out[i * 4 + 2] = (v >>> 8) & 0xff; out[i * 4 + 3] = v & 0xff; });
+  return out;
+}
+
+/** `PageID.agentRevision`: the body kept before an agent's edit is named by its text, as on devices,
+ *  so a device and the server that both keep one version keep one revision. */
+export function agentRevisionId(pageId: string, body: string): string {
+  const b = sha1(new Uint8Array([...DAILY_NS, ...new TextEncoder().encode(`agent-revision\n${pageId}\n${body}`)])).slice(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x50;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  return uuidFormat(hex(b));
+}
+
 /** `PageID.dailyTemplate`. */
 export const dailyTemplateId = () => uuid5("daily-template");
 

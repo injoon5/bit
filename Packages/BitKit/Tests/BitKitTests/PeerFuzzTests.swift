@@ -23,7 +23,8 @@ import Synchronization
 
     /// `BIT_FUZZ_SEEDS=7` (or `3-9`) runs only those.
     static let seeds: [UInt64] = {
-        guard let v = ProcessInfo.processInfo.environment["BIT_FUZZ_SEEDS"] else { return Array(1...40) }
+        // 3339, 5107: found by the soak's 10,000-seed run (a guessed merge base dropping a line; a value older than a delete sent again).
+        guard let v = ProcessInfo.processInfo.environment["BIT_FUZZ_SEEDS"] else { return Array(1...40) + [3339, 5107] }
         let p = v.split(separator: "-").compactMap { UInt64($0) }
         return p.count == 2 ? Array(p[0]...p[1]) : p
     }()

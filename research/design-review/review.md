@@ -177,3 +177,93 @@ Search).
 - The audit's perf-only leftovers (caret and typing restyle skips, image pipeline, paragraph style cache, the
   500-row table): the later Opus batch, as the brief says.
 - Retaking the Mac shots in an active window.
+
+## 3. Results
+
+Branch `design`. One commit per item; both apps build and the BitKit tests pass at each (99 tests at the end). The
+captures are real windows of a scratch Mac instance (`tools/shot.sh`, the screen locked, so the windows draw
+inactive) and the iPhone 17 Simulator at 3x. Before and after pairs are in [after/](after/), before on the left.
+
+### H-1. Editor marks (`41959d7`)
+
+- **One text edge.** Bullets, numbers and tasks share one indent, `round(1.75 em)` (28 pt on the Mac, 30 pt on the
+  iPhone); a mark ends half an em before its text; numerals are right-aligned so 9. and 10. end together; the task
+  marker is set at 0.72 em so `- [ ] ` fits the slot shown or hidden. A nested item counts its levels as print does
+  (three spaces under "1. " are one level, not one and a half). The checkbox is on whole pixels with a 1.5 pt edge.
+- **The quote bar** is one bar for a run of quote lines (3 pt, the tertiary label color, round ends), and `> >` is a
+  second bar and a second indent (the parser gives quote lines a depth; a test).
+- **Chips keep their own room.** A chip's padding is a kern on its hidden markers, never drawn over a neighbour. With
+  the caret on it, its markers show inside the pill (`@2026-12-04`, `` `code` ``). The dark fill is 18 %.
+- **Dates read in words** ("Today", "Friday", "Dec 4"), as Tasks says them; red on an overdue open task, gray on a
+  done one; the ISO text shows at the caret; they restyle at midnight.
+- **Code blocks** are one rounded block (8 pt); the fences collapse to padding, the language stays as a small label,
+  and the fence shows when the caret is on its line. **A rule** is one device pixel on a pixel boundary.
+- Proof: `after/h1-mac-lists-*`, `h1-mac-quote-code-*`, `h1-ios-*`, and the owner's line in `h1-date-line-mac.png`,
+  `h1-date-line-ios.png`.
+
+### The decoration check (`8f5f815`)
+
+The owner asked for every decoration to be swept and for a check that measures them. `-BitShow overlaps`
+(`BitTextView.checkDecorations`, Mac and iPhone): every fragment is drawn into a scratch context and reports the
+rects it really draws (chips, dates in words, bullets, checkboxes, quote and callout bars, hanging heading markers,
+inline formulas, highlights, link arrows, callout signs). Each is measured against the ink of the glyph before it and
+after it on its line and against the edge of its fragment's surface, as the page reads and again with the caret on
+each marker in turn; the views over the text (tables, embeds) are measured against the lines around them. It runs on
+an "Overlaps" page (Latin and Korean, every heading and body size, every block, each sample pushed along its line so
+some land at a wrap), on "Markdown elements" and on "Links and highlights", at two widths on the Mac.
+
+- `overlaps:before` (chips drawing their padding unreserved, as before): **FAIL 2445**.
+- Now: **PASS**, 6,106 decorations on the Mac, 2,972 on the iPhone.
+
+It found three things nobody had reported:
+
+1. **TextKit reports a character's position in the middle of a kern before it** (measured in a standalone script: a
+   5 pt kern moves the next character's `locationForCharacter` by 2.5 pt and its glyph by 5). Everything the fragment
+   placed from that position sat half a kern off. Chips touched a tight neighbour by 2 pt even with their room
+   reserved, and **a nested item's bullet or checkbox stood about 3 pt further from its text than a top-level one's,
+   in the base build too**. The fragment now starts from the glyph's own origin (`BitLayoutFragment.glyphX`).
+2. **`######` hanging in the Mac margin was cut by 1.5 pt** (the surface reached 64 pt left; the marker and its gap
+   are 66).
+3. A highlight whose `==` show sat 0.4 pt over a heavy `y` in a heading: the letter leans out of its own advance.
+   The check allows half a point (one pixel at 2x).
+
+### H-2. Web links, highlights, callouts, struck text (`8fd6799`)
+
+- **Web link** `[text](https://…)`: the text in the accent over a fine underline of the same color, the URL hidden
+  until the caret arrives, and after it a small `arrow.up.right`, sized and weighted with the text (heavier in a
+  heading). The arrow stands in room the text's last character reserves, so it never wraps onto a line alone and it
+  shares the link's click. On the Mac the pointer brings the underline up to the full accent and leans the arrow a
+  point up and out (a rendering attribute and a redraw of the link's line: no restyle, no layout); on the iPhone a
+  finger puts a soft tint behind the link until it lifts. A click or a tap opens it.
+- **Highlight** `==text==`: a marker's stroke, not a box. It covers the letters from above the x-height to just under
+  the baseline; its ends lean and its edges are a hair off level, differently for each stroke (from where it starts,
+  so it never changes under you); the ink is denser along its lower edge; each wrapped line has its own stroke; in
+  dark it is held back so the text stays the brighter of the two. Drawn in the fragment's background pass.
+- **Callout** `> [!kind] Title`: a tinted block with the kind's color down its edge, the kind's symbol in place of
+  `[!kind]`, the title semibold. Seven looks from the common words (note, tip, important, warning, caution,
+  question, quote). **`~~text~~`** is struck.
+- Headings 4 to 6 step down in size (6 also in color); a footnote's own number stands on its line.
+- The parser now reads all four (tests). Print output is byte for byte what it was; share pages differ only in their
+  description line, which no longer carries the markup.
+- Proof: `after/h2-mac-*`, `h2-ios-*` (the same page on the base build and on this one: a link that wraps, a
+  highlight across three lines), `h2-mac-hover.png`, `h2-ios-press.png`.
+
+### H-3. The stray dot (`d288ac2`)
+
+It was a spelling mark on text the styler hides. AppKit sets every mark through `setSpellingState(_:range:)`; marks
+on text that isn't prose are dropped there. Proof: `after/h3-spelling-dot-mac.png`.
+
+### H-4. Tasks (`b47c322`)
+
+- One line a task on both platforms: the editor's checkbox, the title, then the page it is written in and its date.
+  **Mac: 19 tasks in the window that held 13** (30 pt rows in the editor's 680 pt column). **iPhone: 10 a screen,
+  from 7** (a plain list on the page's background; the page name is a small second line only when it says
+  something).
+- A **New Task row** leads the list: type, Return, and the task is in today's note, due today, shown right under
+  the field, which stays for the next one (`Store.addTask`, with a test).
+- The **tick**: the box is layers; it fills on a spring and its check draws; the title is struck; the row leaves a
+  second later as before. A Mac row under the pointer or selected shows a reschedule button.
+- The second pass's S-4 to S-9 are in it: one source-label rule (`TaskWording`), a selected row's date and page name
+  turn with the selection, the empty state wraps and reads the same on both, counts on both, no dictionary of
+  buttons.
+- `-BitShow tasks:tick`: PASS on both. Proof: `after/h4-mac-*`, `h4-ios-*`, `h4-*-ticked.png`.

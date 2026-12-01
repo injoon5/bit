@@ -336,17 +336,24 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     // MARK: - Data
 
     private func apply(_ new: CollectionSnapshot?) {
+        // The same collection page (schema, views, title) with other rows: maybe only some rows' values.
+        let samePage = snap != nil && snap?.page == new?.page && snap?.hasTemplate == new?.hasTemplate
         snap = new
         context = new?.context
-        reload()
+        reload(rowsOnly: samePage)
     }
 
-    private func reload() {
+    /// Shows the snapshot. With `rowsOnly` (a change to the rows of the same collection page), and
+    /// when the same rows are shown in the same places, only the rows whose values changed are
+    /// made again: a full reload rebuilds every row on screen, about 85 ms of layout for a table,
+    /// after every cell edit and every change that syncs in.
+    private func reload(rowsOnly: Bool = false) {
         guard let snap else {
             rows = []
             needsLayout = true
             return
         }
+        let before = (items: items, sections: sections, columns: columns, view: current, shown: shownRowCount, all: rows.count)
         current = fixedViewId != nil ? CollectionView.resolve(fixedViewId, in: snap.views) : CollectionSupport.currentView(snap.context)
         rows = CollectionSupport.rows(snap, view: current)
         columns = current.columns(snap.schema)
@@ -367,6 +374,16 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         configuring = true
         configureColumns()
         configuring = false
+        if rowsOnly, before.columns == columns, before.view == current, before.shown == shownRowCount, before.all == rows.count,
+           let changed = Self.changedRows(from: before.items, to: items), let paths = Self.changedCards(from: before.sections, to: sections) {
+            if !changed.isEmpty {
+                table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+                list.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<list.numberOfColumns))
+            }
+            if !paths.isEmpty { gallery.reloadItems(at: paths) }
+            // Nothing moved and nothing changed height: the bar, the count and the layout are as they were.
+            return
+        }
         table.reloadData()
         list.reloadData()
         gallery.reloadData()
@@ -384,6 +401,40 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         }
         needsLayout = true
         onHeightChange?()
+    }
+
+    /// The rows whose values differ, when `new` shows the same rows and headers in the same
+    /// places as `old`; nil when anything was added, removed, moved, regrouped or folded.
+    static func changedRows(from old: [Item], to new: [Item]) -> IndexSet? {
+        guard old.count == new.count else { return nil }
+        var changed = IndexSet()
+        for (i, (a, b)) in zip(old, new).enumerated() {
+            switch (a, b) {
+            case (.row(let x), .row(let y)):
+                guard x.id == y.id else { return nil }
+                if x != y { changed.insert(i) }
+            case (.header(let g, let f), .header(let h, let k)):
+                // A header shows its group's name and count.
+                guard g.id == h.id, f == k, g.title == h.title, g.rows.count == h.rows.count else { return nil }
+            default: return nil
+            }
+        }
+        return changed
+    }
+
+    /// The same for the gallery's sections: the cards whose rows differ, nil when the shape does.
+    static func changedCards(from old: [Section], to new: [Section]) -> Set<IndexPath>? {
+        guard old.count == new.count else { return nil }
+        var changed = Set<IndexPath>()
+        for (s, (a, b)) in zip(old, new).enumerated() {
+            guard a.group?.id == b.group?.id, a.folded == b.folded, a.group?.title == b.group?.title,
+                  a.group?.rows.count == b.group?.rows.count, a.rows.count == b.rows.count else { return nil }
+            for (i, (x, y)) in zip(a.rows, b.rows).enumerated() {
+                guard x.id == y.id else { return nil }
+                if x != y { changed.insert(IndexPath(item: i, section: s)) }
+            }
+        }
+        return changed
     }
 
     /// Table and list rows shown (headers included); a block shows at most `maxRows` pages.

@@ -49,6 +49,16 @@ final class MarkdownStyler {
     /// Text widths by font and string (`width(_:font:)`).
     private var widths: [String: CGFloat] = [:]
 
+    /// The one `LineDrawing` for a size and offset.
+    private var lineDrawings: [SIMD2<Double>: LineDrawing] = [:]
+    private func lineDrawing(size: CGFloat, baselineOffset: CGFloat) -> LineDrawing {
+        let key = SIMD2(Double(size), Double(baselineOffset))
+        if let known = lineDrawings[key] { return known }
+        let made = LineDrawing(size: size, baselineOffset: baselineOffset)
+        lineDrawings[key] = made
+        return made
+    }
+
     func context(for style: LineStyle) -> LineContext {
         let block = style.block
         let isTitle = style.isTitle
@@ -69,7 +79,7 @@ final class MarkdownStyler {
             .font: font,
             .foregroundColor: PlatformColor.bitText,
             .baselineOffset: baselineOffset,
-            .bitLine: LineDrawing(size: size, baselineOffset: baselineOffset),
+            .bitLine: lineDrawing(size: size, baselineOffset: baselineOffset),
         ]
         if isTitle { base[.kern] = -0.022 * size }
         else if case .heading = block { base[.kern] = -0.012 * size }
@@ -209,7 +219,8 @@ final class MarkdownStyler {
         // Chips (inline code, dates) keep room on each side of their text, inside their fill. The
         // room is a kern on the hidden markers at their ends, set with the marker itself, so it
         // costs no write of its own. A date reads in words: see `dateChipAttributes`.
-        let chips = chipPlan(style, lineSelection: lineSelection)
+        // (A line without runs has no chip and no highlight: most lines of a long page.)
+        let chips = style.runs.isEmpty ? ChipPlan() : chipPlan(style, lineSelection: lineSelection)
         for run in style.runs {
             let range = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
             var attributes = attributes(for: run.style, payload: run.payload, ctx: ctx, base: base)
@@ -267,7 +278,8 @@ final class MarkdownStyler {
         // from the link; it carries the link too, so a click on the arrow is a click on the link.
         // The text's underline stops where the text does. Not while the caret is on the link: then
         // its source shows.
-        for marker in style.markers where marker.kind == .inline && marker.range.lowerBound > 0 && !marker.range.isEmpty
+        let hasWebLink = style.runs.contains { $0.style.contains(.url) }
+        for marker in style.markers where hasWebLink && marker.kind == .inline && marker.range.lowerBound > 0 && !marker.range.isEmpty
             && !(lineSelection.map { marker.isRevealed(by: $0) } ?? false) {
             guard let url = style.runs.first(where: { $0.style.contains(.url) && $0.range.upperBound == marker.range.lowerBound })?.payload else { continue }
             let heavy = ctx.weight.rawValue >= PlatformFontWeight.semibold.rawValue

@@ -99,9 +99,18 @@ nonisolated extension NSAttributedString.Key {
 /// their top and bottom from it, so every one on a line stands at the same height: a mark
 /// that starts on bold, on code or on a collapsed marker is no higher or lower than one on
 /// plain text.
-nonisolated struct LineDrawing: Hashable, Sendable {
-    var size: CGFloat
-    var baselineOffset: CGFloat
+///
+/// An object, one for each size and offset in use (`MarkdownStyler.lineDrawing`), not a value
+/// boxed anew for every line: it is on every character of the page, and a fresh box a line
+/// cost a 20,000-word page 5 ms of its styling (the text storage compares attribute values to
+/// join runs, and two boxes are compared through Swift's `Hashable`; one object is itself).
+nonisolated final class LineDrawing: NSObject, Sendable {
+    let size: CGFloat
+    let baselineOffset: CGFloat
+    init(size: CGFloat, baselineOffset: CGFloat) {
+        self.size = size
+        self.baselineOffset = baselineOffset
+    }
 }
 
 /// An SF Symbol the fragment draws in room a kern reserves (a web link's arrow).

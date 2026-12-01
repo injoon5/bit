@@ -7,7 +7,7 @@ extension LaunchHooks {
     /// logs where the table and the embed are on screen, then for 40 s the page's y and
     /// every inner scroller's x whenever one moves (`BITCHECK sideways:`), and quits.
     /// tools/swipe.swift sends the trackpad swipes.
-    /// `-BitShow sidebartree`: tree changes through the store (a rename, a new page, a reorder,
+    /// `-BitShow sidebartree`: tree changes through the store (a rename, a new page, a reorder, a pin,
     /// moves out of, into and between open rows, a new page under a closed row, a trash),
     /// each followed by whether the sidebar's rows match its model under every open row,
     /// whether the rows it had open are still open and what is selected (`BITCHECK sidebartree:`).
@@ -34,7 +34,7 @@ extension LaunchHooks {
               let b = try? await store.createPage(title: "Tree B"),
               (try? await store.createPage(title: "B1", parentId: b.id)) != nil,
               let c = try? await store.createPage(title: "Tree C"),
-              (try? await store.createPage(title: "C1", parentId: c.id)) != nil else { return log("couldn't make pages") }
+              let c1 = try? await store.createPage(title: "C1", parentId: c.id) else { return log("couldn't make pages") }
         try? await Task.sleep(for: .milliseconds(400))
         // A and C open (A by selecting A1), B closed.
         sidebar.reveal(.page(c.id))
@@ -66,6 +66,11 @@ extension LaunchHooks {
         await report("A3 to the Trash")
         try? await store.move(a.id, toParent: c.id, index: 0)
         await report("A (open, its child selected) into C")
+        // Pinned pages lead Pages and aren't repeated in the tree; unpinned, they're back in place.
+        try? await store.setPinned(c1.id, true)
+        await report("C1 pinned (first, gone from C)")
+        try? await store.setPinned(c1.id, false)
+        await report("C1 unpinned (back in C)")
         log("done")
         NSApp.terminate(nil)
     }

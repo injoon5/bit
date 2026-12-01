@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 ///
 /// Today, Tasks, Journal (the stream), Searches (saved searches, M6-8, like
 /// Mail's Smart Mailboxes), Pages: the pinned pages first, in pin order, each
-/// with a pin after its title (a click unpins it, and the row slides back to
+/// with a pin at its trailing edge (a click unpins it, and the row slides back to
 /// its place), then the tree (drag to reorder or nest, rename inline, context
 /// menu). A pinned page shows once, at the top. A title too long for its row
-/// fades out at the end instead of an ellipsis. Like Finder: Return
+/// fades out at the end instead of an ellipsis, before the row's trailing slot
+/// (a count, or a pinned row's pin). Like Finder: Return
 /// renames, Delete or ⌘⌫ moves to the Trash, typing selects, the section
 /// headers collapse; a page dragged out is a Markdown file (Finder, Mail) or
 /// a link (a bit page); Markdown and text files dropped in become pages.
@@ -465,6 +466,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         cell.imageView?.contentTintColor = tint
         cell.count.stringValue = i.kind == .today && todayLeft > 0 ? "\(todayLeft)" : i.kind == .tasks && tasksDue > 0 ? "\(tasksDue)" : ""
+        cell.count.isHidden = cell.count.stringValue.isEmpty
         cell.sizeIconSlot(for: outlineView.effectiveRowSizeStyle)
         // The pin after a pinned row's title unpins it.
         let pinnedId = isPinnedRow(i) ? i.summary?.id : nil
@@ -839,11 +841,7 @@ final class SidebarCell: NSTableCellView {
         pin.isHidden = true
         pin.setContentCompressionResistancePriority(.required, for: .horizontal)
         pin.setContentHuggingPriority(.required, for: .horizontal)
-        let titleRow = NSStackView(views: [text, pin])
-        titleRow.spacing = 4
-        titleRow.detachesHiddenViews = true
-        titleRow.translatesAutoresizingMaskIntoConstraints = false
-        titleRow.setHuggingPriority(.defaultLow, for: .horizontal)
+        text.translatesAutoresizingMaskIntoConstraints = false
         let iv = NSImageView()
         // A fixed slot keeps titles aligned. Never scale the symbol to fit it:
         // AppKit already sizes sidebar symbols (larger at the top level, smaller
@@ -856,21 +854,26 @@ final class SidebarCell: NSTableCellView {
         iconWidth = iv.widthAnchor.constraint(equalToConstant: 22)
         count.translatesAutoresizingMaskIntoConstraints = false
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // The row's trailing edge: a count, then the pin, in one slot (a row has one or the other today).
+        let trailing = NSStackView(views: [count, pin])
+        trailing.spacing = 6
+        trailing.detachesHiddenViews = true
+        trailing.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iv)
-        addSubview(titleRow)
-        addSubview(count)
+        addSubview(text)
+        addSubview(trailing)
         imageView = iv
         textField = text
         NSLayoutConstraint.activate([
             iv.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             iv.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconWidth,
-            titleRow.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
-            titleRow.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
-            count.leadingAnchor.constraint(greaterThanOrEqualTo: titleRow.trailingAnchor, constant: 6),
-            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            count.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 6),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // A long title fades out before the slot, never under it.
+            text.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -6),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 

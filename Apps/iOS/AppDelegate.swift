@@ -7,12 +7,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     static let refreshTask = "dev.ij5.bit.refresh"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        AppSetup.install()
+        // The store opens before anything touches it. When it can't (locked until first
+        // unlock, damaged, disk full) the scene explains and tries again (`openStore`).
+        if (try? App.open()) != nil { AppSetup.install() }
         #if DEBUG && targetEnvironment(simulator)
         HotReload.install()
         #endif
         // Background app refresh: a short catch-up when iOS allows one (no APNs).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
+            guard App.isOpen else { task.setTaskCompleted(success: false); return }
             Self.scheduleRefresh()
             let work = Task { @MainActor in
                 let ok = await SyncController.shared.backgroundRefresh()
@@ -24,6 +27,51 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     private static var startup: Task<Void, Never>?
+    private static var opening: Task<Void, Never>?
+
+    /// Opens the store, or waits until it opens: while the device is locked (data protection
+    /// before first unlock) it waits for the unlock; any other failure keeps a copy of the file
+    /// and shows an alert with Try Again. Never an empty new store.
+    static func openStore(alertIn window: UIWindow) -> Task<Void, Never> {
+        if let opening { return opening }
+        let task = Task { @MainActor in
+            while !App.isOpen {
+                if !UIApplication.shared.isProtectedDataAvailable {
+                    await protectedDataAvailable()
+                    continue
+                }
+                do {
+                    try App.open()
+                } catch {
+                    StoreOpenFailure.keepCopy()
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        let alert = UIAlertController(title: StoreOpenFailure.title, message: StoreOpenFailure.message(for: error), preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "Try Again", style: .default) { _ in done.resume() })
+                        window.rootViewController?.present(alert, animated: true)
+                    }
+                }
+            }
+            AppSetup.install()
+        }
+        opening = task
+        return task
+    }
+
+    private static func protectedDataAvailable() async {
+        final class Token: @unchecked Sendable { var value: (any NSObjectProtocol)? }
+        let token = Token()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            token.value = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                                                 object: nil, queue: .main) { _ in
+                if let t = token.value { NotificationCenter.default.removeObserver(t); token.value = nil; done.resume() }
+            }
+            if UIApplication.shared.isProtectedDataAvailable, let t = token.value {
+                NotificationCenter.default.removeObserver(t)
+                token.value = nil
+                done.resume()
+            }
+        }
+    }
 
     /// Once per process, from the first scene that connects (a second iPad
     /// window doesn't seed, purge or start sync again): quick actions, seeding
@@ -68,6 +116,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         case "light": window.overrideUserInterfaceStyle = .light
         default: break
         }
+        self.window = window
+        guard App.isOpen else {
+            // Nothing that reads notes is built until the store opens.
+            let blank = UIViewController()
+            blank.view.backgroundColor = .systemBackground
+            window.rootViewController = blank
+            window.makeKeyAndVisible()
+            Task { @MainActor in
+                await AppDelegate.openStore(alertIn: window).value
+                self.build(scene: windowScene, window: window, session: session, connectionOptions: connectionOptions)
+            }
+            return
+        }
+        build(scene: windowScene, window: window, session: session, connectionOptions: connectionOptions)
+    }
+
+    private func build(scene: UIWindowScene, window: UIWindow, session: UISceneSession, connectionOptions: UIScene.ConnectionOptions) {
         let library = LibraryViewController()
         self.library = library
         let nav = RootNavigationController(rootViewController: library)
@@ -153,7 +218,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // MARK: - Continuing (Handoff from the Mac)
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        guard let (place, line) = PlaceActivity.target(userActivity) else { return }
+        guard App.isOpen, let (place, line) = PlaceActivity.target(userActivity) else { return }
         show(place, line: line)
     }
 
@@ -175,6 +240,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        guard App.isOpen else { return }      // still waiting for the store (`openStore`)
         PageSession.saveAll()
         // Waits for those saves, sends them, then lets go of the socket.
         SyncController.shared.didEnterBackground()
@@ -182,6 +248,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        guard App.isOpen else { return }
         SyncController.shared.willEnterForeground()
         // Peers only in the foreground; going away flushes them in sync's background task.
         PeerController.shared.setActive(true)

@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         default: break
         }
+        // First: window restoration builds editors right after this method.
+        Self.openStore()
         NSApp.mainMenu = MainMenu.build()
         AppSetup.install()
         Nearby.install()
@@ -43,6 +45,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 wc.open(id)
             } else {
                 AppDelegate.shared.newWindow(.page(id))
+            }
+        }
+    }
+
+    /// Opens the store, asking until it opens: a copy of the file is kept aside first, and the
+    /// alert offers Try Again, Show in Finder and Quit. Never an empty new store, which would
+    /// look like lost notes and could sync deletes.
+    private static func openStore() {
+        while true {
+            do {
+                try App.open()
+                return
+            } catch {
+                StoreOpenFailure.keepCopy()
+                let alert = NSAlert()
+                alert.alertStyle = .critical
+                alert.messageText = StoreOpenFailure.title
+                alert.informativeText = StoreOpenFailure.message(for: error)
+                alert.addButton(withTitle: "Try Again")
+                alert.addButton(withTitle: "Show in Finder")
+                alert.addButton(withTitle: "Quit")
+                NSApp.activate()
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: continue
+                case .alertSecondButtonReturn:
+                    NSWorkspace.shared.activateFileViewerSelecting([StoreOpenFailure.recoveryFolder ?? App.databaseURL])
+                default: exit(0)
+                }
             }
         }
     }
@@ -140,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Dock menu
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard App.isOpen else { return nil }
         let menu = NSMenu()
         menu.addItem(withTitle: "New Page", action: #selector(dockNewPage(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: Place.todayTitle, action: #selector(dockToday(_:)), keyEquivalent: "").target = self
@@ -194,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag else { return true }
+        guard !flag, App.isOpen else { return true }
         if windows.isEmpty {
             // Started without a window (`-BitNoWindow`, by the `bit` tool): open as a normal launch would.
             Task { @MainActor in
@@ -226,6 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // While the store-open alert is up (it activates the app), nothing reads the store.
+        guard App.isOpen else { return }
         // A device may have joined the vault meanwhile (Nearby).
         PeerController.shared.refresh()
     }

@@ -37,6 +37,30 @@ public actor Store {
         try self.init(url: url, device: nil, nowMs: nil)
     }
 
+    /// Why `init(url:)` threw, in the terms the app explains to the person.
+    public enum OpenProblem: Sendable {
+        case damaged, diskFull, noAccess, other
+
+        public init(_ error: any Error) {
+            if let e = error as? DatabaseError {
+                switch e.resultCode {
+                case .SQLITE_NOTADB, .SQLITE_CORRUPT: self = .damaged
+                case .SQLITE_FULL: self = .diskFull
+                case .SQLITE_PERM, .SQLITE_READONLY, .SQLITE_CANTOPEN, .SQLITE_AUTH: self = .noAccess
+                default: self = .other
+                }
+            } else if let e = error as? CocoaError {
+                switch e.code {
+                case .fileWriteOutOfSpace: self = .diskFull
+                case .fileWriteNoPermission, .fileReadNoPermission: self = .noAccess
+                default: self = .other
+                }
+            } else {
+                self = .other
+            }
+        }
+    }
+
     /// `device` and `nowMs` are for tests: a fixed node id and a simulated
     /// clock make a seeded run reproducible.
     init(url: URL, device fixedDevice: String?, nowMs: (@Sendable () -> UInt64)?) throws {

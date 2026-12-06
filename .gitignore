@@ -8,7 +8,7 @@ node_modules/
 .wrangler/
 target/
 .dev.vars
-Packages/TypstKit/BitTypstFFI.xcframework/
+Packages/TypstKit/BitTypstFFI.xcframework
 Config/Local.xcconfig
 
 # Reference material (large, local only)

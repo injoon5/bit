@@ -708,7 +708,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                   let data = try? Data(contentsOf: url) else { continue }
             files.append(IncomingFile(data: data, mime: type.preferredMIMEType ?? "application/octet-stream", name: url.lastPathComponent))
         }
-        if files.isEmpty, pb.string(forType: .string) == nil {
+        // Image data counts when there is no text, or when the first item is first of all an
+        // image: a browser's Copy Image also carries the image's address as text (B-23), while
+        // text copied from a document lists its text types first and stays text.
+        if files.isEmpty, pb.string(forType: .string) == nil || Self.leadsWithImage(pb) {
             if let png = pb.data(forType: .png) {
                 files.append(IncomingFile(data: png, mime: "image/png"))
             } else if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) {
@@ -722,6 +725,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             }
         }
         return storeAttachments(files, at: caret ?? selectedRange().location)
+    }
+
+    /// Whether the pasteboard's first item's preferred type (its first) is an image.
+    static func leadsWithImage(_ pb: NSPasteboard) -> Bool {
+        guard let type = pb.pasteboardItems?.first?.types.first, let ut = UTType(type.rawValue) else { return false }
+        return ut.conforms(to: .image)
     }
 
     override public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

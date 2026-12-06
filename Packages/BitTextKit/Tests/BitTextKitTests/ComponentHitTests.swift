@@ -152,6 +152,31 @@ import BitKit
         #expect(opened == ["c1"])
     }
 
+    /// B-23: an image copied with its address (a browser's Copy Image: the image first, the URL
+    /// as text after) pastes as the image; text whose item also has a picture stays text.
+    @Test func pastePrefersAnImageThatComesFirst() throws {
+        let e = HeadlessEditor("# T\n")
+        var stored: [String] = []
+        e.text.callbacks.storeAttachment = { _, mime, _ in stored.append(mime); return nil }
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        func pasteboard(_ write: (NSPasteboardItem) -> Void) -> NSPasteboard {
+            let pb = NSPasteboard(name: .init("bit-test-\(UUID().uuidString)"))
+            pb.clearContents()
+            let item = NSPasteboardItem()
+            write(item)
+            pb.writeObjects([item])
+            return pb
+        }
+        let image = pasteboard { $0.setData(png, forType: .png); $0.setString("https://example.com/a.png", forType: .string) }
+        #expect(e.text.insertAttachments(from: image))
+        let text = pasteboard { $0.setString("words", forType: .string); $0.setData(png, forType: .png) }
+        #expect(!e.text.insertAttachments(from: text))
+        image.releaseGlobally()
+        text.releaseGlobally()
+    }
+
     func mouseDown(_ text: NSView, at p: NSPoint, window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(with: .leftMouseDown, location: text.convert(p, to: nil), modifierFlags: [], timestamp: 0,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

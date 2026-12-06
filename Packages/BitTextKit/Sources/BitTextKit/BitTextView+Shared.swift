@@ -718,7 +718,7 @@ extension BitTextView {
 
     /// Bold, italic or code: markdown around the selection, not rich text.
     func wrapSelection(_ marker: String) {
-        runCommand { text, _, selection in EditCommands.wrap(text: text, selection: selection, marker: marker) }
+        runCommand { EditCommands.wrap(text: $0, document: $1, selection: $2, marker: marker) }
     }
 
     /// Starts a page link (`[[`), which opens link completion.

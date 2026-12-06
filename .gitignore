@@ -21,3 +21,6 @@ Config/Local.xcconfig
 
 # Personal Typst documents (local only)
 /typst/
+
+# SwiftPM state for tools/hotreload
+.swiftpm/

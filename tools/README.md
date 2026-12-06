@@ -14,6 +14,7 @@ your notes.
 | `axdump.swift <pid>` | Dumps the AX tree (to find elements) |
 | `axedit.swift <pid> <find> <replace>` | Edits bit's open page through Accessibility (a normal, undoable edit in bit only; no keystrokes reach other apps). Used for sync latency and offline-merge tests |
 | `swipe.swift <pid> <x> <y> <dx> <dy> [steps]` | A trackpad swipe (scroll events with phases, then momentum) at a point, only if the topmost window there is `<pid>`'s; with `-BitShow sideways`, which logs where to swipe. Needs the screen unlocked |
+| `hotreload/run.sh [launch args]`, `hotreload/wait.py <file>` | iPhone Simulator hot reload (InjectionLite, injected, never linked): see CLAUDE.md |
 | `bench-typing.sh [runs]` | The Mac typing benchmark, N runs, Latin / Korean / structural p50s |
 | `weight-measure.swift [sheet.png]` | How heavy Korean reads next to Latin for each Nanum Myeongjo cut under each New York weight: ink per em² and stem width, Korean over Latin, against SF with Apple SD Gothic Neo as the reference. Core Text into a bitmap, no app; with a path it also draws every pairing in light and dark |
 

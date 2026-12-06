@@ -8,6 +8,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         AppSetup.install()
+        #if DEBUG && targetEnvironment(simulator)
+        HotReload.install()
+        #endif
         // Background app refresh: a short catch-up when iOS allows one (no APNs, M2-13).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
             Self.scheduleRefresh()

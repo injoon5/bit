@@ -55,6 +55,23 @@ import Testing
         }
     }
 
+    /// ⌘B and ⌘I on a selection that holds the marks (a range over a whole span takes them) unwrap
+    /// inside it; italic on a bold selection still wraps.
+    @Test func wrapUnwrapsASelectionThatHoldsItsMarks() {
+        func wrap(_ text: String, _ marker: String) -> (String, Range<Int>) {
+            let ns = text as NSString
+            let e = EditCommands.wrap(text: ns, selection: 2..<(ns.length - 2), marker: marker)
+            return (apply(e, to: ns), e.selection)
+        }
+        #expect(wrap("a **bold** b", "**") == ("a bold b", 2..<6))
+        #expect(wrap("a *it* b", "*") == ("a it b", 2..<4))
+        #expect(wrap("a ~~gone~~ b", "~~") == ("a gone b", 2..<6))
+        #expect(wrap("a ***both*** b", "**").0 == "a *both* b")
+        #expect(wrap("a ***both*** b", "*").0 == "a **both** b")
+        #expect(wrap("a **bold** b", "*").0 == "a ***bold*** b")
+        #expect(wrap("a plain b", "**").0 == "a **plain** b")
+    }
+
     /// Moving an image line is one edit that reorders lines, in a gallery or out of it; an
     /// image's width and caption are edits of their own.
     @Test func imageLineMovesWidthAndCaption() throws {

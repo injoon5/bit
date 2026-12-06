@@ -555,44 +555,31 @@ extension BitTextView {
 
     // MARK: - Caret
 
-    /// Arrow keys never seem stuck on zero-width characters (`|p:id`, a hanging `## `).
-    func snapCaret(from old: Int) {
-        let sel = textSelection
-        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
-              let to = EditCommands.snapCaret(from: old, to: sel.location, document: engine.document, length: engine.storage.length,
-                                              hangingHeadings: engine.theme.hangsHeadingMarkers),
-              to != sel.location else { return }
-        moveCaret(to)
+    /// Whether selection changes go through the rules now: not while a page loads, text is
+    /// being composed, or a key is being typed (the edit settles it after).
+    var normalizesSelection: Bool { !isLoading && !composing && !hasComposition && !isTyping }
+
+    /// The selection to take when the platform asks for `proposed`: a caret never rests in
+    /// source that isn't shown, and a range never covers part of a component.
+    func normalizedSelection(_ proposed: NSRange, from old: NSRange, move: SelectionRules.Move) -> NSRange {
+        let rules = engine.selectionRules
+        let r = rules.normalize(proposed.location..<NSMaxRange(proposed), previous: old.location..<NSMaxRange(old),
+                                move: move, openSource: engine.sourceOpen)
+        engine.sourceOpen = r.isEmpty && rules.leaf(at: r.lowerBound) != nil
+        return NSRange(location: r.lowerBound, length: r.count)
     }
 
-    /// The caret never stops inside a table's hidden text (tables are edited in their own view).
-    func snapOutOfTable(from old: Int) {
+    /// After an edit. Typing that leaves the caret in a block's own source (the closing `$$`,
+    /// the third `-` of a rule) keeps it there as text; anything else settles by the rules.
+    func settleSelectionAfterEdit(typed: Bool) {
+        guard !isLoading, !composing, !hasComposition else { return }
         let sel = textSelection
-        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
-              let snap = engine.tableSnap(from: old, to: sel.location) else { return }
-        isSnapping = true
-        defer { isSnapping = false }
-        switch snap {
-        case .move(let to):
-            textSelection = NSRange(location: to, length: 0)
-        case .appendLine:
-            let end = engine.storage.length
-            apply(TextEdit(range: end..<end, replacement: "\n", selection: (end + 1)..<(end + 1)))
+        if typed, sel.length == 0, engine.selectionRules.leaf(at: sel.location) != nil {
+            engine.sourceOpen = true
+            return
         }
-    }
-
-    /// A click or tap right after a bold word or a link puts the caret after the hidden marker.
-    func adjustTappedCaret() {
-        let sel = textSelection
-        guard sel.length == 0, !isSnapping, !isLoading, !hasComposition,
-              let to = EditCommands.tapCaret(sel.location, document: engine.document), to != sel.location else { return }
-        moveCaret(to)
-    }
-
-    private func moveCaret(_ to: Int) {
-        isSnapping = true
-        textSelection = NSRange(location: to, length: 0)
-        isSnapping = false
+        let to = normalizedSelection(sel, from: sel, move: .other)
+        if to != sel { textSelection = to }
     }
 
     // MARK: - Styling

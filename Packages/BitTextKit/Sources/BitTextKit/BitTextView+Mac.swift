@@ -25,7 +25,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var composing = false
     var completionActive = false
     var isLoading = false
-    var isSnapping = false
+    /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
+    var isTyping = false
+    /// The move a key binding is making, for the selection rules.
+    private var pendingMove = SelectionRules.Move.other
+    /// The column Up and Down keep while they cross a component (view coordinates).
+    private var columnX: CGFloat?
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
@@ -322,6 +327,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     override public func didChangeText() {
         clearWebLinkHover()
         super.didChangeText()
+        if !isTyping { settleSelectionAfterEdit(typed: false) }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
@@ -546,13 +552,29 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         let old = selectedRange()
+        var ranges = ranges
+        // Every selection goes through the rules first (a caret never rests in source that
+        // isn't shown; a range takes components whole), so `super` only ever sees a legal one.
+        if ranges.count == 1, normalizesSelection {
+            let mouse = stillSelecting || isRecentMouse([.leftMouseDown, .leftMouseUp, .leftMouseDragged])
+            let move: SelectionRules.Move = mouse ? .pointer : pendingMove
+            var proposed = ranges[0].rangeValue
+            if move == .up || move == .down {
+                if columnX == nil, old.length == 0 { columnX = rect(for: old)?.minX }
+                // Up or Down from a selected component: the line beyond it, in the column the move began in.
+                if proposed.length == 0, let leaf = engine.selectionRules.unit(old.location..<NSMaxRange(old)),
+                   let exit = verticalExit(from: leaf, down: move == .down) {
+                    proposed = NSRange(location: exit, length: 0)
+                }
+            } else {
+                columnX = nil
+            }
+            ranges = [NSValue(range: normalizedSelection(proposed, from: old, move: move))]
+        }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // Don't reveal markers while dragging a selection: revealing reflows
         // the line under the mouse.
         guard !stillSelecting else { return }
-        if old.length == 0 { snapCaret(from: old.location) }
-        snapOutOfTable(from: old.location)
-        if isRecentMouse([.leftMouseDown, .leftMouseUp]) { adjustTappedCaret() }
         flushStyles()
         updateCompletion(textChanged: false)
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
@@ -563,6 +585,40 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             let sel = selectedRange()
             let caret = NSRange(location: sel.location + (sel.location > old.location ? sel.length : 0), length: 0)
             if let r = rect(for: caret), !visibleRect.contains(r) { scrollRangeToVisible(caret) }
+        }
+    }
+
+    /// Where Up (or Down) from a selected component lands: on the line before (after) it, at
+    /// the column the vertical move began in. Nil when there is no such line.
+    private func verticalExit(from leaf: SelectionRules.Leaf, down: Bool) -> Int? {
+        let lines = engine.document.lines
+        let i = down ? leaf.lines.upperBound : leaf.lines.lowerBound - 1
+        guard i >= 0, i < lines.count else { return nil }
+        let line = lines[i]
+        let edge = down ? line.start : line.end
+        // Another component there: the rules select it. No column known: the line's start.
+        if engine.selectionRules.leaf(at: edge) != nil { return edge }
+        guard let x = columnX, let r = rect(for: NSRange(location: edge, length: 0)) else { return line.start }
+        return min(max(characterIndexForInsertion(at: CGPoint(x: x, y: r.midY)), line.start), line.end)
+    }
+
+    /// What a key binding's command does to the selection, as the selection rules name it.
+    private static func move(for selector: Selector) -> SelectionRules.Move {
+        switch selector {
+        case #selector(moveUp(_:)), #selector(moveUpAndModifySelection(_:)): .up
+        case #selector(moveDown(_:)), #selector(moveDownAndModifySelection(_:)): .down
+        case #selector(moveLeft(_:)), #selector(moveRight(_:)), #selector(moveBackward(_:)), #selector(moveForward(_:)),
+             #selector(moveWordLeft(_:)), #selector(moveWordRight(_:)), #selector(moveWordBackward(_:)), #selector(moveWordForward(_:)),
+             #selector(moveLeftAndModifySelection(_:)), #selector(moveRightAndModifySelection(_:)),
+             #selector(moveBackwardAndModifySelection(_:)), #selector(moveForwardAndModifySelection(_:)),
+             #selector(moveWordLeftAndModifySelection(_:)), #selector(moveWordRightAndModifySelection(_:)),
+             #selector(moveWordBackwardAndModifySelection(_:)), #selector(moveWordForwardAndModifySelection(_:)): .step
+        case #selector(moveToBeginningOfLine(_:)), #selector(moveToEndOfLine(_:)), #selector(moveToLeftEndOfLine(_:)),
+             #selector(moveToRightEndOfLine(_:)), #selector(moveToBeginningOfParagraph(_:)), #selector(moveToEndOfParagraph(_:)),
+             #selector(moveToBeginningOfLineAndModifySelection(_:)), #selector(moveToEndOfLineAndModifySelection(_:)),
+             #selector(moveToLeftEndOfLineAndModifySelection(_:)), #selector(moveToRightEndOfLineAndModifySelection(_:)),
+             #selector(moveToBeginningOfParagraphAndModifySelection(_:)), #selector(moveToEndOfParagraphAndModifySelection(_:)): .lineBoundary
+        default: .other
         }
     }
 
@@ -601,6 +657,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             }
             if let command, delegate.textView(self, completionCommand: command) { return }
         }
+        pendingMove = Self.move(for: selector)
+        defer { pendingMove = .other }
         super.doCommand(by: selector)
     }
 
@@ -1138,8 +1196,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {
+        isTyping = true
         super.insertText(string, replacementRange: replacementRange)
+        isTyping = false
         compositionDidEnd(force: false)
+        settleSelectionAfterEdit(typed: true)
     }
 
     // MARK: - Shims for BitTextView+Shared

@@ -242,6 +242,17 @@ public enum EditCommands {
     public static func wrap(text: NSString, selection: Range<Int>, marker: String) -> TextEdit {
         let m = (marker as NSString).length
         let sel = NSRange(location: selection.lowerBound, length: selection.count)
+        // The selection holds the marks (a range over a whole span takes them): unwrap inside it.
+        let whole = text.substring(with: sel)
+        if sel.length > 2 * m, whole.hasPrefix(marker), whole.hasSuffix(marker) {
+            let stars = whole.prefix { $0 == "*" }.count
+            let wrapped = marker.first == "*" ? (m == 2 ? stars >= 2 : stars % 2 == 1) : true
+            if wrapped {
+                let core = String(whole.dropFirst(marker.count).dropLast(marker.count))
+                return TextEdit(range: selection, replacement: core,
+                                selection: selection.lowerBound..<(selection.lowerBound + (core as NSString).length))
+            }
+        }
         if sel.location >= m, NSMaxRange(sel) + m <= text.length,
            text.substring(with: NSRange(location: sel.location - m, length: m)) == marker,
            text.substring(with: NSRange(location: NSMaxRange(sel), length: m)) == marker,
@@ -315,67 +326,6 @@ public enum EditCommands {
         let delta = (replacement as NSString).length - old
         let caret = max(line.start + (replacement as NSString).length, selection.lowerBound + delta)
         return TextEdit(range: line.start..<(line.start + old), replacement: replacement, selection: caret..<caret)
-    }
-
-    // MARK: - Caret over hidden markers
-
-    /// Where a caret should really go after moving from `old` to `new`, so it
-    /// never seems stuck on characters that have no width: the always-hidden
-    /// `|p:id` of a link, and (when headings hang in the margin) the collapsed
-    /// `## `. Returns `nil` when `new` is fine.
-    public static func snapCaret(from old: Int, to new: Int, document doc: MarkdownDocument, length: Int,
-                                 hangingHeadings: Bool) -> Int? {
-        guard !doc.lines.isEmpty, new <= length else { return nil }
-        let line = doc.lines[doc.lineIndex(containing: new)]
-        for marker in line.style.markers {
-            let s = line.start + marker.range.lowerBound
-            let e = line.start + marker.range.upperBound
-            switch marker.kind {
-            case .linkTarget:
-                // s…e all draw at the same spot: one key press crosses all of it.
-                guard (s...e).contains(new) else { continue }
-                if (s...e).contains(old), old != new { return new > old ? min(e + 1, length) : max(s - 1, 0) }
-                if new > s && new < e { return new > old ? e : s }
-                return nil
-            case .heading where hangingHeadings:
-                // The caret rests at the content start, never inside the marker.
-                guard (s..<e).contains(new) else { continue }
-                if old == e, new < e, s > 0 { return s - 1 }
-                return e
-            default:
-                continue
-            }
-        }
-        return nil
-    }
-
-    /// Where a caret placed by a tap or click should go. A tap right after a
-    /// bold word lands *before* its hidden closing `**` (the two spots look the
-    /// same); the user means after it, outside the formatting. Likewise a tap
-    /// after a link's title lands before its hidden `|p:id]]`: move past `]]`.
-    public static func tapCaret(_ caret: Int, document doc: MarkdownDocument) -> Int? {
-        guard !doc.lines.isEmpty else { return nil }
-        let line = doc.lines[doc.lineIndex(containing: caret)]
-        let rel = caret - line.start
-        let markers = line.style.markers
-        for (k, m) in markers.enumerated() where m.range.lowerBound == rel {
-            switch m.kind {
-            case .linkTarget:
-                // `|p:id` then the closing `]]`.
-                if k + 1 < markers.count, markers[k + 1].range.lowerBound == m.range.upperBound {
-                    return line.start + markers[k + 1].range.upperBound
-                }
-                return line.start + m.range.upperBound
-            case .inline:
-                // A closing marker: it ends its span.
-                if let span = m.revealRange, span.upperBound == m.range.upperBound, span.lowerBound < m.range.lowerBound {
-                    return line.start + m.range.upperBound
-                }
-            default:
-                continue
-            }
-        }
-        return nil
     }
 
     // MARK: - Completion

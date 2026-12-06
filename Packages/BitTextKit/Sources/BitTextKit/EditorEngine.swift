@@ -509,20 +509,23 @@ import UIKit
         return stale
     }
 
-    enum TableSnap: Equatable {
-        case move(Int)
-        /// The table ends the page: add a line after it for the caret.
-        case appendLine
+    // MARK: - Where a caret may rest
+
+    private var rulesVersion = -1
+    private var rules: SelectionRules?
+
+    /// Where a caret may rest and what a selection may cover, rebuilt once after the text changed.
+    var selectionRules: SelectionRules {
+        if let rules, rulesVersion == editVersion { return rules }
+        let made = SelectionRules(document: document, text: storage.string as NSString)
+        rules = made
+        rulesVersion = editVersion
+        return made
     }
 
-    /// A caret that landed inside a table's (hidden) text moves past it, in
-    /// the direction it was going, so typing never goes into the pipes.
-    func tableSnap(from old: Int, to new: Int) -> TableSnap? {
-        let index = blocks
-        guard let t = (index.tables.map(\.range) + index.embeds.map(\.range)).first(where: { $0.lowerBound <= new && new <= $0.upperBound }) else { return nil }
-        if new < old { return .move(max(0, t.lowerBound - 1)) }      // going up / left: the line before
-        return t.upperBound < storage.length ? .move(t.upperBound + 1) : .appendLine
-    }
+    /// The caret is editing a block's source (a formula's LaTeX, a rule being typed): that
+    /// block is text until the caret leaves it.
+    var sourceOpen = false
 
     /// Whether `caret` sits right after a table (start of the next line) or
     /// right before one (end of the previous line): deleting the newline there

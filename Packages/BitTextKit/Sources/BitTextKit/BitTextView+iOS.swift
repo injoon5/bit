@@ -44,7 +44,10 @@ public final class BitTextView: UITextView {
     var composing = false
     var completionActive = false
     var isLoading = false
+    /// The selection is being put where the rules want it (the delegate hears of it again).
     var isSnapping = false
+    /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
+    var isTyping = false
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
@@ -58,7 +61,8 @@ public final class BitTextView: UITextView {
     @_spi(Checks) public internal(set) var replacementFixups = 0
     /// What UIKit made of the last replacement it changed.
     @_spi(Checks) public internal(set) var lastFixup: String?
-    private var lastCaret = 0
+    /// The selection before the change being handled (UIKit only tells after it changed).
+    private var lastSelection = NSRange(location: 0, length: 0)
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     @_spi(Checks) public internal(set) static var fallbackCount = 0
@@ -176,7 +180,7 @@ public final class BitTextView: UITextView {
         closeCompletion()
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
-        lastCaret = 0
+        lastSelection = selectedRange
         undoManager?.removeAllActions()
         scrollToTop()
         isLoading = false
@@ -320,6 +324,7 @@ public final class BitTextView: UITextView {
     func textDidChange() {
         linesMayHaveMoved = true
         if !isResizingImage { deselectImage() }
+        if !isTyping { settleSelectionAfterEdit(typed: false) }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
@@ -327,12 +332,19 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func selectionDidChange() {
+        guard !isSnapping else { return }
         if tapHandler.lastTouchWasTap() { deselectImage() }
-        defer { lastCaret = selectedRange.location }
-        let before = lastCaret
-        snapCaret(from: before)
-        snapOutOfTable(from: before)
-        if tapHandler.lastTouchWasTap() { adjustTappedCaret() }
+        defer { lastSelection = selectedRange }
+        // UIKit has already moved the selection: put it where the rules allow (a caret never
+        // rests in source that isn't shown; a range takes components whole).
+        if normalizesSelection {
+            let to = normalizedSelection(selectedRange, from: lastSelection, move: tapHandler.lastTouchWasTap() ? .pointer : .other)
+            if to != selectedRange {
+                isSnapping = true
+                selectedRange = to
+                isSnapping = false
+            }
+        }
         flushStyles()
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
@@ -353,8 +365,11 @@ public final class BitTextView: UITextView {
     }
 
     override public func insertText(_ text: String) {
+        isTyping = true
         super.insertText(text)
+        isTyping = false
         compositionDidEnd(force: false)
+        settleSelectionAfterEdit(typed: true)
     }
 
     // MARK: - Where you are

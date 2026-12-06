@@ -502,13 +502,9 @@ final class MarkdownStyler {
             return a
 
         case .heading:
-            if !theme.hangsHeadingMarkers {
-                if !revealed { return collapsed }
-                var a = base
-                a[.foregroundColor] = PlatformColor.bitTertiary
-                a[.font] = BitFonts.font(theme.font, size: ctx.size, weight: .medium)
-                return a
-            }
+            // No margin to hang them in (iPhone): a heading's hashes never show, the title's
+            // included. They would push the line sideways under the caret.
+            if !theme.hangsHeadingMarkers { return collapsed }
             var a = collapsed
             if revealed {
                 let text = (storage.string as NSString).substring(with: absolute).trimmingCharacters(in: .whitespaces)

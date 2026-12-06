@@ -12,14 +12,14 @@ struct HeadlessEditor {
     let text: BitTextView
 
     /// The editor on `markdown` (default: the fixture editor sample), laid out in a `size` window.
-    init(_ markdown: String = Fixture.Documents.editorSample, size: CGSize = CGSize(width: 800, height: 600)) {
+    init(_ markdown: String = Fixture.Documents.editorSample, size: CGSize = CGSize(width: 800, height: 600), theme: EditorTheme = .mac) {
         _ = NSApplication.shared
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable],
                           backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         scroll = NSScrollView(frame: CGRect(origin: .zero, size: size))
         scroll.hasVerticalScroller = true
-        text = BitTextView(theme: .mac)
+        text = BitTextView(theme: theme)
         text.frame = CGRect(origin: .zero, size: CGSize(width: size.width, height: 0))
         scroll.documentView = text
         window.contentView = scroll

@@ -197,6 +197,32 @@ public enum EditCommands {
         }
     }
 
+    /// Forward delete at the end of a line with text, before a line that starts with a block
+    /// marker: the next line's text joins this one without its marker (`- a` + `- b` gives
+    /// `- ab`, not `- a- b`). `nil` = default.
+    public static func deleteForward(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        guard selection.isEmpty, !doc.lines.isEmpty else { return nil }
+        let index = doc.lineIndex(containing: selection.lowerBound)
+        let line = doc.lines[index]
+        guard selection.lowerBound == line.end, line.hasNewline, index + 1 < doc.lines.count,
+              line.length > line.style.contentStart else { return nil }
+        let next = doc.lines[index + 1]
+        switch (line.style.block, next.style.block) {
+        case (.paragraph, _), (.heading, _), (.bullet, _), (.ordered, _), (.task, _), (.quote, _):
+            break
+        default:
+            return nil
+        }
+        switch next.style.block {
+        case .bullet, .task, .ordered, .quote, .heading:
+            let marker = min(next.style.contentStart, next.length)
+            guard marker > 0 else { return nil }
+            return TextEdit(range: line.end..<(next.start + marker), replacement: "", selection: line.end..<line.end)
+        default:
+            return nil
+        }
+    }
+
     /// Removes a code block's fences: its lines become text. The caret goes to where the code began.
     public static func unwrapCode(text: NSString, document doc: MarkdownDocument, block: SelectionRules.CodeBlock) -> TextEdit {
         let open = doc.lines[block.open]

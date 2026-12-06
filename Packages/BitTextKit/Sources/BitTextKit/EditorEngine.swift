@@ -876,7 +876,7 @@ import UIKit
         guard let sel, !document.lines.isEmpty else { return [:] }
         var result: [Range<Int>: MarkerKind] = [:]
         for i in document.lineIndices(touching: clamp(sel)) {
-            for m in document.absoluteMarkers(ofLine: i) where m.kind != .linkTarget && m.isRevealed(by: sel) {
+            for m in document.absoluteMarkers(ofLine: i) where m.kind != .linkTarget && (m.kind != .heading || theme.hangsHeadingMarkers) && m.isRevealed(by: sel) {
                 result[m.range] = m.kind
             }
         }

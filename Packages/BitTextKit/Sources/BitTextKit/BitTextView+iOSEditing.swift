@@ -261,7 +261,8 @@ extension BitTextView {
         let text = textStorage.string as NSString
         let atLineEnd = sel.location == text.length || text.character(at: sel.location) == 10
         let rules = engine.selectionRules
-        return atLineEnd && (rules.leafAfter(lineEndAt: sel.location) != nil || rules.codeEdge(at: sel.location, forward: true) != nil)
+        return atLineEnd && (rules.leafAfter(lineEndAt: sel.location) != nil || rules.codeEdge(at: sel.location, forward: true) != nil
+                             || EditCommands.deleteForward(text: text, document: engine.document, selection: sel.location..<sel.location) != nil)
     }
 
     /// Return on a selected table: its editor. False for a component with nothing to focus.

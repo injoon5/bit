@@ -74,7 +74,8 @@ extension BitTextView {
             deleteUnit(unit, forward: true)
             return true
         }
-        return deleteAtUnitEdge(forward: true) || deleteAtCodeEdge(forward: true)
+        if deleteAtUnitEdge(forward: true) || deleteAtCodeEdge(forward: true) { return true }
+        return runCommand { EditCommands.deleteForward(text: $0, document: $1, selection: $2) }
     }
 
     /// Backspace or Delete where it would join text to a code block's fence: the caret moves

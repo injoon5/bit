@@ -120,7 +120,8 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         }
         let order = table.displayOrder()
         guard displayRow < order.count, let c = column(at: p.x) else { return }
-        begin(row: order[displayRow], column: c)
+        // Q-04: a tap puts the caret where it lands; it doesn't select the value.
+        begin(row: order[displayRow], column: c, at: p)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -144,7 +145,9 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         return CGRect(x: x, y: h * CGFloat(displayRow + 1), width: widths[c], height: h)
     }
 
-    private func begin(row: Int, column c: Int) {
+    /// Edits a cell. `point` (in `content`): a tap, which puts the caret where it landed;
+    /// nil (Tab, Return) selects the value, like a Mac cell, so typing replaces it.
+    private func begin(row: Int, column c: Int, at point: CGPoint? = nil) {
         if let e = editing, e.row == row, e.column == c { return }
         endEditing(commit: true, resign: false)
         guard row < table.rows.count, c < table.columnCount else { return }
@@ -163,8 +166,11 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         layoutIfNeeded()
         field.isHidden = false
         field.becomeFirstResponder()
-        // The value is selected, like a Mac cell: typing replaces it, a tap places the caret.
-        field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+        if let point, let caret = field.closestPosition(to: content.convert(point, to: field)) {
+            field.selectedTextRange = field.textRange(from: caret, to: caret)
+        } else {
+            field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+        }
         revealEditingCell()
     }
 

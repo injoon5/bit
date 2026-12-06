@@ -120,6 +120,22 @@ import BitKit
         #expect(p.string == "# T\n---\nnew\nafter")
     }
 
+    /// An image's caption belongs to it: typing goes under the caption, and the caption goes with the image.
+    @Test func captionStaysWithItsImage() {
+        let text = "# T\n\(Self.image)\n*A caption*\nafter"
+        let e = HeadlessEditor(text)
+        e.select(e.at(Self.image), length: (Self.image as NSString).length)
+        e.type("x")
+        #expect(e.string == "# T\n\(Self.image)\n*A caption*\nx\nafter")
+        e.select(e.at(Self.image), length: (Self.image as NSString).length)
+        e.press(back)
+        #expect(e.string == "# T\nx\nafter")
+        #expect(e.text.undoManager?.undoActionName == "Delete Attachment")
+        // One event here, so one undo group: everything comes back, the caption with its image.
+        e.text.undoManager?.undo()
+        #expect(e.string == text)
+    }
+
     /// The first keystroke of a Korean composition on a selected component composes on the line below.
     @Test func firstJamoOnUnitStartsParagraphBelow() {
         let e = HeadlessEditor("# T\n\(Self.table)\nafter")

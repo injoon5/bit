@@ -31,11 +31,19 @@ extension BitTextView {
         }
     }
 
+    /// Where a component ends for the eye: an image's caption line belongs to it, so a
+    /// paragraph started below goes under the caption and the caption goes with its image.
+    private func endWithCaption(_ leaf: SelectionRules.Leaf) -> Int {
+        guard leaf.kind == .attachments, let caption = engine.attachmentRuns.first(where: { $0.range == leaf.range })?.caption,
+              caption < engine.document.lines.count else { return leaf.range.upperBound }
+        return engine.document.lines[caption].end
+    }
+
     /// Backspace or Delete on a selected component: it goes with its line, as one named undo
     /// step. Backspace leaves the caret at the end of the line above, Delete at the start of
     /// the line below.
     func deleteUnit(_ leaf: SelectionRules.Leaf, forward: Bool) {
-        let r = leaf.range
+        let r = leaf.range.lowerBound..<endWithCaption(leaf)
         let range = !forward && r.lowerBound > 0 ? (r.lowerBound - 1)..<r.upperBound : deletionRange(of: r)
         let name = deleteName(leaf)
         apply(TextEdit(range: range, replacement: "", selection: range.lowerBound..<range.lowerBound))
@@ -96,7 +104,7 @@ extension BitTextView {
 
     /// A new, empty paragraph under a selected component, with the caret in it.
     func breakBelowUnit(_ leaf: SelectionRules.Leaf) {
-        let at = leaf.range.upperBound
+        let at = endWithCaption(leaf)
         apply(TextEdit(range: at..<at, replacement: "\n", selection: (at + 1)..<(at + 1)))
     }
 

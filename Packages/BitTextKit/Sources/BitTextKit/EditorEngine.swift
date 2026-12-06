@@ -92,6 +92,10 @@ import UIKit
         loadGeneration += 1
         stopFade()
         revealed = [:]
+        sourceOpen = false
+        openSpan = nil
+        styledOpenSpan = nil
+        revealFrozen = false
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
@@ -135,7 +139,7 @@ import UIKit
         updateBlockSelection(selection)
         // Markers reveal around a caret only. A range selection keeps the page
         // rendered; revealing every marker in it turned the page into raw markdown.
-        let sel = selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
+        let sel = revealFrozen ? styledSelection : selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
         let textChanged = dirty != nil
         var lines = IndexSet()
         if let dirty {
@@ -148,6 +152,15 @@ import UIKit
                 let r = document.lineIndices(touching: clamp(s))
                 lines.insert(integersIn: r.lowerBound...r.upperBound)
             }
+        }
+        // A link's source opened or closed on purpose: its line shows or hides it.
+        let spanChanged = openSpan != styledOpenSpan
+        if spanChanged {
+            for s in [styledOpenSpan, openSpan].compactMap({ $0 }) {
+                let r = document.lineIndices(touching: clamp(s))
+                lines.insert(integersIn: r.lowerBound...r.upperBound)
+            }
+            styledOpenSpan = openSpan
         }
         dirty = nil
         let arrivals = takeArrivals()
@@ -176,7 +189,7 @@ import UIKit
         }
         guard !lines.isEmpty else { return }
         // A caret that only moved: if it reveals and hides nothing, the lines look the same.
-        if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
+        if !textChanged, arrivals.isEmpty, !spanChanged, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
         stopFade()
         restyle(lines, selection: sel)
         let now = revealedMarkers(for: sel)
@@ -509,29 +522,36 @@ import UIKit
         return stale
     }
 
-    enum TableSnap: Equatable {
-        case move(Int)
-        /// The table ends the page: add a line after it for the caret.
-        case appendLine
+    // MARK: - Where a caret may rest
+
+    private var rulesVersion = -1
+    private var rules: SelectionRules?
+
+    /// Where a caret may rest and what a selection may cover, rebuilt once after the text changed.
+    var selectionRules: SelectionRules {
+        if rules == nil || rulesVersion != editVersion {
+            rules = SelectionRules(document: document, text: storage.string as NSString)
+            rulesVersion = editVersion
+        }
+        var made = rules!
+        made.openedSpan = openSpan
+        return made
     }
 
-    /// A caret that landed inside a table's (hidden) text moves past it, in
-    /// the direction it was going, so typing never goes into the pipes.
-    func tableSnap(from old: Int, to new: Int) -> TableSnap? {
-        let index = blocks
-        guard let t = (index.tables.map(\.range) + index.embeds.map(\.range)).first(where: { $0.lowerBound <= new && new <= $0.upperBound }) else { return nil }
-        if new < old { return .move(max(0, t.lowerBound - 1)) }      // going up / left: the line before
-        return t.upperBound < storage.length ? .move(t.upperBound + 1) : .appendLine
-    }
+    /// The page link, date or web link whose source is open on purpose (Edit Link, or one being
+    /// typed), as its whole range: it shows as text and the caret moves in it freely until it leaves.
+    var openSpan: Range<Int>?
+    /// `openSpan` as the lines were last styled with it.
+    private var styledOpenSpan: Range<Int>?
 
-    /// Whether `caret` sits right after a table (start of the next line) or
-    /// right before one (end of the previous line): deleting the newline there
-    /// would merge text into the table.
-    func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
-        let index = blocks
-        func edge(_ r: Range<Int>) -> Bool { deletingForward ? r.lowerBound == caret + 1 : r.upperBound + 1 == caret }
-        return index.tables.contains { edge($0.range) } || index.embeds.contains { edge($0.range) }
-    }
+    /// The caret is editing a block's source (a formula's LaTeX, a rule being typed): that
+    /// block is text until the caret leaves it.
+    var sourceOpen = false
+
+    /// A finger or the mouse is dragging the caret or a handle: marks and sources keep the
+    /// state they had until it lifts, so nothing under the finger changes size. Blocks a
+    /// range covers still tint.
+    var revealFrozen = false
 
     private func overlaysMoved() -> Bool {
         let index = blocks
@@ -877,7 +897,8 @@ import UIKit
         guard let sel, !document.lines.isEmpty else { return [:] }
         var result: [Range<Int>: MarkerKind] = [:]
         for i in document.lineIndices(touching: clamp(sel)) {
-            for m in document.absoluteMarkers(ofLine: i) where m.kind != .linkTarget && m.isRevealed(by: sel) {
+            for m in document.absoluteMarkers(ofLine: i) where m.kind != .linkTarget && (m.kind != .heading || theme.hangsHeadingMarkers)
+                && m.isRevealed(by: sel, opened: openSpan) {
                 result[m.range] = m.kind
             }
         }
@@ -902,7 +923,7 @@ import UIKit
             let line = document.lines[i]
             // A quote's bars join those of the lines around it.
             let quoted = line.style.quoteDepth > 0
-            styler.apply(line: line, to: storage, selection: selection, mode: blockMode(line: i, selection: selection),
+            styler.apply(line: line, to: storage, selection: selection, opened: openSpan, mode: blockMode(line: i, selection: selection),
                          captionTail: line.style.isCaption ? captionTail(line: i) : 0, below: revealedBelow(line: i, selection: selection),
                          quoteBefore: quoted && i > 0 ? document.lines[i - 1].style.quoteDepth : 0,
                          quoteAfter: quoted && i + 1 < document.lines.count ? document.lines[i + 1].style.quoteDepth : 0)

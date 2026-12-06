@@ -76,7 +76,22 @@ public enum EditCommands {
         let caretRel = selection.lowerBound - line.start
         guard caretRel >= style.contentStart || style.contentStart == line.length else { return nil }
 
+        // At the start of a heading's text: the new line opens above, so the heading keeps
+        // its marks and its text. (The title is line one: it has no line above.)
+        if case .heading = style.block, index > 0, selection.isEmpty, caretRel == style.contentStart, style.contentStart < line.length {
+            let caret = selection.lowerBound + 1
+            return TextEdit(range: line.start..<line.start, replacement: "\n", selection: caret..<caret)
+        }
+        // Code keeps the indentation before the caret.
+        if case .code = style.block {
+            let indentation = String(s.prefix { $0 == " " || $0 == "\t" }.prefix(caretRel))
+            guard !indentation.isEmpty else { return nil }
+            let caret = selection.lowerBound + 1 + indentation.utf16.count
+            return TextEdit(range: selection, replacement: "\n" + indentation, selection: caret..<caret)
+        }
+
         let prefix: String
+        var renumber: (end: Int, text: String)?
         switch style.block {
         case .bullet, .task, .ordered, .quote: break
         default: return nil
@@ -96,10 +111,11 @@ public enum EditCommands {
             prefix = leadingWS + String(decoding: [units[leadingWS.utf16.count]], as: UTF16.self) + " "
         case .task:
             prefix = leadingWS + String(decoding: [units[leadingWS.utf16.count]], as: UTF16.self) + " [ ] "
-        case .ordered(_, let number):
+        case .ordered(let indent, let number):
             let delimiterIndex = style.contentStart - 2
             let delimiter = String(decoding: [units[delimiterIndex]], as: UTF16.self)
             prefix = leadingWS + "\(number + 1)" + delimiter + " "
+            renumber = renumbered(text: text, document: doc, after: index, indent: indent, from: number + 2)
         case .quote:
             prefix = String(decoding: units[0..<style.contentStart], as: UTF16.self)
         default:
@@ -107,7 +123,43 @@ public enum EditCommands {
         }
         let insert = "\n" + prefix
         let caret = selection.lowerBound + (insert as NSString).length
-        return TextEdit(range: selection, replacement: insert, selection: caret..<caret)
+        guard let renumber else { return TextEdit(range: selection, replacement: insert, selection: caret..<caret) }
+        let rest = text.substring(with: NSRange(location: selection.upperBound, length: line.end - selection.upperBound))
+        return TextEdit(range: selection.lowerBound..<renumber.end, replacement: insert + rest + renumber.text, selection: caret..<caret)
+    }
+
+    /// The ordered items after line `index` at its level (`indent`), counted on from `next`:
+    /// where the last of them ends, and the lines from the end of line `index` up to there
+    /// with the new numbers. Deeper items between them stay as they are; anything else ends
+    /// the list. Nil when no number changes.
+    private static func renumbered(text: NSString, document doc: MarkdownDocument, after index: Int, indent: Int, from next: Int) -> (end: Int, text: String)? {
+        var number = next
+        var out = "", pending = ""
+        var end: Int?
+        var changed = false
+        var i = index + 1
+        while i < doc.lines.count {
+            let line = doc.lines[i]
+            let s = lineText(text, line)
+            if case .ordered(indent, let old) = line.style.block {
+                let units = Array(s.utf16)
+                let leading = units.prefix { $0 == 0x20 || $0 == 0x09 }.count
+                var digits = leading
+                while digits < units.count, (0x30...0x39).contains(units[digits]) { digits += 1 }
+                out += pending + "\n" + String(decoding: units[..<leading], as: UTF16.self) + "\(number)" + String(decoding: units[digits...], as: UTF16.self)
+                pending = ""
+                end = line.end
+                changed = changed || old != number
+                number += 1
+            } else if let info = listInfo(line.style, s), info.indent > indent {
+                pending += "\n" + s
+            } else {
+                break
+            }
+            i += 1
+        }
+        guard let end, changed else { return nil }
+        return (end, out)
     }
 
     // MARK: - Tab / ⇧Tab
@@ -160,6 +212,10 @@ public enum EditCommands {
         let last = doc.lines[lines.upperBound]
         let replacement = newLines.joined(separator: "\n")
         let range = first.start..<last.end
+        // Nothing to go under, or already at the edge: the key is used up and nothing changes.
+        if replacement == text.substring(with: NSRange(location: range.lowerBound, length: range.count)) {
+            return .none(at: selection.lowerBound)
+        }
         if lines.count == 1 && selection.isEmpty {
             let caret = max(first.start, selection.lowerBound + caretShift)
             return TextEdit(range: range, replacement: replacement, selection: caret..<caret)
@@ -195,6 +251,105 @@ public enum EditCommands {
         default:
             return nil
         }
+    }
+
+    /// Forward delete at the end of a line with text, before a line that starts with a block
+    /// marker: the next line's text joins this one without its marker (`- a` + `- b` gives
+    /// `- ab`, not `- a- b`). `nil` = default.
+    public static func deleteForward(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        guard selection.isEmpty, !doc.lines.isEmpty else { return nil }
+        let index = doc.lineIndex(containing: selection.lowerBound)
+        let line = doc.lines[index]
+        guard selection.lowerBound == line.end, line.hasNewline, index + 1 < doc.lines.count,
+              line.length > line.style.contentStart else { return nil }
+        let next = doc.lines[index + 1]
+        switch (line.style.block, next.style.block) {
+        case (.paragraph, _), (.heading, _), (.bullet, _), (.ordered, _), (.task, _), (.quote, _):
+            break
+        default:
+            return nil
+        }
+        switch next.style.block {
+        case .bullet, .task, .ordered, .quote, .heading:
+            let marker = min(next.style.contentStart, next.length)
+            guard marker > 0 else { return nil }
+            return TextEdit(range: line.end..<(next.start + marker), replacement: "", selection: line.end..<line.end)
+        default:
+            return nil
+        }
+    }
+
+    /// What Backspace or forward Delete does next to inline syntax, where deleting one
+    /// character of source would break it.
+    public enum InlineDeletion: Equatable, Sendable {
+        /// A page link or a date next to the caret becomes the selection; the next press deletes it.
+        case select(Range<Int>)
+        case edit(TextEdit)
+    }
+
+    /// Marks are atomic. Next to a page link or a date: it is selected. At the inner edge of
+    /// an open span (Backspace right after its opening mark, Delete right before its closing
+    /// one): the marks go and the text stays. Across a hidden mark (Backspace right after
+    /// bold text): the character beyond the mark goes, not half of the mark. And when a
+    /// span's last character goes, its marks go with it. `nil` = default.
+    public static func inlineDelete(text: NSString, rules: SelectionRules, selection: Range<Int>, forward: Bool) -> InlineDeletion? {
+        let doc = rules.document
+        guard selection.isEmpty, !doc.lines.isEmpty, selection.lowerBound <= text.length else { return nil }
+        var p = selection.lowerBound
+        let index = doc.lineIndex(containing: p)
+        let line = doc.lines[index]
+        let spans = rules.spans(ofLine: index)
+        func pill(at p: Int) -> SelectionRules.Span? {
+            spans.first { $0.kind == .pill && (forward ? $0.outer.lowerBound == p : $0.outer.upperBound == p) }
+        }
+        if let pill = pill(at: p) { return .select(pill.outer) }
+        let open = spans.filter { $0.kind == .revealing && $0.close != nil && (forward ? $0.content.upperBound == p : $0.content.lowerBound == p) }
+        if let s = open.min(by: { $0.outer.count < $1.outer.count }) {
+            let content = text.substring(with: NSRange(location: s.content.lowerBound, length: s.content.count))
+            let caret = s.outer.lowerBound + (forward ? s.content.count : 0)
+            return .edit(TextEdit(range: s.outer, replacement: content, selection: caret..<caret))
+        }
+        // Across the marks between the caret and the nearest character of content.
+        var crossed = false
+        while let s = spans.first(where: { $0.kind != .pill && $0.close != nil && (forward ? $0.outer.lowerBound == p : $0.outer.upperBound == p) }) {
+            p = forward ? s.content.lowerBound : s.content.upperBound
+            crossed = true
+        }
+        if crossed, let pill = pill(at: p) { return .select(pill.outer) }
+        guard forward ? p < line.end : p > line.start else { return nil }
+        let character = text.rangeOfComposedCharacterSequence(at: forward ? p : p - 1)
+        var r = character.location..<NSMaxRange(character)
+        // All of a span's content: its marks go with it.
+        var grew = false
+        var changed = true
+        while changed {
+            changed = false
+            for s in spans where s.kind != .pill && s.close != nil && r.lowerBound <= s.content.lowerBound && r.upperBound >= s.content.upperBound
+                && !(r.lowerBound <= s.outer.lowerBound && r.upperBound >= s.outer.upperBound) {
+                r = min(r.lowerBound, s.outer.lowerBound)..<max(r.upperBound, s.outer.upperBound)
+                changed = true
+                grew = true
+            }
+        }
+        guard crossed || grew else { return nil }
+        // A caret that was outside the span stays outside it: after the closing mark for
+        // Backspace, before the opening one for Delete.
+        let caret = grew || forward ? (grew ? r.lowerBound : selection.lowerBound) : selection.lowerBound - r.count
+        return .edit(TextEdit(range: r, replacement: "", selection: caret..<caret))
+    }
+
+    /// Removes a code block's fences: its lines become text. The caret goes to where the code began.
+    public static func unwrapCode(text: NSString, document doc: MarkdownDocument, block: SelectionRules.CodeBlock) -> TextEdit {
+        let open = doc.lines[block.open]
+        guard let c = block.close else {
+            return TextEdit(range: open.start..<open.fullEnd, replacement: "", selection: open.start..<open.start)
+        }
+        let close = doc.lines[c]
+        // The code without its last newline (the closing fence's own newline, if any, ends it).
+        let codeStart = open.fullEnd
+        let codeEnd = max(codeStart, close.start - 1)
+        let code = c > block.open + 1 ? text.substring(with: NSRange(location: codeStart, length: codeEnd - codeStart)) : ""
+        return TextEdit(range: open.start..<close.end, replacement: code, selection: open.start..<open.start)
     }
 
     // MARK: - Tasks
@@ -378,9 +533,20 @@ public enum EditCommands {
             styled = kept.map { inSpan[$0] }
             selected = kept.map { _ in false }
             fixed = kept.map { i in !prose || i < line.style.contentStart || (isRow && units[i] == A.pipe) }
+            // The marks of another span (the `*` around `**bold**` in `***both***`) are not
+            // content: they never decide whether the selection already has the style.
+            var otherMark = [Bool](repeating: false, count: units.count)
+            for o in others {
+                guard let c = o.content else { continue }
+                for i in o.span where !c.contains(i) && i < units.count { otherMark[i] = true }
+            }
+            self.otherMark = kept.map { otherMark[$0] }
         }
 
-        func isBlank(_ k: Int) -> Bool { fixed[k] || LineParser.isWhitespace(units[kept[k]]) }
+        /// Kept characters that are another span's marks.
+        let otherMark: [Bool]
+
+        func isBlank(_ k: Int) -> Bool { fixed[k] || otherMark[k] || LineParser.isWhitespace(units[kept[k]]) }
 
         /// Selects `range` (line offsets), grown so it never cuts another span.
         mutating func select(_ range: Range<Int>) {
@@ -484,67 +650,6 @@ public enum EditCommands {
         let delta = (replacement as NSString).length - old
         let caret = max(line.start + (replacement as NSString).length, selection.lowerBound + delta)
         return TextEdit(range: line.start..<(line.start + old), replacement: replacement, selection: caret..<caret)
-    }
-
-    // MARK: - Caret over hidden markers
-
-    /// Where a caret should really go after moving from `old` to `new`, so it
-    /// never seems stuck on characters that have no width: the always-hidden
-    /// `|p:id` of a link, and (when headings hang in the margin) the collapsed
-    /// `## `. Returns `nil` when `new` is fine.
-    public static func snapCaret(from old: Int, to new: Int, document doc: MarkdownDocument, length: Int,
-                                 hangingHeadings: Bool) -> Int? {
-        guard !doc.lines.isEmpty, new <= length else { return nil }
-        let line = doc.lines[doc.lineIndex(containing: new)]
-        for marker in line.style.markers {
-            let s = line.start + marker.range.lowerBound
-            let e = line.start + marker.range.upperBound
-            switch marker.kind {
-            case .linkTarget:
-                // s…e all draw at the same spot: one key press crosses all of it.
-                guard (s...e).contains(new) else { continue }
-                if (s...e).contains(old), old != new { return new > old ? min(e + 1, length) : max(s - 1, 0) }
-                if new > s && new < e { return new > old ? e : s }
-                return nil
-            case .heading where hangingHeadings:
-                // The caret rests at the content start, never inside the marker.
-                guard (s..<e).contains(new) else { continue }
-                if old == e, new < e, s > 0 { return s - 1 }
-                return e
-            default:
-                continue
-            }
-        }
-        return nil
-    }
-
-    /// Where a caret placed by a tap or click should go. A tap right after a
-    /// bold word lands *before* its hidden closing `**` (the two spots look the
-    /// same); the user means after it, outside the formatting. Likewise a tap
-    /// after a link's title lands before its hidden `|p:id]]`: move past `]]`.
-    public static func tapCaret(_ caret: Int, document doc: MarkdownDocument) -> Int? {
-        guard !doc.lines.isEmpty else { return nil }
-        let line = doc.lines[doc.lineIndex(containing: caret)]
-        let rel = caret - line.start
-        let markers = line.style.markers
-        for (k, m) in markers.enumerated() where m.range.lowerBound == rel {
-            switch m.kind {
-            case .linkTarget:
-                // `|p:id` then the closing `]]`.
-                if k + 1 < markers.count, markers[k + 1].range.lowerBound == m.range.upperBound {
-                    return line.start + markers[k + 1].range.upperBound
-                }
-                return line.start + m.range.upperBound
-            case .inline:
-                // A closing marker: it ends its span.
-                if let span = m.revealRange, span.upperBound == m.range.upperBound, span.lowerBound < m.range.lowerBound {
-                    return line.start + m.range.upperBound
-                }
-            default:
-                continue
-            }
-        }
-        return nil
     }
 
     // MARK: - Completion

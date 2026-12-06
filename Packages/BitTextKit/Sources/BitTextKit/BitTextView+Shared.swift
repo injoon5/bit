@@ -267,12 +267,17 @@ extension BitTextView {
         return (font?.pointSize ?? 0) >= 1
     }
 
-    /// Edit Link: the caret goes to the end of the link's text, so its source shows.
+    /// Edit Link: the link's source opens as text, with the caret at the end of the link's
+    /// text. It closes when the caret leaves it.
     func editLink(_ hit: LinkHit) {
         var end = NSMaxRange(hit.range)
         // A web link's range ends with the hidden `]` its arrow stands on.
         if case .web = hit.target, end > hit.range.location, (engine.storage.string as NSString).character(at: end - 1) == 0x5D { end -= 1 }
+        var plain = engine.selectionRules
+        plain.openedSpan = nil
+        engine.openSpan = plain.linkSpan(at: end) ?? plain.linkSpan(at: hit.range.location)
         textSelection = NSRange(location: end, length: 0)
+        flushStyles()
     }
 
     /// What Copy Link puts on the pasteboard: a web link's URL; for a page link, the link the
@@ -605,44 +610,62 @@ extension BitTextView {
 
     // MARK: - Caret
 
-    /// Arrow keys never seem stuck on zero-width characters (`|p:id`, a hanging `## `).
-    func snapCaret(from old: Int) {
-        let sel = textSelection
-        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
-              let to = EditCommands.snapCaret(from: old, to: sel.location, document: engine.document, length: engine.storage.length,
-                                              hangingHeadings: engine.theme.hangsHeadingMarkers),
-              to != sel.location else { return }
-        moveCaret(to)
-    }
+    /// Whether selection changes go through the rules now: not while a page loads, text is
+    /// being composed, or a key is being typed (the edit settles it after).
+    var normalizesSelection: Bool { !isLoading && !composing && !hasComposition && !isTyping && !isOpeningSource }
 
-    /// The caret never stops inside a table's hidden text (tables are edited in their own view).
-    func snapOutOfTable(from old: Int) {
-        let sel = textSelection
-        guard !isSnapping, !isLoading, sel.length == 0, !hasComposition,
-              let snap = engine.tableSnap(from: old, to: sel.location) else { return }
-        isSnapping = true
-        defer { isSnapping = false }
-        switch snap {
-        case .move(let to):
-            textSelection = NSRange(location: to, length: 0)
-        case .appendLine:
-            let end = engine.storage.length
-            apply(TextEdit(range: end..<end, replacement: "\n", selection: (end + 1)..<(end + 1)))
+    /// The selection to take when the platform asks for `proposed`: a caret never rests in
+    /// source that isn't shown, and a range never covers part of a component.
+    func normalizedSelection(_ proposed: NSRange, from old: NSRange, move: SelectionRules.Move) -> NSRange {
+        let rules = engine.selectionRules
+        var r = rules.normalize(proposed.location..<NSMaxRange(proposed), previous: old.location..<NSMaxRange(old),
+                                move: move, openSource: engine.sourceOpen)
+        // An arrow press into a closed span lands one character inside it: the marks that
+        // appear push the text sideways, and the caret still has to move the way the arrow points.
+        if move == .step, r.isEmpty, old.length == 0, let content = rules.enteredSpan(from: old.location, to: r.lowerBound) {
+            let text = engine.storage.string as NSString
+            let forward = r.lowerBound == content.lowerBound
+            if forward, r.lowerBound < content.upperBound {
+                let next = min(NSMaxRange(text.rangeOfComposedCharacterSequence(at: r.lowerBound)), content.upperBound)
+                r = rules.normalize(next..<next, previous: r, move: .step)
+            } else if !forward, r.lowerBound > content.lowerBound {
+                let next = max(text.rangeOfComposedCharacterSequence(at: r.lowerBound - 1).location, content.lowerBound)
+                r = rules.normalize(next..<next, previous: r, move: .step)
+            }
         }
+        engine.sourceOpen = r.isEmpty && (rules.leaf(at: r.lowerBound) != nil || rules.isOnClosingFence(r.lowerBound))
+        // A link opened on purpose closes when the caret leaves it.
+        if let open = engine.openSpan, !(r.isEmpty && r.lowerBound >= open.lowerBound && r.lowerBound <= open.upperBound) {
+            engine.openSpan = nil
+        }
+        return NSRange(location: r.lowerBound, length: r.count)
     }
 
-    /// A click or tap right after a bold word or a link puts the caret after the hidden marker.
-    func adjustTappedCaret() {
+    /// After an edit. Typing that leaves the caret in a block's own source (the closing `$$`,
+    /// the third `-` of a rule, a code block's closing fence) keeps it there as text; anything
+    /// else settles by the rules.
+    func settleSelectionAfterEdit(typed: Bool) {
+        guard !isLoading, !composing, !hasComposition else { return }
         let sel = textSelection
-        guard sel.length == 0, !isSnapping, !isLoading, !hasComposition,
-              let to = EditCommands.tapCaret(sel.location, document: engine.document), to != sel.location else { return }
-        moveCaret(to)
-    }
-
-    private func moveCaret(_ to: Int) {
-        isSnapping = true
-        textSelection = NSRange(location: to, length: 0)
-        isSnapping = false
+        // An opened link follows its edits; typing that leaves the caret inside a link's
+        // hidden source (its URL, a page link's id) opens that link.
+        var plain = engine.selectionRules
+        plain.openedSpan = nil
+        let wasOpen = engine.openSpan
+        if wasOpen != nil {
+            engine.openSpan = sel.length == 0 ? plain.linkSpan(at: sel.location) : nil
+        } else if typed, sel.length == 0, let span = plain.closedSpan(around: sel.location) {
+            engine.openSpan = span
+        }
+        // The edit was styled with the span as it was before it.
+        if engine.openSpan != wasOpen { flushStyles() }
+        let rules = engine.selectionRules
+        if typed, sel.length == 0, rules.leaf(at: sel.location) != nil || rules.isOnClosingFence(sel.location) {
+            engine.sourceOpen = true
+            return
+        }
+        let to = normalizedSelection(sel, from: sel, move: .other)
+        if to != sel { textSelection = to }
     }
 
     // MARK: - Styling
@@ -657,10 +680,11 @@ extension BitTextView {
         let sel = textSelection
         // Markers reveal only while editing (live preview), never in a read-only glance.
         engine.flush(selection: isEditingText ? sel : nil)
-        if sel.length == 0, !engine.isComposing() {
+        // For a range too: text typed (or composed) over it takes the style of where it starts.
+        if !engine.isComposing() {
             let attributes = engine.typingAttributes(at: sel.location)
             typingAttributes = attributes
-            matchEmptyCaret(attributes)
+            if sel.length == 0 { matchEmptyCaret(attributes) }
         }
     }
 
@@ -697,23 +721,46 @@ extension BitTextView {
         return true
     }
 
+    /// Tab or Shift-Tab on list lines, as one named undo step. A press that changes nothing
+    /// (the first item, the deepest level, the left edge) is used up without an undo step.
+    /// False when no selected line is a list item.
+    func indentLines(outdent: Bool) -> Bool {
+        guard let edit = EditCommands.indent(text: engine.storage.string as NSString, document: engine.document,
+                                             selection: selectionRange, outdent: outdent) else { return false }
+        guard !edit.isNoOp else { return true }
+        apply(edit)
+        undoManager?.setActionName(outdent ? "Outdent" : "Indent")
+        return true
+    }
+
+    /// Whether text typed at `offset` is code or LaTeX (a code block, a code span, a
+    /// formula): autocorrection, capitalisation and spell checking stay out of it.
+    func isCodeContext(at offset: Int) -> Bool {
+        let doc = engine.document
+        guard !doc.lines.isEmpty, offset >= 0, offset <= engine.storage.length else { return false }
+        let line = doc.lines[doc.lineIndex(containing: offset)]
+        switch line.style.block {
+        case .code, .codeFence, .math, .mathFence, .mathLine: return true
+        default: break
+        }
+        let at = offset - line.start
+        return line.style.runs.contains {
+            ($0.style.contains(.code) || $0.style.contains(.math)) && $0.range.lowerBound < at && at < $0.range.upperBound
+        }
+    }
+
     /// Backspace. False when the platform's own delete should run.
     func handleDeleteBackward() -> Bool {
         guard !hasComposition else { return false }
-        let sel = textSelection
-        // Backspace at the start of the line after a table would pull that line into it.
-        if sel.length == 0, engine.isTableEdge(sel.location, deletingForward: false) { return true }
+        if let unit = selectedUnit {
+            deleteUnit(unit, forward: false)
+            return true
+        }
+        if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) || deleteInline(forward: false) { return true }
         guard let edit = EditCommands.deleteBackward(text: engine.storage.string as NSString, document: engine.document,
                                                      selection: selectionRange) else { return false }
         if !edit.isNoOp { apply(edit) }
         return true
-    }
-
-    /// Forward delete at the end of the line before a table would pull the
-    /// table's first line up into it: it does nothing there.
-    var forwardDeleteWouldMergeTable: Bool {
-        let sel = textSelection
-        return !hasComposition && sel.length == 0 && engine.isTableEdge(sel.location, deletingForward: true)
     }
 
     /// Bold, italic or code: markdown around the selection, not rich text.

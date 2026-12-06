@@ -128,16 +128,25 @@ public struct MarkdownDocument: Sendable {
         let s = lines[i].start
         return lines[i].style.markers.map {
             HiddenMarker(range: ($0.range.lowerBound + s)..<($0.range.upperBound + s), kind: $0.kind,
-                         revealRange: $0.revealRange.map { ($0.lowerBound + s)..<($0.upperBound + s) })
+                         revealRange: $0.revealRange.map { ($0.lowerBound + s)..<($0.upperBound + s) },
+                         content: $0.content.map { ($0.lowerBound + s)..<($0.upperBound + s) })
         }
     }
 }
 
 extension HiddenMarker {
     /// Whether a selection (`lowerBound == upperBound` for a caret) reveals this marker.
-    /// Ranges are line-relative or absolute; both sides must use the same coordinates.
-    public func isRevealed(by selection: Range<Int>) -> Bool {
+    /// Ranges are line-relative or absolute; all must use the same coordinates.
+    ///
+    /// An inline span's marks show only while a caret is inside its content, inner edges
+    /// included: never for a range, never from the outer edges. A page link, a date and a web
+    /// link never open by the caret; `opened` names the span whose source was opened on
+    /// purpose (Edit Link, or one being typed).
+    public func isRevealed(by selection: Range<Int>, opened: Range<Int>? = nil) -> Bool {
         guard let r = revealRange else { return false }
-        return selection.lowerBound <= r.upperBound && selection.upperBound >= r.lowerBound
+        guard kind == .inline else { return selection.lowerBound <= r.upperBound && selection.upperBound >= r.lowerBound }
+        if let opened, opened == r { return true }
+        guard let c = content, selection.isEmpty else { return false }
+        return c.lowerBound <= selection.lowerBound && selection.lowerBound <= c.upperBound
     }
 }

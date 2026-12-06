@@ -117,7 +117,9 @@ final class MarkdownStyler {
     /// `captionTail`: on a caption line, how far the image above it ends short of the column's right edge (it centers under the image).
     /// `below`: an attachment run this line (the last of its source lines) keeps drawn under itself.
     /// `quoteBefore`, `quoteAfter`: the quote depth of the line before and after (0: not a quote), so a quote's bars join theirs.
-    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, mode: BlockLineMode? = nil, captionTail: CGFloat = 0,
+    /// `opened`: the link or date whose source was opened on purpose (Edit Link), in document offsets.
+    func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, opened: Range<Int>? = nil,
+               mode: BlockLineMode? = nil, captionTail: CGFloat = 0,
                below: AttachmentDrawing? = nil, quoteBefore: Int = 0, quoteAfter: Int = 0) {
         let style = line.style
         let ctx = context(for: style)
@@ -166,6 +168,7 @@ final class MarkdownStyler {
         }
         storage.setAttributes(base, range: full)
         let lineSelection = selection.map { ($0.lowerBound - line.start)..<($0.upperBound - line.start) }
+        let lineOpened = opened.map { ($0.lowerBound - line.start)..<($0.upperBound - line.start) }
         // A fence (``` or ~~~) is its block's padding: its marks collapse and its language stays as a
         // small label, until the caret is on the line.
         if case .codeFence = style.block, line.length > 0,
@@ -220,7 +223,7 @@ final class MarkdownStyler {
         // room is a kern on the hidden markers at their ends, set with the marker itself, so it
         // costs no write of its own. A date reads in words: see `dateChipAttributes`.
         // (A line without runs has no chip and no highlight: most lines of a long page.)
-        let chips = style.runs.isEmpty ? ChipPlan() : chipPlan(style, lineSelection: lineSelection)
+        let chips = style.runs.isEmpty ? ChipPlan() : chipPlan(style, lineSelection: lineSelection, opened: lineOpened)
         for run in style.runs {
             let range = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
             var attributes = attributes(for: run.style, payload: run.payload, ctx: ctx, base: base)
@@ -245,7 +248,7 @@ final class MarkdownStyler {
         let emptyTask = style.contentStart >= line.length
         for marker in style.markers {
             let range = NSRange(location: line.start + marker.range.lowerBound, length: marker.range.count)
-            let revealed = lineSelection.map { marker.isRevealed(by: $0) } ?? false
+            let revealed = lineSelection.map { marker.isRevealed(by: $0, opened: lineOpened) } ?? false
             var attributes = markerAttributes(marker, revealed: revealed, style: style, ctx: ctx,
                                               base: base, storage: storage, absolute: range)
             if let room = chips.padded[marker.range.lowerBound], marker.range.count > 0 {
@@ -280,7 +283,7 @@ final class MarkdownStyler {
         // its source shows.
         let hasWebLink = style.runs.contains { $0.style.contains(.url) }
         for marker in style.markers where hasWebLink && marker.kind == .inline && marker.range.lowerBound > 0 && !marker.range.isEmpty
-            && !(lineSelection.map { marker.isRevealed(by: $0) } ?? false) {
+            && !(lineSelection.map { marker.isRevealed(by: $0, opened: lineOpened) } ?? false) {
             guard let url = style.runs.first(where: { $0.style.contains(.url) && $0.range.upperBound == marker.range.lowerBound })?.payload else { continue }
             let heavy = ctx.weight.rawValue >= PlatformFontWeight.semibold.rawValue
             let pointSize = EditorMetrics.linkArrowSize(size: ctx.size)
@@ -302,7 +305,7 @@ final class MarkdownStyler {
         for run in style.runs where run.style.contains(.math) {
             guard let latex = run.payload, !run.range.isEmpty else { continue }
             let spanRevealed = lineSelection.map { sel in
-                style.markers.contains { $0.revealRange.map { $0.contains(run.range.lowerBound) } == true && $0.isRevealed(by: sel) }
+                style.markers.contains { $0.revealRange.map { $0.contains(run.range.lowerBound) } == true && $0.isRevealed(by: sel, opened: lineOpened) }
             } ?? false
             let r = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
             if spanRevealed {
@@ -502,13 +505,9 @@ final class MarkdownStyler {
             return a
 
         case .heading:
-            if !theme.hangsHeadingMarkers {
-                if !revealed { return collapsed }
-                var a = base
-                a[.foregroundColor] = PlatformColor.bitTertiary
-                a[.font] = BitFonts.font(theme.font, size: ctx.size, weight: .medium)
-                return a
-            }
+            // No margin to hang them in (iPhone): a heading's hashes never show, the title's
+            // included. They would push the line sideways under the caret.
+            if !theme.hangsHeadingMarkers { return collapsed }
             var a = collapsed
             if revealed {
                 let text = (storage.string as NSString).substring(with: absolute).trimmingCharacters(in: .whitespaces)
@@ -744,14 +743,14 @@ final class MarkdownStyler {
     /// With its markers hidden, the room is a kern on them (a code span's backticks; a date in
     /// words reserves its own). With the caret on it, the markers show inside the chip, and the
     /// room goes before the first of them and after the chip's last character.
-    private func chipPlan(_ style: LineStyle, lineSelection: Range<Int>?) -> ChipPlan {
+    private func chipPlan(_ style: LineStyle, lineSelection: Range<Int>?, opened: Range<Int>?) -> ChipPlan {
         var plan = ChipPlan()
         guard EditorMetrics.reservesChipRoom else { return plan }
         for run in style.runs where !run.range.isEmpty && !run.style.contains(.math) {
             if run.style.contains(.code) {
                 let ends = style.markers.filter { $0.kind == .inline
                     && ($0.range.lowerBound == run.range.lowerBound || $0.range.upperBound == run.range.upperBound) }
-                if let sel = lineSelection, ends.contains(where: { $0.isRevealed(by: sel) }) {
+                if let sel = lineSelection, ends.contains(where: { $0.isRevealed(by: sel, opened: opened) }) {
                     plan.sources[run.range.lowerBound] = .codeSource
                     for m in ends { plan.sourceMarkers[m.range.lowerBound] = .codeSource }
                     plan.roomAfter += [run.range.lowerBound - 1, run.range.upperBound - 1]
@@ -760,7 +759,7 @@ final class MarkdownStyler {
                 }
             } else if run.style.contains(.date) {
                 guard let lead = style.markers.first(where: { $0.kind == .inline && $0.range.upperBound == run.range.lowerBound }) else { continue }
-                if let sel = lineSelection, lead.isRevealed(by: sel) {
+                if let sel = lineSelection, lead.isRevealed(by: sel, opened: opened) {
                     plan.sources[run.range.lowerBound] = .dateSource
                     plan.sourceMarkers[lead.range.lowerBound] = .dateSource
                     plan.roomAfter += [lead.range.lowerBound - 1, run.range.upperBound - 1]
@@ -775,7 +774,7 @@ final class MarkdownStyler {
             guard let span = marker.revealRange, span.lowerBound == marker.range.lowerBound,
                   style.runs.contains(where: { $0.style.contains(.highlight) && $0.range.lowerBound == span.lowerBound }) else { continue }
             plan.highlights.append(span)
-            if let sel = lineSelection, marker.isRevealed(by: sel) { plan.shownHighlights.append(span) }
+            if let sel = lineSelection, marker.isRevealed(by: sel, opened: opened) { plan.shownHighlights.append(span) }
         }
         return plan
     }

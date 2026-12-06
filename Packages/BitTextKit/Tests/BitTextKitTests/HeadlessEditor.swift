@@ -12,14 +12,14 @@ struct HeadlessEditor {
     let text: BitTextView
 
     /// The editor on `markdown` (default: the fixture editor sample), laid out in a `size` window.
-    init(_ markdown: String = Fixture.Documents.editorSample, size: CGSize = CGSize(width: 800, height: 600)) {
+    init(_ markdown: String = Fixture.Documents.editorSample, size: CGSize = CGSize(width: 800, height: 600), theme: EditorTheme = .mac) {
         _ = NSApplication.shared
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable],
                           backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         scroll = NSScrollView(frame: CGRect(origin: .zero, size: size))
         scroll.hasVerticalScroller = true
-        text = BitTextView(theme: .mac)
+        text = BitTextView(theme: theme)
         text.frame = CGRect(origin: .zero, size: CGSize(width: size.width, height: 0))
         scroll.documentView = text
         window.contentView = scroll
@@ -114,5 +114,37 @@ final class AppLikeEditor {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
+}
+#endif
+
+#if os(macOS)
+extension HeadlessEditor {
+    /// Runs a key binding's command (`moveRight(_:)`, `deleteBackward(_:)`, …) the way a key press does.
+    func press(_ selector: Selector, times: Int = 1) {
+        for _ in 0..<times { text.doCommand(by: selector) }
+    }
+
+    var selection: NSRange { text.selectedRange() }
+
+    /// The offset where `needle` starts (plus `plus`).
+    func at(_ needle: String, _ plus: Int = 0) -> Int {
+        let r = (string as NSString).range(of: needle)
+        precondition(r.location != NSNotFound, "\(needle) is not in the text")
+        return r.location + plus
+    }
+
+    func end(_ needle: String) -> Int { at(needle) + (needle as NSString).length }
+
+    /// The selected text.
+    var selected: String { (string as NSString).substring(with: selection) }
+
+    /// Makes the text view the first responder, so marks reveal as they do while editing.
+    func focus() {
+        window.makeFirstResponder(text)
+        text.flushStyles()
+    }
+
+    /// The caret's rectangle in view coordinates.
+    var caretRect: CGRect { text.rect(for: NSRange(location: selection.location, length: 0)) ?? .zero }
 }
 #endif

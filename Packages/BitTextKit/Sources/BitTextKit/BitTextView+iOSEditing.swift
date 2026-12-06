@@ -138,11 +138,20 @@ extension BitTextView {
     }
 
     public func indent(outdent: Bool) {
-        if runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: outdent) }) {
-            undoManager?.setActionName(outdent ? "Outdent" : "Indent")
-        } else if !outdent {
-            insertText("\t")
-        }
+        if !indentLines(outdent: outdent), !outdent { insertText("\t") }
+    }
+
+    /// Autocorrection and capitalisation stay out of code and LaTeX (a code block, a code
+    /// span, a formula). The keyboard reads these when it loads them, so crossing the edge
+    /// reloads them; never while text is being composed.
+    func updateInputTraits() {
+        let sel = selectedRange
+        let code = sel.length == 0 && isCodeContext(at: sel.location)
+        let correction: UITextAutocorrectionType = code ? .no : .default
+        guard autocorrectionType != correction, markedTextRange == nil else { return }
+        autocorrectionType = correction
+        autocapitalizationType = code ? .none : .sentences
+        if isFirstResponder { reloadInputViews() }
     }
 
     /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.
@@ -228,10 +237,15 @@ extension BitTextView {
                 commands.append(c)
             }
         }
-        // Forward delete (Fn-Delete on a hardware keyboard) right before a table
-        // would pull the table's first line up into this one: it does nothing there.
-        if forwardDeleteWouldMergeTable {
-            let c = UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(keyForwardDeleteAtTable))
+        // Forward delete (Fn-Delete on a hardware keyboard) on a selected component or right
+        // before one: the component's rule, not UIKit's delete.
+        if selectedUnit != nil || isBeforeUnit {
+            let c = UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(keyForwardDeleteAtUnit))
+            c.wantsPriorityOverSystemBehavior = true
+            commands.append(c)
+        }
+        if engine.sourceOpen, !completionActive {
+            let c = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(keyCloseSource))
             c.wantsPriorityOverSystemBehavior = true
             commands.append(c)
         }
@@ -246,7 +260,28 @@ extension BitTextView {
     @objc private func keyUp() { _ = completionDelegate?.textView(self, completionCommand: .up) }
     @objc private func keyDown() { _ = completionDelegate?.textView(self, completionCommand: .down) }
     @objc private func keyEscape() { _ = completionDelegate?.textView(self, completionCommand: .cancel) }
-    @objc private func keyForwardDeleteAtTable() {}
+    @objc private func keyForwardDeleteAtUnit() { _ = handleDeleteForward() }
+    @objc private func keyCloseSource() { _ = closeOpenSource() }
+
+    /// The caret is at the end of the line before a component.
+    private var isBeforeUnit: Bool {
+        let sel = selectedRange
+        guard sel.length == 0, markedTextRange == nil else { return false }
+        let text = textStorage.string as NSString
+        let rules = engine.selectionRules
+        if EditCommands.inlineDelete(text: text, rules: rules, selection: sel.location..<sel.location, forward: true) != nil { return true }
+        let atLineEnd = sel.location == text.length || text.character(at: sel.location) == 10
+        return atLineEnd && (rules.leafAfter(lineEndAt: sel.location) != nil || rules.codeEdge(at: sel.location, forward: true) != nil
+                             || EditCommands.deleteForward(text: text, document: engine.document, selection: sel.location..<sel.location) != nil)
+    }
+
+    /// Return on a selected table: its editor. False for a component with nothing to focus.
+    func focusUnitView(_ leaf: SelectionRules.Leaf) -> Bool {
+        guard leaf.kind == .table, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableGrids.count,
+              let edit = tableGrids[n].onEdit else { return false }
+        edit()
+        return true
+    }
 
     override public func paste(_ sender: Any?) {
         // `.md` files: through the paste delegate, which makes them pages.
@@ -255,6 +290,8 @@ extension BitTextView {
         }
         if insertPastedAttachments() { return }
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
+        isPasting = true
+        defer { isPasting = false }
         insertText(Self.cleanPastedText(s))
     }
 }

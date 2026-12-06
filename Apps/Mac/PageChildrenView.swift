@@ -2,8 +2,9 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// A page's subpages under its text, as on iPhone: the
-/// editor's dotted list (its bullet, the body size, its indent), each row
+/// A page's subpages under its text, as on iPhone: page rows (each page's
+/// icon, its title in the body size, the editor's list indent; no bullet,
+/// because nothing here can be typed in), each row
 /// with a count of its own subpages and, when it has some, a disclosure
 /// button that opens it in place. A row highlights under the pointer; a click
 /// opens the page (⌥-click: the other pane, as in the sidebar); a right-click
@@ -116,7 +117,7 @@ final class PageChildrenView: NSView {
     }
 }
 
-/// A row of the list: the bullet (a plus on the New Page row), the title in
+/// A row of the list: the page's icon (a plus on the New Page row), the title in
 /// the body size, the count and the disclosure button at the trailing end,
 /// as on iPhone. The pointer gets the arrow, as over every list laid on the
 /// text.
@@ -133,8 +134,8 @@ final class SubpageRowView: NSView {
     private let count = NSTextField(labelWithString: "")
     private let disclosure = NSButton()
     private let plus = NSImageView()
+    private let icon = NSImageView()
     private var depth = 0
-    private var isNew = false
     private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
 
@@ -154,7 +155,8 @@ final class SubpageRowView: NSView {
         plus.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         plus.contentTintColor = .tertiaryLabelColor
         plus.isHidden = true
-        for v in [label, count, plus, disclosure] as [NSView] { addSubview(v) }
+        icon.imageScaling = .scaleNone
+        for v in [label, count, plus, icon, disclosure] as [NSView] { addSubview(v) }
         applyFont()
     }
 
@@ -164,6 +166,7 @@ final class SubpageRowView: NSView {
     private func applyFont() {
         label.font = .systemFont(ofSize: bodySize)
         plus.symbolConfiguration = .init(pointSize: (bodySize * 0.75).rounded(), weight: .semibold)
+        icon.symbolConfiguration = .init(pointSize: (bodySize * 0.9).rounded(), weight: .regular)
     }
 
     func configure(_ row: PageTree.SubpageRow, expanded: Bool) {
@@ -171,6 +174,8 @@ final class SubpageRowView: NSView {
         depth = row.depth
         label.stringValue = row.summary.displayTitle
         label.textColor = row.summary.title.isEmpty ? .tertiaryLabelColor : .labelColor
+        icon.image = NSImage(systemSymbolName: row.summary.symbol, accessibilityDescription: nil)
+        icon.contentTintColor = row.summary.tint ?? .secondaryLabelColor
         count.stringValue = row.count > 0 ? "\(row.count)" : ""
         count.isHidden = row.count == 0
         disclosure.isHidden = !row.expandable
@@ -179,10 +184,10 @@ final class SubpageRowView: NSView {
         needsDisplay = true
     }
 
-    /// The last row: New Page, a plus where the bullet goes.
+    /// The last row: New Page, a plus where the icon goes.
     func configureNew() {
-        isNew = true
         pageId = nil
+        icon.isHidden = true
         label.stringValue = "New Page"
         label.textColor = .tertiaryLabelColor
         plus.isHidden = false
@@ -209,19 +214,18 @@ final class SubpageRowView: NSView {
         let size = label.fittingSize
         let lx = x + slot
         label.frame = NSRect(x: lx, y: ((b.height - size.height) / 2).rounded(), width: max(0, right - lx), height: size.height)
-        // The plus stands where a row's dot does.
+        // The icon starts at the text's left edge; the title stands where a list item's text does.
+        let iconWidth = min(slot - 4, (bodySize * 1.4).rounded())
+        icon.frame = NSRect(x: x, y: 0, width: iconWidth, height: b.height)
+        // The plus stands where a row's icon does.
         let plusWidth = bodySize * 0.6 + 2
-        plus.frame = NSRect(x: (x + EditorMetrics.bulletCenterX(size: bodySize) - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
+        plus.frame = NSRect(x: (x + iconWidth / 2 - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovered || pressed {
-            (pressed ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: -8, dy: 1), xRadius: 6, yRadius: 6).fill()
-        }
-        guard !isNew, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let x = CGFloat(depth) * EditorMetrics.bulletSlot(size: bodySize) + EditorMetrics.bulletCenterX(size: bodySize)
-        ListMarks.drawBullet(center: CGPoint(x: x, y: bounds.midY), size: bodySize, color: NSColor.secondaryLabelColor.cgColor, in: ctx)
+        guard hovered || pressed else { return }
+        (pressed ? NSColor.tertiarySystemFill : NSColor.quaternarySystemFill).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: -8, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 
     // MARK: - Pointer

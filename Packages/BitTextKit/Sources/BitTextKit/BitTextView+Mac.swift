@@ -25,7 +25,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var composing = false
     var completionActive = false
     var isLoading = false
-    var isSnapping = false
+    /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
+    var isTyping = false
+    /// The caret is being put inside a component's source on purpose (`openSource(at:)`).
+    var isOpeningSource = false
+    private var isPasting = false
+    /// The move a key binding is making, for the selection rules.
+    private var pendingMove = SelectionRules.Move.other
+    /// The column Up and Down keep while they cross a component (view coordinates).
+    private var columnX: CGFloat?
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
@@ -315,10 +323,23 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         isLoading = false
     }
 
+    /// Undoing a command brings back what was selected before it (the text's own undo leaves
+    /// a caret at the end of what it put back). Redo registers this again for the next undo.
+    private func restoreSelectionOnUndo(_ selection: NSRange) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            guard view.undoManager?.isUndoing == true else { return }
+            let length = (view.string as NSString).length
+            if NSMaxRange(selection) <= length { view.setSelectedRange(selection) }
+            view.undoManager?.registerUndo(withTarget: view) { $0.restoreSelectionOnUndo(selection) }
+        }
+    }
+
     /// Applies a command's edit through the undo-aware path.
     public func apply(_ edit: TextEdit) {
-        guard !edit.isNoOp else { return }
+        guard !edit.isNoOp, isEditable else { return }
         let range = NSRange(location: edit.range.lowerBound, length: edit.range.count)
+        // Registered before the text's own undo, so it runs after it.
+        restoreSelectionOnUndo(selectedRange())
         guard shouldChangeText(in: range, replacementString: edit.replacement) else { return }
         textStorage?.replaceCharacters(in: range, with: edit.replacement)
         didChangeText()
@@ -362,6 +383,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     override public func didChangeText() {
         clearWebLinkHover()
         super.didChangeText()
+        if !isTyping { settleSelectionAfterEdit(typed: false) }
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
@@ -534,6 +556,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
                 self.deleteTable(at: n)
             }
+            view.onLeave = { [weak self, weak view] leave in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.leaveTable(at: n, leave, view: view)
+            }
             // Marks the checker left on the pipes while they showed would peek out as dots.
             setSpellingState(0, range: NSRange(location: block.range.lowerBound, length: block.range.count))
         }
@@ -586,13 +612,34 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         let old = selectedRange()
+        var ranges = ranges
+        // Every selection goes through the rules first (a caret never rests in source that
+        // isn't shown; a range takes components whole), so `super` only ever sees a legal one.
+        if ranges.count == 1, normalizesSelection {
+            let mouse = stillSelecting || isRecentMouse([.leftMouseDown, .leftMouseUp, .leftMouseDragged])
+            let move: SelectionRules.Move = mouse ? .pointer : pendingMove
+            var proposed = ranges[0].rangeValue
+            if move == .up || move == .down {
+                if columnX == nil, old.length == 0 { columnX = rect(for: old)?.minX }
+                // Up or Down from a selected component: the line beyond it, in the column the move began in.
+                if proposed.length == 0, let leaf = engine.selectionRules.unit(old.location..<NSMaxRange(old)),
+                   let exit = verticalExit(from: leaf, down: move == .down) {
+                    proposed = NSRange(location: exit, length: 0)
+                }
+            } else {
+                columnX = nil
+            }
+            let to = normalizedSelection(proposed, from: old, move: move)
+            // An arrow onto a table goes into its cells; the text keeps its selection.
+            if !mouse, proposed.length == 0, move == .up || move == .down || move == .step,
+               let leaf = engine.selectionRules.unit(to.location..<NSMaxRange(to)), leaf.kind == .table,
+               enterTable(leaf, move: move, from: old) { return }
+            ranges = [NSValue(range: to)]
+        }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // Don't reveal markers while dragging a selection: revealing reflows
         // the line under the mouse.
         guard !stillSelecting else { return }
-        if old.length == 0 { snapCaret(from: old.location) }
-        snapOutOfTable(from: old.location)
-        if isRecentMouse([.leftMouseDown, .leftMouseUp]) { adjustTappedCaret() }
         flushStyles()
         updateCompletion(textChanged: false)
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
@@ -603,6 +650,75 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             let sel = selectedRange()
             let caret = NSRange(location: sel.location + (sel.location > old.location ? sel.length : 0), length: 0)
             if let r = rect(for: caret), !visibleRect.contains(r) { scrollRangeToVisible(caret) }
+        }
+    }
+
+    /// Where Up (or Down) from a selected component lands: on the line before (after) it, at
+    /// the column the vertical move began in. Nil when there is no such line.
+    private func verticalExit(from leaf: SelectionRules.Leaf, down: Bool) -> Int? {
+        let lines = engine.document.lines
+        let i = down ? leaf.lines.upperBound : leaf.lines.lowerBound - 1
+        guard i >= 0, i < lines.count else { return nil }
+        let line = lines[i]
+        let edge = down ? line.start : line.end
+        // Another component there: the rules select it. No column known: the line's start.
+        if engine.selectionRules.leaf(at: edge) != nil { return edge }
+        guard let x = columnX, let r = rect(for: NSRange(location: edge, length: 0)) else { return line.start }
+        return min(max(characterIndexForInsertion(at: CGPoint(x: x, y: r.midY)), line.start), line.end)
+    }
+
+    /// An arrow key moved onto a table: the cell under the caret's column in the first row
+    /// (from above) or the last (from below); Right and Left take the first and the last cell.
+    /// False when the table has no cell to edit: then it is selected whole.
+    private func enterTable(_ leaf: SelectionRules.Leaf, move: SelectionRules.Move, from old: NSRange) -> Bool {
+        guard window != nil, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
+        let view = tableViews[n]
+        let rows = view.table.rows.count
+        guard rows > 0, !view.isHidden else { return false }
+        let fromAbove = old.location < leaf.range.lowerBound
+        let x = move == .step ? nil : columnX.map { view.convert(CGPoint(x: $0, y: 0), from: self).x }
+        let row = fromAbove ? 0 : rows - 1
+        scrollToVisible(convert(view.tableView.rect(ofRow: row), from: view.tableView))
+        view.edit(row: row, nearestTo: x, fromEnd: !fromAbove)
+        return true
+    }
+
+    /// The keyboard left a table's cells: Up or Down lands on the line beyond it in the
+    /// cell's column; Esc selects the table.
+    private func leaveTable(at n: Int, _ leave: BitTableView.Leave, view: BitTableView) {
+        let tables = engine.tables
+        guard n < tables.count, let leaf = engine.selectionRules.leaf(at: tables[n].range.lowerBound) else { return }
+        window?.makeFirstResponder(self)
+        let whole = NSRange(location: leaf.range.lowerBound, length: leaf.range.count)
+        switch leave {
+        case .select:
+            setSelectedRange(whole)
+        case .up(let x), .down(let x):
+            var down = false
+            if case .down = leave { down = true }
+            columnX = convert(CGPoint(x: x, y: 0), from: view).x
+            let exit = verticalExit(from: leaf, down: down)
+            setSelectedRange(exit.map { NSRange(location: $0, length: 0) } ?? whole)
+        }
+    }
+
+    /// What a key binding's command does to the selection, as the selection rules name it.
+    private static func move(for selector: Selector) -> SelectionRules.Move {
+        switch selector {
+        case #selector(moveUp(_:)), #selector(moveUpAndModifySelection(_:)): .up
+        case #selector(moveDown(_:)), #selector(moveDownAndModifySelection(_:)): .down
+        case #selector(moveLeft(_:)), #selector(moveRight(_:)), #selector(moveBackward(_:)), #selector(moveForward(_:)),
+             #selector(moveWordLeft(_:)), #selector(moveWordRight(_:)), #selector(moveWordBackward(_:)), #selector(moveWordForward(_:)),
+             #selector(moveLeftAndModifySelection(_:)), #selector(moveRightAndModifySelection(_:)),
+             #selector(moveBackwardAndModifySelection(_:)), #selector(moveForwardAndModifySelection(_:)),
+             #selector(moveWordLeftAndModifySelection(_:)), #selector(moveWordRightAndModifySelection(_:)),
+             #selector(moveWordBackwardAndModifySelection(_:)), #selector(moveWordForwardAndModifySelection(_:)): .step
+        case #selector(moveToBeginningOfLine(_:)), #selector(moveToEndOfLine(_:)), #selector(moveToLeftEndOfLine(_:)),
+             #selector(moveToRightEndOfLine(_:)), #selector(moveToBeginningOfParagraph(_:)), #selector(moveToEndOfParagraph(_:)),
+             #selector(moveToBeginningOfLineAndModifySelection(_:)), #selector(moveToEndOfLineAndModifySelection(_:)),
+             #selector(moveToLeftEndOfLineAndModifySelection(_:)), #selector(moveToRightEndOfLineAndModifySelection(_:)),
+             #selector(moveToBeginningOfParagraphAndModifySelection(_:)), #selector(moveToEndOfParagraphAndModifySelection(_:)): .lineBoundary
+        default: .other
         }
     }
 
@@ -650,21 +766,24 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             }
             if let command, delegate.textView(self, completionCommand: command) { return }
         }
+        pendingMove = Self.move(for: selector)
+        defer { pendingMove = .other }
         super.doCommand(by: selector)
     }
 
     // MARK: - Commands
 
     override public func insertNewline(_ sender: Any?) {
+        if !hasMarkedText(), let unit = selectedUnit { return openUnit(unit) }
         if !runCommand(EditCommands.newline) { super.insertNewline(sender) }
     }
 
     override public func insertTab(_ sender: Any?) {
-        if !runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: false) }) { super.insertTab(sender) }
+        if !indentLines(outdent: false) { super.insertTab(sender) }
     }
 
     override public func insertBacktab(_ sender: Any?) {
-        if !runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: true) }) { super.insertBacktab(sender) }
+        if !indentLines(outdent: true) { super.insertBacktab(sender) }
     }
 
     override public func deleteBackward(_ sender: Any?) {
@@ -672,7 +791,40 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func deleteForward(_ sender: Any?) {
-        if !forwardDeleteWouldMergeTable { super.deleteForward(sender) }
+        if !handleDeleteForward() { super.deleteForward(sender) }
+    }
+
+    // ⌥⌫, ⌘⌫, ⌥⌦ and ⌃K next to a component or on one: the same rule as the plain keys.
+    override public func deleteWordBackward(_ sender: Any?) {
+        if !handleDeleteBackward() { super.deleteWordBackward(sender) }
+    }
+
+    override public func deleteToBeginningOfLine(_ sender: Any?) {
+        if !handleDeleteBackward() { super.deleteToBeginningOfLine(sender) }
+    }
+
+    override public func deleteWordForward(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteWordForward(sender) }
+    }
+
+    override public func deleteToEndOfLine(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteToEndOfLine(sender) }
+    }
+
+    override public func deleteToEndOfParagraph(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteToEndOfParagraph(sender) }
+    }
+
+    /// Esc: a component's open source closes and the component is selected.
+    override public func cancelOperation(_ sender: Any?) {
+        if !closeOpenSource() { super.cancelOperation(sender) }
+    }
+
+    /// Return on a selected table: its first cell. False for a component with nothing to focus.
+    func focusUnitView(_ leaf: SelectionRules.Leaf) -> Bool {
+        guard leaf.kind == .table, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
+        tableViews[n].edit(row: 0, column: 0)
+        return true
     }
 
     /// ⌘B
@@ -691,6 +843,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if insertAttachments(from: NSPasteboard.general) { return }
         if importMarkdownFiles(from: NSPasteboard.general, at: selectedRange().location) { return }
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        isPasting = true
+        defer { isPasting = false }
         insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
     }
 
@@ -1195,6 +1349,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Marked text (IME)
 
     override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        // The first keystroke of a composition on a selected component: it starts the paragraph below.
+        var replacementRange = replacementRange
+        if !hasMarkedText(), selectedUnit != nil, !typeOnUnit(nil) { replacementRange = NSRange(location: NSNotFound, length: 0) }
         composing = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         markedTextDidChange()
@@ -1206,8 +1363,16 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {
+        var replacementRange = replacementRange
+        if !isPasting, !hasMarkedText(), selectedUnit != nil {
+            if typeOnUnit(string as? String ?? (string as? NSAttributedString)?.string) { return }
+            replacementRange = NSRange(location: NSNotFound, length: 0)
+        }
+        isTyping = true
         super.insertText(string, replacementRange: replacementRange)
+        isTyping = false
         compositionDidEnd(force: false)
+        settleSelectionAfterEdit(typed: true)
     }
 
     // MARK: - Shims for BitTextView+Shared

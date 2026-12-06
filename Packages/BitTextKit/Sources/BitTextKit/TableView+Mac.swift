@@ -262,10 +262,19 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         case #selector(NSResponder.insertNewline(_:)):
             window?.makeFirstResponder(tableView)
             if row + 1 < table.rows.count { edit(row: row + 1, column: c) }
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            // The row above or below, same column; past the first or last row, out of the table.
+            let down = selector == #selector(NSResponder.moveDown(_:))
+            let x = convert(tableView.rect(ofColumn: c), from: tableView).minX + padding
+            let next = row + (down ? 1 : -1)
+            window?.makeFirstResponder(tableView)
+            if next >= 0, next < table.rows.count { edit(row: next, column: c) }
+            else if let onLeave { onLeave(down ? .down(x) : .up(x)) }
+            else { edit(row: row, column: c) }
         case #selector(NSResponder.cancelOperation(_:)):
             field.abortEditing()
             field.attributedStringValue = TableCellText.attributed(field.raw, theme: theme, header: false, align: table.align[c])
-            window?.makeFirstResponder(superview)
+            if let onLeave { onLeave(.select) } else { window?.makeFirstResponder(superview) }
         default:
             return false
         }
@@ -285,9 +294,31 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         edit(row: next.displayRow, column: next.column)
     }
 
+    /// How the keyboard left the cells: Up from the first row or Down from the last (with the
+    /// cell's left edge, in this view), or Esc.
+    enum Leave { case up(CGFloat), down(CGFloat), select }
+    var onLeave: ((Leave) -> Void)?
+
+    /// Starts editing the cell of `row` under `x` (this view's coordinates), or the nearest
+    /// one. Without `x`: the first column, or the last when `fromEnd`.
+    func edit(row: Int, nearestTo x: CGFloat?, fromEnd: Bool = false) {
+        let columns = tableView.numberOfColumns
+        guard columns > 0 else { return }
+        var column = fromEnd ? columns - 1 : 0
+        if let x {
+            let px = tableView.convert(CGPoint(x: x, y: 0), from: self).x
+            func distance(_ c: Int) -> CGFloat {
+                let r = tableView.rect(ofColumn: c)
+                return px < r.minX ? r.minX - px : px > r.maxX ? px - r.maxX : 0
+            }
+            column = (0..<columns).min { distance($0) < distance($1) } ?? 0
+        }
+        edit(row: row, column: column)
+    }
+
     /// Starts editing a cell on the next turn: a cell commit rewrites the
     /// text, and the table view reloads after that settles.
-    private func edit(row: Int, column: Int) {
+    func edit(row: Int, column: Int) {
         DispatchQueue.main.async { [weak self] in
             DispatchQueue.main.async {
                 guard let self, row < self.tableView.numberOfRows, column < self.tableView.numberOfColumns else { return }

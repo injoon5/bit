@@ -2,8 +2,8 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// `-BitShow` checks for Handoff on a `-BitFixture` store, without gestures
-/// (tools/README.md); each logs `BITCHECK <name>:` lines:
+/// `-BitShow` checks for Handoff on a `-BitFixture` store, without gestures;
+/// each logs `BITCHECK <name>:` lines:
 /// - `handoff`: the place activity as the top screen changes (a page,
 ///   Tasks, the Library), then a continued activity from "the Mac" for the
 ///   long note at line 120, then for the page already on top at line 40,

@@ -12,7 +12,7 @@ enum AppSetup {
         CollectionSupport.store = App.store
         CollectionSupport.firstWeekday = { JournalSettings.firstWeekday }
         CollectionSupport.forcedKind = options.collectionKind
-        // `-BitRenderBefore YES`: a check's or a bench's baseline run (tools/README.md).
+        // `-BitRenderBefore YES`: a check's or a bench's baseline run.
         BitTextView.rendersAsBefore = UserDefaults.standard.bool(forKey: "BitRenderBefore")
     }
 }

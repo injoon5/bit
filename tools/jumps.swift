@@ -1,5 +1,7 @@
+// jumps <pid>: ⌘↓ / ⌘↑ with real key events against a running bit; checks the caret stays visible.
 import AppKit
 import ApplicationServices
+if ["-h", "--help"].contains(CommandLine.arguments.dropFirst().first ?? "") { print(((try? String(contentsOfFile: #filePath, encoding: .utf8)) ?? "").split(separator: "\n").prefix { $0.hasPrefix("//") }.map { $0.dropFirst(3) }.joined(separator: "\n")); exit(0) }
 let pid = pid_t(CommandLine.arguments[1])!
 let app = AXUIElementCreateApplication(pid)
 func attr<T>(_ e: AXUIElement, _ n: String) -> T? { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success else { return nil }; return v as? T }

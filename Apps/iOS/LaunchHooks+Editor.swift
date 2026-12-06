@@ -3,7 +3,7 @@ import QuickLook
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// `-BitShow` editor checks and screenshots on a `-BitFixture` store (tools/README.md):
+/// `-BitShow` editor checks and screenshots on a `-BitFixture` store:
 /// - `revert`: the sample page with an older version kept, its Revert To sheet open
 /// - `photos`: the fixture's "Photos" opened (also `-BitPage Photos`, for the `pagescroll` bench)
 /// - `gallerymove`: on "Photos", drags without gestures: a gallery's first image after its third, the

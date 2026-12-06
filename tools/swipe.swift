@@ -8,6 +8,7 @@
 // It stops unless the topmost window under the point is that process's, so
 // nothing reaches another app.
 import AppKit
+if ["-h", "--help"].contains(CommandLine.arguments.dropFirst().first ?? "") { print(((try? String(contentsOfFile: #filePath, encoding: .utf8)) ?? "").split(separator: "\n").prefix { $0.hasPrefix("//") }.map { $0.dropFirst(3) }.joined(separator: "\n")); exit(0) }
 
 let args = CommandLine.arguments
 guard args.count >= 6, let pid = pid_t(args[1]), let x = Double(args[2]), let y = Double(args[3]),

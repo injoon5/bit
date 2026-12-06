@@ -383,7 +383,7 @@ final class CardCell: UICollectionViewCell {
     private let tile = UIView()
     private let image = UIImageView()
     private let page = PageTileView()
-    /// The photo whose skeleton is showing: it fades in once when it arrives (PLAN §20.6).
+    /// The photo whose skeleton is showing: it fades in once when it arrives.
     private var waitingFor: String?
     private var imageKey: String?
     private var tone: CGColor?

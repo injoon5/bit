@@ -11,7 +11,7 @@ import UIKit
 /// Settings: the journal (week start, daily note titles, the template), Sync
 /// (sign in or out) and this account's devices (list, revoke), plus on the
 /// Mac the font and width of pages that don't pick their own. The only sync
-/// UI in the app (PLAN §0.3): no status, no "last synced". SwiftUI forms,
+/// UI in the app: no status, no "last synced". SwiftUI forms,
 /// which the plan allows for Settings.
 ///
 /// The Mac shows one pane at a time in its Settings window

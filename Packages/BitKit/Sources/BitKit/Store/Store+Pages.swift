@@ -98,7 +98,7 @@ extension Store {
         if reason.syncs {
             // A merge's loser is named by its text: two devices that both merge the same
             // two versions (a nearby device and the server) keep one revision, not two. So is
-            // the body before an agent's edit (soak): agents on two devices editing the same
+            // the body before an agent's edit: agents on two devices editing the same
             // version kept it twice, two identical entries in Revert To.
             let named = reason == .sync || reason == .agent
             let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body)

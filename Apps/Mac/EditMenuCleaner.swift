@@ -1,6 +1,6 @@
 import AppKit
 
-/// PLAN §0.6: no AI. `writingToolsBehavior = .none` keeps Writing Tools out of
+/// No AI. `writingToolsBehavior = .none` keeps Writing Tools out of
 /// the text view's context menu, but AppKit still injects a Writing Tools
 /// submenu into the Edit menu (macOS 27.3). Remove it whenever the
 /// menu is about to show. Matches on the items' selectors, not on titles.

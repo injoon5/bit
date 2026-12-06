@@ -1,6 +1,7 @@
 #!/bin/zsh
 # bench-typing.sh [runs]: the Mac typing benchmark (90% into 20k words) on a
 # scratch store, N runs; prints Latin / Korean / structural p50s per run.
+case "${1:-}" in -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "$0"; exit 0;; esac
 ROOT=${0:a:h:h}
 APP=$ROOT/build/dd/Build/Products/Release/bit.app/Contents/MacOS/bit
 for i in $(seq ${1:-3}); do

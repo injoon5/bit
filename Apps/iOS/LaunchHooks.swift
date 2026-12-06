@@ -4,7 +4,7 @@ import BitTextKit
 
 /// What a test launch does on the iPhone (benchmarks, the sample PDF export,
 /// screenshots), decided in one place from `LaunchOptions`, once per process.
-/// Every flag is in tools/README.md.
+/// Every flag is documented in `LaunchOptions`.
 enum LaunchHooks {
     private static var options: LaunchOptions { .current }
     private static var started = false

@@ -3,8 +3,8 @@ import BitKit
 @_spi(Checks) import BitTextKit
 
 /// What a test launch does on the Mac (screenshots, self-checks, exports,
-/// benchmarks), decided in one place from `LaunchOptions`. Every flag is in
-/// tools/README.md. Runs on scratch stores only (`-BitDatabase`).
+/// benchmarks), decided in one place from `LaunchOptions`, where every flag
+/// is documented. Runs on scratch stores only (`-BitDatabase`).
 enum LaunchHooks {
     private static var options: LaunchOptions { .current }
 

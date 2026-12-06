@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// Remote ops that couldn't be read or applied (soak): one bad entity never stops a sync.
+/// Remote ops that couldn't be read or applied: one bad entity never stops a sync.
 ///
 /// Before, one op that threw (a constraint, a value this version can't take) failed the whole
 /// `applyRemote` transaction, so a first sync retried the same snapshot forever and a live op

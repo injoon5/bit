@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// Self-checks for what is laid over the text (PLAN §20.6), run behind
+/// Self-checks for what is laid over the text, run behind
 /// `-BitShow cursors` and `-BitShow hits`. The mouse can't be moved in a check
 /// (no HID events), so `cursors` runs the same resolution the trackers use at
 /// points over each part, and `hits` sends in-process clicks (`NSWindow.sendEvent`,

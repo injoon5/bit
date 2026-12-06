@@ -6,6 +6,7 @@
 // notes), never appear, even if they overlap. Needs Screen Recording.
 import AppKit
 import ScreenCaptureKit
+if ["-h", "--help"].contains(CommandLine.arguments.dropFirst().first ?? "") { print(((try? String(contentsOfFile: #filePath, encoding: .utf8)) ?? "").split(separator: "\n").prefix { $0.hasPrefix("//") }.map { $0.dropFirst(3) }.joined(separator: "\n")); exit(0) }
 
 let args = CommandLine.arguments
 guard args.count > 2, let pid = pid_t(args[1]), pid > 0 else {

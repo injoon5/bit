@@ -1,8 +1,11 @@
 // Real input against a running bit (HID-level CGEvents, AX to place/read the caret).
 // usage: realinput <ime|clicks> <pid>
+// Run the app with -BitInputSource com.apple.inputmethod.Korean.2SetKorean. Needs Accessibility;
+// HID events go to the frontmost app, so it brings bit to the front first and stops if it can't.
 import AppKit
 import ApplicationServices
 import Carbon
+if ["-h", "--help"].contains(CommandLine.arguments.dropFirst().first ?? "") { print(((try? String(contentsOfFile: #filePath, encoding: .utf8)) ?? "").split(separator: "\n").prefix { $0.hasPrefix("//") }.map { $0.dropFirst(3) }.joined(separator: "\n")); exit(0) }
 
 let mode = CommandLine.arguments[1]
 let pid = pid_t(CommandLine.arguments[2])!

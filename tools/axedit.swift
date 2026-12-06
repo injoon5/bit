@@ -4,6 +4,7 @@
 // view, never the frontmost app. Prints the epoch time of the edit.
 import AppKit
 import ApplicationServices
+if ["-h", "--help"].contains(CommandLine.arguments.dropFirst().first ?? "") { print(((try? String(contentsOfFile: #filePath, encoding: .utf8)) ?? "").split(separator: "\n").prefix { $0.hasPrefix("//") }.map { $0.dropFirst(3) }.joined(separator: "\n")); exit(0) }
 
 let pid = pid_t(CommandLine.arguments[1])!
 let find = CommandLine.arguments[2], replace = CommandLine.arguments[3]

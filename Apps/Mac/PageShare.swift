@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 
 /// What a page is when it leaves bit: Share (toolbar, File, sidebar), Copy
-/// Link, and a drag to Finder or Mail. A page is a Markdown file (PLAN §0.5);
+/// Link, and a drag to Finder or Mail. A page is a Markdown file;
 /// a shared page also has its link.
 enum PageShare {
     /// For the share menu: the `.md` file, then the share link when the page has one.

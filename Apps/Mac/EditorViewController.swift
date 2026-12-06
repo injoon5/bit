@@ -185,6 +185,24 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         if session.page?.kind == .daily { focusEnd() }
     }
 
+    /// Where you are in the page: the scroll position and the selection (Back and Forward keep it).
+    struct Spot {
+        var origin: NSPoint
+        var selection: NSRange
+    }
+
+    var spot: Spot { Spot(origin: scrollView.contentView.bounds.origin, selection: textView.selectedRange()) }
+
+    func restore(_ spot: Spot) {
+        view.layoutSubtreeIfNeeded()
+        let length = (textView.string as NSString).length
+        let location = min(spot.selection.location, length)
+        textView.setSelectedRange(NSRange(location: location, length: min(spot.selection.length, length - location)))
+        document.layoutContents()
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(spot.origin.y, max(0, document.frame.height - scrollView.contentView.bounds.height))))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
     /// Loads text with no page behind it (benchmarks).
     func loadDetached(_ text: String) {
         _ = view

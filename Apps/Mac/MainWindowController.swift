@@ -165,9 +165,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if let heading { revealHeading(heading, of: place.pageId) }
     }
 
-    /// The caret at a heading of the open page, once its text is in (a page opened this turn loads first).
+    /// The caret at a heading of the open page. `open` loads a page's text synchronously, so it
+    /// is there now: laid out, then revealed in the same turn. A place that opens later (a
+    /// daily note being made) gets it on the next turn.
     private func revealHeading(_ heading: String, of id: String?) {
         let editor = self.editor
+        if editor.session?.pageId == id {
+            editor.view.layoutSubtreeIfNeeded()
+            editor.textView.revealHeading(heading)
+            return
+        }
         DispatchQueue.main.async {
             guard editor.session?.pageId == id else { return }
             editor.textView.revealHeading(heading)
@@ -272,6 +279,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
         if let id = place.pageId, App.store.page(id) == nil { return }
         guard place != location else { return }
+        keepSpot()
         if recordHistory, let current = location {
             back.append(current)
             forward.removeAll()
@@ -409,12 +417,28 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         guard let previous = back.popLast() else { return }
         if let location { forward.append(location) }
         open(previous, recordHistory: false)
+        restoreSpot(previous)
     }
 
     @objc func goForward(_ sender: Any?) {
         guard let next = forward.popLast() else { return }
         if let location { back.append(location) }
         open(next, recordHistory: false)
+        restoreSpot(next)
+    }
+
+    /// Where you were on each page this window left (scroll and selection), by pane: Back and
+    /// Forward come back to it, as Safari and Finder do.
+    private var spots: [String: EditorViewController.Spot] = [:]
+
+    private func keepSpot() {
+        guard let id = editor.session?.pageId else { return }
+        spots["\(active):\(id)"] = editor.spot
+    }
+
+    private func restoreSpot(_ place: Place) {
+        guard let id = place.pageId, editor.session?.pageId == id, let spot = spots["\(active):\(id)"] else { return }
+        editor.restore(spot)
     }
 
     @objc func history(_ sender: NSToolbarItemGroup) {

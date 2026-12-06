@@ -566,5 +566,13 @@ private final class CellView: NSTableCellView {
         let h = field.intrinsicContentSize.height
         field.frame = CGRect(x: padding, y: ((bounds.height - h) / 2).rounded(), width: bounds.width - 2 * padding, height: h)
     }
+
+    /// The field is inset and only as tall as its text: a click in the rest of the drawn cell
+    /// edits it too, the caret at the end (B-12).
+    override func mouseDown(with event: NSEvent) {
+        guard field.isEditable, window?.makeFirstResponder(field) == true else { return super.mouseDown(with: event) }
+        let end = (field.currentEditor()?.string as NSString?)?.length ?? 0
+        field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+    }
 }
 #endif

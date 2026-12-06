@@ -180,6 +180,24 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         pills?.frame = CGRect(x: padding, y: 0, width: max(10, bounds.width - 2 * padding), height: bounds.height)
     }
 
+    /// The control is inset and only as tall as its text: a click in the rest of the drawn cell
+    /// is the control's too (B-12). A field edits (the caret at the end), a pop-up opens, a date
+    /// opens its picker, a checkbox toggles, pills turn into the token field.
+    override func mouseDown(with event: NSEvent) {
+        switch control {
+        case is NSTokenField where pills?.isHidden == false:
+            beginTokenEditing()
+        case let field as NSTextField where field.isEditable && !field.isHidden:
+            guard window?.makeFirstResponder(field) == true else { return super.mouseDown(with: event) }
+            let end = (field.currentEditor()?.string as NSString?)?.length ?? 0
+            field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+        case let button as NSButton where button.isEnabled:
+            button.performClick(nil)
+        default:
+            super.mouseDown(with: event)
+        }
+    }
+
     // MARK: - Pills and the token field
 
     /// A value's pills: its tags, or its pages with their current title and glyph.

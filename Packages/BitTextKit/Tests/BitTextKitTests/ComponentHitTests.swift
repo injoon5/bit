@@ -60,6 +60,51 @@ import BitKit
         #expect((t.tableView.headerView as? QuietHeaderView)?.sort?.column == 0)
     }
 
+    /// A press at `p` (in `root`) the way AppKit delivers it: to the view `hitTest` finds, which
+    /// must be `root` itself (a click outside its control). Returns whether it was.
+    func press(_ root: NSView, at p: NSPoint) -> Bool {
+        guard let window = root.window, let superview = root.superview, root.hitTest(root.convert(p, to: superview)) === root else { return false }
+        root.mouseDown(with: mouseDown(root, at: p, window: window))
+        return true
+    }
+
+    /// The text field the window is editing in, if any.
+    func editingField(_ window: NSWindow) -> NSTextField? { (window.firstResponder as? NSTextView)?.delegate as? NSTextField }
+
+    /// B-12: a click anywhere in a drawn cell edits it, not only on its inset text: a pipe
+    /// table's cell, and a property value (collection tables and the properties grid).
+    @Test func tableCellClickAnywhereEdits() throws {
+        let e = AppLikeEditor()
+        e.text.load("# T\n| name | note |\n| --- | --- |\n| a | b |\nafter\n")
+        let t = try table(e)
+        let cell = try #require(t.tableView.view(atColumn: 1, row: 0, makeIfNecessary: true) as? NSTableCellView)
+        let field = try #require(cell.textField)
+        cell.layoutSubtreeIfNeeded()
+        #expect(!field.frame.contains(NSPoint(x: 2, y: 2)))                  // the corner is outside the field
+        #expect(press(cell, at: NSPoint(x: 2, y: 2)))
+        #expect(editingField(e.window) === field)
+        e.window.makeFirstResponder(nil)
+    }
+
+    @Test func valueCellClickAnywhereEdits() throws {
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 300, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let value = ValueCell(frame: CGRect(x: 0, y: 0, width: 240, height: 30))
+        window.contentView?.addSubview(value)
+        value.configure(def: PropDef(key: "k", name: "Note", type: .text), value: nil, row: "r", theme: .mac, padding: 8,
+                        collection: nil, onLoosePage: false)
+        value.layoutSubtreeIfNeeded()
+        let valueField = try #require(value.subviews.compactMap { $0 as? NSTextField }.first)
+        for p in [NSPoint(x: 2, y: 2), NSPoint(x: 238, y: 28)] {
+            window.makeFirstResponder(nil)
+            #expect(!valueField.frame.contains(p))
+            #expect(press(value, at: p))
+            #expect(editingField(window) === valueField, "a click at \(p) didn't edit the value")
+        }
+        window.makeFirstResponder(nil)
+    }
+
     func mouseDown(_ text: NSView, at p: NSPoint, window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(with: .leftMouseDown, location: text.convert(p, to: nil), modifierFlags: [], timestamp: 0,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

@@ -126,20 +126,28 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.titleAccessory = properties
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
         // A selection shows its own count in the corner ("12 of 1,234 characters").
-        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleWordCount() }
-        }
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
+        })
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.layoutContents() }
-        }
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+        })
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.layoutContents() }
-        }
+        })
         scrollView.contentView.postsFrameChangedNotifications = true
         // Settings ▸ General: the font and width of pages without their own.
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.defaultsChanged() }
-        }
+        })
+    }
+
+    /// Block observers stay registered until removed: they go with the editor.
+    private var observers: [any NSObjectProtocol] = []
+
+    isolated deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 
     private static func themeFromDefaults() -> EditorTheme {
@@ -629,13 +637,19 @@ final class WordCountButton: NSButton {
         contentTintColor = .tertiaryLabelColor
         setButtonType(.momentaryChange)
         alignment = .right
-        NotificationCenter.default.addObserver(forName: EditorViewController.wordCountToggled, object: nil, queue: .main) { [weak self] _ in
+        toggled = NotificationCenter.default.addObserver(forName: EditorViewController.wordCountToggled, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isHidden = UserDefaults.standard.bool(forKey: "BitWordCountHidden")
                 (self.target as? EditorViewController)?.updateWordCount()
             }
         }
+    }
+
+    private var toggled: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let toggled { NotificationCenter.default.removeObserver(toggled) }
     }
 
     @available(*, unavailable)

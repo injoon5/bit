@@ -230,7 +230,8 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         edge.scrollView = scrollView
         edge.edge = .bottom
         bar.addInteraction(edge)
-        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
+        for o in keyboardObservers { NotificationCenter.default.removeObserver(o) }
+        keyboardObservers = [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)].map { name, showing in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak scrollView, weak view] note in
                 let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
                 MainActor.assumeIsolated {
@@ -246,6 +247,12 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     }
 
     private(set) var isPinned = false
+    /// Removed with the host (block observers stay registered until removed).
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    isolated deinit {
+        for o in keyboardObservers { NotificationCenter.default.removeObserver(o) }
+    }
 
     /// A hardware keyboard leaves only the small shortcuts row (or nothing)
     /// on screen: the bar's tools are keys there (⌘K, ⇧⌘L, ⌘B, Tab), so it

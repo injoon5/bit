@@ -67,17 +67,6 @@ extension BitTextView {
         setActiveLink(range, pressed: false)
     }
 
-    /// The first web link of the page as if the pointer were on it (checks and screenshots).
-    @_spi(Checks) public func checkHoverFirstWebLink() -> Bool {
-        var found: NSRange?
-        engine.storage.enumerateAttribute(.bitURL, in: NSRange(location: 0, length: engine.storage.length)) { value, range, stop in
-            if value != nil { found = range; stop.pointee = true }
-        }
-        guard let found, let rect = rect(for: found) else { return false }
-        updateWebLinkHover(at: NSPoint(x: rect.minX + 4, y: rect.midY))
-        return hoveredWebLink != nil
-    }
-
     func clearWebLinkHover() {
         guard let range = hoveredWebLink else { return }
         hoveredWebLink = nil

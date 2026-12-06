@@ -552,17 +552,6 @@ public final class BitTextView: UITextView {
         }
     }
 
-    /// The first web link of the page held pressed (checks and screenshots).
-    @_spi(Checks) public func checkPressFirstWebLink() -> Bool {
-        var found: NSRange?
-        engine.storage.enumerateAttribute(.bitURL, in: NSRange(location: 0, length: engine.storage.length)) { value, range, stop in
-            if value != nil { found = range; stop.pointee = true }
-        }
-        guard let found else { return false }
-        setActiveLink(found, pressed: true)
-        return true
-    }
-
     final class TapHandler: NSObject, UIGestureRecognizerDelegate {
         weak var view: BitTextView?
         let recognizer = UITapGestureRecognizer()

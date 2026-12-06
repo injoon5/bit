@@ -470,25 +470,5 @@ private final class CardView: NSView {
         spring.duration = spring.settlingDuration
         tilt.add(spring, forKey: "rest")
     }
-
-    /// Screenshots (`-BitShow gallery:hover`): as with the pointer a third of the way in from the tile's top left.
-    func checkHover() {
-        guard let window else { return }
-        let p = convert(CGPoint(x: tileFrame.minX + tileFrame.width * 0.3, y: tileFrame.maxY - tileFrame.height * 0.3), to: nil)
-        if let event = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                          context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
-            follow(event)
-        }
-    }
-}
-
-extension MacCollectionPane {
-    /// Screenshots: the gallery's first card as under the pointer.
-    @_spi(Checks) public func checkHoverFirstCard() -> Bool {
-        guard let item = gallery.visibleItems().min(by: { ($0.view.frame.minY, $0.view.frame.minX) < ($1.view.frame.minY, $1.view.frame.minX) }),
-              let card = item.view as? CardView else { return false }
-        card.checkHover()
-        return true
-    }
 }
 #endif

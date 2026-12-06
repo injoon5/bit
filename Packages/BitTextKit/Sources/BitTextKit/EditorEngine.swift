@@ -82,7 +82,12 @@ import UIKit
         }
     }
 
+    /// Counts `load`s: work that awaits (an attachment being stored) checks it is still on
+    /// the text it started on before it edits.
+    private(set) var loadGeneration = 0
+
     func load(_ text: String) {
+        loadGeneration += 1
         fade?.cancel()
         revealed = [:]
         storage.beginEditing()

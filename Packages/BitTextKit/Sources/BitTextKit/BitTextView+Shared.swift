@@ -735,12 +735,14 @@ extension BitTextView {
 
     /// Stores the files as blobs, then inserts their lines at `caret` (one
     /// line each). False when there is nothing to store (then it's text).
+    /// A page opened meanwhile (the Mac reuses one text view) doesn't get them.
     func storeAttachments(_ files: [IncomingFile], at caret: Int) -> Bool {
         guard let store = callbacks.storeAttachment, !files.isEmpty else { return false }
+        let generation = engine.loadGeneration
         Task { @MainActor in
             var lines: [String] = []
             for file in files { if let md = await store(file.data, file.mime, file.name) { lines.append(md) } }
-            guard !lines.isEmpty else { return }
+            guard !lines.isEmpty, engine.loadGeneration == generation else { return }
             apply(AttachmentInsert.edit(lines: lines, text: engine.storage.string as NSString, document: engine.document,
                                         caret: min(caret, engine.storage.length)))
             undoManager?.setActionName(lines.count == 1 ? "Insert Attachment" : "Insert Attachments")

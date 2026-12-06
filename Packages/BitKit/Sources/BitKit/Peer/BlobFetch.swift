@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where an attachment this device lacks comes from (M9-c): a connected nearby device first
+/// Where an attachment this device lacks comes from: a connected nearby device first
 /// (it answers in milliseconds on the local network and has what it just added before the
 /// server does), the server a beat later, or at once if the device says it doesn't have it.
 /// The first that has it wins; the other's answer is ignored. Before, the server was asked

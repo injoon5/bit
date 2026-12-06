@@ -1,8 +1,8 @@
 import Foundation
 
-// MARK: - Properties (M4, D5, Q-E)
+// MARK: - Properties
 
-/// The property types (PLAN §2; `page` is M6-5's page link).
+/// The property types (`page` is a page link).
 public enum PropType: String, Codable, Sendable, CaseIterable {
     case text, number, date, select, multiSelect = "multi", checkbox, url, page
 
@@ -57,7 +57,7 @@ public struct PropValue: Codable, Sendable, Hashable {
     public static func multi(_ a: [String]) -> PropValue { .init(type: .multiSelect, value: .array(a.map(JSONValue.string))) }
     public static func checkbox(_ b: Bool) -> PropValue { .init(type: .checkbox, value: .bool(b)) }
     public static func url(_ s: String) -> PropValue { .init(type: .url, value: .string(s)) }
-    /// A page link (M6-5): one `[[Title|p:id]]` string per page.
+    /// A page link: one `[[Title|p:id]]` string per page.
     public static func pages(_ refs: [PageRef]) -> PropValue { .init(type: .page, value: .array(refs.map { .string($0.markdown) })) }
 
     /// A page link's pages, in order (strings that aren't links are skipped).
@@ -108,7 +108,7 @@ public struct PropValue: Codable, Sendable, Hashable {
             if self.type == .page { return .multi(pageRefs.map(\.title)) }
             return .multi(strings.isEmpty ? display.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : strings)
         case .page:
-            // Only what is already a link reads as one (titles resolve at import, M6-7).
+            // Only what is already a link reads as one (titles resolve at import).
             let refs = strings.flatMap(PageRef.all(in:))
             return refs.isEmpty ? .init(type: .page, value: .null) : .pages(refs)
         case .select, .text, .url, .date:
@@ -144,7 +144,7 @@ public struct PropValue: Codable, Sendable, Hashable {
     /// A property of `type` with nothing in it (a new loose property, an emptied one).
     public static func empty(_ type: PropType) -> PropValue { .init(type: type, value: type == .checkbox ? .bool(false) : .null) }
 
-    /// What clearing a value stores (Q-E): a loose page keeps the property,
+    /// What clearing a value stores: a loose page keeps the property,
     /// typed and empty, since it's still in its grid; a row drops the value.
     public static func cleared(_ type: PropType, onLoosePage: Bool) -> PropValue? { onLoosePage ? .empty(type) : nil }
 
@@ -274,7 +274,7 @@ public struct CollectionRow: Sendable, Hashable, Identifiable {
     public func value(_ def: PropDef) -> PropValue? { props[def.key]?.coerced(to: def.type) }
 }
 
-// MARK: - Share links (M4, D12)
+// MARK: - Share links
 
 /// A page's share link: `snapshot:<slug>` or `live:<slug>` in the synced
 /// `share` field; nil = off.
@@ -301,7 +301,7 @@ public struct ShareSetting: Sendable, Hashable {
         return String((0..<22).map { _ in chars[Int(g.next(upperBound: UInt64(chars.count)))] })
     }
 
-    /// A slug you set yourself: 3–64 of letters, digits and `-` (M4-n).
+    /// A slug you set yourself: 3–64 of letters, digits and `-`.
     public static func isValid(_ slug: String) -> Bool {
         (3...64).contains(slug.count) && slug.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
             && !slug.hasPrefix("-") && !slug.hasSuffix("-")
@@ -311,7 +311,7 @@ public struct ShareSetting: Sendable, Hashable {
 extension Page {
     /// Values for the page's properties grid: with a schema (the parent
     /// collection's), its columns in order, each read as its type (keys the
-    /// schema dropped are not shown). A loose page: its own order (3-2), then names.
+    /// schema dropped are not shown). A loose page: its own order, then names.
     public func propertyRows(schema: [PropDef]?) -> [(def: PropDef, value: PropValue?)] {
         if let schema {
             return schema.map { ($0, props[$0.key]?.coerced(to: $0.type)) }

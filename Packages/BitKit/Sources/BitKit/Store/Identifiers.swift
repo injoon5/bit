@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 import Synchronization
 
-/// Page ids (PLAN §2): UUIDv7 for normal pages, UUIDv5 for daily notes.
+/// Page ids: UUIDv7 for normal pages, UUIDv5 for daily notes.
 public enum PageID {
 
     /// A time-ordered UUIDv7, lowercase.
@@ -44,13 +44,13 @@ public enum PageID {
     /// The template page's id (also deterministic: one template per vault).
     public static let dailyTemplate = uuid5(namespace: dailyNamespace, name: "daily-template")
 
-    /// A collection's row template (M6-4): derived from the collection's id,
+    /// A collection's row template: derived from the collection's id,
     /// so two devices that make it make the same page.
     public static func rowTemplate(_ collectionId: String) -> String {
         uuid5(namespace: dailyNamespace, name: "row-template-\(collectionId)")
     }
 
-    /// The uid of a merge's losing version (M9): the same on every device that keeps it.
+    /// The uid of a merge's losing version: the same on every device that keeps it.
     static func syncRevision(pageId: String, body: String) -> String {
         uuid5(namespace: dailyNamespace, name: "sync-revision\n\(pageId)\n\(body)")
     }
@@ -82,7 +82,7 @@ public enum PageID {
     }
 }
 
-/// Fractional indexing for sibling order (PLAN §2 `sortKey`). Keys are base-62
+/// Fractional indexing for sibling order (`sortKey`). Keys are base-62
 /// strings that sort with plain byte comparison (Swift, SQLite, the server),
 /// and there is always room between two keys, so a move writes one row.
 ///

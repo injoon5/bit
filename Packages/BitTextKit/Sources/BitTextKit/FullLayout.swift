@@ -6,10 +6,10 @@ import AppKit
 import UIKit
 #endif
 
-/// Lays out the whole document after open, in idle chunks (M0-4).
+/// Lays out the whole document after open, in idle chunks.
 ///
 /// TextKit 2 estimates the height of everything outside the viewport, so the
-/// scroller jumps and runs backwards on long notes (M0: 586 height changes on
+/// scroller jumps and runs backwards on long notes (586 height changes on
 /// 20k words). Laying out the whole document makes the height exact. One
 /// `ensureLayout(documentRange)` costs ~120 ms on 20k words, which would
 /// block the first frames; here it runs in ~6 ms slices on the main run loop

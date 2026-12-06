@@ -1,6 +1,6 @@
 import Foundation
 
-/// When Nearby runs (M9, the owner's rules), the same on both apps:
+/// When Nearby runs (the owner's rules), the same on both apps:
 ///
 /// - only when signed in, the server lists the `peers` feature and gave us
 ///   the vault's peer key: a device that isn't signed in has nothing to

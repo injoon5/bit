@@ -1,7 +1,7 @@
 import Foundation
 import BitKit
 
-/// Where pasted or dropped attachments go (M3): each on its own line, after
+/// Where pasted or dropped attachments go: each on its own line, after
 /// the caret's line when that line has text, so a gallery is just consecutive lines.
 enum AttachmentInsert {
     static func edit(lines: [String], text: NSString, document: MarkdownDocument, caret: Int) -> TextEdit {

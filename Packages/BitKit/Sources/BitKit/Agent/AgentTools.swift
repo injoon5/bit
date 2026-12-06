@@ -2,14 +2,14 @@ import Foundation
 import GRDB
 import Synchronization
 
-/// The agent tools (M8, research/m8/plan.md) on a store: JSON arguments in,
+/// The agent tools on a store: JSON arguments in,
 /// JSON results out, or an `Agent.Failure`. The one implementation the Mac
 /// app's socket and the `bit` tool's offline reads both call.
 ///
 /// Writes go through the store as the agent (`Store.agent`): ops with the
 /// device id `agent-<name>`, a revision (reason `agent`) before a body
 /// changes. A whole-body replace with `baseUpdated` is merged per paragraph
-/// (M1-8) with the body the agent read at that time, so it never overwrites
+/// with the body the agent read at that time, so it never overwrites
 /// what you typed since.
 public final class AgentTools: Sendable {
     public let store: Store
@@ -105,7 +105,7 @@ public final class AgentTools: Sendable {
             .array((children[id] ?? []).map { s in
                 var o: [String: JSONValue] = ["id": .string(s.id), "title": .string(s.displayTitle), "kind": .string(s.kind.rawValue)]
                 if collections.contains(s.id) {
-                    // Rows stay out of the tree (M4-22): a count instead.
+                    // Rows stay out of the tree: a count instead.
                     o["rows"] = .number(Double(children[s.id]?.count ?? 0))
                 } else if d < depth, let kids = children[s.id], !kids.isEmpty {
                     o["children"] = level(s.id, d + 1)
@@ -203,7 +203,7 @@ public final class AgentTools: Sendable {
             if let body {
                 let new = Self.droppingOwnFrontMatter(body, id: page.id)
                 if let baseUpdated, let baseMs, Agent.milliseconds(page.updatedAt) != baseMs {
-                    // Changed since the agent read it: merge, yours winning a conflict (M1-8).
+                    // Changed since the agent read it: merge, yours winning a conflict.
                     guard let base else {
                         throw Agent.Failure(.conflict, "The page changed since \(baseUpdated) (now \(Agent.timestamp(page.updatedAt))); read it again.")
                     }

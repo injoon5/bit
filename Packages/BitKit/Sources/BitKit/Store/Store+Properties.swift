@@ -116,7 +116,7 @@ extension Page {
 }
 
 extension Page {
-    /// The hidden property an import keeps the source path in (M8-6), so a
+    /// The hidden property an import keeps the source path in, so a
     /// re-import skips what is done. Never shown, exported or in the registry.
     public static let sourceKey = "_source"
 

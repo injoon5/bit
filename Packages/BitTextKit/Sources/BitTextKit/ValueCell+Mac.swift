@@ -6,7 +6,7 @@ import BitKit
 /// (a collection table's cells, a page's properties grid). It writes its
 /// own edits: typed text as `PropValue.parse` reads it, a cleared value by
 /// the clear rule (`onLoosePage`: a loose page keeps the property), new
-/// options into the collection's schema. A page link (M6-5) is a token
+/// options into the collection's schema. A page link is a token
 /// field of pages, completed by title; a token's menu opens its page.
 ///
 /// Tags and page links show as `PillsView` at rest (D-24, D-25); a click on
@@ -145,7 +145,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             if type == .page { f.placeholderString = "" }
             f.cell?.wraps = false
             f.cell?.isScrollable = true
-            // Tokens that don't fit stop at the column's edge (M6 follow-up: two long tags ran past the
+            // Tokens that don't fit stop at the column's edge (long tags ran past the
             // table's right edge; views don't clip to their bounds by default since macOS 14).
             f.clipsToBounds = true
             f.delegate = self
@@ -292,7 +292,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         return CollectionSupport.choices(def, value: value).filter { $0.localizedCaseInsensitiveContains(substring) }
     }
 
-    // A page link's tokens (M6-5): pages, shown by their current title.
+    // A page link's tokens: pages, shown by their current title.
 
     func tokenField(_ tokenField: NSTokenField, representedObjectForEditing editingString: String) -> Any? {
         guard def?.type == .page else { return editingString }

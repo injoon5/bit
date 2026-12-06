@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import Synchronization
 
-/// Properties, collections and share links (M4). Every change is a normal
+/// Properties, collections and share links. Every change is a normal
 /// page edit (outbox, per-field clocks); properties travel one field per key.
 extension Store {
 
@@ -127,7 +127,7 @@ extension Store {
 
     /// Preview and first image per page, by `updatedAt`: a collection
     /// refreshes all its rows on every change, and parsing 500 bodies each
-    /// time cost ~50 ms (M4 bench).
+    /// time cost ~50 ms.
     private static let rowCache = Mutex<[String: (Date, String, String?)]>([:])
 
     /// Forgets every cached preview and decoded property (tests: the next fetch takes the paths a first one takes).
@@ -177,7 +177,7 @@ extension Store {
     }
 
     /// A collection and its rows, kept current (views, `bit-view` blocks).
-    /// Day-aware: a view's relative date filters (M6-3) roll over at midnight.
+    /// Day-aware: a view's relative date filters roll over at midnight.
     @MainActor
     public func observeCollection(_ id: String, _ onChange: @escaping @MainActor (CollectionSnapshot?) -> Void) -> StoreObservation {
         observeDaily(reading: [.page, .blob], { db, today -> CollectionSnapshot? in
@@ -188,7 +188,7 @@ extension Store {
     }
 
     /// A new row: a child page with optional starting values (a view's
-    /// filter or group values). With a row template (M6-4) the row starts
+    /// filter or group values). With a row template the row starts
     /// from it: its text after the title line, its properties (`props` win),
     /// its icon. The row's own title starts as `title` (empty: the caret goes there).
     @discardableResult
@@ -207,7 +207,7 @@ extension Store {
         }
     }
 
-    // MARK: - Row templates (M6-4)
+    // MARK: - Row templates
 
     /// What a new row template holds: a title line naming it; you write the rest.
     static let rowTemplateBody = "# Row Template\n"
@@ -275,9 +275,9 @@ public struct CollectionSnapshot: Sendable, Equatable {
     public var rows: [CollectionRow]
     /// The page's views (`CollectionView.complete`).
     public private(set) var views: [CollectionView]
-    /// The day the snapshot was read on (relative date filters, M6-3).
+    /// The day the snapshot was read on (relative date filters).
     public var today: String
-    /// Whether the collection has a row template (M6-4).
+    /// Whether the collection has a row template.
     public var hasTemplate: Bool
     public init(page: Page, rows: [CollectionRow], today: String = DailyNotes.today(), hasTemplate: Bool = false) {
         self.page = page
@@ -312,7 +312,7 @@ public struct SharedPageState: Sendable, Equatable {
 }
 
 extension Store {
-    /// Pages with a share link and when they last changed (M4: Live re-uploads, Off deletes).
+    /// Pages with a share link and when they last changed (Live re-uploads, Off deletes).
     @MainActor
     public func observeShared(_ onChange: @escaping @MainActor ([SharedPageState]) -> Void) -> StoreObservation {
         observe(reading: [.page], { db in

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One synced page field: its name in ops, its op value, how a remote value
-/// lands, and the server feature it needs (M3-14; nil = the M2 protocol).
+/// lands, and the server feature it needs (nil = the base protocol).
 /// A new field also needs a column (`Schema`) and the server's whitelist
 /// (Server/src/validate.ts).
 struct PageField: Sendable {
@@ -46,11 +46,11 @@ extension Page {
     private static let syncedFieldsByName = Dictionary(uniqueKeysWithValues: syncedFields.map { ($0.name, $0) })
 
     /// Not a page field: a body op's base, the clock of the body the edit
-    /// started from (M9, feature `bodyBase`). The receiver merges from that
+    /// started from (feature `bodyBase`). The receiver merges from that
     /// body when it has it.
     static let bodyBaseField = "bodyBase"
 
-    /// Properties travel one field per key, `props.<key>`, each with its own clock (M4).
+    /// Properties travel one field per key, `props.<key>`, each with its own clock.
     static let propsPrefix = "props."
     static let propsFeature = "props"
 
@@ -72,7 +72,7 @@ extension Page {
     }
 }
 
-/// A synced revision's op fields (entity `revision`, M3): a conflict's losing version.
+/// A synced revision's op fields (entity `revision`): a conflict's losing version.
 enum RevisionFields {
     static func encode(_ r: RevisionRow) -> [String: JSONValue] {
         ["pageId": .string(r.pageId), "body": .string(r.body), "at": .time(r.at), "reason": .string(r.reason), "device": .string(r.device)]

@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 import BitKit
 
-/// A collection shown inside a page (`bit-view`, M4), made by the app.
+/// A collection shown inside a page (`bit-view`), made by the app.
 @MainActor
 public protocol EmbedView: AnyObject {
     var embedKey: String { get }
@@ -13,7 +13,7 @@ public protocol EmbedView: AnyObject {
     var onHeightChange: (() -> Void)? { get set }
     func fittingHeight(width: CGFloat) -> CGFloat
     /// Around a value field's resign in the view: the text view refuses the
-    /// focus UIKit hands it then (as for tables, M4-1).
+    /// focus UIKit hands it then (as for tables).
     var onFieldResigning: ((Bool) -> Void)? { get set }
     /// Asks the text view to scroll a rect (in the view's coordinates) into view.
     var onReveal: ((CGRect) -> Void)? { get set }
@@ -37,7 +37,7 @@ public final class BitTextView: UITextView {
     var ownUndo: UndoManager?
     override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
     public weak var completionDelegate: BitTextViewCompletionDelegate?
-    /// Lay out the whole document after load in idle chunks (M0-4). Benchmarks
+    /// Lay out the whole document after load in idle chunks. Benchmarks
     /// turn it off, and so do views that lay out their text themselves.
     public var automaticFullLayout = true
 
@@ -98,7 +98,7 @@ public final class BitTextView: UITextView {
         backgroundColor = .systemBackground
     }
 
-    /// PLAN §0.6: no AI in the editor.
+    /// No AI in the editor.
     private func configureNoAI() {
         writingToolsBehavior = .none
         inlinePredictionType = .no
@@ -179,7 +179,7 @@ public final class BitTextView: UITextView {
         scheduleSpelling(after: 0.6)
     }
 
-    /// Full-height caret on an empty line (M2-30).
+    /// Full-height caret on an empty line.
     override public func caretRect(for position: UITextPosition) -> CGRect {
         let r = super.caretRect(for: position)
         let offset = self.offset(from: beginningOfDocument, to: position)
@@ -187,15 +187,15 @@ public final class BitTextView: UITextView {
         return CGRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h)
     }
 
-    /// "Go to top" (M0-14): `scrollRangeToVisible(0,0)` doesn't scroll back to
+    /// "Go to top": `scrollRangeToVisible(0,0)` doesn't scroll back to
     /// the start on a TextKit 2 `UITextView` (27.3), so set the offset.
     public func scrollToTop(animated: Bool = false) {
         setContentOffset(CGPoint(x: 0, y: -adjustedContentInset.top), animated: animated)
     }
 
     /// Jumps land where the text really is: past the idle layout, positions are
-    /// only estimates, so finish it first. Location 0 is "go to top" (M0-14:
-    /// the stock call doesn't scroll back to the start on TextKit 2).
+    /// only estimates, so finish it first. Location 0 is "go to top" (the
+    /// stock call doesn't scroll back to the start on TextKit 2).
     override public func scrollRangeToVisible(_ range: NSRange) {
         if !isScrollEnabled {
             revealInEnclosingScroller(range)
@@ -363,7 +363,7 @@ public final class BitTextView: UITextView {
         setNeedsOverlayLayout()
     }
 
-    /// A view laid over the space after the title (the properties grid, M4).
+    /// A view laid over the space after the title (the properties grid).
     /// Set `titleAccessoryHeight` to its height to make the room.
     public var titleAccessory: UIView? {
         didSet {
@@ -392,11 +392,11 @@ public final class BitTextView: UITextView {
         placeTables()
     }
 
-    // MARK: - Tables (D8)
+    // MARK: - Tables
 
     private var tableGrids: [BitTableGrid] = []
     private var tableGridIDs: [Int?] = []
-    /// Set while a table cell field resigns (see `BitTableGrid.onFieldResigning`, M4-1).
+    /// Set while a table cell field resigns (see `BitTableGrid.onFieldResigning`).
     private var refusesFocus = false
 
     override public func becomeFirstResponder() -> Bool {
@@ -500,7 +500,7 @@ public final class BitTextView: UITextView {
         return nil
     }
 
-    // MARK: - Collection views in the text (M4)
+    // MARK: - Collection views in the text
 
     /// Made by the app (it owns the data): a compact view of a collection for a
     /// `bit-view` block, and its height at a width.
@@ -596,11 +596,11 @@ public final class BitTextView: UITextView {
     /// A block's text replaced as one undoable step (a table cell, Delete
     /// Table, Change View, Remove Collection View, an image's move or width),
     /// through UIKit's `replace(_:withText:)`: an edit of the storage behind
-    /// UIKit's back made it drop every earlier step of its text undo (M8-9),
+    /// UIKit's back made it drop every earlier step of its text undo,
     /// so typing before a table edit couldn't be undone. UIKit's `replace`
     /// turns a table's `---` into em dashes while the text isn't first
     /// responder (the table sheet has the focus), smart dashes off or not
-    /// (M3-10; still so on iOS 27.3): what it wrote is put back as given
+    /// (still so on iOS 27.3): what it wrote is put back as given
     /// within the same undo step. The caret and scroll position stay.
     func replaceBlock(_ range: NSRange, with replacement: String, actionName: String?) {
         let ns = text as NSString
@@ -618,7 +618,7 @@ public final class BitTextView: UITextView {
             replacementFixups += 1
             lastFixup = (text as NSString).substring(with: landed)
             replace(back, withText: replacement)
-            // Still not what we meant: the storage itself, as before M8 (correct text over undo history).
+            // Still not what we meant: the storage itself (correct text over undo history).
             let now = NSRange(location: range.location, length: (text as NSString).length - ns.length + range.length)
             if NSMaxRange(now) <= (text as NSString).length, (text as NSString).substring(with: now) != replacement {
                 engine.storage.replaceCharacters(in: now, with: replacement)
@@ -632,7 +632,7 @@ public final class BitTextView: UITextView {
         textDidChange()
     }
 
-    /// `-BitShow blockundo`: the first table's first body cell set to `text`, as the table sheet does (M8-9).
+    /// `-BitShow blockundo`: the first table's first body cell set to `text`, as the table sheet does.
     @_spi(Checks) public func checkEditTableCell(_ text: String) -> Bool {
         guard var t = engine.tables.first?.table, !t.rows.isEmpty, !t.rows[0].isEmpty else { return false }
         t.rows[0][0] = text
@@ -640,7 +640,7 @@ public final class BitTextView: UITextView {
         return true
     }
 
-    // MARK: - Korean spelling marks (M3-1)
+    // MARK: - Korean spelling marks
 
     /// UIKit can't take extra results into its own checker, so bit's Korean
     /// checks are its own marks: checked when typing pauses, only for lines
@@ -739,7 +739,7 @@ public final class BitTextView: UITextView {
         }
     }
 
-    // MARK: - Commands (PLAN §16.2)
+    // MARK: - Commands
 
     /// Return: accept a completion, or continue a list.
     fileprivate func shouldChange(in range: NSRange, replacement: String) -> Bool {
@@ -865,7 +865,7 @@ public final class BitTextView: UITextView {
     @objc private func keyForwardDeleteAtTable() {}
 
     override public func paste(_ sender: Any?) {
-        // `.md` files: through the paste delegate, which makes them pages (M6-7).
+        // `.md` files: through the paste delegate, which makes them pages.
         if callbacks.importMarkdownFiles != nil, UIPasteboard.general.itemProviders.contains(where: PasteHandler.isMarkdownFile) {
             return super.paste(sender)
         }
@@ -874,7 +874,7 @@ public final class BitTextView: UITextView {
         insertText(Self.cleanPastedText(s))
     }
 
-    // MARK: - Attachments (M3)
+    // MARK: - Attachments
 
     /// Images (and PDFs) on the pasteboard: stored as blobs, one line each.
     private func insertPastedAttachments() -> Bool {
@@ -940,7 +940,7 @@ public final class BitTextView: UITextView {
     }
 
     fileprivate func handleTap(_ target: EditorEngine.Target, at point: CGPoint) {
-        // An image (M7-3): the first tap selects it, a tap on the selected one opens it.
+        // An image: the first tap selects it, a tap on the selected one opens it.
         if case .attachment(let src) = target, let hit = imageHit(at: point), hit.source == src, selectedImage?.line != hit.line {
             return selectImage(hit)
         }
@@ -956,7 +956,7 @@ public final class BitTextView: UITextView {
     /// One prepared generator for the checkbox tap.
     private static let taskHaptic = UIImpactFeedbackGenerator(style: .light)
 
-    // MARK: - Selected image: width and caption (M7-3)
+    // MARK: - Selected image: width and caption
 
     /// The image a tap selected: an outline, a corner handle that resizes a
     /// single image (snapping to 25 / 50 / 75 / 100 % of the column and its own
@@ -1126,11 +1126,11 @@ public final class BitTextView: UITextView {
         }
     }
 
-    // MARK: - Link previews (M7-2)
+    // MARK: - Link previews
 
     private var installedTouchInteractions = false
 
-    /// The link menu (M7-2) and the image drag (M7-4), once the view is on
+    /// The link menu and the image drag, once the view is on
     /// screen and after the first frame: making them isn't part of opening a page.
     private func installTouchInteractions() {
         guard !installedTouchInteractions else { return }
@@ -1269,7 +1269,7 @@ public final class BitTextView: UITextView {
         }
     }
 
-    // MARK: - Moving images (M7-4)
+    // MARK: - Moving images
 
     /// Moves line `from` to just before line `to` (`lines.count`: the end), as
     /// one undo step ("Move Image"). Two small edits through UIKit's own
@@ -1476,7 +1476,7 @@ public final class BitTextView: UITextView {
         compositionDidEnd(force: false)
     }
 
-    // MARK: - Where you are (M9-5)
+    // MARK: - Where you are
 
     /// The line to pick up at on another device: the caret's while the text
     /// is being edited, otherwise the first line on screen (0-based).
@@ -1592,7 +1592,7 @@ public final class BitTextView: UITextView {
     /// A tap recognizer that only begins on a link, date chip, checkbox or
     /// attachment. The text view's own taps wait for it to fail, so those taps
     /// don't move the caret or bring up the keyboard.
-    /// Pastes and drops of `.md` files (M6-7) go through the shared
+    /// Pastes and drops of `.md` files go through the shared
     /// `callbacks.importMarkdownFiles`, as on the Mac; everything else as UIKit does it.
     private final class PasteHandler: NSObject, UITextPasteDelegate {
         weak var owner: BitTextView?

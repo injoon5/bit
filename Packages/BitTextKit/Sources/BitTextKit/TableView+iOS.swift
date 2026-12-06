@@ -2,10 +2,10 @@
 import UIKit
 import BitKit
 
-/// A pipe table on iPhone (D8): a drawn grid over the space its first
+/// A pipe table on iPhone: a drawn grid over the space its first
 /// line reserves, in the same quiet style as the Mac and print (rules above
 /// and below, hairlines between rows, a semibold header). Wide tables scroll
-/// sideways. A tap on a cell edits it in place (M4-1): a field over the cell,
+/// sideways. A tap on a cell edits it in place: a field over the cell,
 /// Return / Tab move on like the Mac, each committed cell is one undoable
 /// text edit of one line. A tap on the header row opens the sheet for the
 /// table's structure; long-press for quick actions.
@@ -103,7 +103,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { EdgeFade.update(scrollView) }
 
-    // MARK: - Editing in place (M4-1)
+    // MARK: - Editing in place
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         let p = g.location(in: content)

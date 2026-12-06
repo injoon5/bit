@@ -1,6 +1,6 @@
 import Foundation
 
-/// One message between two nearby devices (M9). JSON, one per length-prefixed
+/// One message between two nearby devices. JSON, one per length-prefixed
 /// frame on the wire (`PeerSync`), inside TLS with the vault's peer key.
 ///
 /// - `hello`: the first frame each side sends (who it is).
@@ -8,17 +8,17 @@ import Foundation
 ///   answered with `ack` once applied.
 /// - `ack`: "I have applied your changes up to `upTo`" (the sender's new watermark for us).
 /// - `blobGet` / `blob`: an attachment the asker lacks (capped at 50 MB); `data` nil = not here either.
-/// - `open`: presence (M9-4): open this page (and line) on the receiving device.
+/// - `open`: presence: open this page (and line) on the receiving device.
 public enum PeerFrame: Sendable, Equatable {
     case hello(PeerHello)
     case ops([SyncOp], upTo: Int64)
-    /// `seq`: the sender's server `lastSeq` (M9-c), so values it already has from the server aren't offered to it.
+    /// `seq`: the sender's server `lastSeq`, so values it already has from the server aren't offered to it.
     case ack(upTo: Int64, seq: Int? = nil)
     case blobGet(sha: String)
     case blob(sha: String, mime: String, data: Data?)
     case open(page: String, line: Int?)
 
-    /// The largest attachment a peer sends (as the server's cap, M3-16).
+    /// The largest attachment a peer sends (as the server's cap).
     public static let maxBlobBytes = 50 * 1024 * 1024
     /// The largest frame either side accepts (a 50 MB attachment as base64 in JSON, and headroom).
     public static let maxFrameBytes = 72 * 1024 * 1024
@@ -32,7 +32,7 @@ public struct PeerHello: Codable, Sendable, Equatable {
     public var device: String
     public var serverDevice: String?
     public var name: String
-    /// How far the device has applied the server's log when it connected (M9-c; nil from older builds).
+    /// How far the device has applied the server's log when it connected (nil from older builds).
     public var lastSeq: Int?
 
     public init(device: String, serverDevice: String?, name: String) {

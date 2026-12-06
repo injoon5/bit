@@ -1,6 +1,6 @@
 import Foundation
 
-/// Paragraph-level 3-way merge (PLAN §4, D3 B). A paragraph is a line (M0-1).
+/// Paragraph-level 3-way merge. A paragraph is a line.
 ///
 /// Both sides are diffed against `base`. Changes to different paragraphs are
 /// both kept. When both sides changed the same paragraphs differently, the
@@ -63,7 +63,7 @@ public enum ParagraphMerge {
                     // first. Both devices agree which side is newer (HLC), so
                     // they produce the same text.
                     // Lines both added (the base was older than what they share, e.g. a
-                    // nearby device passed text along before the server had it, M9) are
+                    // nearby device passed text along before the server had it) are
                     // kept once.
                     out.append(contentsOf: winner == .local ? interleave(theirs, mine) : interleave(mine, theirs))
                 } else {
@@ -91,7 +91,7 @@ public enum ParagraphMerge {
     /// A line is never in the result more often than in the side that has it
     /// most. Both sides adding the same line at different spots (a base older
     /// than what they share: three devices, or a nearby one passing text
-    /// along, M9) would otherwise keep it twice. Later copies go.
+    /// along) would otherwise keep it twice. Later copies go.
     static func dropExtraCopies(_ lines: [Substring], local: [Substring], remote: [Substring]) -> [Substring] {
         var allowed: [Substring: Int] = [:]
         for line in local { allowed[line, default: 0] += 1 }
@@ -192,8 +192,8 @@ public enum ParagraphMerge {
     }
 }
 
-/// What changed between two texts, by paragraph (lines are paragraphs,
-/// M0-1): runs of unchanged, removed and added lines, from the merge's own
+/// What changed between two texts, by paragraph (lines are paragraphs):
+/// runs of unchanged, removed and added lines, from the merge's own
 /// line diff. `UnifiedDiff` makes Revert To's rows from them.
 public enum ParagraphDiff {
 

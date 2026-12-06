@@ -3,9 +3,9 @@ import Network
 import CryptoKit
 import GRDB
 
-/// Nearby (M9-1, M9-2): finds this vault's other devices on the same network
+/// Nearby: finds this vault's other devices on the same network
 /// (or none: AWDL) and keeps one connection to each, running a `PeerSession`
-/// on it. Network.framework only. Nothing shows in the UI (§0.3).
+/// on it. Network.framework only. Nothing shows in the UI.
 ///
 /// - **Discovery**: Bonjour `_bit-peer._tcp` (a test store uses its own type,
 ///   so it never even sees a real device), peer to peer included. The service
@@ -98,10 +98,10 @@ public actor PeerSync {
     }
 
     public func setOnPeersChanged(_ handler: @escaping @Sendable ([Peer]) -> Void) { onPeersChanged = handler }
-    /// An `open` signal from a device (M9-4): its page id and caret line.
+    /// An `open` signal from a device: its page id and caret line.
     public func setOnOpen(_ handler: @escaping @Sendable (Peer, String, Int?) -> Void) { onOpen = handler }
     /// A device connected, or one reaches the server (it has more of its log): a good moment for
-    /// the sync engine to try the server now (M9-c).
+    /// the sync engine to try the server now.
     private var onServerHint: (@Sendable () -> Void)?
     public func setOnServerHint(_ handler: @escaping @Sendable () -> Void) { onServerHint = handler }
     public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
@@ -176,14 +176,14 @@ public actor PeerSync {
 
     // MARK: - Presence and blobs
 
-    /// Asks a connected device to open a page (M9-4). False if it isn't connected.
+    /// Asks a connected device to open a page. False if it isn't connected.
     @discardableResult
     public func open(page: String, line: Int?, on device: String) async -> Bool {
         guard let link = links[device] else { return false }
         return await link.session.sendOpen(page: page, line: line)
     }
 
-    /// An attachment from any connected device that has it (M9-3). True once it is here.
+    /// An attachment from any connected device that has it. True once it is here.
     public func fetchBlob(_ sha: String) async -> Bool {
         if store.localBlob(sha) != nil { return true }
         for link in links.values where await link.session.fetchBlob(sha) { return true }
@@ -294,7 +294,7 @@ public actor PeerSync {
 
     // MARK: - Connections
 
-    /// Dials a device (the lower id dials, M9-1).
+    /// Dials a device (the lower id dials).
     func dial(device: String?, endpoint: NWEndpoint) {
         let c = NWConnection(to: endpoint, using: Self.parameters(key: config.key))
         log?("peers: dialing \(device ?? "\(endpoint)")")
@@ -441,7 +441,7 @@ public actor PeerSync {
 
     /// Sends what's left now, without the `pushDelay`, and waits (up to
     /// `timeout`) until every connected device has acknowledged it: the iPhone
-    /// leaving the foreground (M9-1), before `stop()`. True if all settled.
+    /// leaving the foreground, before `stop()`. True if all settled.
     public func flush(timeout: Duration) async -> Bool {
         pushTask?.cancel(); pushTask = nil
         let deadline = ContinuousClock.now + timeout

@@ -3,7 +3,7 @@ import Foundation
 import CryptoKit
 import Synchronization
 
-/// The Mac app's agent socket (M8-1): a Unix socket next to the store, mode
+/// The Mac app's agent socket: a Unix socket next to the store, mode
 /// 0600, newline-delimited JSON-RPC (`AgentRPC`). Event-driven (kqueue via
 /// dispatch sources): idle, it costs nothing.
 public enum AgentSocket {

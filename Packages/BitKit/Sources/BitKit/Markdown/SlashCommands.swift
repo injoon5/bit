@@ -1,6 +1,6 @@
 import Foundation
 
-/// Slash commands (PLAN §3, M3): `/table`, `/date`, `/math`, … in the same
+/// Slash commands: `/table`, `/date`, `/math`, … in the same
 /// completion UI as `[[` and `@`. Every command is a plain markdown edit, so
 /// storage stays the text you'd have typed.
 public enum SlashCommand: String, Sendable, CaseIterable {
@@ -202,7 +202,7 @@ public enum PageLink {
         return "[[\(clean)|p:\(id)]]"
     }
 
-    /// A link to a heading (M7-1): `[[Title › Heading|p:id#Heading]]`; with
+    /// A link to a heading: `[[Title › Heading|p:id#Heading]]`; with
     /// no title (a link inside the same page) the label is the heading alone.
     public static func markdown(id: String, title: String?, heading: String) -> String {
         let h = cleanHeading(heading)
@@ -229,7 +229,7 @@ public enum PageLink {
     }
 }
 
-/// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page (M4).
+/// ` ```bit-view collection=p:<id> view=<kind> ``` `: a collection shown inside a page.
 public enum CollectionEmbed {
     public static func markdown(collection id: String, view: String = "table") -> String {
         "```bit-view collection=p:\(id) view=\(view)\n```"

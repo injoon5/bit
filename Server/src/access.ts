@@ -1,5 +1,5 @@
 /**
- * Cloudflare Access in front of the sign-in route (PLAN §6).
+ * Cloudflare Access in front of the sign-in route.
  *
  * Access sits in front of `bit.ij5.dev/api/auth/*` (and later the web view),
  * with ij5.dev as its OpenID Connect login method. When a request gets

@@ -33,7 +33,7 @@ public enum LineParser {
         let (indent, p) = leadingIndent(line)
         if p == line.count { return (LineStyle(block: .blank, contentStart: line.count), .normal) }
 
-        // Display math (M3): `$$` alone opens a block; `$$x$$` is one line.
+        // Display math: `$$` alone opens a block; `$$x$$` is one line.
         if indent <= 3, line[p] == A.dollar, p + 1 < line.count, line[p + 1] == A.dollar {
             if isMathFence(line) { return (LineStyle(block: .mathFence, contentStart: line.count), .math) }
             var e = line.count
@@ -45,7 +45,7 @@ public enum LineParser {
             }
         }
 
-        // An attachment line (M3): only `![name](src)`.
+        // An attachment line: only `![name](src)`.
         if indent <= 3, line[p] == A.bang, let (alt, src) = imageLine(line, from: p) {
             var style = LineStyle(block: .image, contentStart: 0)
             let (name, width) = imageName(line, alt)
@@ -54,7 +54,7 @@ public enum LineParser {
             return (style, .image)
         }
 
-        // Tables (D8): rows start with `|`; the `{: }` line only right after one.
+        // Tables: rows start with `|`; the `{: }` line only right after one.
         if indent <= 3, line[p] == A.pipe {
             if isTableDelimiter(line, from: p) {
                 return (LineStyle(block: .tableDelimiter, contentStart: line.count), .table)
@@ -145,7 +145,7 @@ public enum LineParser {
         return (style, .normal)
     }
 
-    /// `*…*` or `_…_` around the whole line (spaces aside): a caption after an image (M7-3).
+    /// `*…*` or `_…_` around the whole line (spaces aside): a caption after an image.
     static func isWhollyEmphasized(_ line: [UInt16], _ style: LineStyle) -> Bool {
         guard let p = line.firstIndex(where: { $0 != A.space && $0 != A.tab }),
               let last = line.lastIndex(where: { $0 != A.space && $0 != A.tab }), last - p >= 2 else { return false }
@@ -154,7 +154,7 @@ public enum LineParser {
             && style.runs.allSatisfy { $0.style.contains(.emphasis) }
     }
 
-    /// An image's alt split into its name and an Obsidian width (`name|320`, `name|320x200`; M7-3).
+    /// An image's alt split into its name and an Obsidian width (`name|320`, `name|320x200`).
     static func imageName(_ line: [UInt16], _ alt: Range<Int>) -> (Range<Int>, Int?) {
         guard let bar = alt.last(where: { line[$0] == A.pipe }) else { return (alt, nil) }
         var i = bar + 1
@@ -321,7 +321,7 @@ public enum LineParser {
             }
         }
 
-        // 1b. Inline math `$…$` (M3): a non-space after the opening `$`, a
+        // 1b. Inline math `$…$`: a non-space after the opening `$`, a
         // non-space before the closing one, no digit right after it (so
         // "$5 and $10" stays text), never `$$`.
         i = start

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// The store's side of Nearby (M9-3): state, not log.
+/// The store's side of Nearby: state, not log.
 ///
 /// - Every change to a page, a tombstone or a synced revision gets a local
 ///   change number (`peer_change`, kept by triggers). A nearby device is sent
@@ -35,7 +35,7 @@ extension Store {
     typealias PeerKnown = [String: [String: String]]
 
     /// What changed after `after` for the device `peer`, at most about `maxBytes` of ops. Left
-    /// out (M9-c): the device's own values (it has them, or newer); a change the device wrote
+    /// out: the device's own values (it has them, or newer); a change the device wrote
     /// itself to a state it had been sent already; and what last came from the server at a seq
     /// the device has applied too (`serverSeq`: its `lastSeq`).
     nonisolated func peerChanges(after: Int64, for peer: String = "", known: PeerKnown = [:], serverSeq: Int = 0, maxBytes: Int = 400_000) -> PeerBatch {
@@ -72,7 +72,7 @@ extension Store {
             let clock = HLC(wallMs: UInt64(max(0, r.at.timeIntervalSince1970 * 1000)), counter: 0, node: device).description
             return op(RevisionFields.encode(r), clock, "revision").map { [$0] } ?? []
         }
-        // The last delete first (M9-c): a tombstone with what it keeps out of sight, or the
+        // The last delete first: a tombstone with what it keeps out of sight, or the
         // floor of a page made again since (the device drops what is older).
         var ops: [SyncOp] = []
         guard let page = try Page.fetchOne(db, key: id) else {
@@ -91,14 +91,14 @@ extension Store {
             guard let clock = page.clocks[key], known[key] != clock else { continue }
             byClock[clock, default: [:]][key] = value
         }
-        // The body travels with its lineage (M9-c), so the device merges from a body both had.
+        // The body travels with its lineage, so the device merges from a body both had.
         if let clock = page.clocks["body"], byClock[clock]?["body"] != nil, let vv = page.bodyVV {
             byClock[clock]?[BodyLineage.field] = BodyLineage.encode(vv)
         }
         return ops + byClock.sorted { $0.key < $1.key }.compactMap { op($0.value, $0.key) }
     }
 
-    /// Bodies sent to a nearby device: merge base candidates from now on (M9-c).
+    /// Bodies sent to a nearby device: merge base candidates from now on.
     func rememberSent(_ ops: [SyncOp]) async throws {
         let bodies = ops.filter { $0.entity == "page" && $0.fields["body"] != nil }
         guard !bodies.isEmpty else { return }
@@ -110,7 +110,7 @@ extension Store {
         }
     }
 
-    /// Applies a nearby device's ops (M9-3). `peer` is its device id.
+    /// Applies a nearby device's ops. `peer` is its device id.
     @discardableResult
     func applyPeer(_ ops: [SyncOp], from peer: String) async throws -> RemoteResult {
         var ops = ops

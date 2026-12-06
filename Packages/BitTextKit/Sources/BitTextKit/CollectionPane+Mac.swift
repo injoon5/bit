@@ -2,22 +2,22 @@
 import AppKit
 import BitKit
 
-/// A collection's rows on the Mac (M4, D9): a quiet toolbar (the named
-/// views' switcher with its menu, M6-1; Group, Sort as stock pull-downs;
-/// Filter, a stock `NSPredicateEditor` in a popover, M6-3; New), then one of
+/// A collection's rows on the Mac: a quiet toolbar (the named
+/// views' switcher with its menu; Group, Sort as stock pull-downs;
+/// Filter, a stock `NSPredicateEditor` in a popover; New), then one of
 ///
-/// - **Table:** a stock `NSTableView` in the M3 table look (booktabs rules,
+/// - **Table:** a stock `NSTableView` in the in-text table look (booktabs rules,
 ///   semibold header, header click sorts, columns resize). One row per child
 ///   page; a click on its title opens it; every other cell edits its value in
 ///   place with the stock control for its type. The header's menu renames,
 ///   retypes, edits options, hides or deletes a property; a hover + adds one.
 /// - **List:** a stock source-style list (icon, title, up to three properties, the edit date).
 /// - **Gallery:** an `NSCollectionView` of cards: the page's first image
-///   (the M3 blob thumbnails) or its first lines.
+///   (the blob thumbnails) or its first lines.
 /// - **Calendar:** a drawn month grid (`CalendarGridView`) by a date property,
 ///   with the month's name and back / Today / forward in the toolbar.
 ///
-/// Grouped (M6-2), the table, list and gallery show a header per group (its
+/// Grouped, the table, list and gallery show a header per group (its
 /// name, row count, fold and New); folds are per device.
 ///
 /// The same view shows a whole collection page (under its text) and a
@@ -48,7 +48,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// The snapshot's collection, for the value cells' writes.
     private var context: CollectionContext?
     private var rows: [CollectionRow] = []
-    /// What the table and list show: rows, with a header per group when grouped (M6-2).
+    /// What the table and list show: rows, with a header per group when grouped.
     private var items: [Item] = []
     /// The gallery's sections (one, untitled, when not grouped).
     private var sections: [Section] = []
@@ -74,7 +74,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     let titleLabel = LinkButton()
     private var collectionTitle = ""
     let switcher = NSSegmentedControl()
-    /// The views the switcher shows (the rest are in `viewsButton`'s menu, M6-1).
+    /// The views the switcher shows (the rest are in `viewsButton`'s menu).
     private var switcherViews: [String] = []
     private var switcherFit: (key: String, width: CGFloat)?
     /// The views' menu: those that don't fit, New View, Rename, Duplicate, Delete, Move.
@@ -90,7 +90,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     private let empty = NSTextField(labelWithString: "No pages yet")
     private var cursorTracker: OverlayCursorTracker?
 
-    // The calendar (2-3).
+    // The calendar.
     let calendarGrid = CalendarGridView()
     private let monthLabel = NSTextField(labelWithString: "")
     /// Back / Today / forward, Calendar.app's momentary segmented control.
@@ -170,7 +170,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         titleLabel.action = #selector(openCollection)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // A stock view switcher (Finder's): regular size, the system's widths and selection animation (your note).
-        // One segment per named view (M6-1): its kind's symbol and its name.
+        // One segment per named view: its kind's symbol and its name.
         switcher.trackingMode = .selectOne
         switcher.segmentStyle = .automatic
         switcher.target = self
@@ -196,7 +196,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         viewsButton.item(at: 0)?.title = ""
         viewsButton.toolTip = "Views"
         groupButton.toolTip = "Group rows by a property"
-        // Filter: a stock predicate editor in a popover (Finder's smart folders, M6-3).
+        // Filter: a stock predicate editor in a popover (Finder's smart folders).
         filterButton.isBordered = false
         filterButton.controlSize = .small
         filterButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -489,7 +489,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     }
 
     /// One segment per view that fits in `width` (the current one always
-    /// among them); the others are in the views menu (M6-1).
+    /// among them); the others are in the views menu.
     private func configureSwitcher(_ snap: CollectionSnapshot, width: CGFloat) {
         let views = snap.views
         let key = views.map { "\($0.id)\u{0}\($0.title)\u{0}\($0.kind.rawValue)" }.joined(separator: "\u{1}") + "\u{2}" + current.id
@@ -793,7 +793,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
     /// View ▸ Filter Rows…: the filter popover.
     public func showFilters() { showFilters(filterButton) }
 
-    /// The app's View ▸ Collection View and Group By menus (M6-1, M6-2): the same items as the pane's own.
+    /// The app's View ▸ Collection View and Group By menus: the same items as the pane's own.
     public enum MenuKind { case views, group }
 
     public func fillMenu(_ menu: NSMenu, _ kind: MenuKind) {
@@ -811,7 +811,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         for item in built.items { built.removeItem(item); menu.addItem(item) }
     }
 
-    /// Filter: the predicate editor in a popover under the button (M6-3).
+    /// Filter: the predicate editor in a popover under the button.
     @objc private func showFilters(_ sender: NSButton) {
         guard let snap else { return }
         if let p = filterPopover, p.isShown { p.close(); return }
@@ -851,7 +851,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
     /// New, or a day in the calendar, or a group's +: a row with the active
     /// filters' values (so it stays visible), from a day that date, in a
-    /// group its value; the row template (M6-4) fills the rest.
+    /// group its value; the row template fills the rest.
     private func newRow(dated iso: String?, group: CollectionGroup? = nil) {
         let id = collectionId
         guard let store = CollectionSupport.store else { return }
@@ -980,7 +980,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         var items: [CollectionSupport.MenuItem] = []
         if menu === bar.menu {
             items = [.init("Open \(collectionTitle)", symbol: "arrow.up.right.square") { [weak self] in self?.openCollection() }, .separator]
-            // The row template (M6-4): New starts a row from it.
+            // The row template: New starts a row from it.
             items += CollectionSupport.templateMenu(snap.context, hasTemplate: snap.hasTemplate) { [weak self] id in self?.onOpen?(id) }
             if let remove = onRemove { items += [.init("", inline: true), .init("Remove from Page", symbol: "trash", destructive: true) { remove() }] }
         } else if menu === sortButton.menu { items = CollectionSupport.sortMenu(snap.context, view: current) }
@@ -1012,7 +1012,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
         for item in built.items { built.removeItem(item); menu.addItem(item) }
     }
 
-    /// The views' menu (M6-1): the views that don't fit in the switcher, then
+    /// The views' menu: the views that don't fit in the switcher, then
     /// New View, and Rename, Duplicate, Delete and Move for the current one.
     private func viewsMenu(_ snap: CollectionSnapshot, overflow: Bool) -> [CollectionSupport.MenuItem] {
         let ctx = snap.context, view = current
@@ -1163,7 +1163,7 @@ public final class MacCollectionPane: NSView, NSTableViewDataSource, NSTableView
 
 // MARK: - Pieces
 
-/// A group's header (M6-2): a disclosure triangle, the group's name and row
+/// A group's header: a disclosure triangle, the group's name and row
 /// count, and + for a new row in the group. The whole header folds it.
 final class GroupHeaderView: NSView, NSCollectionViewElement {
     static let galleryId = NSUserInterfaceItemIdentifier("group-header")
@@ -1292,7 +1292,7 @@ final class BarPopUpButton: NSPopUpButton {
     }
 }
 
-/// Value cells take the first click (like the M3 table).
+/// Value cells take the first click (like the in-text table).
 final class PaneTableView: NSTableView {
     weak var owner: MacCollectionPane?
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
@@ -1367,7 +1367,7 @@ private final class TitleCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        // The whole cell opens the row, not only the title's glyphs (PLAN §20.6).
+        // The whole cell opens the row, not only the title's glyphs.
         button.frame = CGRect(x: leading, y: 0, width: max(10, bounds.width - leading - padding + 2), height: bounds.height)
     }
 

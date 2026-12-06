@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Worker at `base` (e.g. `https://bit.ij5.dev` or `http://127.0.0.1:8787`),
-/// authenticated with a device token (PLAN §6).
+/// authenticated with a device token.
 public struct HTTPSyncTransport: SyncTransport {
     public let base: URL
     public let token: String
@@ -55,7 +55,7 @@ public struct HTTPSyncTransport: SyncTransport {
         _ = try await devices()
     }
 
-    /// An answer without a feature list is an M2 server's: nothing beyond M2.
+    /// An answer without a feature list is an old server's: nothing beyond the base protocol.
     public func features() async throws -> Set<String> {
         struct Health: Decodable { var features: [String]? }
         return Set(try await get("api/health", as: Health.self).features ?? [])

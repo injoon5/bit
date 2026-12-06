@@ -5,7 +5,7 @@ import Foundation
 // relative to the start of the line; `MarkdownDocument` converts them.
 
 /// The block a single line belongs to. bit treats every line as its own
-/// paragraph (see PLAN §3), so a block kind is a property of a line.
+/// paragraph, so a block kind is a property of a line.
 public enum BlockKind: Sendable, Hashable {
     case blank
     case paragraph
@@ -20,20 +20,20 @@ public enum BlockKind: Sendable, Hashable {
     case codeFence
     /// A line inside a fenced block. Never parsed for inline syntax.
     case code
-    /// A GFM pipe-table line starting with `|` (D8). `tableBlocks(in:)` decides
+    /// A GFM pipe-table line starting with `|`. `tableBlocks(in:)` decides
     /// whether consecutive rows form a real table (a delimiter row second).
     case tableRow
     /// `| --- | :-: |`
     case tableDelimiter
     /// `{: widths=2,1 align=l,r sort=2d}` right after a table.
     case tableAttributes
-    /// A `$$` line that opens or closes display math (M3).
+    /// A `$$` line that opens or closes display math.
     case mathFence
     /// A line of LaTeX inside `$$` … `$$`.
     case math
     /// Display math on one line: `$$x^2$$`.
     case mathLine
-    /// A line that is only `![name](src)`: an image or a file (M3). Consecutive
+    /// A line that is only `![name](src)`: an image or a file. Consecutive
     /// ones are a gallery. The run's payload is the source (`blob:<sha>`, a path or URL).
     case image
 }
@@ -143,9 +143,9 @@ public struct LineStyle: Sendable, Hashable {
     public var contentStart: Int
     public var runs: [StyleRun]
     public var markers: [HiddenMarker]
-    /// An `.image` line's width in points of the column (M7-3): `![name|320](src)`. Nil: the image's own.
+    /// An `.image` line's width in points of the column: `![name|320](src)`. Nil: the image's own.
     public var imageWidth: Int? = nil
-    /// A line directly after an image line that is wholly emphasized (`*A caption*`, M7-3):
+    /// A line directly after an image line that is wholly emphasized (`*A caption*`):
     /// that image's (or gallery's) caption. The block stays `.paragraph`.
     public var isCaption = false
     /// A `.quote` line's depth: 1 for `> text`, 2 for `> > text` (a quote in a quote). 0 on other lines.
@@ -211,7 +211,7 @@ public enum BlockState: Sendable, Hashable {
     case table
     /// Inside `$$` … `$$` display math.
     case math
-    /// After an image line: a wholly emphasized line is its caption (M7-3).
+    /// After an image line: a wholly emphasized line is its caption.
     case image
 }
 

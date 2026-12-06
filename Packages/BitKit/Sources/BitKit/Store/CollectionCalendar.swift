@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// The calendar view's month (2-3, M5-13): always six full weeks from the
+/// The calendar view's month: always six full weeks from the
 /// week the 1st falls in, the days of the months around included, so the
 /// grid never changes height. Days are ISO dates on the Gregorian calendar
 /// (`DailyNotes.calendar`), whatever calendar the system uses.
@@ -66,7 +66,7 @@ public struct MonthGrid: Sendable, Hashable {
         (0..<7).map { symbols[($0 + firstWeekday - 1) % 7] }
     }
 
-    /// The grid's one column model (M5-13): column `i`'s leading edge (`i` = 7
+    /// The grid's one column model: column `i`'s leading edge (`i` = 7
     /// is the trailing edge) when seven equal columns share `width`, on a
     /// whole pixel at `scale`.
     public static func columnEdge(_ i: Int, width: CGFloat, scale: CGFloat) -> CGFloat {

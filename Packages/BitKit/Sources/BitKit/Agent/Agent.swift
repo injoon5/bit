@@ -1,12 +1,12 @@
 import Foundation
 
-/// The agent API (M8, PLAN §7): the same tools locally (the Mac app's
+/// The agent API: the same tools locally (the Mac app's
 /// socket, the `bit` command-line tool, `bit mcp`) and remotely (the Worker).
 /// `AgentTools` runs them on a `Store`; this file holds what both ends of a
 /// local connection share: names, errors, the contract's schemas.
 public enum Agent {
 
-    /// Ops an agent writes carry the device id `agent-<name>` (M8-2).
+    /// Ops an agent writes carry the device id `agent-<name>`.
     public static let devicePrefix = "agent-"
 
     public static func deviceId(_ name: String) -> String { devicePrefix + name }
@@ -69,7 +69,7 @@ public enum Agent {
         }
     }
 
-    // MARK: - The contract (research/m8/plan.md)
+    // MARK: - The contract
 
     public struct Tool: Sendable {
         public var name: String

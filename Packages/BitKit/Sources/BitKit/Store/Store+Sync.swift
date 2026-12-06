@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// The store's side of sync (PLAN §4, §17): what to send, what an ack means,
+/// The store's side of sync: what to send, what an ack means,
 /// and how a remote op lands. All of it runs in single write transactions, so
 /// a crash never leaves the outbox, a page and `lastSeq` disagreeing.
 ///
@@ -21,7 +21,7 @@ import GRDB
 ///   ("never lose a keystroke"); the deleted id never comes back, except
 ///   through a newer full create (a daily note opened again).
 /// - Applying remote ops never creates outbox ops, except a merge result.
-/// - **Ops from a nearby device (M9-3)** take the same path, with two
+/// - **Ops from a nearby device** take the same path, with two
 ///   differences: they never move `syncedBody` (that stays the server's), and
 ///   each body they bring is remembered (`peer_body`), so the server's later
 ///   copy of the same op changes nothing: no merge, no revision, no outbox op.
@@ -54,7 +54,7 @@ extension Store {
 
     /// Moves `keys` of an unsent row into a new unsent row of their own
     /// (same entity and clock) and returns what is left to send: fields the
-    /// server would reject wait there, the rest goes now (M6).
+    /// server would reject wait there, the rest goes now.
     func holdBack(_ opId: String, keys: Set<String>) async throws -> OutboxRow? {
         try await pool.write { db -> OutboxRow? in
             guard var row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [opId]), row.sentAt == nil else { return nil }
@@ -80,7 +80,7 @@ extension Store {
         setMeta(Self.heldKey, n == 0 ? nil : String(n))
     }
 
-    /// Marks rows as in flight; they are never coalesced into again (M1-2).
+    /// Marks rows as in flight; they are never coalesced into again.
     func markSent(_ opIds: [String]) async throws {
         guard !opIds.isEmpty else { return }
         try await pool.write { db in
@@ -99,7 +99,7 @@ extension Store {
         }
     }
 
-    /// An op this device sent (an agent's op carries the agent's device id, M8-2).
+    /// An op this device sent (an agent's op carries the agent's device id).
     private static func isInOutbox(_ opId: String, db: Database) -> Bool {
         ((try? Int.fetchOne(db, sql: "SELECT 1 FROM outbox WHERE opId = ?", arguments: [opId])) ?? nil) != nil
     }
@@ -251,7 +251,7 @@ extension Store {
         }
         result.applied += 1
         // This op alone made the change (nothing of ours in it): who wrote it and from which
-        // state, so peers aren't offered what they have (M9-c).
+        // state, so peers aren't offered what they have.
         if track, result.merged.count + result.recovered.count + result.rehomed.count == ours,
            let after = try Self.changeNumber(entity, op.id, db: db), after != before {
             let origin: String
@@ -279,7 +279,7 @@ extension Store {
         // An entity this version couldn't read is parked, and the rest bootstraps.
         var ops = unreadable.map(SyncOp.init(unreadable:))
         for e in entities {
-            // A page's last delete (M9-c): the tombstone, or the floor of a page made again since.
+            // A page's last delete: the tombstone, or the floor of a page made again since.
             // Fields newer than it follow (kept out of sight under a tombstone).
             if e.deleted || e.clocks["deleted"] != nil {
                 let hlc = e.clocks["deleted"].flatMap(HLC.init) ?? HLC(wallMs: 0, counter: 0, node: "snapshot")
@@ -305,7 +305,7 @@ extension Store {
             try applyDelete(op, db: db, result: &result)
             return
         }
-        // Deleted for good (M9-c, the server's rule too): what is older than the delete is gone,
+        // Deleted for good (the server's rule too): what is older than the delete is gone,
         // what is newer is kept out of sight, and a create newer than the delete brings the
         // page back with it (today's note opened again), whatever order they arrive in.
         var revived: Page?
@@ -443,7 +443,7 @@ extension Store {
         }
     }
 
-    /// A delete for good (M9-c). It is a floor: what is older than it goes. A page made (again)
+    /// A delete for good. It is a floor: what is older than it goes. A page made (again)
     /// after it stays (today's note opened again), losing only properties older than the delete;
     /// any other page goes, with what is newer than the delete kept out of sight under the
     /// tombstone, as the server keeps it. Our unsent edit to it survives as a new page.
@@ -515,7 +515,7 @@ extension Store {
     /// devices may do this; per-field LWW settles on one sort key.
     private nonisolated func rehomeOrphans(db: Database) throws -> [String] {
         // Only a parent deleted for good: a parent we just haven't seen yet (a nearby device
-        // made it, or its ops come in a later batch) will still arrive (M9).
+        // made it, or its ops come in a later batch) will still arrive.
         let orphans = try Page.fetchAll(db, sql: """
             SELECT * FROM page WHERE parentId IS NOT NULL AND parentId IN (SELECT id FROM tombstone)
               AND parentId NOT IN (SELECT id FROM page)
@@ -536,7 +536,7 @@ extension Store {
 
     /// Two devices moved pages under each other at once (A into B here, B into A there): each
     /// move was fine where it was made, together they loop, and the pages fall out of every tree
-    /// (M9-c, found by the fuzz). The move that closed the loop (newest `parentId` clock) is
+    /// (found by the fuzz). The move that closed the loop (newest `parentId` clock) is
     /// undone to the top level as a local edit; every device picks the same page.
     private nonisolated func breakLoops(_ moved: Set<String>, db: Database) throws -> [String] {
         var broken: [String] = []
@@ -560,7 +560,7 @@ extension Store {
         return broken
     }
 
-    /// A conflict's losing version from another device (M3): kept once, by uid.
+    /// A conflict's losing version from another device: kept once, by uid.
     private static func applyRevisionOp(_ op: SyncOp, db: Database) throws {
         guard try Int.fetchOne(db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [op.id]) == nil else { return }
         guard var r = RevisionFields.decode(op) else { throw ParkReason.unreadable }
@@ -613,7 +613,7 @@ extension Store {
     }
 
     /// The base for an op whose lineage is unknown (an older client's, or a body made before
-    /// M9-c): the body it says it started from if we have it, else a guess from the bodies other
+    /// lineage was tracked): the body it says it started from if we have it, else a guess from the bodies other
     /// devices had **before** it (a newer one can't be what it was made from); a line counts as
     /// deleted only if our pending edit's own base had it too.
     private nonisolated func legacyBase(_ op: SyncOp, isCreate: Bool, page: Page, root: String, db: Database) throws -> String {
@@ -648,7 +648,7 @@ extension Store {
     /// from. `syncedBody` alone can be newer than what the remote's device had
     /// seen (three devices, or a nearby one passing text along), and the merge
     /// would then read lines it never saw as lines it deleted.
-    /// The body with that clock, if another device was known to have it (the op's own base, M9).
+    /// The body with that clock, if another device was known to have it (the op's own base).
     static func historyBody(_ id: String, hlc: JSONValue?, db: Database) throws -> String? {
         guard case .string(let clock)? = hlc else { return nil }
         return try String.fetchOne(db, sql: "SELECT body FROM body_history WHERE pageId = ? AND hlc = ?", arguments: [id, clock])
@@ -708,7 +708,7 @@ extension Store {
             """, arguments: [id]) {
             // A create keeps its fields: its clock is when the page was made (creates never
             // coalesce), so its older values lose on the server anyway, and a create stripped of
-            // `kind` would no longer bring a deleted id back (today's note made again, M2-15).
+            // `kind` would no longer bring a deleted id back (today's note made again).
             if row.fields["kind"] != nil, row.fields["createdAt"] != nil { continue }
             let before = row.fields.count
             for k in keys { row.fields.removeValue(forKey: k) }
@@ -721,7 +721,7 @@ extension Store {
         }
     }
 
-    /// The page's rows go; its outbox rows stay and are sent (M9-c): what is newer than the
+    /// The page's rows go; its outbox rows stay and are sent: what is newer than the
     /// delete is kept out of sight by the server and every device alike (a nearby device may
     /// have it already), and comes back with a newer create.
     private static func purge(_ id: String, db: Database) throws {

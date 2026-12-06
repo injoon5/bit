@@ -1,6 +1,6 @@
 import Foundation
 
-/// A heading of a page (M7-1): its level, its text as shown (markers
+/// A heading of a page: its level, its text as shown (markers
 /// dropped), its line and where that text starts.
 public struct PageHeading: Sendable, Hashable {
     public var level: Int
@@ -17,7 +17,7 @@ public struct PageHeading: Sendable, Hashable {
     }
 }
 
-/// Headings as link targets (M7-1): `[[Title › Heading|p:id#Heading]]`. A
+/// Headings as link targets: `[[Title › Heading|p:id#Heading]]`. A
 /// link names a heading by its text as written (NFC, any case on lookup);
 /// the first heading with that text wins. No slugs in storage, so renaming
 /// a heading breaks only the links that name it (they then open the page's top).

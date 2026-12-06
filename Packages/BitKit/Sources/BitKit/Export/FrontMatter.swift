@@ -1,6 +1,6 @@
 import Foundation
 
-/// Front matter in a markdown file (M6-7): the YAML block between `---`
+/// Front matter in a markdown file: the YAML block between `---`
 /// lines at the top. A subset: `key: value` scalars, quoted strings, inline
 /// `[a, b]` and block `- a` lists, booleans, numbers, ISO dates and
 /// date-times, `|`/`>` blocks. Whatever it can't read is text, never an error.
@@ -247,7 +247,7 @@ public enum FrontMatter {
         }
     }
 
-    /// A value's type, inferred (M6-7): a list is a multi-select (a page link
+    /// A value's type, inferred: a list is a multi-select (a page link
     /// when every item is a `[[Title]]` that resolves), a boolean a checkbox,
     /// a number a number, an ISO date (or date-time: its day) a date, an
     /// http(s) address a URL, a `[[Title]]` that resolves a page link; else text.

@@ -1,11 +1,11 @@
 import Foundation
 import BitKit
 
-/// A page's properties grid (Q-E) apart from its controls, shared by the Mac
+/// A page's properties grid apart from its controls, shared by the Mac
 /// and iPhone grids: the rows it shows (a row of a collection: the
 /// collection's columns; a loose page: its own, in its order), the vault's
-/// registry (3-1) for a loose page's options and for Add Property, the
-/// order of a loose page's rows (3-2) and the labels' menus.
+/// registry for a loose page's options and for Add Property, the
+/// order of a loose page's rows and the labels' menus.
 public struct PropertyGrid {
     public typealias Item = (def: PropDef, value: PropValue?)
 
@@ -38,7 +38,7 @@ public struct PropertyGrid {
     }
 
     /// A loose page's select and multi-select offer the options its name has
-    /// across the vault (3-1, M5-5). Read only when the rows change.
+    /// across the vault. Read only when the rows change.
     private static func withRegistryOptions(_ rows: [Item]) -> [Item] {
         guard rows.contains(where: { $0.def.type.hasOptions }),
               let registry = CollectionSupport.store?.propertyRegistry() else { return rows }
@@ -64,7 +64,7 @@ public struct PropertyGrid {
         CollectionSupport.set(value, type: def.type, onLoosePage: onLoosePage, row: id, key: def.key)
     }
 
-    // MARK: - Order (3-2)
+    // MARK: - Order
 
     /// Shows the new order at once, then writes it (synced as `propOrder`).
     public mutating func reorder(_ keys: [String]) {

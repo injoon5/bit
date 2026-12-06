@@ -1,7 +1,7 @@
 {
   // bit sync server: one Worker in front of one Durable Object ("Vault").
   // Local: `npx wrangler dev` with `.dev.vars` = DEV_AUTH=1 (sign-in without Access).
-  // Production: bit.ij5.dev, Cloudflare Access in front of /api/auth/* (PLAN §6, M2-10).
+  // Production: bit.ij5.dev, Cloudflare Access in front of /api/auth/*.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bit-server",
   "main": "src/index.ts",
@@ -17,9 +17,9 @@
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
-  // Attachments (M3): images and PDFs by SHA-256. Create once: `npx wrangler r2 bucket create bit-blobs`.
+  // Attachments: images and PDFs by SHA-256. Create once: `npx wrangler r2 bucket create bit-blobs`.
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "bit-blobs" }],
-  // Share pages' brand icons (M7-7): /favicon.svg, /favicon.ico, /apple-touch-icon.png, served before the Worker.
+  // Share pages' brand icons: /favicon.svg, /favicon.ico, /apple-touch-icon.png, served before the Worker.
   // Every other path has no file here and reaches the Worker as before.
   "assets": { "directory": "./public" },
   "observability": { "enabled": true }

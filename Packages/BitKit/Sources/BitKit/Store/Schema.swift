@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// The SQLite schema (PLAN §16.1). WAL mode comes with `DatabasePool`.
+/// The SQLite schema. WAL mode comes with `DatabasePool`.
 enum Schema {
 
     static var migrator: DatabaseMigrator {
@@ -30,8 +30,8 @@ enum Schema {
                 CREATE INDEX page_parent ON page(parentId, sortKey);
                 CREATE INDEX page_updated ON page(updatedAt);
 
-                -- Every local change, in the same transaction as the change (PLAN §4).
-                -- M2 sends rows in seq order and deletes them on ack. `sentAt` marks
+                -- Every local change, in the same transaction as the change.
+                -- Sync sends rows in seq order and deletes them on ack. `sentAt` marks
                 -- in-flight rows, which are never coalesced again.
                 CREATE TABLE outbox (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,7 +106,7 @@ enum Schema {
                 """)
         }
         m.registerMigration("v3-search") { db in
-            // Korean search (M3-2): each page's plain text without spaces
+            // Korean search: each page's plain text without spaces
             // (할수있다 finds 할 수 있다) and as 초성 (ㄷㅋ finds 도쿄 in a body).
             // Rows are written by Store.reindex (the forms need Swift); deletes
             // follow the page. The page's own trigram index stays as it is.
@@ -135,7 +135,7 @@ enum Schema {
             try db.execute(sql: "ALTER TABLE page ADD COLUMN printTemplate TEXT")
         }
         m.registerMigration("v5-blobs-revisions") { db in
-            // Attachments (M3): files named by SHA-256 next to the database;
+            // Attachments: files named by SHA-256 next to the database;
             // `uploaded` = the server has it. Bodies only say `blob:<sha>`.
             // Revisions that sync (conflict losers) carry a uid, so a device
             // applies each one once.
@@ -147,7 +147,7 @@ enum Schema {
                 """)
         }
         m.registerMigration("v6-collections-shares") { db in
-            // M4: properties (JSON object, one clock per key in `clocks` as
+            // Properties (JSON object, one clock per key in `clocks` as
             // `props.<key>`), a collection's schema and views (JSON arrays),
             // and the share link (`snapshot:<slug>` / `live:<slug>`).
             try db.execute(sql: """
@@ -158,8 +158,8 @@ enum Schema {
                 """)
         }
         m.registerMigration("v7-m5") { db in
-            // M5: a loose page's property order (3-2, JSON array) and a task's
-            // repeat rule (5-4); tasks are reindexed so existing lines get it.
+            // A loose page's property order (JSON array) and a task's
+            // repeat rule; tasks are reindexed so existing lines get it.
             try db.execute(sql: """
                 ALTER TABLE page ADD COLUMN propOrder TEXT;
                 ALTER TABLE task ADD COLUMN repeats TEXT;
@@ -176,8 +176,8 @@ enum Schema {
             }
         }
         m.registerMigration("v8-m6") { db in
-            // M6: a saved search's query (8-3). The link index gains tags
-            // (kind `tag`, M6-6) and links from properties (M6-5): pages
+            // A saved search's query. The link index gains tags
+            // (kind `tag`) and links from properties: pages
             // with a `#` after the title marker, or with properties, are
             // indexed again.
             try db.execute(sql: "ALTER TABLE page ADD COLUMN query TEXT")
@@ -186,7 +186,7 @@ enum Schema {
             }
         }
         m.registerMigration("v9-peers") { db in
-            // M9 (Nearby): every change to a page, tombstone or synced
+            // Nearby: every change to a page, tombstone or synced
             // revision gets a local change number, so a nearby device is sent
             // exactly what changed since the number it acknowledged (its
             // watermark), whatever the change's clock (values from the server
@@ -216,7 +216,7 @@ enum Schema {
                 """)
         }
         m.registerMigration("v10-lineage") { db in
-            // M9-c: a body's lineage (`BodyLineage`), on the page and on each
+            // A body's lineage (`BodyLineage`), on the page and on each
             // remembered body, so a merge starts from a body both sides had.
             // `tombstone.hidden`: fields newer than the delete (JSON
             // `{key: [value, clock]}`), kept out of sight; a newer create
@@ -232,7 +232,7 @@ enum Schema {
                 ALTER TABLE peer_change ADD COLUMN serverSeq INTEGER;
                 ALTER TABLE peer_change ADD COLUMN origin TEXT;
                 ALTER TABLE peer_change ADD COLUMN prevSeq INTEGER;
-                -- A page made again under its tombstone (its create not acked yet, M2-15): the
+                -- A page made again under its tombstone (its create not acked yet): the
                 -- delete is now its floor, and the tombstone goes.
                 UPDATE page SET clocks = json_set(clocks, '$.deleted', (SELECT hlc FROM tombstone t WHERE t.id = page.id))
                     WHERE id IN (SELECT id FROM tombstone);
@@ -287,20 +287,20 @@ struct RevisionRow: Codable, Sendable, FetchableRecord, PersistableRecord {
     var at: Date
     var device: String
     var reason: String
-    /// Set for revisions that sync (M3): the entity id of their `revision` op.
+    /// Set for revisions that sync: the entity id of their `revision` op.
     var uid: String? = nil
 }
 
-/// A saved earlier version of a page (PLAN §2: a safety net).
+/// A saved earlier version of a page (a safety net).
 public struct Revision: Sendable, Hashable, Identifiable {
     public var id: Int64
     public var body: String
     public var at: Date
     public var reason: Reason
-    /// The device that kept it; an agent's (`agent-<name>`, M8-2) names the agent.
+    /// The device that kept it; an agent's (`agent-<name>`) names the agent.
     public var device: String = ""
 
-    /// The agent that made the change this version was kept before (M8-2), if one did.
+    /// The agent that made the change this version was kept before, if one did.
     public var agentName: String? { Agent.name(fromDevice: device) }
 
     /// Why a version was kept, as stored and synced (another device may send one this one doesn't know).
@@ -308,7 +308,7 @@ public struct Revision: Sendable, Hashable, Identifiable {
         public let rawValue: String
         public init(rawValue: String) { self.rawValue = rawValue }
 
-        /// Before an edit, at most every 30 minutes (M1-9).
+        /// Before an edit, at most every 30 minutes.
         public static let edit = Reason(rawValue: "edit")
         /// Lost a merge with another window on this device.
         public static let conflict = Reason(rawValue: "conflict")
@@ -316,11 +316,11 @@ public struct Revision: Sendable, Hashable, Identifiable {
         public static let sync = Reason(rawValue: "sync")
         /// Before reverting to an earlier version.
         public static let restore = Reason(rawValue: "restore")
-        /// Before an agent changed the body (M8-2, M8-5).
+        /// Before an agent changed the body.
         public static let agent = Reason(rawValue: "agent")
 
-        /// A conflict's loser also goes to the other devices (M3), and the body
-        /// before an agent's edit (M8-5), so every device can undo it.
+        /// A conflict's loser also goes to the other devices, and the body
+        /// before an agent's edit, so every device can undo it.
         var syncs: Bool { self == .conflict || self == .sync || self == .agent }
     }
 }

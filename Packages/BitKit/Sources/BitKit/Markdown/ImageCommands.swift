@@ -1,6 +1,6 @@
 import Foundation
 
-/// Image width, captions and gallery order (M7-3, M7-4) as edits of the
+/// Image width, captions and gallery order as edits of the
 /// text: each is one `TextEdit`, so one undo step, and the markdown stays
 /// what Obsidian reads (`![name|320](blob:…)`, a `*caption*` line under it).
 extension EditCommands {
@@ -52,7 +52,7 @@ extension EditCommands {
 
     /// Moves line `from` so it comes before line `to` (`to` = the line count:
     /// to the end), as one edit. Dragging an image inside a gallery reorders
-    /// it; onto another gallery or between lines, it moves there (M7-4).
+    /// it; onto another gallery or between lines, it moves there.
     /// Nil when it wouldn't move.
     public static func moveLine(text: NSString, document doc: MarkdownDocument, from: Int, to: Int) -> TextEdit? {
         let lines = doc.lines
@@ -69,7 +69,7 @@ extension EditCommands {
     }
 }
 
-/// Where a dragged image width lands (M7-3): 25, 50, 75 or 100 % of the
+/// Where a dragged image width lands: 25, 50, 75 or 100 % of the
 /// column, or the image's own width, when the drag comes near one.
 public enum ImageWidth {
     /// The snap points for a column, smallest first (the original width among them when it fits).

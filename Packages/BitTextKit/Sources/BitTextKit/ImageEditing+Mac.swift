@@ -2,7 +2,7 @@
 import AppKit
 import BitKit
 
-/// What the pointer is over on a page link (M7-2): the page, the heading a
+/// What the pointer is over on a page link: the page, the heading a
 /// heading link names, and the link's rect in the text view.
 public struct HoveredLink: Equatable {
     public var pageId: String
@@ -16,7 +16,7 @@ public struct HoveredLink: Equatable {
     }
 }
 
-/// The Mac's gestures for images (M7-3, M7-4) and link hovering (M7-2):
+/// The Mac's gestures for images and link hovering:
 /// a corner handle on a hovered image resizes it (snapping to 25, 50, 75,
 /// 100 % of the column and its own width; double-click resets); dragging an
 /// image moves its line (inside a gallery, to another one, or between lines)
@@ -107,7 +107,7 @@ extension BitTextView {
         return nil
     }
 
-    // MARK: - Resize handle (M7-3)
+    // MARK: - Resize handle
 
     private func updateImageHandle(at p: NSPoint) {
         if imageHandle?.isDragging == true { return }
@@ -133,7 +133,7 @@ extension BitTextView {
         return handle
     }
 
-    // MARK: - Moving an image (M7-4)
+    // MARK: - Moving an image
 
     func installImageDrag() {
         let pan = NSPanGestureRecognizer(target: self, action: #selector(imagePanned(_:)))
@@ -233,7 +233,7 @@ extension BitTextView {
         return menu.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.submenu.map { " ▸ " + $0.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.state == .on ? "✓" : "") }.joined(separator: ", ") } ?? "") }
     }
 
-    /// Right-click on an image: Quick Look, Caption, Size (M7-3). Nil elsewhere.
+    /// Right-click on an image: Quick Look, Caption, Size. Nil elsewhere.
     func imageMenu(at p: NSPoint) -> NSMenu? {
         guard let hit = imageHit(at: p) else { return nil }
         let menu = NSMenu(title: "Image")

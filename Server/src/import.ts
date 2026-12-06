@@ -1,5 +1,5 @@
 /**
- * `import` on the Worker (M8-6): many files in one call, by the rules in
+ * `import` on the Worker: many files in one call, by the rules in
  * Packages/BitKit/Tests/Fixtures/agent/RULES.md (the local import follows the
  * same rules; the fixtures' expected.json pins both). Folders become parent
  * pages, a Notion CSV a collection, front matter properties, wiki and

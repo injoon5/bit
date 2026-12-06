@@ -1,7 +1,7 @@
 #if os(macOS)
 import AppKit
 
-/// Cursors over what is laid over the text (PLAN §20.6). `NSTextView` sets the
+/// Cursors over what is laid over the text. `NSTextView` sets the
 /// I-beam from its own tracking area on every mouse move, even where a subview
 /// (a collection pane, a `bit-view` block, the properties grid, a table) or a
 /// sibling laid over it (a collection page's rows) is under the mouse. So the

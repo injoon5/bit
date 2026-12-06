@@ -4,7 +4,7 @@ import Foundation
 /// tasks, word count. All of it comes from the editor's own parser.
 public enum PageText {
 
-    // MARK: - Title rule (Q14)
+    // MARK: - Title rule
 
     /// What lists, links and share pages show for a page with an empty title.
     public static let untitled = "Untitled"
@@ -17,7 +17,7 @@ public enum PageText {
         return plain(units, style).trimmingCharacters(in: .whitespaces)
     }
 
-    /// The stored form: the first line always starts with `# ` (Q14). If you
+    /// The stored form: the first line always starts with `# `. If you
     /// delete the `#` in the editor, the line still renders as the title and the
     /// `#` comes back here. An empty first line stays empty.
     public static func normalizedBody(_ raw: String) -> String {
@@ -231,7 +231,7 @@ public enum PageText {
     public static func attachments(_ body: String) -> [(name: String, source: String)] {
         body.matches(of: /!\[([^\]\n]*)\]\((blob:[^)\s]*)\)/).compactMap { m in
             let source = String(m.output.2)
-            // `name|320` (M7-3): the width isn't part of the name.
+            // `name|320`: the width isn't part of the name.
             let name = String(m.output.1).replacing(/\|[0-9]{1,5}([xX][0-9]+)?$/, with: "")
             return BlobRef.sha(of: source) == nil ? nil : (name, source)
         }
@@ -264,7 +264,7 @@ public enum PageText {
         return ""
     }
 
-    // MARK: - Korean search forms (M3-2)
+    // MARK: - Korean search forms
 
     /// Whether a term is only 초성 (compatibility consonant jamo: ㄷㅋ).
     public static func isChoseong(_ term: String) -> Bool {
@@ -319,7 +319,7 @@ public enum PageText {
     // MARK: - Index
 
     public struct LinkRef: Sendable, Hashable {
-        /// `tag` (M6-6): target is the tag in lowercase, context the tag as written.
+        /// `tag`: target is the tag in lowercase, context the tag as written.
         public enum Kind: String, Sendable { case page, date, tag }
         public var target: String
         public var kind: Kind
@@ -357,7 +357,7 @@ public enum PageText {
             for run in style.runs {
                 guard let payload = run.payload else { continue }
                 if run.style.contains(.link), let target = PageLink.target(payload)?.id {
-                    // A heading link (M7-1) links the page: the anchor isn't part of the target.
+                    // A heading link links the page: the anchor isn't part of the target.
                     if seen.insert("p" + target).inserted {
                         links.append(LinkRef(target: target, kind: .page, line: n, context: context()))
                     }

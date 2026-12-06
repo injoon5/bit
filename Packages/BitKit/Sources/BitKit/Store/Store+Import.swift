@@ -3,11 +3,11 @@ import GRDB
 
 extension Store {
 
-    /// A page made from a markdown file's text (M6-7): dropped or pasted
+    /// A page made from a markdown file's text: dropped or pasted
     /// `.md` files, File ▸ Import Markdown…, the Files picker. Front matter
     /// becomes properties (`FrontMatter.page`); into a collection (`parentId`
     /// one), names match its columns (any case) and read as their type
-    /// (M4-24), names it has no column for are kept, as for a moved row. A
+    ///, names it has no column for are kept, as for a moved row. A
     /// loose page's properties keep the file's order; a name the vault
     /// already uses reads as its type (3-1). `[[Title]]` values resolve by
     /// title or alias. The page goes at the end of `parentId`'s children

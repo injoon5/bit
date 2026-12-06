@@ -1,21 +1,21 @@
 import Foundation
 import GRDB
 
-/// PLAN §2. One kind of thing (a page); `kind` only changes defaults.
+/// One kind of thing (a page); `kind` only changes defaults.
 public enum PageKind: String, Codable, Sendable, CaseIterable {
     case note
     /// One page per day; id derived from the date (UUIDv5), see `DailyNotes`.
     case daily
-    /// M4: a page whose children share a schema.
+    /// A page whose children share a schema.
     case collection
-    /// The editable daily template (D17), or a collection's row template
-    /// (M6-4, its parent the collection). Never shown in the tree.
+    /// The editable daily template, or a collection's row template
+    /// (its parent the collection). Never shown in the tree.
     case template
-    /// A saved search (M6-8): its title is the name, `query` the search.
+    /// A saved search: its title is the name, `query` the search.
     /// Top level, kept out of the Pages tree.
     case search
 
-    /// The SF Symbol used when the page has no icon of its own (Q-P).
+    /// The SF Symbol used when the page has no icon of its own.
     public var defaultSymbol: String {
         switch self {
         case .note: "doc.text"
@@ -27,14 +27,14 @@ public enum PageKind: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// System colors a page icon can take (Q-P). The apps map these to
+/// System colors a page icon can take. The apps map these to
 /// `NSColor.systemRed` / `UIColor.systemRed` …, so light/dark and Increase
 /// Contrast come for free. `nil` on a page means the default sidebar tint.
 public enum IconColor: String, Codable, Sendable, CaseIterable {
     case red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray
 }
 
-/// The curated symbol list for the icon picker (Q-P). Neither SDK has a
+/// The curated symbol list for the icon picker. Neither SDK has a
 /// symbol picker, so the list is small on purpose.
 public enum PageSymbols {
     public static let curated: [String] = [
@@ -62,10 +62,10 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     public var title: String
     public var icon: String?
     public var iconColor: String?
-    /// Per-page "Aa" settings (PLAN §1). `nil` = the default.
+    /// Per-page "Aa" settings. `nil` = the default.
     public var font: String?
     public var width: String?
-    /// The print template this page uses (`PrintTemplate.rawValue`), nil = the default for its kind (M3).
+    /// The print template this page uses (`PrintTemplate.rawValue`), nil = the default for its kind.
     public var printTemplate: String?
     public var pinned: Bool
     public var createdAt: Date
@@ -73,28 +73,28 @@ public struct Page: Codable, Sendable, Hashable, Identifiable, FetchableRecord, 
     public var trashedAt: Date?
     /// `2026-11-29` for daily pages.
     public var dailyDate: String?
-    /// Per-field HLCs (`HLC.description`), for per-field LWW in M2.
+    /// Per-field HLCs (`HLC.description`), for per-field LWW in sync.
     public var clocks: [String: String]
-    /// The last body both sides agreed on: the base of the 3-way merge (M2).
+    /// The last body both sides agreed on: the base of the 3-way merge.
     public var syncedBody: String?
-    /// Properties (M4): synced per key as `props.<key>` (each key its own clock).
+    /// Properties: synced per key as `props.<key>` (each key its own clock).
     public var props: [String: PropValue] = [:]
-    /// A collection's columns and views (M4; synced as whole fields).
+    /// A collection's columns and views (synced as whole fields).
     public var schema: [PropDef]? = nil
     public var views: [CollectionView]? = nil
-    /// The share link (`ShareSetting.field`), nil = off (M4).
+    /// The share link (`ShareSetting.field`), nil = off.
     public var share: String? = nil
-    /// A loose page's property keys in the order you dragged them (3-2);
+    /// A loose page's property keys in the order you dragged them;
     /// nil = name order. Synced as one field.
     public var propOrder: [String]? = nil
-    /// A saved search's query (M6-8), in the search's own syntax (words, `#tags`).
+    /// A saved search's query, in the search's own syntax (words, `#tags`).
     public var query: String? = nil
-    /// The clock of `syncedBody` (M9): it only moves forward, so it is the
+    /// The clock of `syncedBody`: it only moves forward, so it is the
     /// body the server's snapshot has (per-field LWW), whatever order acks
     /// and remote ops come in.
     public var syncedClock: String? = nil
-    /// The lineage of `body` (M9-c, `BodyLineage`): the newest version of
-    /// each device's body it was made from. nil: unknown (made before M9-c).
+    /// The lineage of `body` (`BodyLineage`): the newest version of
+    /// each device's body it was made from. nil: unknown (made before lineage was tracked).
     public var bodyVV: [String: String]? = nil
 
     public var displayTitle: String { title.isEmpty ? PageText.untitled : title }
@@ -111,7 +111,7 @@ extension Page {
     }
 
     /// A local body edit: stored as NFC with the title line as a heading
-    /// (M2-31, Q14), the title derived from it, `updatedAt` moved. False
+    ///, the title derived from it, `updatedAt` moved. False
     /// (nothing changed) when that is the body already.
     @discardableResult
     mutating func setBody(_ text: String, now: Date) -> Bool {
@@ -160,16 +160,16 @@ public struct RecentPage: Sendable, Hashable, Identifiable {
 /// A page that links to another page (or mentions a date).
 public struct Backlink: Sendable, Hashable, Identifiable {
     public var source: PageSummary
-    /// The linking line, as plain text; for a link from a property (M6-5), the property's name.
+    /// The linking line, as plain text; for a link from a property, the property's name.
     public var context: String
     /// The line in the source's body; negative for a property's link.
     public var line: Int
     public var id: String { "\(source.id):\(line)" }
-    /// The name of the page-link property that links here (M6-5), nil for a link in the text.
+    /// The name of the page-link property that links here, nil for a link in the text.
     public var property: String? { line < 0 ? context : nil }
 }
 
-/// A task line, indexed from page bodies (PLAN §3: `- [ ] text @date`).
+/// A task line, indexed from page bodies (`- [ ] text @date`).
 public struct TaskItem: Sendable, Hashable, Identifiable {
     public var page: PageSummary
     /// 0-based line number in the page body.
@@ -179,7 +179,7 @@ public struct TaskItem: Sendable, Hashable, Identifiable {
     public var checked: Bool
     /// For a collection row (`line == -1`): its collection's title.
     public var collection: String? = nil
-    /// A repeating task's rule (5-4), e.g. "every week".
+    /// A repeating task's rule, e.g. "every week".
     public var repeats: String? = nil
     public var isRow: Bool { line < 0 }
     public var id: String { "\(page.id):\(line)" }

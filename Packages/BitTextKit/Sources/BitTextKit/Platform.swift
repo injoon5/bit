@@ -170,14 +170,14 @@ nonisolated struct DateChipDrawing: Hashable, Sendable {
 #if os(macOS)
 /// `.link` values on what the Mac editor makes clickable: page links, date
 /// chips and a task's checkbox. NSTextView needs a link for its own click
-/// handling and pointing hand (M1-16, M3-18); what a click opens is read from
+/// handling and pointing hand; what a click opens is read from
 /// bit's attributes (`EditorEngine.target(at:)`), not from these URLs.
 enum EditorLinkURL {
     private static let schemes: Set<String> = ["bit-page", "bit-date", "bit-task", "bit-tag"]
     static let task = URL(string: "bit-task:")!
     static func date(_ iso: String) -> URL? { URL(string: "bit-date:" + iso) }
     static func page(_ id: Substring) -> URL? { URL(string: "bit-page:" + id) }
-    /// An inline `#tag` (M6-6): a click opens its search.
+    /// An inline `#tag`: a click opens its search.
     static func tag(_ tag: String) -> URL? { URL(string: "bit-tag:" + (tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")) }
     static func isEditorLink(_ url: URL) -> Bool { url.scheme.map(schemes.contains) ?? false }
 }

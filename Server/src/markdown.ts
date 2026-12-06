@@ -1,7 +1,7 @@
 /**
- * What the agent API (M8-4) needs of bit's markdown, ported from BitKit so
- * the Worker writes what a device would: the title rule (Q14), tags (M6-6),
- * front matter (M6-7), sibling sort keys, page ids, the paragraph merge (M1-8)
+ * What the agent API needs of bit's markdown, ported from BitKit so
+ * the Worker writes what a device would: the title rule, tags,
+ * front matter, sibling sort keys, page ids, the paragraph merge
  * and daily-note bodies. The Worker never renders; this is only what the
  * tools need. Each function names its Swift original.
  */
@@ -57,7 +57,7 @@ export function linkMarkdown(id: string, title: string): string {
   return `[[${clean}|p:${id}]]`;
 }
 
-/** `PageLink.markdown(id:title:heading:)` (M7-1): `[[Title › Heading|p:id#Heading]]`. */
+/** `PageLink.markdown(id:title:heading:)`: `[[Title › Heading|p:id#Heading]]`. */
 export function headingLinkMarkdown(id: string, title: string, heading: string): string {
   const h = heading.replace(/\n/g, " ").replace(/\|/g, "-").replace(/\]\]/g, "] ]").replace(/\[\[/g, "[ [").trim();
   const label = `${title} › ${h}`.replace(/\|/g, "-").replace(/\]\]/g, "] ]").replace(/\[\[/g, "[ [");
@@ -82,7 +82,7 @@ function proseLines(body: string): string[] {
   return out;
 }
 
-// MARK: - Tags (PageTags, M6-6)
+// MARK: - Tags (PageTags)
 
 /** Inline `#tags` of a body, once each (any case), as first written (`LineParser`: `#` after whitespace or `(`, a letter or `_`, then letters, digits, `_ - /`). */
 export function inlineTags(body: string): string[] {
@@ -191,7 +191,7 @@ export function coerce(v: PropValue, type: PropType): PropValue {
   }
 }
 
-// MARK: - Front matter (FrontMatter, M6-7)
+// MARK: - Front matter (FrontMatter)
 
 export type FMValue =
   | { k: "text"; s: string } | { k: "quoted"; s: string } | { k: "bool"; b: boolean } | { k: "number"; n: number }
@@ -602,7 +602,7 @@ export function dailyBody(iso: string, template: string | null): string {
   return normalizedBody(`# ${dailyTitle(iso)}\n` + (rest === "" ? "\n" : rest.slice(1)));
 }
 
-// MARK: - Paragraph merge (ParagraphMerge, M1-8)
+// MARK: - Paragraph merge (ParagraphMerge)
 
 /** Lines of `base` removed and lines of `side` inserted, from an LCS line diff. */
 function lineChanges(base: string[], side: string[]): { removed: Set<number>; inserted: Set<number> } {

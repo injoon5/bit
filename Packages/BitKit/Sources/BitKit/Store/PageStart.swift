@@ -1,6 +1,6 @@
 import Foundation
 
-/// The start of a page as a link preview shows it (M7-2): its title, its
+/// The start of a page as a link preview shows it: its title, its
 /// properties on one line, and its first lines as markdown, which both apps
 /// render read-only with the editor's own styler. A heading link starts at
 /// its heading.

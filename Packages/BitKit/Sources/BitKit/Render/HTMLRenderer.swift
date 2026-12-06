@@ -1,11 +1,11 @@
 import Foundation
 
 /// Renders a page to one self-contained HTML document for share links
-/// (M4, D12; PLAN §5: rendered on the device, the Worker only stores it).
+/// (rendered on the device, the Worker only stores it).
 ///
 /// It walks the editor's parse like `TypstRenderer` does (`RenderPage`), so
 /// a shared page has the structure of its print: the title, then each line
-/// as its own paragraph (M0-1), headings, lists, tasks, quotes,
+/// as its own paragraph, headings, lists, tasks, quotes,
 /// code, booktabs tables, galleries, footnotes, highlights. Math comes as SVG
 /// from the embedded Typst (`Options.math`), images through `Options.image`
 /// (the share's own copies). Every piece of text is escaped; links are only
@@ -15,7 +15,7 @@ public enum HTMLRenderer {
     public struct Options: Sendable {
         /// `sf` → the system sans (Pretendard-like), `ny` → New York / Nanum Myeongjo.
         public var serif: Bool
-        /// The page's properties grid (Q-E), already in order.
+        /// The page's properties grid, already in order.
         public var properties: [(name: String, value: PropValue)]
         /// LaTeX → an `<svg>` (display or inline), or nil to show the source.
         public var math: @Sendable (_ latex: String, _ display: Bool) -> String?
@@ -31,9 +31,9 @@ public enum HTMLRenderer {
         public var ogImage: String? = nil
         /// The share's own address, for `og:url` (link previews group by it).
         public var url: String? = nil
-        /// The page's own id: a heading link to it is an anchor on this page (M7-1).
+        /// The page's own id: a heading link to it is an anchor on this page.
         public var pageId: String? = nil
-        /// Link the server's brand icons (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, M7-7):
+        /// Link the server's brand icons (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`):
         /// only when the server serves them (its `icons` feature).
         public var icons = false
 
@@ -81,7 +81,7 @@ public enum HTMLRenderer {
         if let footer = o.footer { body += "<footer>\(esc(footer))</footer>\n" }
         let lang = korean ? "ko" : "en"
         // Link previews (Messages, KakaoTalk): the start of the text. The image and a
-        // favicon come with bit's branding (PLAN §21).
+        // favicon come with bit's branding.
         let description = String(PageText.preview(page.text, maxLength: 180))
         let html = """
             <!doctype html>
@@ -123,7 +123,7 @@ public enum HTMLRenderer {
         var noteIndex: [String: Int] = [:]
         var blobs: [String] = []
         var korean = false
-        /// Each heading line's anchor (`id`), M7-1.
+        /// Each heading line's anchor (`id`).
         var anchors: [Int: String] = [:]
 
         init(options: Options, footnoteDefs: [String: String]) {
@@ -189,7 +189,7 @@ public enum HTMLRenderer {
                     if figures.count == 1 { out += "<figure>\(figures[0])\(caption ?? "")</figure>\n" }
                     else if !figures.isEmpty {
                         let gallery = "<div class=\"gallery\">\(figures.map { "<figure>\($0)</figure>" }.joined())</div>"
-                        // A gallery takes one caption, under all of it (M7-3).
+                        // A gallery takes one caption, under all of it.
                         out += caption.map { "<figure class=\"captioned\">\(gallery)\($0)</figure>\n" } ?? gallery + "\n"
                     }
                 case .table(let t):
@@ -217,7 +217,7 @@ public enum HTMLRenderer {
             let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {
                 if let sha = BlobRef.sha(of: src) { blobs.append(sha) }
-                // A width in points of the column (M7-3) as the image's CSS pixels; CSS caps it at the column.
+                // A width in points of the column as the image's CSS pixels; CSS caps it at the column.
                 return "<img src=\"\(esc(url))\" alt=\"\(esc(alt))\"\(width.map { " width=\"\($0)\"" } ?? "") loading=\"lazy\">"
             }
             return "<span class=\"file\">\(esc(alt.isEmpty ? "File" : alt))</span>"
@@ -292,7 +292,7 @@ public enum HTMLRenderer {
             // Page links: a real link when that page is shared too; otherwise a quiet span.
             if style.contains(.link) {
                 let target = run.payload.flatMap(PageLink.target)
-                // A heading link (M7-1) goes to the heading's anchor: on this page, or on the linked share.
+                // A heading link goes to the heading's anchor: on this page, or on the linked share.
                 let anchor = target?.heading.map { "#" + PageHeadings.slug($0) } ?? ""
                 if let target, target.id == options.pageId, !anchor.isEmpty {
                     s = "<a class=\"pagelink\" href=\"\(esc(anchor))\">\(s)</a>"
@@ -412,7 +412,7 @@ public enum HTMLRenderer {
         return out
     }
 
-    /// The brand icons the Worker serves (M7-7, research/brand/brand.md).
+    /// The brand icons the Worker serves.
     static let iconLinks = """
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
         <link rel="icon" href="/favicon.ico" sizes="32x32">

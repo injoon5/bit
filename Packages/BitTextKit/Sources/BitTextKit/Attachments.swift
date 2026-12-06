@@ -8,7 +8,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Images and files in the text (M3): `![name](blob:<sha>)` lines. The app
+/// Images and files in the text: `![name](blob:<sha>)` lines. The app
 /// supplies what a source is (`info`) and its pixels (`load`); this caches
 /// decoded thumbnails and tells the editor when one arrives, so the line can
 /// take its real height. Drawing happens in `BitLayoutFragment`.
@@ -118,7 +118,7 @@ public enum Attachments {
     }
 }
 
-// MARK: - Skeletons (PLAN §20.6)
+// MARK: - Skeletons
 
 extension Attachments {
     /// Images whose skeleton was on screen: when they arrive, they fade in
@@ -234,7 +234,7 @@ nonisolated public enum AttachmentLayout {
         return min(column, max(120, px.width / 2))
     }
 
-    /// `widths`: a width set on an image line (`![name|320](…)`, M7-3), by
+    /// `widths`: a width set on an image line (`![name|320](…)`), by
     /// attachment; it holds for a single image (capped at the column, its
     /// aspect kept, no height cap: the width was chosen). A gallery's cells ignore it.
     public static func layout(_ infos: [Attachments.Info], widths: [CGFloat?] = [], width: CGFloat, maxHeight: CGFloat) -> (rects: [CGRect], height: CGFloat) {
@@ -269,7 +269,7 @@ nonisolated public enum AttachmentLayout {
 }
 
 /// What an attachment run's first line carries (`.bitAttachments`): its sources, the width
-/// set on each line (M7-3), and where each one goes. The run is laid out once, when its line
+/// set on each line, and where each one goes. The run is laid out once, when its line
 /// is styled, for the column's width then; the reserved height, the drawing, clicks, the
 /// resize handle and Quick Look's zoom all read this one record, so they can't disagree.
 nonisolated struct AttachmentDrawing: Hashable, @unchecked Sendable {

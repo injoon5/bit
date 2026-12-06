@@ -6,12 +6,12 @@ import AppKit
 import UIKit
 #endif
 
-/// M7 editing both apps share: heading links (M7-1), image width and
-/// captions (M7-3), moving images (M7-4). Each change is one undoable edit of
+/// Image and link editing both apps share: heading links, image width and
+/// captions, moving images. Each change is one undoable edit of
 /// the text (`EditCommands`); the platforms only add the gestures.
 extension BitTextView {
 
-    // MARK: - Headings (M7-1)
+    // MARK: - Headings
 
     /// The page's headings (after the title), for `[[#` completion.
     public var headings: [PageHeading] {
@@ -21,7 +21,7 @@ extension BitTextView {
     /// Puts the caret at the start of the heading a link names and scrolls it
     /// near the top. False (and nothing moves) when the page has no such heading:
     /// the link then opens the page's top. On iPhone the keyboard stays down
-    /// (M7-20): the heading only scrolls into view, with the caret there if
+    ///: the heading only scrolls into view, with the caret there if
     /// the text is already being edited.
     @discardableResult
     public func revealHeading(_ name: String) -> Bool {
@@ -32,7 +32,7 @@ extension BitTextView {
 
     /// Scrolls line `n` (0-based; the last line when there are fewer) near the
     /// top, the caret at its start as for a heading link: where Handoff, the
-    /// scene's restoration and an `open` signal from a nearby device left off (M9-5).
+    /// scene's restoration and an `open` signal from a nearby device left off.
     public func revealLine(_ n: Int) {
         let lines = engine.document.lines
         guard !lines.isEmpty else { return }
@@ -60,7 +60,7 @@ extension BitTextView {
         #endif
     }
 
-    // MARK: - Images (M7-3, M7-4)
+    // MARK: - Images
 
     /// An image as the pointer or a touch finds it.
     public struct ImageHit: Equatable {

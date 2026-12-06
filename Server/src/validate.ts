@@ -1,4 +1,4 @@
-/** Op shape and size checks (PLAN §17): the Vault never merges, but it only stores ops that make sense. */
+/** Op shape and size checks: the Vault never merges, but it only stores ops that make sense. */
 
 export interface Op {
   opId: string;
@@ -20,7 +20,7 @@ const NODE = /^[A-Za-z0-9_-]{1,64}$/;
 const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   parentId: (v) => v === null || (typeof v === "string" && ID.test(v)),
   sortKey: (v) => typeof v === "string" && v.length <= 200,
-  // M6: `search`, a saved search (feature `searches`).
+  // `search`, a saved search (feature `searches`).
   kind: (v) => v === "note" || v === "daily" || v === "collection" || v === "template" || v === "search",
   body: (v) => typeof v === "string",
   icon: (v) => v === null || (typeof v === "string" && v.length <= 100),
@@ -33,17 +33,17 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
   trashedAt: (v) => v === null || (typeof v === "number" && Number.isFinite(v)),
   dailyDate: (v) => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)),
   deleted: (v) => v === true,
-  // M4: a collection's columns and views (JSON arrays), and the share link.
+  // A collection's columns and views (JSON arrays), and the share link.
   schema: (v) => v === null || (Array.isArray(v) && v.length <= 200 && JSON.stringify(v).length <= 64_000),
   views: (v) => v === null || (Array.isArray(v) && v.length <= 50 && JSON.stringify(v).length <= 64_000),
   share: (v) => v === null || (typeof v === "string" && SHARE_FIELD.test(v)),
-  // M5: a loose page's property order (3-2).
+  // A loose page's property order.
   propOrder: (v) => v === null || (Array.isArray(v) && v.length <= 200 && v.every((k) => typeof k === "string" && k.length <= 80)),
-  // M6: a saved search's query (feature `searches`).
+  // A saved search's query (feature `searches`).
   query: (v) => v === null || (typeof v === "string" && v.length <= 2_000),
-  // M9: the clock of the body an edit started from (feature `bodyBase`), so other devices merge from it.
+  // The clock of the body an edit started from (feature `bodyBase`), so other devices merge from it.
   bodyBase: (v) => typeof v === "string" && HLC.test(v),
-  // M9-c: the body's lineage, the newest version of each device's body it was made from (feature `bodyVV`).
+  // The body's lineage, the newest version of each device's body it was made from (feature `bodyVV`).
   bodyVV: (v) => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 64
     && Object.entries(v).every(([k, c]) => NODE.test(k) && typeof c === "string" && HLC.test(c)),
 };
@@ -52,9 +52,9 @@ const PAGE_FIELDS: Record<string, (v: unknown) => boolean> = {
 export const SLUG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{1,62}[A-Za-z0-9])$/;
 const SHARE_FIELD = /^(snapshot|live):[A-Za-z0-9](?:[A-Za-z0-9-]{1,62}[A-Za-z0-9])$/;
 
-/** A property (M4): one field per key, `props.<key>` = `{type, value}` or null (removed). */
+/** A property: one field per key, `props.<key>` = `{type, value}` or null (removed). */
 const PROP_KEY = /^props\.[^\u0000-\u001f]{1,80}$/;
-// M6: `page`, a page link: an array of `[[Title|p:id]]` strings (feature `pageLinks`).
+// `page`, a page link: an array of `[[Title|p:id]]` strings (feature `pageLinks`).
 const PROP_TYPES = new Set(["text", "number", "date", "select", "multi", "checkbox", "url", "page"]);
 function validProp(v: unknown): boolean {
   if (v === null) return true;
@@ -63,12 +63,12 @@ function validProp(v: unknown): boolean {
   return typeof o.type === "string" && PROP_TYPES.has(o.type) && JSON.stringify(o.value ?? null).length <= 8_000;
 }
 
-/** What this server accepts beyond the M2 protocol (listed by GET /api/health; clients gate on it). */
+/** What this server accepts beyond the base protocol (listed by GET /api/health; clients gate on it). */
 export const FEATURES = ["printTemplate", "blobs", "revisions", "props", "collections", "shares", "propOrder", "pageLinks", "searches", "icons", "agents", "peers", "bodyBase", "bodyVV"];
 
 /**
- * A conflict's losing version (M3): its own entity, written once, so every
- * device has it (M2-17 kept it only on the device that merged).
+ * A conflict's losing version: its own entity, written once, so every
+ * device has it, not only the device that merged.
  */
 const REVISION_FIELDS: Record<string, (v: unknown) => boolean> = {
   pageId: (v) => typeof v === "string" && ID.test(v),

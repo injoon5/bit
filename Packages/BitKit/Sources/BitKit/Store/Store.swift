@@ -7,10 +7,10 @@ public enum StoreError: Error, Sendable {
     case invalidMove
 }
 
-/// The local database (PLAN §16.1): GRDB on SQLite in WAL mode.
+/// The local database: GRDB on SQLite in WAL mode.
 ///
 /// - Every mutation writes the page **and** an `outbox` op in the same
-///   transaction (PLAN §4), so M2 only has to send the outbox.
+///   transaction, so sync only has to send the outbox.
 /// - Writes are async and never block the UI. Reads are synchronous and safe
 ///   from the main thread (WAL readers never wait for the writer).
 /// - The UI listens with `ValueObservation` (`observe…` methods), delivered on
@@ -65,7 +65,7 @@ public actor Store {
     }
 
     /// Opens an existing database for reading only (the `bit` command line
-    /// tool while the app isn't running, M8-1): no migration, no writes; WAL
+    /// tool while the app isn't running): no migration, no writes; WAL
     /// lets it read while the app writes. Writing through it throws.
     public init(readOnlyURL url: URL) throws {
         var config = Configuration()
@@ -97,11 +97,11 @@ public actor Store {
         let device: String
         let now: Date
         let agentBodies: AgentBodies
-        /// Written by an agent (M8-2): its ops carry `agent-<name>`.
+        /// Written by an agent: its ops carry `agent-<name>`.
         var isAgent: Bool { device.hasPrefix(Agent.devicePrefix) }
     }
 
-    /// The agent whose writes run in this task (M8-2): every store write
+    /// The agent whose writes run in this task: every store write
     /// inside `Store.$agent.withValue("claude-code") { … }` is an op with the
     /// device id `agent-claude-code`, and keeps a revision (reason `agent`)
     /// before it changes a body.
@@ -115,7 +115,7 @@ public actor Store {
     }
 
     /// A `Tx` inside an open write transaction: the HLC ticks here and is
-    /// persisted with it (M1-1).
+    /// persisted with it.
     nonisolated func tx(_ db: Database, device: String? = nil) throws -> Tx {
         let now = nowMs()
         let hlc = clock.withLock { $0.tick(now: now) }
@@ -132,7 +132,7 @@ public actor Store {
         // A property removed: `props.<key>: null` (its clock stays, so an older set loses).
         for key in before.keys where after[key] == nil { changed[key] = .null }
         guard !changed.isEmpty else { return }
-        // An agent's change to a body keeps the body before it (M8-2), so Revert To undoes it;
+        // An agent's change to a body keeps the body before it, so Revert To undoes it;
         // a burst of its changes keeps one, the body from before the burst (asks-3).
         if tx.isAgent, let old, old.body != page.body {
             if !old.body.isEmpty, try !continuesAgentBurst(old, tx: tx) {
@@ -141,7 +141,7 @@ public actor Store {
             tx.agentBodies.wrote(page.id, device: tx.device, clock: tx.hlc.description)
         }
         if changed["body"] != nil {
-            // The body this edit started from (M9) and its lineage (M9-c): other devices merge from
+            // The body this edit started from and its lineage: other devices merge from
             // the newest body both had. A new page's body was made from nothing.
             let lineage = old.map { BodyLineage.full($0.bodyVV, $0.clocks["body"]) } ?? [:]
             page.bodyVV = lineage
@@ -177,8 +177,8 @@ public actor Store {
             !(last.fields["kind"] != nil && last.fields["createdAt"] != nil), !(fields["kind"] != nil && fields["createdAt"] != nil),
             try !olderThanDelete(last, db: tx.db) {
             // Never into a tombstone or a create, and a create never into another row: a create
-            // keeps the clock of when the page was made (a newer one brings a deleted id back,
-            // M2-15), and a page made again after a delete (today's note opened again) must reach
+            // keeps the clock of when the page was made (a newer one brings a deleted id back),
+            // and a page made again after a delete (today's note opened again) must reach
             // the server as a create of its own, not inside the delete. Nor into a row older than
             // the page's last delete: its values are gone from the page, and a newer clock would
             // send them again (seed 5107).
@@ -227,7 +227,7 @@ public actor Store {
     }
 
     /// What a saved change needs indexed again: a new body everything; new
-    /// properties the links they make (page links, Tags, M6-5/M6-6); a
+    /// properties the links they make (page links, Tags); a
     /// collection's renamed or retyped link or Tags column its rows' links.
     static func reindexAfterChange(_ page: Page, old: Page?, db: Database) throws {
         if old?.body != page.body {
@@ -372,7 +372,7 @@ public actor Store {
 
     /// Saves an edited body (debounced by the editor). Derives the title,
     /// restores the title's `#`, reindexes, and keeps a revision at most every
-    /// 30 minutes of editing (a safety net, PLAN §2).
+    /// 30 minutes of editing (a safety net).
     @discardableResult
     public func updateBody(_ id: String, body: String) async throws -> Page {
         try await modify(id) { page, tx in
@@ -386,8 +386,8 @@ public actor Store {
         }
     }
 
-    /// Keeps a version that lost a merge (PLAN §4) or is about to be replaced.
-    /// A conflict's loser also goes to the other devices (M3).
+    /// Keeps a version that lost a merge or is about to be replaced.
+    /// A conflict's loser also goes to the other devices.
     public func addRevision(_ id: String, body: String, reason: Revision.Reason) async throws {
         try await write { tx in try Self.keepRevision(pageId: id, body: body, reason: reason, device: tx.device, tx: tx) }
     }
@@ -410,7 +410,7 @@ public actor Store {
     static func keepRevision(pageId: String, body: String, reason: Revision.Reason, device: String, tx: Tx) throws {
         var r = RevisionRow(id: nil, pageId: pageId, body: body, at: tx.now, device: device, reason: reason.rawValue)
         if reason.syncs {
-            // A merge's loser is named by its text (M9): two devices that both merge the same
+            // A merge's loser is named by its text: two devices that both merge the same
             // two versions (a nearby device and the server) keep one revision, not two. So is
             // the body before an agent's edit (soak): agents on two devices editing the same
             // version kept it twice, two identical entries in Revert To.
@@ -453,7 +453,7 @@ public actor Store {
         try await modify(id) { page, _ in page.pinned = pinned }
     }
 
-    /// Icon symbol and color (Q-P). `nil` resets to the default.
+    /// Icon symbol and color. `nil` resets to the default.
     public func setIcon(_ id: String, symbol: String?, color: String?) async throws {
         try await modify(id) { page, _ in
             page.icon = symbol
@@ -471,7 +471,7 @@ public actor Store {
         try await modify(id) { page, _ in page.width = width }
     }
 
-    /// The print template (M3); nil = the default for the page's kind.
+    /// The print template; nil = the default for the page's kind.
     public func setPrintTemplate(_ id: String, _ template: String?) async throws {
         try await modify(id) { page, _ in page.printTemplate = template }
     }
@@ -523,7 +523,7 @@ public actor Store {
         let old = try schema(page.parentId)
         let new = try schema(parentId)
         page.props = rekey(page.props, from: old, to: new)
-        // Out of a collection: the columns' order becomes the page's own (3-2).
+        // Out of a collection: the columns' order becomes the page's own.
         if let old, new == nil {
             let names = old.map(\.name).filter { page.props[$0] != nil }
             page.propOrder = names.isEmpty ? nil : names
@@ -550,7 +550,7 @@ public actor Store {
     }
 
     /// The page and all its descendants (ids), trashed or not. (`UNION`: it ends even if moves
-    /// made on two devices at once left a loop, which sync breaks, M9-c.)
+    /// made on two devices at once left a loop, which sync breaks.)
     static func subtree(_ id: String, db: Database) throws -> [String] {
         try String.fetchAll(db, sql: """
             WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT page.id FROM page JOIN t ON page.parentId = t.id)
@@ -558,7 +558,7 @@ public actor Store {
             """, arguments: [id])
     }
 
-    /// Moves a page and its children to the Trash (30 days, Q26). The whole
+    /// Moves a page and its children to the Trash (30 days). The whole
     /// subtree gets the same `trashedAt`, so Restore brings back exactly it.
     public func trash(_ id: String) async throws {
         try await write { tx in
@@ -608,20 +608,20 @@ public actor Store {
     static func deletePageRows(_ id: String, db: Database) throws {
         for sql in ["DELETE FROM page WHERE id = ?", "DELETE FROM link WHERE sourceId = ?", "DELETE FROM task WHERE pageId = ?",
                     // Synced versions stay (hidden), as on the server: every device keeps the same set,
-                    // and today's note made again after a delete has them, as a new device would (M9).
+                    // and today's note made again after a delete has them, as a new device would.
                     "DELETE FROM revision WHERE pageId = ? AND uid IS NULL", "DELETE FROM body_history WHERE pageId = ?",
                     "DELETE FROM peer_body WHERE pageId = ?"] {
             try db.execute(sql: sql, arguments: [id])
         }
     }
 
-    /// A field kept out of sight under a tombstone: its value and clock (M9-c).
+    /// A field kept out of sight under a tombstone: its value and clock.
     struct HiddenField: Codable, Sendable, Equatable {
         var value: JSONValue
         var clock: String
     }
 
-    /// Deleted for good at `hlc` (M2-15). The delete is a **floor** (M9-c, the same rule as the
+    /// Deleted for good at `hlc`. The delete is a **floor** (the same rule as the
     /// server's): every field older than it is gone; fields newer than it (`hidden`) are kept
     /// out of sight, and a create newer than the delete brings the page back with them.
     static func setTombstone(_ id: String, hlc: String, hidden: [String: HiddenField] = [:], db: Database) throws {
@@ -686,7 +686,7 @@ public actor Store {
         }
     }
 
-    /// The daily template page (D17), created on first use.
+    /// The daily template page, created on first use.
     public func dailyTemplate() async throws -> Page {
         if let p = page(PageID.dailyTemplate) { return p }
         return try await write { tx in
@@ -697,7 +697,7 @@ public actor Store {
         }
     }
 
-    /// The daily template's body (D17), when this device has the template page.
+    /// The daily template's body, when this device has the template page.
     static func templateBody(_ db: Database) throws -> String? {
         try String.fetchOne(db, sql: "SELECT body FROM page WHERE id = ?", arguments: [PageID.dailyTemplate])
     }
@@ -764,9 +764,9 @@ public actor Store {
         (try? pool.read { db in try OutboxRow.fetchAll(db, sql: "SELECT * FROM outbox ORDER BY seq") }) ?? []
     }
 
-    /// Search for quick open (PLAN §16.1): FTS5 trigram for terms of 3+
+    /// Search for quick open: FTS5 trigram for terms of 3+
     /// characters, a plain LIKE for shorter ones (trigram can't index them;
-    /// 2-syllable Korean words are common). Korean (M3-2): a term with Hangul
+    /// 2-syllable Korean words are common). Korean: a term with Hangul
     /// ignores spacing (할수있다 finds 할 수 있다) and a 초성 term (ㄷㅋ) matches
     /// syllable initials, both through the `page_search` shadow index.
     /// Title hits first, then recent.
@@ -774,10 +774,10 @@ public actor Store {
         (try? pool.read { db in try Self.search(query, limit: limit, db: db) }) ?? []
     }
 
-    /// `search` in one read (a saved search's live results observe it, M6-8).
+    /// `search` in one read (a saved search's live results observe it).
     static func search(_ query: String, limit: Int, db: Database) throws -> [SearchResult] {
         let all = PageText.nfc(query).split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !$0.isEmpty }
-        // `#tag` (M6-6): the inline tag or a Tags property value (any case; `#a` also finds `#a/b`).
+        // `#tag`: the inline tag or a Tags property value (any case; `#a` also finds `#a/b`).
         let tags = all.filter { $0.hasPrefix("#") && $0.count > 1 }.map { String($0.dropFirst()).lowercased() }
         let terms = all.filter { !$0.hasPrefix("#") }
         guard !terms.isEmpty || !tags.isEmpty else { return [] }
@@ -820,7 +820,7 @@ public actor Store {
         }
         sql += " WHERE " + conditions.joined(separator: " AND ") + " ORDER BY page.updatedAt DESC LIMIT 400"
         let rows: [(String, String, String)] = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { ($0["id"], $0["body"], $0["title"]) }
-        // Property values match too (M4, 3-4): every term somewhere in the page's properties.
+        // Property values match too: every term somewhere in the page's properties.
         let propRows: [(String, String, String, String)] = terms.isEmpty ? [] : try Row.fetchAll(db, sql: """
                 SELECT id, body, title, props FROM page WHERE trashedAt IS NULL AND kind NOT IN ('template', 'search') AND props != '{}'
                   AND \((terms.map { _ in "lower(props) LIKE ? ESCAPE '\\'" } + tagConditions.map { $0.replacingOccurrences(of: "page.id", with: "id") })
@@ -985,7 +985,7 @@ extension Store {
         observe(reading: [.page], { db in try Page.fetchOne(db, key: id) }, onChange: onChange)
     }
 
-    /// Pages linking to `id` (in their text or a page-link property, M6-5),
+    /// Pages linking to `id` (in their text or a page-link property),
     /// plus pages mentioning `date` (for daily notes).
     @MainActor
     public func observeBacklinks(_ id: String, date: String?, _ onChange: @escaping @MainActor ([Backlink]) -> Void) -> StoreObservation {
@@ -1025,7 +1025,7 @@ extension Store {
     }
 
     /// Rows waiting in the outbox (the Mac holds off App Nap while any are
-    /// unsent), not counting those held for a server feature (M6).
+    /// unsent), not counting those held for a server feature.
     @MainActor
     public func observeOutboxCount(_ onChange: @escaping @MainActor (Int) -> Void) -> StoreObservation {
         observe(reading: [.meta, .outbox], { db in

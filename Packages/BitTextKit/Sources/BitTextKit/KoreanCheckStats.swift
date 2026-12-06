@@ -1,6 +1,6 @@
 import Foundation
 
-/// How long bit's Korean check takes per run (M3-1: it must never touch
+/// How long bit's Korean check takes per run (it must never touch
 /// typing latency). Read by the benchmarks.
 @_spi(Checks) public final class KoreanCheckStats {
     public static let shared = KoreanCheckStats()

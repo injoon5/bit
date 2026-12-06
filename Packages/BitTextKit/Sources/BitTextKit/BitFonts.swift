@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// The two per-page fonts (PLAN §1 "Aa" popover, §8 Fonts).
+/// The two per-page fonts (the "Aa" popover).
 public enum PageFont: String, Sendable, CaseIterable {
     /// SF Pro; Korean falls back to Apple SD Gothic Neo through the system cascade.
     case sfPro
@@ -18,7 +18,7 @@ public enum PageFont: String, Sendable, CaseIterable {
 ///
 /// New York + Nanum Myeongjo: Nanum is put in front of the system cascade list
 /// (`kCTFontCascadeListAttribute`), so Core Text picks it per glyph for Hangul.
-/// M0 finding: Core Text ignores a cascade entry's *size* and the translation
+/// Core Text ignores a cascade entry's *size* and the translation
 /// part of its matrix, but honors the matrix *scale*. So Hangul is scaled to
 /// match New York (`hangulScale`); a baseline nudge is not possible this way.
 public enum BitFonts {

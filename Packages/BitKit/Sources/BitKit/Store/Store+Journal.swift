@@ -15,7 +15,7 @@ public struct JournalDay: Sendable, Hashable, Identifiable {
     }
 }
 
-/// The journal stream as both apps show it (M5-8): the days with writing,
+/// The journal stream as both apps show it: the days with writing,
 /// today, and the days opened this session, newest first; where days are
 /// skipped between two shown days, one gap item.
 public struct JournalStream: Sendable, Equatable {
@@ -25,7 +25,7 @@ public struct JournalStream: Sendable, Equatable {
         case gap(newer: String, older: String)
     }
 
-    /// A gap lists its days to pick from up to a month; past that, a date picker (M5-8).
+    /// A gap lists its days to pick from up to a month; past that, a date picker.
     public static let menuLimit = 31
 
     public private(set) var items: [Item]
@@ -43,7 +43,7 @@ public struct JournalStream: Sendable, Equatable {
         self.items = items
     }
 
-    /// Days with nothing written are folded away (M5-3); today always
+    /// Days with nothing written are folded away; today always
     /// stays, and so does a day opened this session.
     public static func isShown(_ day: JournalDay, today: String, opened: Set<String>) -> Bool {
         !day.isBlank || day.iso == today || opened.contains(day.iso)

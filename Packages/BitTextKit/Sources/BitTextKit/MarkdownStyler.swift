@@ -8,7 +8,7 @@ import UIKit
 
 /// Maps parse results to text attributes.
 ///
-/// Rules (PLAN §8, live preview):
+/// Rules (live preview):
 /// - The storage is always the exact markdown. Markers are hidden with
 ///   attributes only, so caret, undo and IME offsets map 1:1.
 /// - Inline markers (`**`, `` ` ``, `[[`, `]]`, `@`) collapse to zero width
@@ -27,7 +27,7 @@ final class MarkdownStyler {
 
     /// iPhone: bit's own Korean spelling marks (the Mac adds them to the system checker instead).
     var spelling: SpellingMarks?
-    /// Extra space after the title for the properties grid (M4).
+    /// Extra space after the title for the properties grid.
     var titleGap: CGFloat = 0
 
     init(theme: EditorTheme) {
@@ -62,7 +62,7 @@ final class MarkdownStyler {
     func context(for style: LineStyle) -> LineContext {
         let block = style.block
         let isTitle = style.isTitle
-        // A caption under an image (M7-3): small and secondary.
+        // A caption under an image: small and secondary.
         let size = style.isCaption ? EditorMetrics.captionSize(bodySize: theme.bodySize) : theme.size(for: block, isTitle: isTitle)
         let weight = theme.weight(for: block, isTitle: isTitle)
         let mono: Bool = {
@@ -98,12 +98,12 @@ final class MarkdownStyler {
     /// How a line of a block that doesn't show as text is styled: its text is
     /// hidden, and the block's first line reserves the block's height.
     enum BlockLineMode {
-        /// The first line of a table (D8) or a `bit-view` embed (M4): a view
+        /// The first line of a table or a `bit-view` embed: a view
         /// lies over the `height` it reserves. `id`: the block's number (`.bitBlockID`).
         case overlay(height: CGFloat, id: Int)
         /// Every other line of a table or an embed: collapsed to nothing.
         case overlayRest
-        /// The first line of display math (M3) while the caret is outside it:
+        /// The first line of display math while the caret is outside it:
         /// the fragment draws the formula in the `height` it reserves.
         case math(MathDrawing, height: CGFloat)
         /// The first line of an attachment run (images, a gallery, file chips)
@@ -296,7 +296,7 @@ final class MarkdownStyler {
             #endif
             storage.addAttributes(extra, range: NSRange(location: line.start + marker.range.lowerBound, length: 1))
         }
-        // Inline math (M3): with the caret away, the source collapses and its
+        // Inline math: with the caret away, the source collapses and its
         // first character's kern reserves the formula's width; the fragment
         // draws the formula there. With the caret on it, the source shows.
         for run in style.runs where run.style.contains(.math) {
@@ -347,7 +347,7 @@ final class MarkdownStyler {
         }
     }
 
-    // MARK: - Dividers and footnotes (M4, your note: they only showed in print)
+    // MARK: - Dividers and footnotes (your note: they only showed in print)
 
     /// `---` on its own line is drawn as a hairline (the text shows at the
     /// caret, like other markers). `[^1]` is a small raised number in the
@@ -456,7 +456,7 @@ final class MarkdownStyler {
         if style.contains(.tag) {
             a[.foregroundColor] = PlatformColor.bitAccent
             #if os(macOS)
-            // A click opens the tag's search (M6-6).
+            // A click opens the tag's search.
             if let payload { a[.link] = EditorLinkURL.tag(payload) }
             #endif
         }
@@ -466,7 +466,7 @@ final class MarkdownStyler {
             if let payload {
                 a[.bitLink] = payload
                 #if os(macOS)
-                // A heading link (M7-1) links its page; the heading is read from `.bitLink` on click.
+                // A heading link links its page; the heading is read from `.bitLink` on click.
                 if let id = PageLink.target(payload)?.id { a[.link] = EditorLinkURL.page(Substring(id)) }
                 #endif
             }
@@ -559,7 +559,7 @@ final class MarkdownStyler {
         switch style.block {
         case .heading(let level):
             if style.isTitle {
-                // The properties grid (Q-E, M4) sits in the space after the title.
+                // The properties grid sits in the space after the title.
                 p.paragraphSpacing = EditorMetrics.titleSpacing(bodySize: theme.bodySize) + titleGap
             } else {
                 p.paragraphSpacingBefore = (theme.bodySize * (level <= 1 ? 1.1 : level == 2 ? 0.9 : 0.6)).rounded()

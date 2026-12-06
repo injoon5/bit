@@ -1,7 +1,7 @@
 import Foundation
 
-/// Natural dates for `@` completion (PLAN §16.3): `@today`, `@fri`, `@dec 3`,
-/// `@내일`. Whatever is picked is written out as ISO (Q-N).
+/// Natural dates for `@` completion: `@today`, `@fri`, `@dec 3`,
+/// `@내일`. Whatever is picked is written out as ISO.
 public enum DateQuery {
 
     public struct Suggestion: Sendable, Hashable {

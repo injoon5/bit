@@ -5,7 +5,7 @@ import { mcp } from "./mcp";
 import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
 /**
- * bit sync server (PLAN §4–6).
+ * bit sync server.
  *
  * The Vault Durable Object is the op log: it assigns a monotonically increasing
  * `seq` to every op it has not seen (dedupe by `opId`), stores it in SQLite,
@@ -21,14 +21,14 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
  *   GET    /api/snapshot             bootstrap: every entity's latest fields + clocks, and the seq it covers
  *   GET    /api/devices              list
  *   DELETE /api/devices/<id>         revoke (closes its sockets; rotates the peer key)
- *   GET    /api/peer-key             M9, feature `peers`: {key, vault} for nearby devices (TLS-PSK between them)
- *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked (M3)
+ *   GET    /api/peer-key             feature `peers`: {key, vault} for nearby devices (TLS-PSK between them)
+ *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked
  *   GET    /api/blobs/<sha256>       download it; HEAD: whether it exists
- *   PUT    /api/share/<slug>         a share page (M4): {pageId, html, blobs: [sha]}; images are copied under the share
+ *   PUT    /api/share/<slug>         a share page: {pageId, html, blobs: [sha]}; images are copied under the share
  *   DELETE /api/share/<slug>         turns it off: the page and its copied images go
  *   GET    /s/<slug>                 public, no Access, noindex: the page; /s/<slug>/b/<sha>: its images
  *
- * Agent API (M8, feature `agents`):
+ * Agent API (feature `agents`):
  *   POST   /api/agents               mint an agent token (device token): {name, scope: read|write} → {id, token} (shown once)
  *   GET    /api/agents               list: {agents: [{id, name, scope, createdAt, lastUsed}]}
  *   DELETE /api/agents/<id>          revoke (refused at once)
@@ -47,7 +47,7 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
 export interface Env {
   VAULT: DurableObjectNamespace<Vault>;
-  /** Attachments by SHA-256 (M3). Ops carry only `blob:<sha>` references. */
+  /** Attachments by SHA-256. Ops carry only `blob:<sha>` references. */
   BLOBS: R2Bucket;
   /** https://<team>.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string;
@@ -100,7 +100,7 @@ export type AgentReply =
 const AGENT_WRITES_PER_MINUTE = 60;
 const STATUS: Record<string, number> = { not_found: 404, ambiguous: 409, read_only: 403, invalid: 400, conflict: 409 };
 
-/** An agent's device id in ops (M8-2): `agent-<name>`, as a slug the HLC format allows. */
+/** An agent's device id in ops: `agent-<name>`, as a slug the HLC format allows. */
 export function agentDevice(name: string): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return "agent-" + (slug || "agent");
@@ -209,7 +209,7 @@ export class Vault extends DurableObject<Env> {
 
   revokeDevice(id: string): boolean {
     const changed = this.sql.exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten;
-    // A revoked device must not keep talking to the others nearby (M9-2): a new key; devices fetch it on their next connect.
+    // A revoked device must not keep talking to the others nearby: a new key; devices fetch it on their next connect.
     if (changed > 0) this.sql.exec("DELETE FROM meta WHERE key = 'peerKey'");
     for (const ws of this.ctx.getWebSockets(id)) {
       try { ws.close(4001, "revoked"); } catch { /* already closing */ }
@@ -217,7 +217,7 @@ export class Vault extends DurableObject<Env> {
     return changed > 0;
   }
 
-  // MARK: - Nearby (M9-2; RPC from the Worker)
+  // MARK: - Nearby (RPC from the Worker)
 
   /**
    * The vault's peer key: 32 random bytes that nearby devices use as the TLS
@@ -240,7 +240,7 @@ export class Vault extends DurableObject<Env> {
     return { key, vault };
   }
 
-  // MARK: - Agent tokens (M8-3; RPC from the Worker)
+  // MARK: - Agent tokens (RPC from the Worker)
 
   /**
    * An agent token: minted by a signed-in device, shown once, stored hashed.
@@ -285,7 +285,7 @@ export class Vault extends DurableObject<Env> {
   }
 
   /**
-   * One tool call (M8-4). Auth, the rate limit, the reads and the writes all
+   * One tool call. Auth, the rate limit, the reads and the writes all
    * happen here, in the object's single thread, so a call sees one snapshot
    * and its ops are sequenced together. Returns `{result}` or `{error}`.
    */
@@ -390,7 +390,7 @@ export class Vault extends DurableObject<Env> {
     return `${String(wall).padStart(16, "0")}-${counter.toString(16).padStart(4, "0")}-${device}`;
   }
 
-  // MARK: - Shares (M4)
+  // MARK: - Shares
 
   /**
    * Claims `slug` for `pageId`. A slug another page holds is refused while
@@ -590,7 +590,7 @@ export class Vault extends DurableObject<Env> {
   }
 
   /**
-   * Per-field last-writer-wins into the entity snapshot. A delete is a floor (M9-c, the same rule
+   * Per-field last-writer-wins into the entity snapshot. A delete is a floor (the same rule
    * as the apps'): every field older than the newest delete goes; the entity is deleted while no
    * create newer than that delete survives; fields newer than it are kept (hidden while deleted),
    * so a create newer than the delete (today's note opened again) brings them back. Any arrival
@@ -683,7 +683,7 @@ export class Vault extends DurableObject<Env> {
   }
 
   /**
-   * Backups (9-1): once a day (on days with activity: the alarm only runs
+   * Backups: once a day (on days with activity: the alarm only runs
    * then), the whole snapshot — every entity's fields and clocks, and the seq
    * it covers — gzipped to R2 as `backup/<YYYY-MM-DD>.json.gz`; 30 days kept.
    * Blobs are content-addressed and outlive their references by a week, so a
@@ -805,7 +805,7 @@ async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
 
 const MAX_BLOB_BYTES = 50 * 1024 * 1024;
 
-/** Attachments (M3): content-addressed, so a PUT of an existing hash is a no-op. */
+/** Attachments: content-addressed, so a PUT of an existing hash is a no-op. */
 async function blobs(request: Request, env: Env, sha: string): Promise<Response> {
   if (!env.BLOBS) return new Response("no blob storage", { status: 501 });
   switch (request.method) {
@@ -849,7 +849,7 @@ async function deletePrefix(bucket: R2Bucket, prefix: string) {
 const MAX_SHARE_HTML = 5 * 1024 * 1024;
 
 /**
- * Share links (M4, D12). The device renders the page to HTML (the Worker
+ * Share links. The device renders the page to HTML (the Worker
  * never parses markdown) and names the blobs it shows; each is copied from
  * the private blob store to `share/<slug>/b/<sha>`, so a share never exposes
  * the blob store itself and turning it off removes every copy.
@@ -934,7 +934,7 @@ function today(request: Request): string {
 const MAX_AGENT_REQUEST = 80 * 1024 * 1024;
 
 /**
- * `POST /api/agent/<tool>` and `POST /mcp` (M8-4). The Vault checks the
+ * `POST /api/agent/<tool>` and `POST /mcp`. The Vault checks the
  * token on every call; the Worker only stores an import's attachments in R2
  * first, so the Vault's call carries hashes, not megabytes of base64.
  */
@@ -990,7 +990,7 @@ export default {
     const shared = url.pathname.match(/^\/s\/([A-Za-z0-9-]{3,64})(?:\/b\/([0-9a-f]{64}))?\/?$/);
     if (shared && SLUG.test(shared[1])) return servePublicShare(request, env, shared[1], shared[2]);
 
-    // The agent API (M8-4): its own tokens, never a device's.
+    // The agent API: its own tokens, never a device's.
     if (url.pathname === "/mcp" || url.pathname.startsWith("/api/agent/")) return agentAPI(request, env, url);
 
     if (!url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });

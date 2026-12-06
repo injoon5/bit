@@ -2,7 +2,7 @@ import Foundation
 
 /// One view of a collection (table, list, gallery or calendar), with its
 /// name, sort, filters and grouping. Stored as part of the collection's
-/// `views` field (one JSON array, M4-6); decoding is lenient per element.
+/// `views` field (one JSON array); decoding is lenient per element.
 public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         case table, list, gallery, calendar
@@ -24,7 +24,7 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
         public init(key: String, descending: Bool) { self.key = key; self.descending = descending }
     }
 
-    /// Whether a row must match every filter or any one of them (M6-3).
+    /// Whether a row must match every filter or any one of them.
     public enum Match: String, Codable, Sendable, CaseIterable {
         case all, any
     }
@@ -34,9 +34,9 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     /// string; a date's an ISO day.
     public struct Filter: Codable, Sendable, Hashable {
         public enum Op: String, Codable, Sendable, CaseIterable {
-            // M4: `is` (for a multi-select: contains), `isNot`, empty, checkbox.
+            // `is` (for a multi-select: contains), `isNot`, empty, checkbox.
             case `is`, isNot, isEmpty, isNotEmpty, checked, unchecked
-            // M6-3.
+            // Text and multi-select.
             case contains, doesNotContain
             case lessThan, greaterThan, lessOrEqual, greaterOrEqual
             case before, after, today, thisWeek, past, next7Days, overdue
@@ -48,18 +48,18 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var id: String
-    /// The view's name (M6-1). A stored list whose views have names is
-    /// authoritative; one without (M4, M5) is completed with a view per kind.
+    /// The view's name. A stored list whose views have names is
+    /// authoritative; one without is completed with a view per kind.
     public var name: String?
     public var kind: Kind
     public var sort: Sort?
     public var filters: [Filter]
     public var match: Match
-    /// The property key rows are grouped by (a select, multi-select or checkbox; M6-2).
+    /// The property key rows are grouped by (a select, multi-select or checkbox).
     public var group: String?
     /// Property keys shown (in order); nil = all.
     public var visible: [String]?
-    /// A calendar view's date column (2-3); nil = the first date column.
+    /// A calendar view's date column; nil = the first date column.
     public var dateKey: String?
 
     public init(id: String = PropDef.newKey(), name: String? = nil, kind: Kind, sort: Sort? = nil, filters: [Filter] = [],
@@ -104,7 +104,7 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(dateKey, forKey: .dateKey)
     }
 
-    /// What the switcher shows: the name, or the kind's (an M4/M5 view).
+    /// What the switcher shows: the name, or the kind's (an unnamed view).
     public var title: String { name ?? kind.title }
 
     /// The default views of a new collection, one of each kind. A default
@@ -114,9 +114,9 @@ public struct CollectionView: Codable, Sendable, Hashable, Identifiable {
         Kind.allCases.map { .init(id: $0.rawValue, kind: $0) }
     }
 
-    /// A collection's views. A list with names (M6-1) is as stored: a view
-    /// you deleted stays deleted. A list without names (M4, M5) gets one view
-    /// of every kind it lacks (the calendar, M5-7), not stored until changed.
+    /// A collection's views. A list with names is as stored: a view
+    /// you deleted stays deleted. A list without names gets one view
+    /// of every kind it lacks (the calendar), not stored until changed.
     public static func complete(_ views: [CollectionView]?) -> [CollectionView] {
         guard var views, !views.isEmpty else { return defaults }
         if views.contains(where: { $0.name != nil }) { return views }
@@ -152,7 +152,7 @@ struct Lenient<T: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
-// MARK: - Named views (M6-1)
+// MARK: - Named views
 
 /// Edits of a collection's view list. Each returns the whole list to store:
 /// every view named, so the stored list is authoritative from then on.
@@ -216,7 +216,7 @@ public enum CollectionViews {
 
 // MARK: - Sorting, filtering and grouping (pure; tested)
 
-/// A group of rows in a grouped view (M6-2).
+/// A group of rows in a grouped view.
 public struct CollectionGroup: Sendable, Hashable, Identifiable {
     /// Stable for folding (per device): `o:<option>`, `none`, `checked`, `unchecked`.
     public var id: String
@@ -237,10 +237,10 @@ public enum CollectionQuery {
         public init(today: String = DailyNotes.today(), firstWeekday: Int = 2) { self.today = today; self.firstWeekday = firstWeekday }
     }
 
-    /// A new row's starting values (M4-6): the filters' values, so it stays
+    /// A new row's starting values: the filters' values, so it stays
     /// visible (an `is` value, a checked box, today), only when the view
     /// matches all of them; from a calendar day (`dated`), that date in the
-    /// calendar's date column; in a group (M6-2), the group's value.
+    /// calendar's date column; in a group, the group's value.
     public static func newRowProps(_ view: CollectionView, schema: [PropDef], dated iso: String?, group: CollectionGroup? = nil,
                                    day: Day = Day()) -> [String: PropValue] {
         var props: [String: PropValue] = [:]
@@ -293,7 +293,7 @@ public enum CollectionQuery {
 
     typealias Filter = CollectionView.Filter
 
-    /// M4's ops on types M6 gives other names (a multi-select's `is` = contains).
+    /// Older ops on types that now have other names (a multi-select's `is` = contains).
     private static func legacy(_ op: Filter.Op, _ type: PropType) -> Bool {
         type == .multiSelect && (op == .is || op == .isNot)
     }
@@ -339,7 +339,7 @@ public enum CollectionQuery {
                 let start = weekStart(today, firstWeekday: day.firstWeekday)
                 return d >= start && d < DailyNotes.adding(days: 7, to: start)
             case .overdue:
-                // M5-2: only where a row can be marked done, and this one isn't.
+                // Only where a row can be marked done, and this one isn't.
                 return d < today && canBeDone && !Store.isDone(row.props, schema: schema)
             default: return true
             }
@@ -369,7 +369,7 @@ public enum CollectionQuery {
         return DailyNotes.adding(days: -((weekday - firstWeekday + 7) % 7), to: iso)
     }
 
-    // MARK: Grouping (M6-2)
+    // MARK: Grouping
 
     /// Whether rows can be grouped by `def`.
     public static func canGroup(by def: PropDef) -> Bool { def.type.hasOptions || def.type == .checkbox }
@@ -445,7 +445,7 @@ public enum CollectionQuery {
     }
 }
 
-// MARK: - Filter ops by type (M6-3)
+// MARK: - Filter ops by type
 
 extension CollectionView.Filter.Op {
     /// Whether the op takes a value (`is`, `before` …) or stands alone (`is empty`, `today`).

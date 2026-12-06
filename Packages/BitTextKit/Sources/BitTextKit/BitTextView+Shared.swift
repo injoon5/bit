@@ -70,7 +70,7 @@ extension BitTextView {
     /// Whether IME composition (Korean) is going on: the text isn't final yet.
     public var isComposing: Bool { engine.isComposing() }
 
-    /// Undo of its own (journal days, M5): reusing a view for another day
+    /// Undo of its own (journal days): reusing a view for another day
     /// clears only its history, never the window's or another day's.
     public var ownsUndo: Bool {
         get { ownUndo != nil }
@@ -398,7 +398,7 @@ extension BitTextView {
     // MARK: - Overlays: the title accessory, embeds and tables
 
     /// The overlays need placing: not here (inside TextKit's viewport layout, laying views
-    /// out re-enters it, M1-13), but as soon as it is over. On the Mac the layout pass that is
+    /// out re-enters it), but as soon as it is over. On the Mac the layout pass that is
     /// running, or that the edit behind this has already asked for, moves the views that
     /// exist to their lines when it ends (`layout()`), so they move in the same frame as the
     /// lines. The full pass (views made, measured, updated) runs on the next turn, outside
@@ -420,7 +420,7 @@ extension BitTextView {
         return tlm.textLayoutFragment(for: loc)?.layoutFragmentFrame
     }
 
-    /// The view over the space after the title (the properties grid, M4):
+    /// The view over the space after the title (the properties grid):
     /// just above the second line, where the title's paragraph spacing holds it.
     /// On a page that is only a title, the second line is the text's empty end,
     /// which has no fragment of its own: the grid hangs under the title's
@@ -632,7 +632,7 @@ extension BitTextView {
         completionDelegate?.textView(self, completionChanged: nil)
     }
 
-    // MARK: - Commands (PLAN §16.2)
+    // MARK: - Commands
 
     var selectionRange: Range<Int> {
         let r = textSelection
@@ -681,7 +681,7 @@ extension BitTextView {
     }
 
     /// Plain text only, with line endings normalized and Unicode NFC
-    /// (decomposed Hangul from some apps), §16.2.
+    /// (decomposed Hangul from some apps).
     static func cleanPastedText(_ s: String) -> String {
         PageText.nfc(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
     }
@@ -720,7 +720,7 @@ extension BitTextView {
         return true
     }
 
-    // MARK: - Attachments (M3)
+    // MARK: - Attachments
 
     struct IncomingFile {
         var data: Data
@@ -767,7 +767,7 @@ extension BitTextView {
         flushStyles()
     }
 
-    // MARK: - Korean spelling (M3-1)
+    // MARK: - Korean spelling
 
     /// Replaces a flagged word with a fix, if the text there is still that
     /// word; the caret goes after it.

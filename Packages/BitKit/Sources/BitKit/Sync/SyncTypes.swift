@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Hybrid logical clock (PLAN §4). Its string form sorts in causal order, so
+/// Hybrid logical clock. Its string form sorts in causal order, so
 /// per-field last-writer-wins is a plain string comparison everywhere
 /// (Swift, the Durable Object, SQLite).
 public struct HLC: Sendable, Hashable, Comparable, CustomStringConvertible {

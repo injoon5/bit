@@ -14,7 +14,7 @@ import UIKit
 /// - Styling is applied in `flush()`, which the view calls after an edit or a
 ///   selection change. `flush()` does nothing while the view has marked text
 ///   (Korean composition); the dirty range is kept and styled after commit.
-/// - Markers that a caret move reveals fade in over 120 ms (§16.2). Typing
+/// - Markers that a caret move reveals fade in over 120 ms. Typing
 ///   never fades (it would flicker), and nothing fades with Reduce Motion.
 @_spi(Checks) public final class EditorEngine: NSObject {
 
@@ -38,7 +38,7 @@ import UIKit
     /// view can't: then the lines are restyled, which lays them out again too.
     var onRedraw: ((Range<Int>) -> Bool)?
 
-    /// Counters for the M0/M1 measurements.
+    /// Counters for the editor performance checks.
     @_spi(Checks) public struct Stats: Sendable {
         public var restyles = 0
         public var restyledLines = 0
@@ -203,7 +203,7 @@ import UIKit
     /// A caret on an empty line sits in a deliberately short blank line (60%
     /// of a line, so blank lines don't open big gaps). The caret there should
     /// still be a full body line tall: this is that height, or nil when the
-    /// caret's line has text (M2-30).
+    /// caret's line has text.
     func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
         guard !document.lines.isEmpty, caret <= storage.length else { return nil }
         let line = document.lines[document.lineIndex(containing: caret)]
@@ -216,7 +216,7 @@ import UIKit
         EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
     }
 
-    // MARK: - Properties grid (Q-E, M4)
+    // MARK: - Properties grid
 
     /// The height of the properties grid under the title (0 = none). The
     /// title's paragraph spacing makes the room; the view lays the grid over it.
@@ -233,7 +233,7 @@ import UIKit
 
     // MARK: - Blocks that show as something other than their text
 
-    /// A ` ```bit-view collection=p:<id> view=<kind or id> ``` ` block (M4):
+    /// A ` ```bit-view collection=p:<id> view=<kind or id> ``` ` block:
     /// shown as the collection's view over the space its first line reserves,
     /// like a table (the caret skips it; its text never shows).
     struct EmbedBlock: Equatable {
@@ -245,21 +245,21 @@ import UIKit
         var key: String { "\(collectionId)|\(view ?? "")" }
     }
 
-    /// `$$` … `$$` (or a one-line `$$x$$`), drawn as a formula (M3).
+    /// `$$` … `$$` (or a one-line `$$x$$`), drawn as a formula.
     struct MathBlock: Equatable {
         var lines: Range<Int>
         var range: Range<Int>
         var latex: String
     }
 
-    /// Consecutive image and file lines, drawn as one image, a gallery or file chips (M3).
+    /// Consecutive image and file lines, drawn as one image, a gallery or file chips.
     struct AttachmentRun: Equatable {
         var lines: Range<Int>
         var range: Range<Int>
         var sources: [String]
-        /// The width set on each line (`![name|320](…)`, M7-3).
+        /// The width set on each line (`![name|320](…)`).
         var widths: [CGFloat?]
-        /// The caption line under the run (M7-3), styled with it.
+        /// The caption line under the run, styled with it.
         var caption: Int?
     }
 
@@ -389,9 +389,9 @@ import UIKit
         }
     }
 
-    // MARK: - Tables (D8) and embeds (M4)
+    // MARK: - Tables and embeds
 
-    /// Every table in the document. A table never shows its pipes (M3-9): it
+    /// Every table in the document. A table never shows its pipes: it
     /// is always a table view, edited through the table UI.
     var tables: [TableBlock] { blocks.tables }
     var embeds: [EmbedBlock] { blocks.embeds }
@@ -533,7 +533,7 @@ import UIKit
         restyle(lines, selection: styledSelection)
     }
 
-    // MARK: - Display math (M3)
+    // MARK: - Display math
 
     /// The block the caret is in shows its LaTeX (live preview).
     private func revealedMath(_ selection: Range<Int>?) -> BlockIndex.Block? {
@@ -543,7 +543,7 @@ import UIKit
 
     private var displayMathSize: CGFloat { (theme.bodySize * 1.1).rounded() }
 
-    // MARK: - Attachments (M3)
+    // MARK: - Attachments
 
     /// The text column's width (set by the view); attachment blocks size to it.
     var containerWidth: CGFloat = PageWidth.standard.columnWidth {
@@ -646,13 +646,13 @@ import UIKit
     /// What a click or tap on the text opens.
     enum Target: Equatable {
         case page(String)
-        /// A heading link (M7-1): the page and the heading's text as the link names it.
+        /// A heading link: the page and the heading's text as the link names it.
         case heading(page: String, heading: String)
         case date(String)
         /// A task's checkbox: toggle the task on this line.
         case task(line: Int)
         case attachment(String)
-        /// An inline `#tag` (M6-6): the tag, without `#`.
+        /// An inline `#tag`: the tag, without `#`.
         case tag(String)
         /// A web link (`[text](https://…)`): its URL.
         case web(String)
@@ -680,7 +680,7 @@ import UIKit
         return nil
     }
 
-    // MARK: - Prose (spelling, M3-1)
+    // MARK: - Prose (spelling)
 
     /// Whether line `i` can hold prose at all: a prose line that no table or
     /// embed covers (their text never shows).

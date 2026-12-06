@@ -1,6 +1,6 @@
 import Foundation
 
-/// One page a page-link property points to (M6-5), stored as the same
+/// One page a page-link property points to, stored as the same
 /// `[[Title|p:id]]` text a link in a body is. The title is the one it had
 /// when linked; lists show each id's current title (`PropValue.display(titles:)`).
 public struct PageRef: Sendable, Hashable, Identifiable {
@@ -37,7 +37,7 @@ extension PropValue {
     }
 }
 
-// MARK: - Tags (M6-6)
+// MARK: - Tags
 
 /// A page's tags: its inline `#tags` and the values of a multi-select
 /// property named Tags (any case). Matched without case; shown as first written.
@@ -70,7 +70,7 @@ public enum PageTags {
     }
 }
 
-/// A tag and how many pages have it (`#` alone in search, M6-6).
+/// A tag and how many pages have it (`#` alone in search).
 public struct TagCount: Sendable, Hashable, Identifiable {
     public var tag: String
     public var count: Int

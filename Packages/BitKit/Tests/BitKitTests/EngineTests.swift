@@ -45,7 +45,14 @@ actor FakeVault: SyncTransport {
         return false
     }
     private var blobs: [String: (Data, String)] = [:]
-    func putBlob(_ sha: String, data: Data, mime: String) async throws { blobs[sha] = (data, mime) }
+    /// Blobs this vault turns down for good (413, as the Worker does over `MAX_BLOB_BYTES`).
+    private var refused: Set<String> = []
+    func setRefused(_ shas: Set<String>) { refused = shas }
+    func hasBlob(_ sha: String) -> Bool { blobs[sha] != nil }
+    func putBlob(_ sha: String, data: Data, mime: String) async throws {
+        if refused.contains(sha) { throw SyncError.server(413) }
+        blobs[sha] = (data, mime)
+    }
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String) {
         guard let b = blobs[sha] else { throw SyncError.server(404) }
         return b
@@ -430,6 +437,25 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(c.store.page(p.id)?.icon == "star")
         #expect(c.store.lastSeq == (await vault.log.count))
         #expect(c.store.outboxCount == 0)
+    }
+
+    /// A blob the server refuses for good (too large) is marked and skipped: the attachments
+    /// added after it still upload (before, the first refusal stopped every later upload).
+    @Test func aRefusedBlobDoesNotHoldBackTheRest() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        let big = Data((0..<4096).map { UInt8($0 % 7) }), small = Data((0..<4096).map { UInt8($0 % 11) })
+        let bigSha = Store.sha256(big), smallSha = Store.sha256(small)
+        await vault.setRefused([bigSha])
+        _ = try await a.store.addBlob(big, mime: "video/quicktime", name: "big.mov")
+        try await Task.sleep(for: .milliseconds(5))
+        _ = try await a.store.addBlob(small, mime: "image/png", name: "pic.png")
+        await settle([a])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await vault.hasBlob(smallSha))
+        #expect(!(await vault.hasBlob(bigSha)))
+        #expect(a.store.refusedBlobs() == [bigSha])
+        #expect(a.store.pendingBlobUploads().isEmpty)
     }
 
     /// No answer from `GET /api/health` (offline, an error page) is not an old server: the

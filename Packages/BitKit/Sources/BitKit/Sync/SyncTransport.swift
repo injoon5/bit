@@ -51,6 +51,13 @@ public enum SyncError: Error, Sendable, Equatable, LocalizedError {
         case .conflict: "That link is already used by another page."
         }
     }
+
+    /// The server turned the request down for good (a 4xx such as 413 too large or 400 hash
+    /// mismatch): trying it again gives the same answer. Not 401 (sign in again), 408 or 429.
+    public var isRefusal: Bool {
+        guard case .server(let status) = self else { return false }
+        return (400..<500).contains(status) && ![401, 408, 429].contains(status)
+    }
 }
 
 /// Fields and entities newer than the base protocol. The engine sends them

@@ -68,15 +68,30 @@ enum AttachmentServices {
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }
 
-    /// Pasted or dropped data → a blob → its markdown line.
+    /// Pasted or dropped data → a blob → its markdown line. A file over the server's limit
+    /// is turned away here with an alert (it could never sync or be shared).
     static func store(_ data: Data, mime: String, name: String?) async -> String? {
-        try? await App.store.addBlob(data, mime: mime, name: name)
+        guard data.count <= BlobInfo.maxBytes else {
+            tooLarge(name)
+            return nil
+        }
+        return try? await App.store.addBlob(data, mime: mime, name: name)
+    }
+
+    static func tooLarge(_ name: String?) {
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(BlobInfo.maxBytes), countStyle: .file)
+        AppAlert.show(name.map { "“\($0)” Is Too Large" } ?? "This File Is Too Large",
+                      "Attachments can be up to \(limit), so they can sync to your other devices.")
     }
 
     /// Picked files → blobs → their markdown lines, in order (unreadable files skipped).
     static func lines(forFiles urls: [URL]) async -> [String] {
         var lines: [String] = []
         for url in urls {
+            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > BlobInfo.maxBytes {
+                tooLarge(url.lastPathComponent)
+                continue
+            }
             guard let data = try? Data(contentsOf: url),
                   let md = await store(data, mime: mime(for: url), name: url.lastPathComponent) else { continue }
             lines.append(md)

@@ -25,7 +25,7 @@ import Testing
             #expect(fixes(text)[flagged] == fix, "\(text): expected \(flagged) → \(fix), got \(fixes(text))")
         }
         let right = [
-            "선생님들께 드렸다", "부모님께 여쭤봐", "할수록 좋다", "날것으로 먹는다", "별것 아니야", "마을만큼 큰 도시",
+            "선생님들께 드렸다", "부모님께 여쭤봐", "남궁열께 보냈다", "김한열께 편지를 썼다", "할수록 좋다", "날것으로 먹는다", "별것 아니야", "마을만큼 큰 도시",
             "작은마을만큼", "하늘만큼 땅만큼", "길거리에서", "알거지가 됐다", "제작년도를 적는다", "몇 일본인이 왔다",
             "칼을 갈려고", "그렇지 않다", "먹지 않고", "되도록 빨리", "갔는데 없었다", "너뿐이야", "물줄기가 세다",
             "할 수 있다", "할 수밖에 없다", "하는 것이 좋다", "며칠 걸려요", "금세 끝났다", "돼요", "됐다", "아이를 안고",
@@ -42,6 +42,17 @@ import Testing
 
     /// Decomposed Hangul (NFD) is stored composed (NFC), and Korean pages
     /// count characters with and without spaces; markup and code don't count.
+    /// The system checker's marks bit drops: correct Korean it doesn't know, and romanized
+    /// names among Korean (A1-13, A2-09). Latin typos stay.
+    @Test func spellingFilterDropsKoreanAndRomanizedNames() {
+        let line = "민준이랑 카카오톡으로 Minjun과 Gangneung에 갔다, teh end"
+        for w in ["민준이랑", "카카오톡으로", "정리하고", "Minjun", "Gangneung"] {
+            #expect(!SpellingFilter.keepsSystemMark(w, inLine: line), "\(w)")
+        }
+        #expect(SpellingFilter.keepsSystemMark("teh", inLine: line))
+        #expect(SpellingFilter.keepsSystemMark("Teh", inLine: "Teh quick brown fox"))
+    }
+
     @Test func koreanNormalizationAndCounts() {
         let nfd = "# \u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}\n"   // "# 한글" decomposed
         #expect(PageText.normalizedBody(nfd) == "# 한글\n")

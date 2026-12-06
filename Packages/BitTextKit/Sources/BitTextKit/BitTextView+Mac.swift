@@ -887,9 +887,13 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                          orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
         let doc = engine.document
         guard !doc.lines.isEmpty else { return results }
+        let text = string as NSString
         var out = results.filter { result in
             guard result.resultType == .spelling || result.resultType == .grammar else { return true }
-            return engine.isProse(result.range)
+            guard engine.isProse(result.range) else { return false }
+            guard result.resultType == .spelling, NSMaxRange(result.range) <= text.length else { return true }
+            let line = text.paragraphRange(for: result.range)
+            return SpellingFilter.keepsSystemMark(text.substring(with: result.range), inLine: text.substring(with: line))
         }
         if checkingTypes & NSTextCheckingResult.CheckingType.spelling.rawValue != 0, NSMaxRange(range) <= doc.utf16Count {
             let t0 = CACurrentMediaTime()

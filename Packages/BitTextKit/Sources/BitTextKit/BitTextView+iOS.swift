@@ -107,6 +107,10 @@ public final class BitTextView: UITextView {
         smartQuotesType = .no
         smartDashesType = .no
         smartInsertDeleteType = .no
+        // bit draws its own spelling marks (SpellingMarks): the system's can't be filtered
+        // on UITextView, and they flag correct Korean and romanized names.
+        // https://developer.apple.com/documentation/uikit/uitextinputtraits/spellcheckingtype
+        spellCheckingType = .no
     }
 
     // MARK: - TextKit 1 fallback guard

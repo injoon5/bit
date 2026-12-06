@@ -10,8 +10,37 @@ extension BitTextView {
     /// Words ignored with Ignore (for as long as the app runs).
     private static var ignored = Set<String>()
 
+    /// The language Latin words are checked in: the first preferred one UITextChecker has,
+    /// other than Korean (Korean is KoreanCheck's), else English.
+    private static let latinLanguage: String = {
+        let available = Set(UITextChecker.availableLanguages)
+        let preferred = Locale.preferredLanguages.map { $0.replacingOccurrences(of: "-", with: "_") }
+        return preferred.first { !$0.hasPrefix("ko") && available.contains($0) }
+            ?? preferred.lazy.map { String($0.prefix(2)) }.first { $0 != "ko" && available.contains($0) }
+            ?? "en_US"
+    }()
+
+    /// Misspelled Latin words in `line`, with UITextChecker's guesses.
+    /// https://developer.apple.com/documentation/uikit/uitextchecker
+    static func latinIssues(in line: String) -> [KoreanCheck.Issue] {
+        let checker = UITextChecker()
+        let ns = line as NSString
+        var out: [KoreanCheck.Issue] = []
+        var start = 0
+        while start < ns.length {
+            let r = checker.rangeOfMisspelledWord(in: line, range: NSRange(location: 0, length: ns.length),
+                                                  startingAt: start, wrap: false, language: latinLanguage)
+            guard r.location != NSNotFound, r.length > 0 else { break }
+            let guesses = checker.guesses(forWordRange: r, in: line, language: latinLanguage) ?? []
+            out.append(KoreanCheck.Issue(range: r.location..<NSMaxRange(r), text: ns.substring(with: r), replacements: Array(guesses.prefix(3))))
+            start = NSMaxRange(r)
+        }
+        return out
+    }
+
     func installSpelling() {
         spelling.accepted = { word in BitTextView.ignored.contains(word) || UITextChecker.hasLearnedWord(word) }
+        spelling.latinIssues = { line in BitTextView.latinIssues(in: line) }
         engine.styler.spelling = spelling
         spellingMenuDelegate.owner = self
         addInteraction(spellingMenu)

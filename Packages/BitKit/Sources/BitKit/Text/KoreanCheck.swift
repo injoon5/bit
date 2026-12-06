@@ -20,6 +20,12 @@ public enum KoreanCheck {
         public var text: String
         /// Fixes, best first.
         public var replacements: [String]
+
+        public init(range: Range<Int>, text: String, replacements: [String]) {
+            self.range = range
+            self.text = text
+            self.replacements = replacements
+        }
     }
 
     /// Issues in `text` (one paragraph or line), sorted, non-overlapping.
@@ -135,11 +141,15 @@ public enum KoreanCheck {
                 issues.append(Issue(range: w.range.lowerBound..<(w.range.upperBound + 2), text: "몇 일", replacements: ["며칠"]))
             }
         }
-        // -ㄹ께(요) → -ㄹ게(요)
+        // -ㄹ께(요) → -ㄹ게(요), only where a clause ends: before 요, or at the end of the line or
+        // before punctuation. Before another word, 께 is the honorific particle after a name
+        // (남궁열께 보냈다), which no list of verb stems can tell apart.
         if let g = word.range(of: "께", options: .backwards) {
             let stem = String(word[..<g.lowerBound])
             let after = String(word[g.upperBound...])
-            if after.isEmpty || after == "요", let verb = ggeVerbs.filter({ stem.hasSuffix($0) }).max(by: { $0.count < $1.count }) {
+            let next = w.range.upperBound < units.count ? units[w.range.upperBound] : nil
+            let endsClause = after == "요" || next.map { $0 == 0x0A || ".!?,~…)\"'".utf16.contains($0) } ?? true
+            if after.isEmpty || after == "요", endsClause, let verb = ggeVerbs.filter({ stem.hasSuffix($0) }).max(by: { $0.count < $1.count }) {
                 let wrong = verb + "께" + after
                 add(word.utf16.count - wrong.utf16.count, wrong, [verb + "게" + after])
             }

@@ -11,6 +11,9 @@ final class SpellingMarks {
 
     /// Says whether a flagged string was learned or ignored.
     var accepted: (String) -> Bool = { _ in false }
+    /// Set on iPhone: misspelled Latin words in a line (the system checker is off there,
+    /// because its marks can't be filtered and it flags correct Korean).
+    var latinIssues: ((String) -> [KoreanCheck.Issue])?
 
     private var cache: [String: [KoreanCheck.Issue]] = [:]
     /// Text changed since the last pass (new-text coordinates).
@@ -55,7 +58,14 @@ final class SpellingMarks {
             let line = doc.lines[i]
             let s = text.substring(with: NSRange(location: line.start, length: line.length))
             if cache[s] != nil { continue }
-            let found = engine.koreanIssues(line: i, text: s, accepted: accepted)
+            var found = engine.koreanIssues(line: i, text: s, accepted: accepted)
+            if let latinIssues {
+                found += latinIssues(s).filter { issue in
+                    engine.isProse(line: i, issue.range) && !accepted(issue.text)
+                        && SpellingFilter.keepsSystemMark(issue.text, inLine: s)
+                        && !found.contains { $0.range.overlaps(issue.range) }
+                }
+            }
             cache[s] = found
             if !found.isEmpty { changed.append(i) }
         }

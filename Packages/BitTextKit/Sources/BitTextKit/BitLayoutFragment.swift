@@ -623,11 +623,16 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                 let h = image.size.height * (w / image.size.width)
                 let rect = CGRect(x: point.x - frame.minX + (containerWidth - w) / 2, y: point.y + (frame.height - h) / 2, width: w, height: h)
                 fill(image, in: rect, color: ink, context: context)
+            } else {
+                MathImages.requestFromDrawing(math.latex, display: true, size: math.size)
             }
         }
         text.enumerateAttribute(.bitMath, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let math = value as? MathDrawing,
-                  let image = MathImages.cachedImage(math.latex, display: false, size: math.size) else { return }
+            guard let math = value as? MathDrawing else { return }
+            guard let image = MathImages.cachedImage(math.latex, display: false, size: math.size) else {
+                MathImages.requestFromDrawing(math.latex, display: false, size: math.size)
+                return
+            }
             let size = math.size
             for line in textLineFragments {
                 let lr = line.characterRange
@@ -684,7 +689,10 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
                     // Not downloaded or not decoded yet: the skeleton, at the image's final size.
                     Skeleton.draw(in: r, radius: 6, fill: resolve(.bitFill), glyph: resolve(.bitTertiary).copy(alpha: 0.35) ?? resolve(.bitTertiary), in: context)
                     Attachments.noteSkeleton(src)
-                    if info.kind == .image { Self.note(src, skeleton: true) }
+                    if info.kind == .image {
+                        Self.note(src, skeleton: true)
+                        Attachments.requestFromDrawing(src, maxPixel: Attachments.pixels(forPoints: max(r.width, r.height)))
+                    }
                 }
             default:
                 context.addPath(path)

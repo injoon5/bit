@@ -44,10 +44,7 @@ public enum MathImages {
             await MainActor.run {
                 pending.remove(key)
                 if let image {
-                    lock.withLock {
-                        cache[key] = image
-                        if cache.count > 600 { cache.removeAll() }
-                    }
+                    lock.withLock { cache.set(key, image) }
                 } else { failed.insert(key) }
                 NotificationCenter.default.post(name: didRender, object: nil, userInfo: ["latex": latex])
             }
@@ -55,11 +52,16 @@ public enum MathImages {
         return nil
     }
 
+    /// Drawing found no image (never rendered, or evicted since): render it; `didRender` restyles its lines.
+    nonisolated static func requestFromDrawing(_ latex: String, display: Bool, size: CGFloat) {
+        Task { @MainActor in _ = image(latex, display: display, size: size) }
+    }
+
     /// The cached image only (no render): drawing calls this, off the main actor.
     nonisolated static func cachedImage(_ latex: String, display: Bool, size: CGFloat) -> Image? {
-        lock.withLock { cache[Key(latex: latex, display: display, size: size)] }
+        lock.withLock { cache.get(Key(latex: latex, display: display, size: size)) }
     }
-    nonisolated(unsafe) private static var cache: [Key: Image] = [:]
+    nonisolated(unsafe) private static var cache = BoundedCache<Key, Image>(limit: 600)
     nonisolated private static let lock = NSLock()
 
     /// Width to reserve for an inline formula: the image's, or an estimate.

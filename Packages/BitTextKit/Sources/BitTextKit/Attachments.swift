@@ -38,7 +38,7 @@ public enum Attachments {
     public static let didLoad = Notification.Name("bit.attachmentDidLoad")
 
     nonisolated struct Key: Hashable, Sendable { let src: String; let maxPixel: CGFloat }
-    nonisolated(unsafe) private static var images: [Key: CGImage] = [:]
+    nonisolated(unsafe) private static var images = BoundedCache<Key, CGImage>(limit: 300)
     nonisolated private static let lock = NSLock()
     private static var pending: Set<Key> = []
 
@@ -59,7 +59,7 @@ public enum Attachments {
     /// scrolling is then a plain copy, not a resample and a clip.
     nonisolated public static func prepared(_ src: String, size: CGSize, scale: CGFloat, radius: CGFloat) -> CGImage? {
         let key = PreparedKey(src: src, w: Int(size.width * scale), h: Int(size.height * scale))
-        if let hit = lock.withLock({ preparedCache[key] }) { return hit }
+        if let hit = lock.withLock({ preparedCache.get(key) }) { return hit }
         guard key.w > 0, key.h > 0, let image = cachedImage(src, maxPixel: pixels(forPoints: max(size.width, size.height))),
               let ctx = CGContext(data: nil, width: key.w, height: key.h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
@@ -71,14 +71,11 @@ public enum Attachments {
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: (w - iw * fill) / 2, y: (h - ih * fill) / 2, width: iw * fill, height: ih * fill))
         guard let out = ctx.makeImage() else { return nil }
-        lock.withLock {
-            if preparedCache.count > 120 { preparedCache.removeAll() }
-            preparedCache[key] = out
-        }
+        lock.withLock { preparedCache.set(key, out) }
         return out
     }
     nonisolated struct PreparedKey: Hashable, Sendable { let src: String; let w: Int; let h: Int }
-    nonisolated(unsafe) private static var preparedCache: [PreparedKey: CGImage] = [:]
+    nonisolated(unsafe) private static var preparedCache = BoundedCache<PreparedKey, CGImage>(limit: 120)
 
     /// The decode size for an image drawn `points` long on its long side:
     /// its real pixel size, rounded up to 64 px, so drawing is close to a
@@ -95,7 +92,18 @@ public enum Attachments {
 
     /// The cached thumbnail (drawing calls this off the main actor).
     nonisolated public static func cachedImage(_ src: String, maxPixel: CGFloat) -> CGImage? {
-        lock.withLock { images[Key(src: src, maxPixel: maxPixel)] }
+        lock.withLock { images.get(Key(src: src, maxPixel: maxPixel)) }
+    }
+
+    /// Drawing found no decoded image (never decoded, or evicted since): ask for it, so
+    /// the skeleton never stays for good on a page drawn again without being restyled.
+    nonisolated static func requestFromDrawing(_ src: String, maxPixel: CGFloat) {
+        Task { @MainActor in request(src, maxPixel: maxPixel) }
+    }
+
+    /// Tests: forget every decoded image, as eviction under a long session would.
+    nonisolated static func evictAllForTesting() {
+        lock.withLock { images = BoundedCache(limit: images.limit); preparedCache = BoundedCache(limit: preparedCache.limit) }
     }
 
     public static func request(_ src: String, maxPixel: CGFloat) {
@@ -107,10 +115,7 @@ public enum Attachments {
             await MainActor.run {
                 pending.remove(key)
                 if let image {
-                    lock.withLock {
-                        if images.count > 300 { images.removeAll() }
-                        images[key] = image
-                    }
+                    lock.withLock { images.set(key, image) }
                     NotificationCenter.default.post(name: didLoad, object: nil, userInfo: ["src": src])
                 }
             }

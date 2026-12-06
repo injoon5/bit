@@ -177,6 +177,32 @@ import BitKit
         text.releaseGlobally()
     }
 
+    /// B-22: an image dragged out of the page carries its file: its data, its type and its name
+    /// (the app gives the file; without it there is nothing to carry out). On the Mac a move
+    /// becomes that drag once it passes the page's visible edge.
+    @Test func imageDragOutCarriesTheFile() throws {
+        let oldFile = Attachments.file
+        defer { Attachments.file = oldFile }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-drag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("Harbour.png")
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+        Attachments.file = nil
+        #expect(Attachments.itemProvider("blob:abc") == nil)
+        Attachments.file = { src in src == "blob:abc" ? url : nil }
+        let provider = try #require(Attachments.itemProvider("blob:abc"))
+        #expect(provider.registeredContentTypes.contains { $0.conforms(to: .png) })
+        #expect(provider.suggestedName?.hasPrefix("Harbour") == true)
+
+        let e = HeadlessEditor("# T\n")
+        let inside = NSPoint(x: e.text.visibleRect.midX, y: e.text.visibleRect.midY)
+        #expect(!e.text.imageDragLeavesPage(at: inside))
+        #expect(e.text.imageDragLeavesPage(at: NSPoint(x: e.text.visibleRect.maxX + 5, y: inside.y)))
+    }
+
     func mouseDown(_ text: NSView, at p: NSPoint, window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(with: .leftMouseDown, location: text.convert(p, to: nil), modifierFlags: [], timestamp: 0,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

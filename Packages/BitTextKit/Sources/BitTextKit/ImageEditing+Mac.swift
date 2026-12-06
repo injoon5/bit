@@ -150,6 +150,7 @@ extension BitTextView {
             showDragImage(hit, at: p)
         case .changed:
             guard let drag = imageDrag else { return }
+            if imageDragLeavesPage(at: p), beginImageDragOut(drag) { return }
             moveDragImage(drag, to: p)
             let target = imageDropTarget(at: p, moving: drag.hit.line)
             imageDrag?.target = target?.before
@@ -162,6 +163,30 @@ extension BitTextView {
             endImageDrag()
         }
     }
+
+    /// A moved image dragged past the page's visible edge leaves it: it becomes a drag of the
+    /// image's file, for Finder or another app (B-22).
+    func imageDragLeavesPage(at p: NSPoint) -> Bool { !visibleRect.contains(p) }
+
+    /// Hands the image over to a system drag of its file (its data and its name); the move
+    /// inside the page ends. False when the app can't give the file: the move goes on.
+    private func beginImageDragOut(_ drag: ImageDrag) -> Bool {
+        guard let url = Attachments.file?(drag.hit.source), let event = NSApp.currentEvent else { return false }
+        let picture = drag.view.flatMap { v in v.bitmapImageRepForCachingDisplay(in: v.bounds).map { rep -> NSImage in
+            v.cacheDisplay(in: v.bounds, to: rep)
+            let image = NSImage(size: v.bounds.size)
+            image.addRepresentation(rep)
+            return image
+        } }
+        let frame = drag.view?.frame ?? drag.hit.rect
+        endImageDrag()
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        item.setDraggingFrame(frame, contents: picture)
+        beginDraggingSession(with: [item], event: event, source: Self.imageDragOutSource)
+        return true
+    }
+
+    private static let imageDragOutSource = ImageDragOutSource()
 
     private func showDragImage(_ hit: ImageHit, at p: NSPoint) {
         let view = OverlayShape(kind: .image(Attachments.prepared(hit.source, size: hit.rect.size, scale: window?.backingScaleFactor ?? 2, radius: 6)))
@@ -440,5 +465,10 @@ final class ImageResizeHandle: NSView {
         label.frame.origin = NSPoint(x: r.maxX - label.frame.width, y: r.maxY + 4)
         frame.origin = NSPoint(x: r.maxX - Self.side - 4, y: r.maxY - Self.side - 4)
     }
+}
+
+/// The source of an image dragged out of the page: a copy of its file wherever it lands.
+final class ImageDragOutSource: NSObject, NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 #endif

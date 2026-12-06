@@ -267,8 +267,9 @@ extension BitTextView {
 
     /// Touch and hold an image to lift it, then drop it beside another cell of
     /// a gallery, onto another gallery or between lines: the image's line moves.
-    /// Only within this text view: the text's drop delegate performs that drop
-    /// itself (by line, with a bar for where it goes) and leaves every other drop to UIKit.
+    /// The text's drop delegate performs that drop itself (by line, with a bar for
+    /// where it goes) and leaves every other drop to UIKit. The lifted image also
+    /// carries its file, so it can be dropped in Files or another app (B-22).
     final class ImageDragHandler: NSObject, UIDragInteractionDelegate, UITextDropDelegate {
         weak var owner: BitTextView?
         private let indicator = UIView()
@@ -297,7 +298,7 @@ extension BitTextView {
         func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
             guard let owner, owner.isEditable, owner.markedTextRange == nil,
                   let hit = owner.imageHit(at: session.location(in: owner)) else { return [] }
-            let item = UIDragItem(itemProvider: NSItemProvider())
+            let item = UIDragItem(itemProvider: Attachments.itemProvider(hit.source) ?? NSItemProvider())
             item.localObject = Lifted(line: hit.line, view: owner)
             return [item]
         }
@@ -309,7 +310,10 @@ extension BitTextView {
             return UITargetedDragPreview(view: owner, parameters: params)
         }
 
-        func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool { true }
+        /// Out to other apps only when the image's file came along.
+        func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool {
+            !session.items.contains { !$0.itemProvider.registeredContentTypes.isEmpty }
+        }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
             indicator.removeFromSuperview()

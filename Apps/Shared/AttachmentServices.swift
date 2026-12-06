@@ -15,6 +15,7 @@ enum AttachmentServices {
             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             return load(src, maxPixel: maxPixel)
         }
+        Attachments.file = { @Sendable src in namedFile(src) }
     }
 
     nonisolated(unsafe) private static var downloading = Set<String>()

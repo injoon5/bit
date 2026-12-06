@@ -1,0 +1,51 @@
+#!/bin/bash
+# Run only the checks for files changed since main (committed or not): the matching
+# `swift test --filter`, the Server tests, or the app build. Use it after a fix, then hand back.
+# Usage: tools/test-changed.sh [base-ref]   (default: main)   -n: print the commands only
+case "${1:-}" in -h|--help) sed -n '2,4p' "$0" | cut -c3-; exit 0;; esac
+DRY=0; [ "${1:-}" = -n ] && { DRY=1; shift; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
+. tools/lib.sh
+BASE=$(git merge-base "${1:-main}" HEAD)
+files=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
+[ -z "$files" ] && { echo "nothing changed since ${1:-main}"; exit 0; }
+
+filters=(); full=0; server=0; mac=0; ios=0; lint=0
+add() { filters+=("$@"); }
+while read -r f; do
+  case $f in
+    Packages/BitKit/Tests/BitKitTests/*.swift) add "$(basename "$f" .swift)";;
+    Packages/BitKit/Tests/*) full=1;;
+    Packages/BitKit/Sources/BitKit/Markdown/*) add ParserTests KoreanTests RenderGoldenTests;;
+    Packages/BitKit/Sources/BitKit/Render/*|Packages/BitKit/Sources/BitKit/Export/*|Packages/BitKit/Sources/BitKit/Resources/*) add RendererTests RenderGoldenTests;;
+    Packages/BitKit/Sources/BitKit/Agent/*) add AgentTests;;
+    Packages/BitKit/Sources/BitKit/Peer/*) add PeerTests PeerTransportTests;;
+    Packages/BitKit/Sources/BitKit/Sync/*|Packages/BitKit/Sources/BitKit/Merge/*) add SyncTests EngineTests PeerTests;;
+    Packages/BitKit/Sources/BitKit/Fixture/*|Packages/BitKit/Sources/BitKit/Samples/*) add FixtureTests RenderGoldenTests;;
+    Packages/BitKit/Sources/BitKit/Store/*) add StoreTests CollectionTests ObservationTests SyncTests;;
+    Packages/BitKit/*) full=1;;
+    Server/src/*|Server/test/*|Server/wrangler.jsonc) server=1;;
+    Packages/BitTextKit/*|Packages/TypstKit/*|Apps/Shared/*|project.yml) mac=1; ios=1;;
+    Apps/Mac/*) mac=1;;
+    Apps/iOS/*) ios=1;;
+  esac
+  lint=1
+done <<< "$files"
+
+run() { echo "+ $*"; [ $DRY = 1 ] || "$@"; }
+fail=0
+[ $lint = 1 ] && { run tools/lint.sh || fail=1; }
+if [ $full = 1 ] || [ ${#filters[@]} -gt 0 ]; then
+  wait_for_build_slot
+  if [ $full = 1 ]; then cmd=(swift test); else
+    pat=$(printf '%s\n' "${filters[@]}" | sort -u | paste -sd'|' -); cmd=(swift test --filter "$pat"); fi
+  echo "+ (cd Packages/BitKit && ${cmd[*]})"
+  [ $DRY = 1 ] || { (cd Packages/BitKit && "${cmd[@]}" 2>&1) | quiet | rg 'error:|failed|passed after' | tail -15; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
+fi
+[ $server = 1 ] && { run tools/server-test.sh || fail=1; }
+for s in $([ $mac = 1 ] && echo BitMac) $([ $ios = 1 ] && echo BitiOS); do
+  wait_for_build_slot
+  echo "+ build $s"
+  [ $DRY = 1 ] || { xcbuild "$s" 2>&1 | quiet | rg 'error:' | head -20; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
+done
+exit $fail

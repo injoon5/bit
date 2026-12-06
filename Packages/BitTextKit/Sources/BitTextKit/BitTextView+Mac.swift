@@ -29,6 +29,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
+    /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
+    var heldAnchor: HeldAnchor?
     private var isApplyingExternal = false
     /// A page link under the pointer, or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
@@ -211,6 +213,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // stay without layout (seen: every line under an embed at 0 after an undo). The full pass
         // (panes made, measured, tables updated) still runs on the next turn, outside any layout.
         if overlayLayoutPending { placeOverlays() }
+        holdReadingAnchor()
     }
 
     private var heightAtLastViewportLayout: CGFloat = 0
@@ -331,11 +334,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let ns = NSRange(location: range.lowerBound, length: range.count)
         let sel = Self.shiftedSelection(selectedRange(), afterReplacing: ns, withLength: (replacement as NSString).length)
         guard shouldChangeText(in: ns, replacementString: replacement) else { return }
+        let anchor = readingAnchor()
         isApplyingExternal = true
         defer { isApplyingExternal = false }
         textStorage?.replaceCharacters(in: ns, with: replacement)
         didChangeText()
         setSelectedRange(NSRange(location: min(sel.location, (string as NSString).length), length: 0))
+        // What is being read stays where it is on screen (a change above it moved it).
+        restore(anchor, afterReplacing: ns, withLength: (replacement as NSString).length)
     }
 
     /// A block's text replaced as one undoable edit (a table or an embed changed
@@ -1183,6 +1189,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         set { setSelectedRange(newValue) }
     }
     var textOrigin: CGPoint { textContainerOrigin }
+    /// The top of what is on screen, in the view's coordinates.
+    var visibleTop: CGFloat { visibleRect.minY }
+    func scrollTop(to y: CGFloat) {
+        guard abs(y - visibleRect.minY) > 0.5 else { return }
+        scroll(NSPoint(x: visibleRect.minX, y: max(0, y)))
+    }
     var columnWidth: CGFloat { textContainer?.size.width ?? bounds.width }
     var isEditingText: Bool { window?.firstResponder === self }
     var hasComposition: Bool { hasMarkedText() }

@@ -23,6 +23,22 @@ import BitKit
         #expect(a.clipY == 0)
     }
 
+    /// A change from elsewhere above what is being read leaves it where it is on screen (A2-11).
+    @Test func mergeAboveKeepsTheReadingPosition() {
+        let a = AppLikeEditor()
+        a.text.load(Self.long); a.turn(); a.turn(0.6)
+        let needle = "Paragraph 150 "
+        func y() -> CGFloat { a.text.rect(for: NSRange(location: (a.text.string as NSString).range(of: needle).location, length: 0))!.minY - a.clipY }
+        a.scrollTo(a.text.rect(for: NSRange(location: (a.text.string as NSString).range(of: needle).location, length: 0))!.minY - 100); a.turn()
+        let before = y()
+        let lines = "A line from another device, long enough to wrap onto a second line in this column of text.\n\n"
+        a.text.applyExternalText(a.text.string.replacingOccurrences(of: "Paragraph 3 ", with: lines + lines + "Paragraph 3 "))
+        a.turn()
+        #expect(abs(y() - before) < 1)
+        a.turn(0.6)
+        #expect(abs(y() - before) < 1)
+    }
+
     /// Embed heights are by block number: a new page's embed doesn't start at the height the
     /// last page's embed at that number had (C-20).
     @Test func embedHeightsDontCarryOver() {

@@ -48,6 +48,8 @@ public final class BitTextView: UITextView {
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
+    /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
+    var heldAnchor: HeldAnchor?
     private let proxy = DelegateProxy()
     let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
@@ -151,6 +153,7 @@ public final class BitTextView: UITextView {
             linesMayHaveMoved = false
             placeOverlays()
         }
+        holdReadingAnchor()
     }
 
     /// Set by what can move lines; the next layout pass places the views over the text.
@@ -303,12 +306,15 @@ public final class BitTextView: UITextView {
         let sel = Self.shiftedSelection(selectedRange, afterReplacing: NSRange(location: range.lowerBound, length: range.count),
                                         withLength: (replacement as NSString).length)
         let offset = contentOffset
+        let anchor = readingAnchor()
         isApplying = true
         replace(r, withText: replacement)
         isApplying = false
         selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
         setContentOffset(offset, animated: false)
         textDidChange()
+        // What is being read stays where it is on screen (a change above it moved it).
+        restore(anchor, afterReplacing: NSRange(location: range.lowerBound, length: range.count), withLength: (replacement as NSString).length)
     }
 
     func textDidChange() {
@@ -378,6 +384,13 @@ public final class BitTextView: UITextView {
     }
     var textOrigin: CGPoint { CGPoint(x: textContainerInset.left, y: textContainerInset.top) }
     var columnWidth: CGFloat { bounds.width - textContainerInset.left - textContainerInset.right }
+    /// The top of what is on screen (under the bars), in the view's coordinates.
+    var visibleTop: CGFloat { bounds.minY + adjustedContentInset.top }
+    func scrollTop(to y: CGFloat) {
+        let maxY = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+        let target = min(max(y - adjustedContentInset.top, -adjustedContentInset.top), maxY)
+        if abs(target - contentOffset.y) > 0.5 { setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false) }
+    }
     var isEditingText: Bool { isFirstResponder }
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }

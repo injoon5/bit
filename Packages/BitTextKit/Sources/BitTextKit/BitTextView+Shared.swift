@@ -355,6 +355,56 @@ extension BitTextView {
         #endif
     }
 
+    // MARK: - Reading position across a change from elsewhere
+
+    /// The line at the top of what is on screen: its offset, and how far its top is from the top edge.
+    struct ReadingAnchor {
+        var offset: Int
+        var dy: CGFloat
+    }
+
+    func readingAnchor() -> ReadingAnchor? {
+        guard let tlm = textLayoutManager, engine.storage.length > 0 else { return nil }
+        let origin = textOrigin
+        let top = visibleTop
+        guard let fragment = tlm.textLayoutFragment(for: CGPoint(x: 0, y: max(0, top - origin.y))) else { return nil }
+        return ReadingAnchor(offset: tlm.offset(from: tlm.documentRange.location, to: fragment.rangeInElement.location),
+                             dy: fragment.layoutFragmentFrame.minY + origin.y - top)
+    }
+
+    /// A reading anchor being held after a change from elsewhere: until `until`, or until the
+    /// person scrolls (the top is no longer where it was last put).
+    struct HeldAnchor {
+        var anchor: ReadingAnchor
+        var until: CFTimeInterval
+        var top: CGFloat
+    }
+
+    /// After `range` was replaced by `length` characters: if the change was all above the anchor
+    /// line, that line is held where it was on screen (A2-11). TextKit moves the lines below an
+    /// edit only as it lays them out again, over this pass and the next (and an estimate may be
+    /// corrected after), so the anchor is put back now and after each layout pass for a moment.
+    func restore(_ anchor: ReadingAnchor?, afterReplacing range: NSRange, withLength length: Int) {
+        guard var anchor, NSMaxRange(range) <= anchor.offset else { return }
+        anchor.offset += length - range.length
+        heldAnchor = HeldAnchor(anchor: anchor, until: CACurrentMediaTime() + 2, top: visibleTop)
+        holdReadingAnchor()
+    }
+
+    /// Puts the held anchor line back where it was on screen (end of a layout pass).
+    func holdReadingAnchor() {
+        guard let held = heldAnchor else { return }
+        guard CACurrentMediaTime() < held.until, abs(visibleTop - held.top) < 0.5,
+              let tlm = textLayoutManager, let cm = tlm.textContentManager, held.anchor.offset < engine.storage.length,
+              let location = cm.location(cm.documentRange.location, offsetBy: held.anchor.offset),
+              let fragment = tlm.textLayoutFragment(for: location) else {
+            heldAnchor = nil
+            return
+        }
+        scrollTop(to: fragment.layoutFragmentFrame.minY + textOrigin.y - held.anchor.dy)
+        heldAnchor?.top = visibleTop
+    }
+
     // MARK: - Layout stays exact
 
     /// Lines were restyled. What is in the viewport is laid out again by the viewport's own

@@ -634,7 +634,12 @@ final class CollectionViewController: UICollectionViewController {
                         onAdd: { [weak self] in self?.newRow(in: group) })
             return v
         }
-        let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: TableHeaderRow.id, for: ip) as! TableHeaderRow
+        // The table layout's column header: the only other kind these layouts emit (registered in viewDidLoad).
+        let view = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: TableHeaderRow.id, for: ip)
+        guard kind == TableGridLayout.header, let v = view as? TableHeaderRow else {
+            assertionFailure("supplementary kind \(kind) has no view")
+            return view
+        }
         // Opaque: pinned under the tabs, the rows scroll under it.
         v.backgroundColor = .systemBackground
         v.configure(columns: columns, widths: tableLayout.widths, sort: current.sort,

@@ -30,8 +30,8 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let rules = RulesView()
     private var configuring = false
     private var resizeWrite: DispatchWorkItem?
-    private let addRow = HoverButton(symbol: "plus", title: "New Row", help: "New Row")
-    private let addColumn = HoverButton(symbol: "plus", help: "Add Column")
+    let addRow = HoverButton(symbol: "plus", title: "New Row", help: "New Row")
+    let addColumn = HoverButton(symbol: "plus", help: "Add Column")
     private var headerEditor: NSTextField?
     private var cursorTracker: OverlayCursorTracker?
 
@@ -183,6 +183,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let colSize = addColumn.fittingSize
         addColumn.frame = CGRect(x: min(bounds.width, rules.contentWidth) + 4, y: m + (tableHeight - colSize.height) / 2,
                                  width: colSize.width, height: colSize.height)
+        updateHoverArea()
     }
 
     /// The cell being edited (view-based tables don't keep `editedRow`).
@@ -457,21 +458,50 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     // MARK: - Hover
 
+    /// The + buttons sit partly outside the table's frame (below the bottom rule, right of the
+    /// last column), so the hover area can't be the table's own: `.inVisibleRect` makes it the
+    /// table's bounds and the buttons faded on the way to them (B-09). It lives on the text
+    /// view instead, around the table and both buttons, in the text view's coordinates.
     private var tracking: NSTrackingArea?
+    private weak var trackingHost: NSView?
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds.insetBy(dx: -28, dy: -8), options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
+    /// The table, a little room around it, and its buttons, in the superview's coordinates.
+    var hoverRect: CGRect {
+        var r = frame.insetBy(dx: -28, dy: -8)
+        for b in [addRow, addColumn] { r = r.union(convert(b.frame, to: superview)) }
+        return r
+    }
+
+    private func updateHoverArea() {
+        if let tracking { trackingHost?.removeTrackingArea(tracking) }
+        tracking = nil
+        guard let host = superview else { return }
+        let area = NSTrackingArea(rect: hoverRect, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        host.addTrackingArea(area)
         tracking = area
+        trackingHost = host
+    }
+
+    var hoverArea: NSTrackingArea? { tracking }
+
+    override var frame: NSRect { didSet { if frame != oldValue { updateHoverArea() } } }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        // The area doesn't keep its owner: it goes with the table.
+        if let tracking { trackingHost?.removeTrackingArea(tracking) }
+        tracking = nil
+        super.viewWillMove(toSuperview: newSuperview)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        updateHoverArea()
     }
 
     override func mouseEntered(with event: NSEvent) { setHover(true) }
     override func mouseExited(with event: NSEvent) { setHover(false) }
 
-    private func setHover(_ on: Bool) {
+    func setHover(_ on: Bool) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
             for b in [addRow, addColumn] {

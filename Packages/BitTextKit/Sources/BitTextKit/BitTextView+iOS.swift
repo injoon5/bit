@@ -175,6 +175,7 @@ public final class BitTextView: UITextView {
         isLoading = true
         overlaysSettled = false
         closeCompletion()
+        embedHeights = [:]
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
         lastCaret = 0

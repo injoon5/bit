@@ -291,13 +291,24 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     // MARK: - Text
 
-    /// Replaces the whole text (opening a page). Clears undo.
+    /// Replaces the whole text (opening a page) and goes to the top. Clears undo. The Mac shows
+    /// every page of a window in this one view: nothing kept for the last page carries over.
     public func load(_ text: String) {
         isLoading = true
         closeCompletion()
+        clearWebLinkHover()
+        embedHeights = [:]
+        pendingRedraws.removeAllObjects()
         engine.load(text)
         setSelectedRange(NSRange(location: 0, length: 0))
         undoManager?.removeAllActions()
+        // From a scrolled page, the caret's scroll-to-visible left the new one 12 pt down. Only
+        // when the page is what scrolls (not a day in the Journal's list).
+        if let scroll = enclosingScrollView, scroll.documentView === self || scroll.documentView === superview {
+            let clip = scroll.contentView
+            clip.scroll(to: .zero)
+            scroll.reflectScrolledClipView(clip)
+        }
         isLoading = false
     }
 

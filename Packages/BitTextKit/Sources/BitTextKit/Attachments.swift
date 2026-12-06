@@ -35,6 +35,19 @@ public enum Attachments {
     /// Set by the app: a decoded image no larger than `maxPixel` on its long side. Off the main thread.
     nonisolated(unsafe) public static var load: (@Sendable (String, CGFloat) -> CGImage?)?
 
+    /// Set by the app: the attachment as a file under its own name, with an extension, to drag
+    /// it out of the page (to Finder, Files, another app). Nil: not on this device.
+    nonisolated(unsafe) public static var file: (@Sendable (String) -> URL?)?
+
+    /// What a drag of the attachment out of the page carries: its file (its data, its type
+    /// from the extension, its name). Nil when the app can't give the file.
+    nonisolated static func itemProvider(_ src: String) -> NSItemProvider? {
+        guard let url = file?(src), let provider = NSItemProvider(contentsOf: url) else { return nil }
+        // The name a drop gives the file; the extension follows from the type.
+        provider.suggestedName = url.deletingPathExtension().lastPathComponent
+        return provider
+    }
+
     public static let didLoad = Notification.Name("bit.attachmentDidLoad")
 
     nonisolated struct Key: Hashable, Sendable { let src: String; let maxPixel: CGFloat }

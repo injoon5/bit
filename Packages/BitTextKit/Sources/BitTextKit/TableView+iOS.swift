@@ -107,9 +107,9 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         let p = g.location(in: content)
-        let h = theme.tableRowHeight
-        let displayRow = Int(floor(p.y / h)) - 1
-        guard p.y >= 0 else { return }
+        // Rows are drawn 32 pt tall but take taps over 44 pt (the first and last reach past the rules).
+        guard let row = EditorMetrics.tableTapRow(y: p.y, rowHeight: theme.tableRowHeight, rows: table.rows.count + 1) else { return }
+        let displayRow = row - 1
         if displayRow < 0 {
             // The header row: structure lives in the sheet. The cell commits
             // first and the keyboard goes; the sheet comes up on the next turn.

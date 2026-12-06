@@ -354,7 +354,8 @@ private final class CardView: NSView {
         CATransaction.setDisableActions(true)
         let local = CGRect(origin: .zero, size: tileFrame.size)
         glow.frame = tileFrame
-        // Drawn in from the sides: the gallery clips at its own edges, and the first and last card of a row stand on them.
+        // Drawn in from the sides, so the shadow reads as under the card, not beside it. (The
+        // gallery's scroll view reaches `GalleryScrollView.bleed` past the cards, so it no longer cuts it.)
         glow.shadowPath = CGPath(roundedRect: local.insetBy(dx: 6, dy: 2), cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
         tilt.bounds = local
         tilt.position = CGPoint(x: tileFrame.midX, y: tileFrame.midY)
@@ -425,10 +426,9 @@ private final class CardView: NSView {
         var transform = CATransform3DIdentity
         if !reduce {
             transform.m34 = -1 / 700
-            // A small lean. The gallery clips at its edges and a card there must not be cut: with
-            // this perspective the corner nearest the eye draws 1.2 % larger at the full lean, so
-            // the tile is drawn that much smaller and stays inside its own frame, too little to
-            // read as shrinking. The lift is the shadow's.
+            // A small lean that keeps the card inside its own frame: with this perspective the
+            // corner nearest the eye draws 1.2 % larger at the full lean, so the tile is drawn
+            // that much smaller, too little to read as shrinking. The lift is the shadow's.
             let lean = CGFloat.pi / 180 * 3
             transform = CATransform3DRotate(transform, -y * lean, 1, 0, 0)
             transform = CATransform3DRotate(transform, x * lean, 0, 1, 0)

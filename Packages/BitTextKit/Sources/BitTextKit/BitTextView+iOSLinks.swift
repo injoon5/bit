@@ -29,16 +29,20 @@ extension BitTextView {
         guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }
         let offset = self.offset(from: beginningOfDocument, to: pos)
         let doc = engine.document
-        let line = doc.lines[doc.lineIndex(containing: offset)]
-        // Checkbox: the drawn box sits over the hidden `- [ ] ` slot.
-        if case .task = line.style.block,
-           let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
-           let r = textRange((line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)) {
-            if EditorMetrics.taskTapRect(slot: firstRect(for: r), size: engine.theme.bodySize).contains(point), engine.storage.length > line.start + marker.range.lowerBound,
-               engine.storage.attribute(.bitDecoration, at: line.start + marker.range.lowerBound, effectiveRange: nil) != nil {
-                return .task(line: doc.lineIndex(containing: offset))
-            }
+        // Checkbox: the drawn box sits over the hidden `- [ ] ` slot. Its 44 pt target reaches
+        // into the lines next to it, so the tap's own line and both neighbours are asked.
+        let index = doc.lineIndex(containing: offset)
+        var boxes: [(line: Int, rect: CGRect)] = []
+        for i in max(0, index - 1)...min(doc.lines.count - 1, index + 1) {
+            let line = doc.lines[i]
+            guard case .task = line.style.block,
+                  let marker = line.style.markers.first(where: { if case .task = $0.kind { return true }; return false }),
+                  engine.storage.length > line.start + marker.range.lowerBound,
+                  engine.storage.attribute(.bitDecoration, at: line.start + marker.range.lowerBound, effectiveRange: nil) != nil,
+                  let r = textRange((line.start + marker.range.lowerBound)..<(line.start + marker.range.upperBound)) else { continue }
+            boxes.append((i, EditorMetrics.taskTapRect(slot: firstRect(for: r), size: engine.theme.bodySize)))
         }
+        if let k = EditorMetrics.nearestTap(boxes.map(\.rect), at: point) { return .task(line: boxes[k].line) }
         // A link, a date or a tag: anywhere on its text, the full height of its lines. Not one
         // whose source shows (the caret is on it): a tap in it moves the caret, to edit it.
         // (A checkbox counts where it's drawn, above, not by its characters.)

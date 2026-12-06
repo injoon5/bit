@@ -10,8 +10,9 @@ import BitKit
 /// table's lines (undoable with the page's ⌘Z):
 /// - click a cell to edit it (raw markdown while editing); Tab / ⇧Tab and
 ///   Return move between cells; Tab past the last cell adds a row;
-/// - double-click a header to rename the column;
-/// - click a header to sort (`sort=` in the `{: }` line; rows keep their order in the text);
+/// - double-click a header to rename the column; a click on a header does nothing else, so
+///   the rename's first click never sorts (B-10);
+/// - the context menu's Sort sorts (`sort=` in the `{: }` line; rows keep their order in the text);
 /// - drag a column edge to resize (`widths=`);
 /// - the context menu inserts and deletes rows and columns, aligns, sorts,
 ///   or deletes the table; the text never shows the pipes (your call);
@@ -30,8 +31,8 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let rules = RulesView()
     private var configuring = false
     private var resizeWrite: DispatchWorkItem?
-    private let addRow = HoverButton(symbol: "plus", title: "New Row", help: "New Row")
-    private let addColumn = HoverButton(symbol: "plus", help: "Add Column")
+    let addRow = HoverButton(symbol: "plus", title: "New Row", help: "New Row")
+    let addColumn = HoverButton(symbol: "plus", help: "Add Column")
     private var headerEditor: NSTextField?
     private var cursorTracker: OverlayCursorTracker?
 
@@ -125,7 +126,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             for i in 0..<table.columnCount {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("\(i)"))
                 column.headerCell = QuietHeaderCell()
-                column.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true)
                 column.minWidth = (theme.bodySize * 3).rounded()
                 column.maxWidth = 2000
                 tableView.addTableColumn(column)
@@ -136,7 +136,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             column.headerCell.alignment = table.align[i] == .center ? .center : table.align[i] == .right ? .right : .natural
             column.headerToolTip = table.header[i]
         }
-        tableView.sortDescriptors = table.sort.map { [NSSortDescriptor(key: "\($0.column)", ascending: !$0.descending)] } ?? []
         (tableView.headerView as? QuietHeaderView)?.sort = table.sort
         layoutColumns()
         tableView.reloadData()
@@ -183,6 +182,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let colSize = addColumn.fittingSize
         addColumn.frame = CGRect(x: min(bounds.width, rules.contentWidth) + 4, y: m + (tableHeight - colSize.height) / 2,
                                  width: colSize.width, height: colSize.height)
+        updateHoverArea()
     }
 
     /// The cell being edited (view-based tables don't keep `editedRow`).
@@ -217,13 +217,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         cell.padding = padding
         cell.field.font = BitFonts.font(theme.font, size: theme.tableFontSize)
         return cell
-    }
-
-    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard !configuring, let d = tableView.sortDescriptors.first, let c = Int(d.key ?? "") else { return }
-        var t = table
-        t.sort = PipeTable.Sort(column: c, descending: !d.ascending)
-        commit(t)
     }
 
     @objc private func columnResized(_ note: Notification) {
@@ -457,21 +450,50 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     // MARK: - Hover
 
+    /// The + buttons sit partly outside the table's frame (below the bottom rule, right of the
+    /// last column), so the hover area can't be the table's own: `.inVisibleRect` makes it the
+    /// table's bounds and the buttons faded on the way to them (B-09). It lives on the text
+    /// view instead, around the table and both buttons, in the text view's coordinates.
     private var tracking: NSTrackingArea?
+    private weak var trackingHost: NSView?
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds.insetBy(dx: -28, dy: -8), options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
+    /// The table, a little room around it, and its buttons, in the superview's coordinates.
+    var hoverRect: CGRect {
+        var r = frame.insetBy(dx: -28, dy: -8)
+        for b in [addRow, addColumn] { r = r.union(convert(b.frame, to: superview)) }
+        return r
+    }
+
+    private func updateHoverArea() {
+        if let tracking { trackingHost?.removeTrackingArea(tracking) }
+        tracking = nil
+        guard let host = superview else { return }
+        let area = NSTrackingArea(rect: hoverRect, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        host.addTrackingArea(area)
         tracking = area
+        trackingHost = host
+    }
+
+    var hoverArea: NSTrackingArea? { tracking }
+
+    override var frame: NSRect { didSet { if frame != oldValue { updateHoverArea() } } }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        // The area doesn't keep its owner: it goes with the table.
+        if let tracking { trackingHost?.removeTrackingArea(tracking) }
+        tracking = nil
+        super.viewWillMove(toSuperview: newSuperview)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        updateHoverArea()
     }
 
     override func mouseEntered(with event: NSEvent) { setHover(true) }
     override func mouseExited(with event: NSEvent) { setHover(false) }
 
-    private func setHover(_ on: Bool) {
+    func setHover(_ on: Bool) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.15
             for b in [addRow, addColumn] {
@@ -543,6 +565,14 @@ private final class CellView: NSTableCellView {
         super.layout()
         let h = field.intrinsicContentSize.height
         field.frame = CGRect(x: padding, y: ((bounds.height - h) / 2).rounded(), width: bounds.width - 2 * padding, height: h)
+    }
+
+    /// The field is inset and only as tall as its text: a click in the rest of the drawn cell
+    /// edits it too, the caret at the end (B-12).
+    override func mouseDown(with event: NSEvent) {
+        guard field.isEditable, window?.makeFirstResponder(field) == true else { return super.mouseDown(with: event) }
+        let end = (field.currentEditor()?.string as NSString?)?.length ?? 0
+        field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
     }
 }
 #endif

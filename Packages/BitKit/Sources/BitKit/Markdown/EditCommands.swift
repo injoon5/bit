@@ -237,34 +237,203 @@ public enum EditCommands {
 
     // MARK: - ⌘B / ⌘I / ⌘K
 
-    /// Wraps the selection in `marker` (`**`, `*`), or unwraps it if it is
-    /// already wrapped. An empty selection inserts a pair with the caret inside.
-    public static func wrap(text: NSString, selection: Range<Int>, marker: String) -> TextEdit {
-        let m = (marker as NSString).length
-        let sel = NSRange(location: selection.lowerBound, length: selection.count)
-        if sel.location >= m, NSMaxRange(sel) + m <= text.length,
-           text.substring(with: NSRange(location: sel.location - m, length: m)) == marker,
-           text.substring(with: NSRange(location: NSMaxRange(sel), length: m)) == marker,
-           // `*` inside `**`: don't unwrap half of a bold marker.
-           !(m == 1 && sel.location >= 2 && text.substring(with: NSRange(location: sel.location - 2, length: 1)) == marker
-             && (NSMaxRange(sel) + 1 >= text.length || text.substring(with: NSRange(location: NSMaxRange(sel) + 1, length: 1)) != marker)) {
-            let inner = text.substring(with: sel)
-            let start = sel.location - m
-            return TextEdit(range: start..<(NSMaxRange(sel) + m), replacement: inner,
-                            selection: start..<(start + sel.length))
-        }
-        let inner = text.substring(with: sel)
-        // Keep surrounding spaces outside the markers (`** bold**` doesn't parse).
-        let lead = inner.prefix { $0 == " " }
-        let trail = inner.reversed().prefix { $0 == " " }
-        let core = inner.trimmingCharacters(in: .whitespaces)
-        if core.isEmpty {
-            let caret = selection.lowerBound + m
+    /// Bold (`**`), italic (`*`) or code (`` ` ``) on the selection, worked out from the parsed
+    /// spans. When every selected character already has the style it comes off, else it goes on;
+    /// spans are merged or split so the markers always pair up. A selection that covers a span's
+    /// markers counts as inside it; one that cuts a link, a date, math or another span grows to
+    /// take all of it. Each selected line is wrapped on its own, after its block marker (table
+    /// rows per cell). A caret in a word wraps the word, a caret in a span unwraps the span,
+    /// any other caret gets an empty pair to type into.
+    public static func wrap(text: NSString, document doc: MarkdownDocument, selection: Range<Int>, marker: String) -> TextEdit {
+        let pair = { () -> TextEdit in
+            // An empty pair with the caret inside (a selection of spaces stays inside it).
+            let inner = text.substring(with: NSRange(location: selection.lowerBound, length: selection.count))
+            let caret = selection.lowerBound + (marker as NSString).length
             return TextEdit(range: selection, replacement: marker + inner + marker, selection: caret..<caret)
         }
-        let replacement = String(lead) + marker + core + marker + String(trail)
-        let start = selection.lowerBound + (String(lead) as NSString).length + m
-        return TextEdit(range: selection, replacement: replacement, selection: start..<(start + (core as NSString).length))
+        guard !doc.lines.isEmpty else { return pair() }
+        let indices = doc.lineIndices(touching: selection)
+        var lines = indices.map { WrapLine(doc.lines[$0], text: text, marker: marker) }
+        var caret: (line: Int, at: Int)? = nil
+        if selection.isEmpty {
+            // A caret: the span it is in, else the word it is in, else an empty pair.
+            let w = lines[0], rel = selection.lowerBound - w.line.start
+            if let span = w.spans.first(where: { $0.open.lowerBound < rel && rel < $0.close.upperBound }) {
+                lines[0].select(span.open.lowerBound..<span.close.upperBound)
+            } else if rel > w.line.style.contentStart, rel < w.units.count,
+                      LineParser.isAlnum(w.units[rel - 1]), LineParser.isAlnum(w.units[rel]) {
+                var a = rel, b = rel
+                while a > w.line.style.contentStart, LineParser.isAlnum(w.units[a - 1]) { a -= 1 }
+                while b < w.units.count, LineParser.isAlnum(w.units[b]) { b += 1 }
+                lines[0].select(a..<b)
+            } else {
+                return pair()
+            }
+            caret = (0, rel)
+        } else {
+            for k in lines.indices {
+                let s = lines[k].line.start
+                lines[k].select(max(selection.lowerBound - s, 0)..<min(selection.upperBound - s, lines[k].units.count))
+            }
+        }
+        let chosen = lines.flatMap { w in w.kept.indices.filter { w.selected[$0] && !w.isBlank($0) }.map { w.styled[$0] } }
+        guard !chosen.isEmpty else {
+            // Only spaces (or only markers) selected: a span the selection touches comes off, else a pair.
+            let rel = selection.lowerBound - lines[0].line.start
+            if let span = lines[0].spans.first(where: { $0.open.lowerBound <= rel && rel < $0.close.upperBound }) {
+                lines[0].select(span.open.lowerBound..<span.close.upperBound)
+                caret = (0, rel)
+                return wrapEdit(lines, text: text, on: false, caret: caret, marker: marker)
+            }
+            return pair()
+        }
+        return wrapEdit(lines, text: text, on: !chosen.allSatisfy { $0 }, caret: caret, marker: marker)
+    }
+
+    /// Writes the lines back with the selected characters styled (`on`) or not, as one edit.
+    private static func wrapEdit(_ lines: [WrapLine], text: NSString, on: Bool, caret: (line: Int, at: Int)?, marker: String) -> TextEdit {
+        let first = lines[0].line.start, last = lines[lines.count - 1].line.end
+        var out: [UInt16] = []
+        var selLo: Int? = nil, selHi = 0, caretAt = first
+        for (k, w) in lines.enumerated() {
+            if k > 0 { out.append(0x0A) }
+            let base = first + out.count
+            let (units, position) = w.rewritten(on: on, marker: marker)
+            out += units
+            for i in w.kept.indices where w.selected[i] && !w.isBlank(i) {
+                if selLo == nil { selLo = base + position[i] }
+                selHi = base + position[i] + 1
+            }
+            if let caret, caret.line == k {
+                // The caret stays before the character it was before.
+                let i = w.kept.firstIndex { $0 >= caret.at }
+                caretAt = base + (i.map { position[$0] } ?? units.count)
+            }
+        }
+        // Replace only what changed, so undo and attributes keep the rest.
+        let old = text.utf16Units(in: first..<last)
+        var p = 0
+        while p < old.count, p < out.count, old[p] == out[p] { p += 1 }
+        while p > 0, UTF16.isLeadSurrogate(old[p - 1]) { p -= 1 }
+        var s = 0
+        while s < old.count - p, s < out.count - p, old[old.count - 1 - s] == out[out.count - 1 - s] { s += 1 }
+        while s > 0, UTF16.isTrailSurrogate(old[old.count - s]) { s -= 1 }
+        let replacement = String(decoding: out[p..<(out.count - s)], as: UTF16.self)
+        let selection = caret != nil ? caretAt..<caretAt : (selLo ?? first)..<max(selHi, selLo ?? first)
+        return TextEdit(range: (first + p)..<(last - s), replacement: replacement, selection: selection)
+    }
+
+    /// One line for `wrap`: its characters with the target spans' markers taken out, which of
+    /// them carry the style, and which are selected.
+    private struct WrapLine {
+        typealias Span = (open: Range<Int>, close: Range<Int>)
+        let line: MarkdownDocument.Line
+        let units: [UInt16]
+        /// The spans of the style being toggled (`**`/`__`, `*`/`_` or backticks).
+        let spans: [Span]
+        /// Every other inline span, and the part a selection may sit in without taking all of
+        /// it (`nil`: none, the span is one piece). A selection never cuts one.
+        let others: [(span: Range<Int>, content: Range<Int>?)]
+        /// Line offsets of the characters left once the spans' markers are out.
+        let kept: [Int]
+        var styled: [Bool]
+        var selected: [Bool]
+        /// Characters that never take the style: the block marker, a table row's pipes, code.
+        let fixed: [Bool]
+
+        init(_ line: MarkdownDocument.Line, text: NSString, marker: String) {
+            self.line = line
+            let units = text.utf16Units(in: line.start..<line.end)
+            self.units = units
+            let chars: Set<UInt16> = marker == "`" ? [A.backtick] : [A.star, A.underscore]
+            func isTarget(_ r: Range<Int>) -> Bool {
+                guard r.lowerBound < units.count, chars.contains(units[r.lowerBound]),
+                      r.allSatisfy({ units[$0] == units[r.lowerBound] }) else { return false }
+                return marker == "`" || r.count == (marker as NSString).length
+            }
+            let inline = line.style.markers.filter { $0.kind == .inline }
+            var spans: [Span] = []
+            var others: [(span: Range<Int>, content: Range<Int>?)] = []
+            for (k, m) in inline.enumerated() {
+                guard let span = m.revealRange, m.range.lowerBound == span.lowerBound else { continue }
+                let close = inline[(k + 1)...].first { $0.revealRange == span && $0.range.upperBound == span.upperBound }
+                if let close, isTarget(m.range), isTarget(close.range) { spans.append((m.range, close.range)); continue }
+                // Code, math, a page link or a date is one piece; emphasis, highlight and a web
+                // link's text can take a style inside.
+                let atomic = [A.backtick, A.dollar, A.bang, A.at].contains(units[m.range.lowerBound]) || m.range.count == 2 && units[m.range.lowerBound] == A.lbracket
+                others.append((span, atomic ? nil : close.map { m.range.upperBound..<$0.range.lowerBound }))
+            }
+            self.spans = spans
+            self.others = others
+            var isMarker = [Bool](repeating: false, count: units.count)
+            var inSpan = [Bool](repeating: false, count: units.count)
+            for s in spans {
+                for i in s.open where i < units.count { isMarker[i] = true }
+                for i in s.close where i < units.count { isMarker[i] = true }
+                for i in s.open.upperBound..<s.close.lowerBound where i < units.count { inSpan[i] = true }
+            }
+            let prose = line.style.block.isProse
+            let isRow = line.style.block == .tableRow
+            kept = units.indices.filter { !isMarker[$0] }
+            styled = kept.map { inSpan[$0] }
+            selected = kept.map { _ in false }
+            fixed = kept.map { i in !prose || i < line.style.contentStart || (isRow && units[i] == A.pipe) }
+        }
+
+        func isBlank(_ k: Int) -> Bool { fixed[k] || LineParser.isWhitespace(units[kept[k]]) }
+
+        /// Selects `range` (line offsets), grown so it never cuts another span.
+        mutating func select(_ range: Range<Int>) {
+            var r = range
+            guard !r.isEmpty else { return }
+            var grew = true
+            while grew {
+                grew = false
+                for o in others where o.span.overlaps(r) && !(o.span.lowerBound >= r.lowerBound && o.span.upperBound <= r.upperBound) {
+                    if let c = o.content, r.lowerBound >= c.lowerBound, r.upperBound <= c.upperBound { continue }
+                    r = min(r.lowerBound, o.span.lowerBound)..<max(r.upperBound, o.span.upperBound)
+                    grew = true
+                }
+            }
+            for k in kept.indices where r.contains(kept[k]) { selected[k] = true }
+        }
+
+        /// The line with the selected characters styled or not, and where each kept character went.
+        func rewritten(on: Bool, marker: String) -> (units: [UInt16], position: [Int]) {
+            var styled = self.styled
+            for k in kept.indices where selected[k] { styled[k] = on && !fixed[k] }
+            for k in kept.indices where fixed[k] { styled[k] = false }
+            // Markers already written for an unchanged span stay as they were (`__`).
+            var original: [Range<Int>: ([UInt16], [UInt16])] = [:]
+            for s in spans {
+                if let a = kept.firstIndex(where: { $0 >= s.open.upperBound }), let b = kept.lastIndex(where: { $0 < s.close.lowerBound }), a <= b {
+                    original[a..<(b + 1)] = (Array(units[s.open]), Array(units[s.close]))
+                }
+            }
+            let mark = Array(marker.utf16)
+            var out: [UInt16] = [], position = [Int](repeating: 0, count: kept.count)
+            func put(_ k: Int) { position[k] = out.count; out.append(units[kept[k]]) }
+            var k = 0
+            while k < kept.count {
+                guard styled[k] else { put(k); k += 1; continue }
+                var e = k
+                while e < kept.count, styled[e] { e += 1 }
+                // Spaces at a styled stretch's ends stay outside its markers (`** bold**` doesn't parse).
+                var a = k, b = e
+                while a < b, LineParser.isWhitespace(units[kept[a]]) { a += 1 }
+                while b > a, LineParser.isWhitespace(units[kept[b - 1]]) { b -= 1 }
+                for i in k..<a { put(i) }
+                if a < b {
+                    let (open, close) = original[a..<b] ?? (mark, mark)
+                    out += open
+                    for i in a..<b { put(i) }
+                    out += close
+                }
+                for i in b..<e { put(i) }
+                k = e
+            }
+            return (out, position)
+        }
     }
 
     /// ⌘K: start a page link. The selection becomes the completion query.

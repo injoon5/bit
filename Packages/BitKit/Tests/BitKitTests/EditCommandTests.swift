@@ -75,4 +75,60 @@ import Testing
         let cap = try #require(EditCommands.addCaption(text: text, document: doc, line: 1))
         #expect(cap.isNoOp && text.substring(with: NSRange(location: cap.selection.lowerBound, length: cap.selection.count)) == "cap")
     }
+
+    /// ⌘B / ⌘I / code work from the parsed spans: a selection inside or equal to a span (its
+    /// markers included) toggles it off, a partial overlap merges or splits, each selected line
+    /// wraps its own content after its block marker, and a caret in a word wraps the word.
+    /// `«…»` is the selection and `‸` the caret, before and after.
+    @Test func wrapToggles() {
+        func marked(_ s: String) -> (text: String, selection: Range<Int>) {
+            var out = "", lo = 0, hi = 0
+            for ch in s {
+                switch ch {
+                case "«": lo = out.utf16.count
+                case "»": hi = out.utf16.count
+                case "‸": lo = out.utf16.count; hi = lo
+                default: out.append(ch)
+                }
+            }
+            return (out, lo..<hi)
+        }
+        func show(_ text: String, _ selection: Range<Int>) -> String {
+            let u = Array(text.utf16)
+            let a = String(decoding: u[..<selection.lowerBound], as: UTF16.self)
+            let b = String(decoding: u[selection], as: UTF16.self)
+            let c = String(decoding: u[selection.upperBound...], as: UTF16.self)
+            return selection.isEmpty ? a + "‸" + c : a + "«" + b + "»" + c
+        }
+        let cases: [(marker: String, before: String, after: String)] = [
+            ("**", "# T\na **«bold»** z", "# T\na «bold» z"),                 // inside the markers
+            ("**", "# T\na «**bold**» z", "# T\na «bold» z"),                 // the markers included
+            ("**", "# T\n«a **bo»ld** z", "# T\n**«a bo»ld** z"),             // partial overlap merges
+            ("**", "# T\na **b«ol»d** z", "# T\na **b**«ol»**d** z"),         // part of a span splits it
+            ("**", "# T\n«one\ntwo»", "# T\n**«one**\n**two»**"),             // each line on its own
+            ("**", "# T\n«- one\n- two»", "# T\n- **«one**\n- **two»**"),     // after each block marker
+            ("**", "# T\n«**one**\n**two**»", "# T\n«one\ntwo»"),             // and back
+            ("**", "# T\n- [ ] «buy milk»", "# T\n- [ ] **«buy milk»**"),
+            ("**", "# T\nwo‸rd", "# T\n**wo‸rd**"),                           // a caret in a word
+            ("**", "# T\n한국‸어 단어", "# T\n**한국‸어** 단어"),
+            ("**", "# T\na **bo‸ld** z", "# T\na bo‸ld z"),                   // a caret in a span
+            ("**", "# T\nab ‸", "# T\nab **‸**"),                             // no word: a pair
+            ("**", "# T\n«ab »cd", "# T\n**«ab»** cd"),                       // spaces stay outside
+            ("**", "# T\na *«it»* z", "# T\na ***«it»*** z"),                 // bold on italic
+            ("*", "# T\na *«it»* z", "# T\na «it» z"),
+            ("*", "# T\na **«bold»** z", "# T\na ***«bold»*** z"),            // italic on bold, not half of it
+            ("`", "# T\na «`x`» b", "# T\na «x» b"),
+            ("**", "# T\na __«bold»__ z", "# T\na «bold» z"),                 // underscores too
+            ("**", "# T\nsee [[Pa«ge|p:1]] now»", "# T\nsee **«[[Page|p:1]] now»**"), // never half a link
+            ("**", "# T\n«| a | b |\n| - | - |\n| 1 | 2 |»",                  // table cells, not the pipes
+             "# T\n| **«a** | **b** |\n| - | - |\n| **1** | **2»** |"),
+        ]
+        for c in cases {
+            let (text, selection) = marked(c.before)
+            let ns = text as NSString
+            let edit = EditCommands.wrap(text: ns, document: MarkdownDocument(text: ns), selection: selection, marker: c.marker)
+            let result = show(apply(edit, to: ns), edit.selection)
+            #expect(result == c.after, "\(c.marker) on \(c.before.debugDescription)")
+        }
+    }
 }

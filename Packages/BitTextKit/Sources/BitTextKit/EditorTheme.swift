@@ -207,11 +207,33 @@ nonisolated public enum EditorMetrics {
     /// bracket (`- [ ]`), not the gap before the text, where a click places the caret.
     static let taskClickCharacters = 5
 
-    /// The iPhone's tap target around the checkbox, from the rect of the
-    /// marker's slot: the box at its start plus some slop, not the gap before
-    /// the text, where a tap places the caret.
+    /// The least tap target on the iPhone, a side of a square (HIG, Layout: 44x44 pt).
+    static let minTapSide: CGFloat = 44
+
+    /// The iPhone's tap target over the checkbox, from the rect of the marker's slot: a
+    /// `minTapSide` square centred on the drawn box, cut off where the text starts, where a tap
+    /// places the caret. It reaches into the lines above and below; `nearestTap` settles overlaps.
     static func taskTapRect(slot: CGRect, size: CGFloat) -> CGRect {
         let box = taskBox(x: slot.minX, centerY: slot.midY, size: size)
-        return CGRect(x: slot.minX - 6, y: slot.minY - 6, width: box.maxX - slot.minX + 10, height: slot.height + 12)
+        let x = box.midX - minTapSide / 2
+        return CGRect(x: x, y: box.midY - minTapSide / 2, width: max(0, min(minTapSide, slot.maxX - x)), height: minTapSide)
+    }
+
+    /// Of targets whose rects hold `point`, the one whose middle is nearest (the line nearer the
+    /// tap wins where two reach over each other). `nil`: none holds it.
+    static func nearestTap(_ rects: [CGRect], at point: CGPoint) -> Int? {
+        rects.indices.filter { rects[$0].contains(point) }
+            .min { abs(rects[$0].midY - point.y) < abs(rects[$1].midY - point.y) }
+    }
+
+    /// The display row (0: the header) a tap at `y` hits, `y` measured from the header's top.
+    /// Rows stay `rowHeight` tall as drawn, but each takes taps over `minTapSide`, centred on it,
+    /// as far as no other row is nearer: inside the table that is the row under the finger, and
+    /// the first and last rows reach out past the table's edge. `nil`: outside every row's reach.
+    static func tableTapRow(y: CGFloat, rowHeight: CGFloat, rows: Int) -> Int? {
+        guard rows > 0, rowHeight > 0 else { return nil }
+        let reach = max(0, (minTapSide - rowHeight) / 2)
+        guard y >= -reach, y < rowHeight * CGFloat(rows) + reach else { return nil }
+        return min(rows - 1, max(0, Int(floor(y / rowHeight))))
     }
 }

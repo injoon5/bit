@@ -565,16 +565,18 @@ extension BitTextView {
         let rules = engine.selectionRules
         let r = rules.normalize(proposed.location..<NSMaxRange(proposed), previous: old.location..<NSMaxRange(old),
                                 move: move, openSource: engine.sourceOpen)
-        engine.sourceOpen = r.isEmpty && rules.leaf(at: r.lowerBound) != nil
+        engine.sourceOpen = r.isEmpty && (rules.leaf(at: r.lowerBound) != nil || rules.isOnClosingFence(r.lowerBound))
         return NSRange(location: r.lowerBound, length: r.count)
     }
 
     /// After an edit. Typing that leaves the caret in a block's own source (the closing `$$`,
-    /// the third `-` of a rule) keeps it there as text; anything else settles by the rules.
+    /// the third `-` of a rule, a code block's closing fence) keeps it there as text; anything
+    /// else settles by the rules.
     func settleSelectionAfterEdit(typed: Bool) {
         guard !isLoading, !composing, !hasComposition else { return }
         let sel = textSelection
-        if typed, sel.length == 0, engine.selectionRules.leaf(at: sel.location) != nil {
+        let rules = engine.selectionRules
+        if typed, sel.length == 0, rules.leaf(at: sel.location) != nil || rules.isOnClosingFence(sel.location) {
             engine.sourceOpen = true
             return
         }
@@ -641,7 +643,7 @@ extension BitTextView {
             deleteUnit(unit, forward: false)
             return true
         }
-        if deleteAtUnitEdge(forward: false) { return true }
+        if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) { return true }
         guard let edit = EditCommands.deleteBackward(text: engine.storage.string as NSString, document: engine.document,
                                                      selection: selectionRange) else { return false }
         if !edit.isNoOp { apply(edit) }

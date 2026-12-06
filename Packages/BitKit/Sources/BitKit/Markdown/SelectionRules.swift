@@ -175,6 +175,54 @@ public struct SelectionRules: Sendable {
         return false
     }
 
+    /// Whether `offset` is on a code block's closing fence line: no caret stop, except while it is typed.
+    public func isOnClosingFence(_ offset: Int) -> Bool {
+        guard !document.lines.isEmpty, offset >= 0, offset <= length else { return false }
+        return isClosingFence(document.lineIndex(containing: offset))
+    }
+
+    /// What Backspace (or forward Delete) does at a code block's edge, where deleting would
+    /// join text to a fence.
+    public enum CodeEdge: Equatable, Sendable {
+        /// The caret moves there and nothing is deleted.
+        case move(Int)
+        /// The block's fences go and its lines become text.
+        case unwrap(CodeBlock)
+        /// Nothing happens.
+        case stay
+    }
+
+    /// The rule for a caret at `caret`; nil away from a code block's edges.
+    public func codeEdge(at caret: Int, forward: Bool) -> CodeEdge? {
+        guard !document.lines.isEmpty, caret >= 0, caret <= length else { return nil }
+        let lines = document.lines
+        let i = document.lineIndex(containing: caret)
+        let line = lines[i]
+        if forward {
+            guard caret == line.end, !isClosingFence(i) else { return nil }
+            if isOpeningFence(i) {
+                // The label's end: the first code line, never joined to the label.
+                return i + 1 < lines.count && !isClosingFence(i + 1) ? .move(lines[i + 1].start) : .stay
+            }
+            guard i + 1 < lines.count else { return nil }
+            if isClosingFence(i + 1) { return lines[i + 1].hasNewline ? .move(lines[i + 1].fullEnd) : .stay }
+            if isOpeningFence(i + 1) {
+                let inside = i + 2 < lines.count && !isClosingFence(i + 2)
+                return .move(inside ? lines[i + 2].start : lines[i + 1].start + fenceMarks(lines[i + 1]))
+            }
+            return nil
+        }
+        if isOpeningFence(i), caret == line.start + fenceMarks(line) {
+            // The label's start: an empty label unwraps, a label stays.
+            guard line.length == fenceMarks(line), let block = codeBlocks.first(where: { $0.open == i }) else { return .stay }
+            return .unwrap(block)
+        }
+        guard caret == line.start, i > 0, !isClosingFence(i) else { return nil }
+        if isClosingFence(i - 1) { return .move(max(0, lines[i - 1].start - 1)) }
+        if isOpeningFence(i - 1), let block = codeBlocks.first(where: { $0.open == i - 1 }) { return .unwrap(block) }
+        return nil
+    }
+
     private func isOpeningFence(_ index: Int) -> Bool {
         guard document.lines[index].style.block == .codeFence, leafOfLine[index] == nil else { return false }
         if case .fenced = document.lines[index].startState { return false }
@@ -227,6 +275,9 @@ public struct SelectionRules: Sendable {
         let p = min(max(0, proposed.lowerBound), length)..<min(max(0, proposed.upperBound), length)
         let prev = min(max(0, previous.lowerBound), length)..<min(max(0, previous.upperBound), length)
         let open = openSource && prev.isEmpty ? leaf(at: prev.lowerBound)?.range : nil
+        // A closing fence being typed: the caret stays on its line until it leaves.
+        if openSource, p.isEmpty, prev.isEmpty, isOnClosingFence(p.lowerBound),
+           document.lineIndex(containing: p.lowerBound) == document.lineIndex(containing: prev.lowerBound) { return p }
         if p.isEmpty { return caret(p.lowerBound, previous: prev, move: move, open: open) }
         return range(p, previous: prev, move: move, open: open)
     }

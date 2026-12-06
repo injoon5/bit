@@ -74,7 +74,23 @@ extension BitTextView {
             deleteUnit(unit, forward: true)
             return true
         }
-        return deleteAtUnitEdge(forward: true)
+        return deleteAtUnitEdge(forward: true) || deleteAtCodeEdge(forward: true)
+    }
+
+    /// Backspace or Delete where it would join text to a code block's fence: the caret moves
+    /// across the fence and nothing is deleted, or (Backspace at the start of the code) the
+    /// fences go. False away from a code block's edges.
+    func deleteAtCodeEdge(forward: Bool) -> Bool {
+        let sel = textSelection
+        guard sel.length == 0, let edge = engine.selectionRules.codeEdge(at: sel.location, forward: forward) else { return false }
+        switch edge {
+        case .stay: break
+        case .move(let to): textSelection = NSRange(location: to, length: 0)
+        case .unwrap(let block):
+            apply(EditCommands.unwrapCode(text: engine.storage.string as NSString, document: engine.document, block: block))
+            undoManager?.setActionName("Remove Code Block")
+        }
+        return true
     }
 
     /// A new, empty paragraph under a selected component, with the caret in it.

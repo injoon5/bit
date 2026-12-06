@@ -503,6 +503,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
                 self.deleteTable(at: n)
             }
+            view.onLeave = { [weak self, weak view] leave in
+                guard let self, let view, let n = self.tableViews.firstIndex(where: { $0 === view }) else { return }
+                self.leaveTable(at: n, leave, view: view)
+            }
             // Marks the checker left on the pipes while they showed would peek out as dots.
             setSpellingState(0, range: NSRange(location: block.range.lowerBound, length: block.range.count))
         }
@@ -572,7 +576,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             } else {
                 columnX = nil
             }
-            ranges = [NSValue(range: normalizedSelection(proposed, from: old, move: move))]
+            let to = normalizedSelection(proposed, from: old, move: move)
+            // An arrow onto a table goes into its cells; the text keeps its selection.
+            if !mouse, proposed.length == 0, move == .up || move == .down || move == .step,
+               let leaf = engine.selectionRules.unit(to.location..<NSMaxRange(to)), leaf.kind == .table,
+               enterTable(leaf, move: move, from: old) { return }
+            ranges = [NSValue(range: to)]
         }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // Don't reveal markers while dragging a selection: revealing reflows
@@ -603,6 +612,41 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if engine.selectionRules.leaf(at: edge) != nil { return edge }
         guard let x = columnX, let r = rect(for: NSRange(location: edge, length: 0)) else { return line.start }
         return min(max(characterIndexForInsertion(at: CGPoint(x: x, y: r.midY)), line.start), line.end)
+    }
+
+    /// An arrow key moved onto a table: the cell under the caret's column in the first row
+    /// (from above) or the last (from below); Right and Left take the first and the last cell.
+    /// False when the table has no cell to edit: then it is selected whole.
+    private func enterTable(_ leaf: SelectionRules.Leaf, move: SelectionRules.Move, from old: NSRange) -> Bool {
+        guard window != nil, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
+        let view = tableViews[n]
+        let rows = view.table.rows.count
+        guard rows > 0, !view.isHidden else { return false }
+        let fromAbove = old.location < leaf.range.lowerBound
+        let x = move == .step ? nil : columnX.map { view.convert(CGPoint(x: $0, y: 0), from: self).x }
+        let row = fromAbove ? 0 : rows - 1
+        scrollToVisible(convert(view.tableView.rect(ofRow: row), from: view.tableView))
+        view.edit(row: row, nearestTo: x, fromEnd: !fromAbove)
+        return true
+    }
+
+    /// The keyboard left a table's cells: Up or Down lands on the line beyond it in the
+    /// cell's column; Esc selects the table.
+    private func leaveTable(at n: Int, _ leave: BitTableView.Leave, view: BitTableView) {
+        let tables = engine.tables
+        guard n < tables.count, let leaf = engine.selectionRules.leaf(at: tables[n].range.lowerBound) else { return }
+        window?.makeFirstResponder(self)
+        let whole = NSRange(location: leaf.range.lowerBound, length: leaf.range.count)
+        switch leave {
+        case .select:
+            setSelectedRange(whole)
+        case .up(let x), .down(let x):
+            var down = false
+            if case .down = leave { down = true }
+            columnX = convert(CGPoint(x: x, y: 0), from: view).x
+            let exit = verticalExit(from: leaf, down: down)
+            setSelectedRange(exit.map { NSRange(location: $0, length: 0) } ?? whole)
+        }
     }
 
     /// What a key binding's command does to the selection, as the selection rules name it.

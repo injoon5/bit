@@ -20,7 +20,6 @@ import BitKit
         after rule
         | a | b |
         | --- | --- |
-        | 1 | 2 |
         last line
         """
 

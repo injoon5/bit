@@ -197,6 +197,20 @@ public enum EditCommands {
         }
     }
 
+    /// Removes a code block's fences: its lines become text. The caret goes to where the code began.
+    public static func unwrapCode(text: NSString, document doc: MarkdownDocument, block: SelectionRules.CodeBlock) -> TextEdit {
+        let open = doc.lines[block.open]
+        guard let c = block.close else {
+            return TextEdit(range: open.start..<open.fullEnd, replacement: "", selection: open.start..<open.start)
+        }
+        let close = doc.lines[c]
+        // The code without its last newline (the closing fence's own newline, if any, ends it).
+        let codeStart = open.fullEnd
+        let codeEnd = max(codeStart, close.start - 1)
+        let code = c > block.open + 1 ? text.substring(with: NSRange(location: codeStart, length: codeEnd - codeStart)) : ""
+        return TextEdit(range: open.start..<close.end, replacement: code, selection: open.start..<open.start)
+    }
+
     // MARK: - Tasks
 
     /// Checks or unchecks a task. Checking a repeating task (`@2026-12-01

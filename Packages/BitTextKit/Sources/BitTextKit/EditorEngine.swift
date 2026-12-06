@@ -135,7 +135,7 @@ import UIKit
         updateBlockSelection(selection)
         // Markers reveal around a caret only. A range selection keeps the page
         // rendered; revealing every marker in it turned the page into raw markdown.
-        let sel = selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
+        let sel = revealFrozen ? styledSelection : selection.flatMap { $0.length == 0 ? $0.location..<$0.location : nil }
         let textChanged = dirty != nil
         var lines = IndexSet()
         if let dirty {
@@ -526,6 +526,11 @@ import UIKit
     /// The caret is editing a block's source (a formula's LaTeX, a rule being typed): that
     /// block is text until the caret leaves it.
     var sourceOpen = false
+
+    /// A finger or the mouse is dragging the caret or a handle: marks and sources keep the
+    /// state they had until it lifts, so nothing under the finger changes size. Blocks a
+    /// range covers still tint.
+    var revealFrozen = false
 
     /// Whether `caret` sits right after a table (start of the next line) or
     /// right before one (end of the previous line): deleting the newline there

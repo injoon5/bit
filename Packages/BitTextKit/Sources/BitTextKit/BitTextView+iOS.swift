@@ -337,8 +337,10 @@ public final class BitTextView: UITextView {
         defer { lastSelection = selectedRange }
         // UIKit has already moved the selection: put it where the rules allow (a caret never
         // rests in source that isn't shown; a range takes components whole).
+        let dragging = trackSelectionGesture()
         if normalizesSelection {
-            let to = normalizedSelection(selectedRange, from: lastSelection, move: tapHandler.lastTouchWasTap() ? .pointer : .other)
+            let move: SelectionRules.Move = dragging && selectedRange.length == 0 ? .drag : tapHandler.lastTouchWasTap() ? .pointer : .other
+            let to = normalizedSelection(selectedRange, from: lastSelection, move: move)
             if to != selectedRange {
                 isSnapping = true
                 selectedRange = to
@@ -348,6 +350,54 @@ public final class BitTextView: UITextView {
         flushStyles()
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
+    }
+
+    // MARK: - Selection gestures
+
+    /// The space bar or a trackpad is dragging the caret (`beginFloatingCursor` to `endFloatingCursor`).
+    private var floatingCursor = false
+
+    /// Whether a finger is dragging the caret or a selection handle. While it does, marks and
+    /// sources keep the state they had (`EditorEngine.revealFrozen`); the styles flush once
+    /// when it lifts. A loupe or handle drag is one of the text view's own long-press or pan
+    /// recognizers, down.
+    private func trackSelectionGesture() -> Bool {
+        guard !floatingCursor else { return true }
+        let active = gestureRecognizers?.first { g in
+            (g.state == .began || g.state == .changed) && g !== panGestureRecognizer
+                && (g is UILongPressGestureRecognizer || g is UIPanGestureRecognizer)
+        }
+        guard let active else {
+            engine.revealFrozen = false
+            return false
+        }
+        // Adding the same target twice is ignored.
+        active.addTarget(self, action: #selector(selectionGestureMoved(_:)))
+        engine.revealFrozen = true
+        return true
+    }
+
+    @objc private func selectionGestureMoved(_ g: UIGestureRecognizer) {
+        guard g.state == .ended || g.state == .cancelled || g.state == .failed else { return }
+        selectionGestureEnded()
+    }
+
+    private func selectionGestureEnded() {
+        guard engine.revealFrozen, !floatingCursor else { return }
+        engine.revealFrozen = false
+        selectionDidChange()
+    }
+
+    override public func beginFloatingCursor(at point: CGPoint) {
+        floatingCursor = true
+        engine.revealFrozen = true
+        super.beginFloatingCursor(at: point)
+    }
+
+    override public func endFloatingCursor() {
+        super.endFloatingCursor()
+        floatingCursor = false
+        selectionGestureEnded()
     }
 
     // MARK: - Marked text (IME)

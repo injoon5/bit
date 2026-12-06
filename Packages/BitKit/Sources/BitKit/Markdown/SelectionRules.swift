@@ -35,6 +35,8 @@ public struct SelectionRules: Sendable {
         case up, down
         /// A click, a tap or the end of a drag.
         case pointer
+        /// A finger dragging the caret: it jumps a component at its midline and never selects it.
+        case drag
     }
 
     /// A span of inline syntax on one line, in document offsets.
@@ -239,6 +241,15 @@ public struct SelectionRules: Sendable {
 
             // A leaf: the whole of it, or past it when it was the selection.
             if let l = leaf(at: p), l.range != open {
+                if first, move == .drag {
+                    let before = l.range.lowerBound - 1, after = l.range.upperBound + 1
+                    let nearer = p - l.range.lowerBound < l.range.upperBound - p ? [before, after] : [after, before]
+                    guard let target = nearer.first(where: { $0 >= 0 && $0 <= length && leaf(at: $0) == nil }) else { return l.range }
+                    forward = target == after
+                    p = target
+                    first = false
+                    continue
+                }
                 if first, prev == l.range, move != .pointer {
                     let target = forward ? l.range.upperBound + 1 : l.range.lowerBound - 1
                     guard target >= 0, target <= length else { return l.range }

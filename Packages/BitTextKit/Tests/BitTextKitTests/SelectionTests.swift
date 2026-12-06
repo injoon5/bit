@@ -130,6 +130,42 @@ import BitKit
         }
     }
 
+    /// S9: while the mouse or a finger drags, no mark shows or hides and no line changes
+    /// height; the styles flush once when it lifts.
+    @Test func noRevealDuringSelectionGesture() {
+        let e = HeadlessEditor("# Title\nsome **bold** word\n$$\nx^2\n$$\nlast")
+        e.focus()
+        e.select(e.at("last"))
+        e.layout()
+        func hidden(_ offset: Int) -> Bool {
+            ((e.text.textStorage?.attribute(.font, at: offset, effectiveRange: nil) as? NSFont)?.pointSize ?? 99) < 1
+        }
+        let star = e.at("**bold"), inside = e.at("bold", 2)
+        let lineY = e.text.lineFrame(at: e.at("last"))?.minY
+        #expect(hidden(star))
+        // Mouse down and drag (`stillSelecting`): the caret moves, the marks stay hidden.
+        e.text.setSelectedRanges([NSValue(range: NSRange(location: inside, length: 0))], affinity: .downstream, stillSelecting: true)
+        #expect(hidden(star))
+        e.text.setSelectedRanges([NSValue(range: NSRange(location: inside, length: 0))], affinity: .downstream, stillSelecting: false)
+        #expect(!hidden(star))
+        // A finger's drag (the iPhone's floating cursor and loupe): the engine keeps what it showed.
+        e.select(e.at("last"))
+        #expect(hidden(star))
+        e.text.engine.revealFrozen = true
+        e.select(inside)
+        #expect(hidden(star))
+        e.select(e.at("some", 2))
+        e.layout()
+        #expect(e.text.lineFrame(at: e.at("last"))?.minY == lineY)
+        e.select(inside)
+        e.text.engine.revealFrozen = false
+        e.text.flushStyles()
+        #expect(!hidden(star))
+        // Leaving again hides them: the freeze left nothing behind.
+        e.select(e.at("last"))
+        #expect(hidden(star))
+    }
+
     /// Typing a block's own source keeps the caret in it as text; leaving it makes it a component.
     @Test func typingABlocksSourceStaysText() {
         let e = HeadlessEditor("# Title\ntext\n")

@@ -89,6 +89,20 @@ import Testing
         #expect(page.rules.normalize((image.lowerBound + 3)..<(image.lowerBound + 3), previous: image, move: .pointer) == image)
     }
 
+    /// A dragged caret jumps a component at its midline: it never enters and never selects it (P-10).
+    @Test func draggedCaretJumpsAComponent() {
+        let math = page.at("$$\nx^2")
+        #expect(page.caret(math + 1, from: page.at("after image"), .drag) == page.end("after image")..<page.end("after image"))
+        #expect(page.caret(math + 7, from: page.at("after image"), .drag) == page.at("after math")..<page.at("after math"))
+        // Between two components with no text between them: the far side, or the unit when there is none.
+        let table = page.at("| a | b |")
+        #expect(page.caret(table + 30, from: 0, .drag) == page.end("after rule")..<page.end("after rule"))
+        let only = Page("# T\n---")
+        #expect(only.caret(only.at("---", 2), from: 0, .drag) == only.end("# T")..<only.end("# T"))
+        let stacked = Page("# T\n---\n---\n---")
+        #expect(stacked.caret(9, from: 0, .drag) == 8..<11)
+    }
+
     @Test func leafAtThePageEndStaysSelected() {
         let p = Page("# T\ntext\n---")
         let rule = p.rules.leaves[0].range

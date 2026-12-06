@@ -135,7 +135,11 @@ extension Store {
             // The snippet names the matching property: "Author: 한강".
             let props = (try? JSONDecoder().decode([String: PropValue].self, from: Data(json.utf8))) ?? [:]
             let schema = try schema(forRow: id, db: db)
-            let hit = props.first { k, v in !Page.isHidden(k) && terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
+            // The first matching property in the schema's order (then by key): a dictionary's order
+            // differs from one fetch to the next, so with two matches the snippet changed with it.
+            let order = Dictionary((schema ?? []).enumerated().map { ($1.key, $0) }, uniquingKeysWith: { a, _ in a })
+            let hit = props.filter { k, v in !Page.isHidden(k) && terms.contains { v.display.localizedCaseInsensitiveContains($0) } }
+                .min { (order[$0.key] ?? .max, $0.key) < (order[$1.key] ?? .max, $1.key) }
             let name = hit.map { k, _ in schema?.first { $0.key == k }?.name ?? k }
             let snippet = hit.map { "\(name!): \($0.value.display)" } ?? ""
             results.append(SearchResult(summary: s, snippet: snippet, titleMatch: !terms.isEmpty && terms.allSatisfy { PageText.looseRange(of: $0, in: title) != nil }))

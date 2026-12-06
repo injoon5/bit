@@ -2,20 +2,20 @@
 
 ## Work
 - Checks: tools/check.sh. After a fix: tools/test-changed.sh, then hand back.
-- Test data: -BitFixture YES on a scratch -BitDatabase; titles in Fixture.Titles. Never the real store. Scratch Mac launches share the real app's defaults: leave them as found.
-- At most two heavy builds at once; PeerFuzz alone. Quit Simulator, apps and wrangler after.
+- Test data: -BitFixture YES on a scratch -BitDatabase; titles in Fixture.Titles. Never the real store. Launch commands: README. A scratch Mac app shares the real app's defaults: leave them as found.
+- At most two builds/test runs at once; PeerFuzz alone. Quit Simulator, apps, wrangler after.
 - Search with `rg`, `rg --files`; a hook blocks grep and find.
 - No cross-session notes file; `.agents/` is local scratch.
 - Screenshot feedback: state the change in one line before editing, and retake the same shot after.
-- Subtle motion (caret, selection, hover, focus, flicker): record (`xcrun simctl io booted recordVideo`, `screencapture -v`), run `node ~/.agents/skills/contact-sheet/scripts/contact_sheet.mjs clip.mov -o out`, read report.md then the diffs; caret-sized: `--threshold 0.01` or crop.
+- Subtle motion (caret, hover, flicker): record (`xcrun simctl io booted recordVideo`, `screencapture -v`), run `node ~/.agents/skills/contact-sheet/scripts/contact_sheet.mjs clip.mov -o out`, read report.md, then diffs; caret-sized: `--threshold 0.01`.
 - Reviews list only defects a failing test or screenshot shows.
-- AppKit/UIKit subclasses: `override`s keep the base's access level, `init(coder:)` stays `@MainActor`.
+- AppKit/UIKit subclasses: `override`s keep the base's access; `init(coder:)` stays `@MainActor`.
 
 ## Rulings
-- Personal, one user, installed from Xcode. No AI, Writing Tools, widgets, Spotlight, Shortcuts or push. No callouts: `> [!tip]` is a plain quote.
-- A losing edit becomes a revision. Fields: last-write-wins by HLC; bodies merge per paragraph; a delete is a floor in any order. The server never parses markdown.
+- Personal, one user. No AI, Writing Tools, widgets, Spotlight, Shortcuts or push. No callouts: `> [!tip]` is a plain quote.
+- A losing edit becomes a revision. Fields: last-write-wins by hybrid clock; bodies merge per paragraph; a delete is a floor in any order. The server never parses markdown.
 - Storage is the markdown; line one is the title. Editor: TextKit 2 only (no `layoutManager`, `NSTextTable`); never restyle during marked (Korean IME) text.
-- AppKit/UIKit, no Catalyst. Stock controls and sizes; no a11y or Dynamic Type work. Vermilion only in icon, wordmark, share pages.
+- No Catalyst. Stock controls and sizes; no a11y or Dynamic Type work. Vermilion only in icon, wordmark, share pages.
 
 ## Simulators
 

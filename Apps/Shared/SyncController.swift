@@ -9,7 +9,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Sync in the app (PLAN §6, §17): who we are to the server, and when the
+/// Sync in the app (§17): who we are to the server, and when the
 /// engine runs. No UI shows any of it (§0.3) except Settings ▸ Sync.
 ///
 /// - Signed out until a device token exists. Sign-in opens the server's
@@ -18,7 +18,7 @@ import UIKit
 ///   `bit://auth?token=…`.
 /// - The token lives in the Keychain. A scratch store (`-BitDatabase`) keeps
 ///   its own token in its `meta` table instead, so tests never touch the
-///   Keychain or your real sign-in (M2-14).
+///   Keychain or your real sign-in.
 /// - iPhone: runs in the foreground; going to the background flushes the
 ///   outbox in a background task, then stops; background app refresh does a
 ///   short catch-up. Mac: runs while the app runs and reconnects on wake or
@@ -88,7 +88,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
     }
 
     /// Try the server now, backoff started over, without refreshing peers (a nearby device
-    /// connected or reaches the server, M9-c). No-op while connected.
+    /// connected or reaches the server). No-op while connected.
     func retryNow() {
         guard let engine else { return }
         Task { await engine.reconnectNow() }
@@ -143,11 +143,11 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         }
         Task {
             await PageSession.writesFinished()
-            // Nearby devices get the last writes too (M9-1), alongside the server.
+            // Nearby devices get the last writes too, alongside the server.
             async let peers = PeerController.shared.flush(timeout: .seconds(3))
             _ = await engine.waitUntilIdle(timeout: .seconds(8))
             _ = await peers
-            // Live share pages go up before the app sleeps (10-3), not on the next launch.
+            // Live share pages go up before the app sleeps, not on the next launch.
             await ShareService.shared.flushNow()
             if self.inBackground {
                 await engine.stop()
@@ -157,7 +157,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         }
     }
 
-    /// Background app refresh: a short catch-up (best effort, no APNs — M2-13),
+    /// Background app refresh: a short catch-up (best effort, no APNs),
     /// then any Live share whose page changed elsewhere is rendered again.
     func backgroundRefresh() async -> Bool {
         guard let engine else { return true }

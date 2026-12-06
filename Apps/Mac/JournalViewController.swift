@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// The journal stream (5-1, M5-3): every day with a note in one scroll,
+/// The journal stream: every day with a note in one scroll,
 /// newest first, each day editable right where it is. A stock view-based
 /// table: only the days on screen have a live text view (cells are reused),
 /// each with its own page session, so a year of days scrolls like a short list.
@@ -14,7 +14,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
 
     private let scrollView = NSScrollView()
     private let table = JournalTableView()
-    /// The table's rows are the stream's items, one for one: days and gap markers (M5-8).
+    /// The table's rows are the stream's items, one for one: days and gap markers.
     private var stream = JournalStream(days: [], today: "", opened: [])
     private var rows: [JournalStream.Item] { stream.items }
     private var all: [JournalDay] = []
@@ -232,7 +232,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
     }
 }
 
-/// Days skipped between two written days (M5-8): a hairline, a short label
+/// Days skipped between two written days: a hairline, a short label
 /// ("3 days", or the day itself), a hairline. A click picks a day to write in.
 final class JournalGapCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("journal-gap")
@@ -329,7 +329,7 @@ final class JournalDayCell: NSTableCellView {
     private(set) var day: JournalDay?
     private(set) var session: PageSession?
     var showsRule = true { didSet { rule.isHidden = !showsRule } }
-    /// Day headers at 22 pt (Title 1), as on the iPhone (M5-17), not a page title's 32.
+    /// Day headers at 22 pt (Title 1), as on the iPhone, not a page title's 32.
     static let theme: EditorTheme = {
         var t = EditorTheme.mac
         t.titleScale = 22 / t.bodySize

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # run.sh [app launch args…] — build bit for the iPhone Simulator with hot reload
-# and launch it (e.g. run.sh -BitDatabase hr.sqlite -BitSeed YES). Then, after
+# and launch it (e.g. run.sh -BitDatabase hr.sqlite -BitFixture YES). Then, after
 # each save: tools/hotreload/wait.py <file.swift>.
 #
 # - Simulator: $BIT_SIM_DEVICE (default "iPhone 17"), slimmed with simslim

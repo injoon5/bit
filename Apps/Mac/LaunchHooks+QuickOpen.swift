@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 
 extension LaunchHooks {
-    /// `-BitShow quicksave` (asks-1): Open Quickly never saves a search by accident.
+    /// `-BitShow quicksave`: Open Quickly never saves a search by accident.
     /// A query with no match, then ↩: no saved search is made and the panel stays.
     /// A query with a match, then ↩: the page opens. ↑ onto Save Search, then ↩:
     /// one is made. Logged as `BITCHECK quicksave:` ending in `PASS` or `FAIL n`, then quits.
@@ -36,7 +36,7 @@ extension LaunchHooks {
             if !qo.isShownForCheck { failures += 1 }
 
             // 2. A title match: the page is selected and ↩ opens it.
-            let target = App.store.summaries().first { $0.title == SampleDocuments.Titles.typography }
+            let target = App.store.summaries().first { $0.title == Fixture.Titles.typography }
             if let target {
                 await query(target.displayTitle)
                 log("match \"\(target.displayTitle)\": selected \(qo.selectionForCheck)")

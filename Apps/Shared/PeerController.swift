@@ -2,7 +2,7 @@ import Foundation
 import Security
 import BitKit
 
-/// Nearby in the app (M9): when peers run, with which key, and what the menus
+/// Nearby in the app: when peers run, with which key, and what the menus
 /// show. Both apps use it; only `setActive` differs (Mac: awake; iPhone: in
 /// the foreground). Invisible (§0.3): nothing here has UI except the quiet
 /// Open on <Device> menu items while a device is connected.
@@ -26,7 +26,7 @@ final class PeerController {
 
     /// Connected devices, by name.
     private(set) var peers: [PeerSync.Peer] = []
-    /// An `open` signal (M9-4): the app opens the page (and the caret's line).
+    /// An `open` signal: the app opens the page (and the caret's line).
     var onOpen: ((String, Int?) -> Void)?
 
     private var sync: PeerSync?
@@ -125,7 +125,7 @@ final class PeerController {
             if let log { await sync.setLog(log) }
             await sync.setOnPeersChanged { peers in Task { @MainActor in PeerController.shared.setPeers(peers) } }
             await sync.setOnOpen { _, page, line in Task { @MainActor in PeerController.shared.onOpen?(page, line) } }
-            // A nearby device connected, or it reaches the server: try the server now (M9-c).
+            // A nearby device connected, or it reaches the server: try the server now.
             await sync.setOnServerHint { Task { @MainActor in SyncController.shared.retryNow() } }
             await sync.start()
         }
@@ -144,13 +144,13 @@ final class PeerController {
         peer.serverDevice.flatMap { state.devices[$0] } ?? peer.name
     }
 
-    /// Open on <Device> (M9-4).
+    /// Open on <Device>.
     func open(page: String, line: Int?, on peer: PeerSync.Peer) {
         guard let sync else { return }
         Task { await sync.open(page: page, line: line, on: peer.device) }
     }
 
-    /// The iPhone leaving the foreground (M9-1): the last writes to connected
+    /// The iPhone leaving the foreground: the last writes to connected
     /// devices now, waiting for their acks (up to `timeout`), before `setActive(false)`.
     @discardableResult
     func flush(timeout: Duration) async -> Bool {

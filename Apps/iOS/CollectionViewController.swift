@@ -2,12 +2,12 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// A collection page on iPhone (M4, D9): its own screen, like a list in
-/// Reminders. The page's text on top, live (M5-12), then the views as tabs
+/// A collection page on iPhone: its own screen, like a list in
+/// Reminders. The page's text on top, live, then the views as tabs
 /// under it, then the rows in the chosen view; the bottom toolbar sorts,
 /// filters and adds (stock menus):
 ///
-/// - **Table:** the M3 grid look (booktabs rules, a semibold header), as
+/// - **Table:** the print grid look (booktabs rules, a semibold header), as
 ///   wide as its columns, scrolling sideways; a tap on a title opens the
 ///   page, every other cell edits in place with the stock control for its type.
 /// - **List:** a stock inset-grouped list (title, three properties).
@@ -18,7 +18,7 @@ final class CollectionViewController: UICollectionViewController {
     let collectionId: String
     private var snap: CollectionSnapshot?
     private var rows: [CollectionRow] = []
-    /// The rows in sections (M6-2): one per group of a grouped view, else one
+    /// The rows in sections: one per group of a grouped view, else one
     /// without a header. Collection view section `n + 1` is `sections[n]`.
     private var sections: [Section] = []
     private struct Section {
@@ -38,7 +38,7 @@ final class CollectionViewController: UICollectionViewController {
     /// owned here and pinned under the navigation bar, outside the reloaded
     /// content, so nothing reconfigures it while it animates.
     private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
-    /// The views' ids, in the tabs' order (M6-1: named views, several of a kind).
+    /// The views' ids, in the tabs' order (named views, several of a kind).
     private var tabIds: [String] = []
     /// More than three views: the tabs size to their titles and scroll sideways.
     private let tabScroll = UIScrollView()
@@ -46,13 +46,13 @@ final class CollectionViewController: UICollectionViewController {
     /// The soft scroll edge reaches under the switcher only while it sticks.
     private let tabEdge = UIScrollEdgeElementContainerInteraction()
     private static let tabBarHeight: CGFloat = 48
-    // Calendar (2-3): the month shown, the chosen day, rows by day.
+    // Calendar: the month shown, the chosen day, rows by day.
     private var month = MonthGrid.containing(DailyNotes.today(), firstWeekday: CollectionSupport.firstWeekday())
     private var selectedDay = DailyNotes.today()
     private var byDay: [String: [CollectionRow]] = [:]
     private var dateDef: PropDef?
     private var dayRows: [CollectionRow] { byDay[selectedDay] ?? [] }
-    /// The page's text (M5-12, your call: the collection screen is the page):
+    /// The page's text (your call: the collection screen is the page):
     /// a live editor at the top of the content, made once and kept here (not
     /// in a cell), saving through the editor's path.
     let textView = BitTextView(theme: .iPhone)
@@ -140,7 +140,7 @@ final class CollectionViewController: UICollectionViewController {
         MainActor.assumeIsolated { session?.close() }
     }
 
-    // MARK: - The page's text (M5-12)
+    // MARK: - The page's text
 
     private func configureText() {
         textView.automaticFullLayout = false
@@ -412,12 +412,12 @@ final class CollectionViewController: UICollectionViewController {
         let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: CollectionSupport.uiMenu(CollectionSupport.sortMenu(ctx, view: view), title: "Sort By"))
         sort.accessibilityLabel = "Sort"
         sort.style = view.sort == nil ? .plain : .prominent
-        // Filters (M6-3): the sheet; the button is filled while any are on.
+        // Filters: the sheet; the button is filled while any are on.
         let filter = UIBarButtonItem(image: UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"),
                                      primaryAction: UIAction { [weak self] _ in self?.showFilters() })
         filter.accessibilityLabel = CollectionSupport.filterTitle(view)
         filter.style = view.filters.isEmpty ? .plain : .prominent
-        // Group By (M6-2), next to Sort and Filter; a calendar doesn't group.
+        // Group By, next to Sort and Filter; a calendar doesn't group.
         let group = UIBarButtonItem(image: UIImage(systemName: "rectangle.3.group"),
                                     menu: CollectionSupport.uiMenu(CollectionSupport.groupMenu(ctx, view: view), title: "Group By"))
         group.accessibilityLabel = "Group By"
@@ -443,7 +443,7 @@ final class CollectionViewController: UICollectionViewController {
             toolbarItems = [sort, filter, item, .flexibleSpace(), add]
         }
 
-        // Views (M6-1): one View submenu (the current view's name under it): New View, this
+        // Views: one View submenu (the current view's name under it): New View, this
         // view's Rename, Duplicate and Reorder, Turn into Page, then Delete View.
         let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
         var edits = CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
@@ -461,7 +461,7 @@ final class CollectionViewController: UICollectionViewController {
             UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children),
         ])
         // The collection's properties (Add Property first, then each property) and the
-        // row template (M6-4: New starts a row from it), in one Properties submenu.
+        // row template (New starts a row from it), in one Properties submenu.
         let properties = UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: [
             UIMenu(options: .displayInline, children: [
                 UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
@@ -534,7 +534,7 @@ final class CollectionViewController: UICollectionViewController {
             tabIds = ids
             tabs.removeAllSegments()
             for (i, t) in titles.enumerated() { tabs.insertSegment(withTitle: t, at: i, animated: false) }
-            // Past three, each tab is as wide as its name and the row scrolls (M6-1).
+            // Past three, each tab is as wide as its name and the row scrolls.
             tabs.apportionsSegmentWidthsByContent = views.count > 3
             layoutTabs()
         }
@@ -564,7 +564,7 @@ final class CollectionViewController: UICollectionViewController {
                             today: { [weak self] in self?.snap?.today ?? DailyNotes.today() })
     }
 
-    /// Reorder Views… (M6-1): a stock list in edit mode, as for properties (M5-16).
+    /// Reorder Views…: a stock list in edit mode, as for properties.
     private func showReorderViews() {
         guard let snap else { return }
         let items = snap.views.map { (key: $0.id, name: $0.title, symbol: $0.kind.symbol) }
@@ -582,7 +582,7 @@ final class CollectionViewController: UICollectionViewController {
         presentFitting(sheet, keepsPageLive: true)
     }
 
-    /// ⋯ ▸ Export as CSV (13-2): the current view's rows, through the share sheet.
+    /// ⋯ ▸ Export as CSV: the current view's rows, through the share sheet.
     private func exportCSV() {
         guard let snap else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(MarkdownExporter.fileName(snap.page.displayTitle) + ".csv")
@@ -800,7 +800,7 @@ final class CollectionViewController: UICollectionViewController {
         current.kind != .table && ip.section >= 1 && !(current.kind == .calendar && ip.item == 0)
     }
 
-    // MARK: - Calendar (2-3)
+    // MARK: - Calendar
 
     /// A new chosen day (or month): the grid updates in place, the day's rows
     /// under it are swapped without moving the grid.
@@ -941,7 +941,7 @@ extension CollectionViewController: CollectionTableOwner {
 final class TableGridLayout: UICollectionViewLayout {
     weak var owner: (any CollectionTableOwner)?
     static let header = "columns"
-    /// A group's header row (M6-2), pinned to the screen's left edge like the text.
+    /// A group's header row, pinned to the screen's left edge like the text.
     static let groupHeader = "group"
     let rowHeight: CGFloat = 44
     /// The system's side margin, so the table lines up with the large title.

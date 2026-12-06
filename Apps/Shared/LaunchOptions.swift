@@ -3,7 +3,7 @@ import BitKit
 import BitTextKit
 
 /// Every launch argument the apps react to, read once (tools/README.md lists
-/// them with examples). `-BitDatabase /tmp/x.sqlite -BitSeed YES` runs on a
+/// them with examples). `-BitDatabase /tmp/x.sqlite -BitFixture YES` runs on a
 /// separate, seeded store, so none of the test flags touch your real notes.
 /// What each test launch does is decided in one place per app
 /// (`Apps/Mac/LaunchHooks.swift`, `Apps/iOS/LaunchHooks.swift`).
@@ -22,21 +22,9 @@ nonisolated struct LaunchOptions: Sendable {
     var sharePage: String?
 
     // What the store is seeded with (`App.prepare`)
-    var seed: Bool
-    /// `-BitSeedExtra N`: N extra empty pages.
-    var seedExtra: Int
-    /// `-BitSeedCollection N`: a "Big collection" with N rows (the M4 benchmark).
-    var seedCollection: Int
-    /// `-BitSeedJournal N`: N daily notes before today (the M5 benchmark).
-    var seedJournal: Int
-    /// `-BitSeedPages N`: the perf audit's big vault, N pages with text, tags and 1 in 25 linking to "Vault hub".
-    var seedPages: Int
-    /// `-BitSeedM6 YES`: M6's samples on the seeded Bookshelf (page links, a row template, named views, tags, saved searches).
-    var seedM6: Bool
-    /// `-BitSeedM7 YES`: M7's samples (headings and heading links, images with a width and captions, a gallery, versions).
-    var seedM7: Bool
-    /// `-BitSeedElements YES`: "Markdown elements", every element the editor draws on one page (the design review).
-    var seedElements: Bool
+    /// `-BitFixture YES [-BitFixtureRows N] [-BitFixtureDays N] [-BitFixturePages N] [-BitFixtureExtra N]`:
+    /// the test data (`Store.seedFixture`); a size flag alone seeds it too.
+    var fixture: Fixture.Options?
     /// `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`: the feature tour.
     var demo: Bool
     var demoPhotos: String?
@@ -53,11 +41,11 @@ nonisolated struct LaunchOptions: Sendable {
     var background: Bool
     /// `-BitWindowSize 900x700` (Mac): the first window's content size; its frame isn't saved (screenshots at a width).
     var windowSize: CGSize?
-    /// `-BitNoWindow YES` (Mac): no window at launch (the `bit` tool starting the app for a write, M8-1).
+    /// `-BitNoWindow YES` (Mac): no window at launch (the `bit` tool starting the app for a write).
     var noWindow: Bool
     /// `-BitCollectionKind table|list|gallery|calendar`: the view every collection shows.
     var collectionKind: CollectionView.Kind?
-    /// `-BitCollectionGroup <property>`: the `collection` bench groups the view by this column (M6-2).
+    /// `-BitCollectionGroup <property>`: the `collection` bench groups the view by this column.
     var collectionGroup: String?
     /// `-BitDelayImages N`: images decode N seconds late (to see the skeletons).
     var delayImages: Double
@@ -108,14 +96,9 @@ nonisolated struct LaunchOptions: Sendable {
         devSignIn = d.bool(forKey: "BitDevSignIn")
         syncLog = d.bool(forKey: "BitSyncLog")
         sharePage = d.string(forKey: "BitSharePage")
-        seed = d.bool(forKey: "BitSeed")
-        seedExtra = d.integer(forKey: "BitSeedExtra")
-        seedCollection = d.integer(forKey: "BitSeedCollection")
-        seedJournal = d.integer(forKey: "BitSeedJournal")
-        seedPages = d.integer(forKey: "BitSeedPages")
-        seedM6 = d.bool(forKey: "BitSeedM6")
-        seedM7 = d.bool(forKey: "BitSeedM7")
-        seedElements = d.bool(forKey: "BitSeedElements")
+        let size = Fixture.Options(rows: d.integer(forKey: "BitFixtureRows"), days: d.integer(forKey: "BitFixtureDays"),
+                                   pages: d.integer(forKey: "BitFixturePages"), extra: d.integer(forKey: "BitFixtureExtra"))
+        fixture = d.bool(forKey: "BitFixture") || size.rows + size.days + size.pages + size.extra > 0 ? size : nil
         demo = d.bool(forKey: "BitDemo")
         demoPhotos = d.string(forKey: "BitDemoPhotos")
         demoPDF = d.string(forKey: "BitDemoPDF")
@@ -150,7 +133,7 @@ nonisolated struct LaunchOptions: Sendable {
         exportMarkdown = d.string(forKey: "BitExportMarkdown")
     }
 
-    /// A scratch store keeps its sync token in its own `meta` table, not the Keychain (M2-14).
+    /// A scratch store keeps its sync token in its own `meta` table, not the Keychain.
     var isScratch: Bool { databaseURL != nil }
 
     /// The sync log file: next to a scratch store (the Simulator's stderr isn't kept).

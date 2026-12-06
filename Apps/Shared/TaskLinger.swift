@@ -1,9 +1,9 @@
 import Foundation
 import BitKit
 
-/// Tasks' groups as both platforms show them (5-3): a task checked here stays
+/// Tasks' groups as both platforms show them: a task checked here stays
 /// where it was, checked, for a moment after the store has it done, so a tap
-/// isn't jarring. A repeating task moves to its next date instead (M5-1): once
+/// isn't jarring. A repeating task moves to its next date instead: once
 /// the store shows it there, it shows there only, never twice.
 @MainActor
 final class TaskLinger {

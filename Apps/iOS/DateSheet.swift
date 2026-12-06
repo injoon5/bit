@@ -4,7 +4,7 @@ import BitKit
 /// A day from the stock inline date picker, in a fitting sheet; weeks start
 /// as Settings say.
 /// - A value (a date property or cell): Clear and Done.
-/// - Go to Date (M5-8): tapping a day takes it; Today and Close, and bounds
+/// - Go to Date: tapping a day takes it; Today and Close, and bounds
 ///   when a gap marker asks for its own days.
 final class DateSheet: UIViewController, FittingSheet {
     private enum Kind {

@@ -2,12 +2,12 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// A collection inside a page on iPhone (`bit-view`, M4-9, M6-9): its title,
+/// A collection inside a page on iPhone (`bit-view`): its title,
 /// then up to six rows in the block's view, drawn with the collection
 /// screen's own cells (`CollectionCells.swift`) and edited in place as there:
 /// the table's values, checkboxes, selects and dates, a tap on a title, a
 /// list row or a tile opens the page; past six rows, "N more" opens the
-/// collection. A calendar block lists the coming dated rows (M5-17).
+/// collection. A calendar block lists the coming dated rows.
 ///
 /// The cells are made once and reconfigured when the collection changes, so
 /// typing in the page and scrolling past the block never rebuild it.
@@ -112,7 +112,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
         let all = CollectionSupport.rows(s, view: v)
         rows = Array(all.prefix(Self.maxRows))
         more = all.count - rows.count
-        // A calendar block (2-3, M5-17): the coming dated rows (today on), as a short list, date first.
+        // A calendar block: the coming dated rows (today on), as a short list, date first.
         if v.kind == .calendar {
             kind = .list
             more = 0
@@ -123,7 +123,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
                 rows = []
             }
         }
-        // The block's view after its name once the collection's views have names (M6-1).
+        // The block's view after its name once the collection's views have names.
         var name = AttributedString(s.page.displayTitle, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)]))
         if s.views.contains(where: { $0.name != nil }) {
@@ -139,7 +139,7 @@ final class EmbeddedCollectionView: UIView, EmbedView, CollectionCellOwner, UISc
                 }
             }),
             UIAction(title: "Open \(s.page.displayTitle)", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in self?.openCollection() },
-            // As the Mac block's New (parity-6): a row with the view's filter values (dated today in a calendar), opened.
+            // As the Mac block's New: a row with the view's filter values (dated today in a calendar), opened.
             UIAction(title: "New Page", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newRow() },
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "Remove from Page", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.onRemove?() },

@@ -1,7 +1,7 @@
 import AppKit
 import BitKit
 
-/// A saved search's results (M6-8): a place in the window like Tasks, with
+/// A saved search's results: a place in the window like Tasks, with
 /// back and forward and window restoration (its page id). A stock table,
 /// Name, Location and the text around the match, kept current as pages
 /// change. A click or Return opens the page, ⌘↩ in a new window.
@@ -183,7 +183,7 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
     // MARK: - Context menu
 
     private var menuPage: String?
-    /// The sidebar's page menu for a row's page (parity-8, as the iPhone's rows have it), and its close.
+    /// The sidebar's page menu for a row's page (as the iPhone's rows have it), and its close.
     var pageMenuItems: ((String) -> [NSMenuItem])?
     var pageMenuClosed: (() -> Void)?
 

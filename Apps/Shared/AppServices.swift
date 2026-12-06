@@ -22,11 +22,7 @@ enum App {
     static func prepare() async {
         let store = App.store
         let options = LaunchOptions.current
-        if options.seed { try? await store.seedSamples() }
-        let extra = options.seedExtra
-        if extra > 0, store.summaries().count < extra {
-            for i in 1...extra { _ = try? await store.createPage(title: "Extra page \(i)") }
-        }
+        if let fixture = options.fixture { try? await store.seedFixture(fixture) }
         // A feature tour in your own vault (`-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]`).
         if options.demo {
             let dir = options.demoPhotos.map { URL(fileURLWithPath: $0) }
@@ -41,35 +37,13 @@ enum App {
             let made = (try? await store.seedDemo(photos: photos, pdf: pdf)) ?? false
             print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
         }
-        // M6's samples (`-BitSeedM6 YES`, on a `-BitSeed` store).
-        if options.seedM6 { try? await store.seedM6() }
-        // M7's samples (`-BitSeedM7 YES`).
-        if options.seedM7 { try? await store.seedM7(photos: SamplePhotos.make()) }
-        // The design review's "Markdown elements" (`-BitSeedElements YES`).
-        if options.seedElements { await DesignSamples.seed(store) }
-        // A big collection for the M4 benchmark (`-BitSeedCollection 500`).
-        let big = options.seedCollection
-        if big > 0, !store.summaries().contains(where: { $0.title == SampleDocuments.Titles.bigCollection }) {
-            if let shelf = try? await store.seedCollection(title: SampleDocuments.Titles.bigCollection, rows: SampleBooks.shelf, extra: max(0, big - SampleBooks.shelf.count)) {
-                // A page that embeds it twice (the iPhone `pagescroll` / `editoropen` benches of M6-9).
-                _ = try? await store.createPage(body: "# Big embeds\nThe table:\n\(CollectionEmbed.markdown(collection: shelf.id, view: "table"))\n"
-                    + "And the gallery:\n\(CollectionEmbed.markdown(collection: shelf.id, view: "gallery"))\nThe end.\n")
-            }
-        }
-        // A year of journal for the M5 benchmark (`-BitSeedJournal 365`).
-        let journal = options.seedJournal
-        if journal > 0, store.journalDays().count < journal {
-            try? await store.seedJournal(days: journal)
-        }
-        // The perf audit's big vault (`-BitSeedPages 5000`).
-        if options.seedPages > 0 { try? await store.seedVault(pages: options.seedPages) }
         try? await store.purgeTrash(olderThan: Trash.retentionDays)
     }
 
     /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).
     static func launchPage() async -> Place? {
         guard let name = LaunchOptions.current.page else { return nil }
-        let aliases = ["sample": SampleDocuments.Titles.sample, "long": SampleDocuments.Titles.long]
+        let aliases = ["sample": Fixture.Titles.sample, "long": Fixture.Titles.long]
         if name == "today" { return (try? await store.dailyPage(DailyNotes.today()).id).map(Place.page) }
         if name == "journal" { return .journal }
         if name == "tasks" { return .tasks }
@@ -84,7 +58,7 @@ enum App {
 
 /// Labels for the "Revert To" menus (Mac File menu, iPhone ⋯ menu): when the
 /// version was kept, and why. Restoring keeps the current text as a version
-/// first, so a revert can itself be reverted (M2-9).
+/// first, so a revert can itself be reverted.
 enum RevisionLabels {
     /// How many versions each app's Revert To lists.
     #if os(macOS)

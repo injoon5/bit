@@ -193,8 +193,6 @@ enum LaunchHooks {
                 let clip = o.enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? .zero
                 benchLog("sidebar last row \(last) scroll view \(clip) insets \(o.enclosingScrollView?.contentInsets.bottom ?? -1)")
             }
-        case "designcheck":
-            Task { @MainActor in await DesignChecks.run(wc) }
         case "sidebarmenu":
             // The sidebar's right-click menu for the first page row, logged (menus can't be drawn).
             if let id = wc.pageId { benchLog("sidebar menu: \(wc.sidebar.menuTitles(for: id))") }
@@ -213,10 +211,10 @@ enum LaunchHooks {
         case "quickopen": QuickOpenController.shared.show(for: wc, query: options.query ?? "")
         case "quicksave": quickSaveCheck(wc)
         case _ where what.hasPrefix("view:"):
-            // M6-1: the open collection shows the view with this name.
+            // The open collection shows the view with this name.
             wc.editor.collectionPaneForMenus?.showView(titled: String(what.dropFirst(5)))
         case "filters", _ where what.hasPrefix("filters:"):
-            // M6-3: the open collection's filter editor (`filters:<view>`: that view's).
+            // The open collection's filter editor (`filters:<view>`: that view's).
             let pane = wc.editor.collectionPaneForMenus
             if what.hasPrefix("filters:") { pane?.showView(titled: String(what.dropFirst(8))) }
             pane?.showFilters()
@@ -225,20 +223,20 @@ enum LaunchHooks {
                 for line in pane?.filterEditor?.report() ?? ["no editor"] { benchLog("filters: \(line)") }
             }
         case "collectionbar":
-            // M6-1: the switcher and the bar as laid out (segmented controls don't draw in -BitSnapshot).
+            // The switcher and the bar as laid out (segmented controls don't draw in -BitSnapshot).
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let pane = wc.editor.collectionPaneForMenus else { benchLog("collectionbar: no pane"); return }
                 for line in pane.barReport() { benchLog("collectionbar: \(line)") }
             }
         case "template":
-            // M6-4: the open collection's row template, opened like a page.
+            // The open collection's row template, opened like a page.
             if let id = wc.pageId, let t = App.store.rowTemplate(of: id) { wc.open(t.id) }
         case "icon": if let pageId = wc.pageId { wc.sidebar.showIconPicker(for: pageId) }
         case "trash":
-            // Scratch stores only (-BitSeed): put two sample pages in the Trash first.
+            // Scratch stores only (-BitFixture): put two fixture pages in the Trash first.
             Task { @MainActor in
-                for title in [SampleDocuments.Titles.typography, SampleDocuments.Titles.appKitNotes] {
+                for title in [Fixture.Titles.typography, Fixture.Titles.appKitNotes] {
                     if let s = App.store.summaries().first(where: { $0.title == title }) { try? await App.store.trash(s.id) }
                 }
                 AppDelegate.shared.showTrash(nil)
@@ -252,9 +250,9 @@ enum LaunchHooks {
                 benchLog("empty page caret rect \(r) font \(String(describing: editor.textView.typingAttributes[.font]))")
             }
         case "emptycaret":
-            // M2-30 check: the caret on a blank line, and whether AppKit resets
+            // The caret on a blank line, and whether AppKit resets
             // the insertion indicator's frame later (blink, layout, typing).
-            placeCaret(in: editor, after: options.caretAfter ?? SampleDocuments.caretAfter)
+            placeCaret(in: editor, after: options.caretAfter ?? Fixture.Documents.caretAfter)
             Task { @MainActor in
                 let tv = editor.textView
                 @MainActor func log(_ label: String) {
@@ -279,7 +277,7 @@ enum LaunchHooks {
                 try? await Task.sleep(for: .milliseconds(1500)); log("idle 1.5 s")
             }
         case "spelling":
-            // M3-1 check: bit's Korean marks next to system spelling, and the right-click menu.
+            // Bit's Korean marks next to system spelling, and the right-click menu.
             editor.focusEnd()
             let tv = editor.textView
             tv.insertText("\n몇일 걸려요? 내일 할께요. 이건 할수있다. 선생님들께 드렸다. Teh typo.", replacementRange: tv.selectedRange())
@@ -301,7 +299,7 @@ enum LaunchHooks {
                 }
             }
         case "images":
-            // M3 check: one image alone, then three as a gallery, then a PDF chip (files from -BitImages <dir>).
+            // One image alone, then three as a gallery, then a PDF chip (files from -BitImages <dir>).
             Task { @MainActor in
                 guard let dir = options.images,
                       let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
@@ -324,7 +322,7 @@ enum LaunchHooks {
         case "completion":
             editor.focusEnd()
             editor.textView.insertText(options.query ?? "\n[[wr", replacementRange: editor.textView.selectedRange())
-        default: if !showM7(what, in: wc), !showM9(what, in: wc), !showRendA(what, in: wc), !showRender(what, in: wc), !showDesign(what, in: wc) { _ = showParity(what, in: wc) }
+        default: _ = showEditor(what, in: wc) || showNearby(what, in: wc) || showRender(what, in: wc) || showScreen(what, in: wc) || showPageTree(what, in: wc)
         }
     }
 
@@ -385,7 +383,7 @@ enum LaunchHooks {
 }
 
 extension LaunchHooks {
-    /// `-BitQuitAfterSnapshot` (M9-7): quits even with a sheet or a modal panel
+    /// `-BitQuitAfterSnapshot`: quits even with a sheet or a modal panel
     /// up, which would otherwise hold `terminate` (a scratch instance left
     /// running). Sheets end, a modal session stops, then quit; if anything
     /// still holds on, the process exits two seconds later (nothing to save

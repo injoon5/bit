@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
-/// Markdown files coming in on iPhone (M6-7): the Library's Import
+/// Markdown files coming in on iPhone: the Library's Import
 /// Markdown… (the Files picker, several files) and `.md` files pasted or
 /// dropped into a page (the text view's `callbacks.importMarkdownFiles`).
 /// Each file becomes a page through the shared `MarkdownImport.run`

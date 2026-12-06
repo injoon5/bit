@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
-/// The app's side of attachments (M3): what a `blob:<sha>` is, its pixels,
+/// The app's side of attachments: what a `blob:<sha>` is, its pixels,
 /// downloads on demand, files with extensions for Quick Look and print.
 enum AttachmentServices {
 
@@ -46,7 +46,7 @@ enum AttachmentServices {
     nonisolated private static func startDownload(_ sha: String) {
         guard lock.withLock({ downloading.insert(sha).inserted }) else { return }
         Task { @MainActor in
-            // A connected nearby device first, the server a beat later (M9-c).
+            // A connected nearby device first, the server a beat later.
             let engine = SyncController.shared.engine
             let peers = PeerController.shared.peers.isEmpty ? nil : { @Sendable in await PeerController.shared.fetchBlob(sha) }
             let ok = await BlobFetch.fetch(peer: peers, server: { await engine?.fetchBlob(sha) ?? false })

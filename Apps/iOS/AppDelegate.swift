@@ -11,7 +11,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         #if DEBUG && targetEnvironment(simulator)
         HotReload.install()
         #endif
-        // Background app refresh: a short catch-up when iOS allows one (no APNs, M2-13).
+        // Background app refresh: a short catch-up when iOS allows one (no APNs).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTask, using: .main) { task in
             Self.scheduleRefresh()
             let work = Task { @MainActor in
@@ -76,14 +76,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         placeActivity = PlaceActivity(scene: scene, nav: nav)
-        // A nearby device's Open on <iPhone> (M9-4): only while bit is on screen.
+        // A nearby device's Open on <iPhone>: only while bit is on screen.
         PeerController.shared.onOpen = { [weak self] page, line in
             guard UIApplication.shared.applicationState == .active, let place = PlaceActivity.target(page: page) else { return }
             self?.show(place, line: line)
         }
 
         let restored = session.stateRestorationActivity
-        // Launched to continue a page from the Mac (Handoff, M9-5).
+        // Launched to continue a page from the Mac (Handoff).
         let handoff = connectionOptions.userActivities.first { $0.activityType == PlaceActivity.type }
         let launchAction = connectionOptions.shortcutItem
         let startup = AppDelegate.startOnce()
@@ -145,12 +145,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// The screen on top comes back after the system ends the app: a page
     /// (the editor or a collection, which keeps its own view tab), Journal or
     /// Tasks. Ids only (best-in-class p923). The same activity Handoff
-    /// offers the Mac (M9-5).
+    /// offers the Mac.
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
         placeActivity?.current
     }
 
-    // MARK: - Continuing (Handoff from the Mac, M9-5)
+    // MARK: - Continuing (Handoff from the Mac)
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         guard let (place, line) = PlaceActivity.target(userActivity) else { return }
@@ -158,7 +158,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// Opens a place another device names (Handoff, or an `open` signal from
-    /// a nearby device, M9-4): pushed onto the Library's stack, or, when it is
+    /// a nearby device): pushed onto the Library's stack, or, when it is
     /// already on top, only its line revealed. A sheet holding unsaved input
     /// (`isModalInPresentation`) keeps the screen; any other sheet closes.
     func show(_ place: Place, line: Int?) {
@@ -183,7 +183,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         SyncController.shared.willEnterForeground()
-        // Peers only in the foreground (M9-1); going away flushes them in sync's background task.
+        // Peers only in the foreground; going away flushes them in sync's background task.
         PeerController.shared.setActive(true)
     }
 

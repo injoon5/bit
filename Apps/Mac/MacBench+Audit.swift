@@ -4,22 +4,22 @@ import Darwin
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// The optimization audit's Mac benchmarks (research/perf/plan.md), on scratch stores:
+/// The optimization audit's Mac benchmarks, on scratch stores:
 ///
 /// - `launch`: process start to the first window, and to its first drawn editor frame.
-/// - `openpage` (`-BitSeed YES`, and `-BitSeedM7 YES` for the image page): opening the
+/// - `openpage` (`-BitFixture YES`): opening the
 ///   20k-word page and a page of 48 images as the sidebar does (`open(id)`), to the first frame.
-/// - `typingpage` (`-BitSeed YES`): the same keystrokes in a real (saved) page.
-/// - `typingjournal` (`-BitSeedJournal N`), `typingembed` (`-BitSeedCollection 500`),
-///   `typingimages` (`-BitSeedM7 YES`): per-keystroke cost (as `typing`) in a journal day,
+/// - `typingpage` (`-BitFixture YES`): the same keystrokes in a real (saved) page.
+/// - `typingjournal` (`-BitFixtureDays N`), `typingembed` (`-BitFixtureRows 500`),
+///   `typingimages` (`-BitFixture YES`): per-keystroke cost (as `typing`) in a journal day,
 ///   on a page with a 500-row `bit-view` table, and on the 48-image page.
-/// - `celledit` (`-BitSeedCollection N`): a property write on a row of the open
+/// - `celledit` (`-BitFixtureRows N`): a property write on a row of the open
 ///   collection until the store's observation delivers it and the window has drawn.
-/// - `vault` (`-BitSeedPages 5000`): search (Open Quickly per keystroke: Latin, Korean,
+/// - `vault` (`-BitFixturePages 5000`): search (Open Quickly per keystroke: Latin, Korean,
 ///   초성, `#tag`), a saved search refreshing after an edit, the tree observation after
 ///   one edit (and the sidebar's own part of a title edit, a new page and its trash),
 ///   the 200-backlink footer.
-/// - `memory` (`-BitSeedPages N` or `-BitSeedExtra N`): physical footprint after opening 50 pages.
+/// - `memory` (`-BitFixturePages N` or `-BitFixtureExtra N`): physical footprint after opening 50 pages.
 extension MacBench {
 
     func runAudit(_ which: Set<String>) async {
@@ -49,21 +49,21 @@ extension MacBench {
 
     /// Before the bench's first frames: the window is up (LaunchHooks.run).
     func launchMark() {
-        report.set("launchToWindowMs", round1(Self.msSinceProcessStart()))
+        report.set("launchToWindowMs", oneDecimal(Self.msSinceProcessStart()))
     }
 
     private func launchFrame() async {
         // The first frame drawn with the page: layout + display, once.
         tv.window?.layoutIfNeeded()
         tv.window?.displayIfNeeded()
-        let firstFrame = round1(Self.msSinceProcessStart())
-        // A daily note: today's agenda arrives after the page; the frame that draws it (asks-2).
+        let firstFrame = oneDecimal(Self.msSinceProcessStart())
+        // A daily note: today's agenda arrives after the page; the frame that draws it.
         let t0 = CACurrentMediaTime()
         while !wc.editor.footerHasAgenda, CACurrentMediaTime() - t0 < 10 { await frames(1) }
         tv.window?.layoutIfNeeded()
         tv.window?.displayIfNeeded()
         report.set("launch", ["pages": App.store.summaries().count, "toFirstEditorFrameMs": firstFrame,
-                              "toAgendaFrameMs": wc.editor.footerHasAgenda ? round1(Self.msSinceProcessStart()) : -1,
+                              "toAgendaFrameMs": wc.editor.footerHasAgenda ? oneDecimal(Self.msSinceProcessStart()) : -1,
                               "note": "measured after the bench's 10 settle frames; launchToWindowMs is before them"])
     }
 
@@ -78,31 +78,19 @@ extension MacBench {
         tv.window?.layoutIfNeeded()
         tv.window?.displayIfNeeded()
         let firstFrameMs = (CACurrentMediaTime() - t0) * 1000
-        return ["openCallMs": round1(openMs), "toFirstFrameMs": round1(firstFrameMs), "utf16": (tv.string as NSString).length]
+        return ["openCallMs": oneDecimal(openMs), "toFirstFrameMs": oneDecimal(firstFrameMs), "utf16": (tv.string as NSString).length]
     }
 
-    /// The 48-image page (made once): 12 sections of a captioned image at a width and a gallery of three.
+    /// The fixture's 48-image page.
     private func imagePageId() async -> String? {
-        let title = "Forty-eight images"
-        if let s = App.store.summaries().first(where: { $0.title == title }) { return s.id }
-        let lines = (App.store.page(App.store.summaries().first { $0.title == Store.M7Titles.trip }?.id ?? "")?.body ?? "")
-            .components(separatedBy: "\n").filter { $0.hasPrefix("![") }
-        guard lines.count >= 4 else { benchLog("no M7 images (-BitSeedM7 YES)"); return nil }
-        let plain = lines.map { $0.replacing(/\|[0-9]+\]/, with: "]") }
-        var text = "# \(title)\n"
-        for k in 0..<12 {
-            let widths = [240, 340, 480, 680]
-            text += "## Section \(k + 1)\nA paragraph before the picture, long enough to wrap once in the column at the standard width.\n"
-            text += plain[k % 4].replacingOccurrences(of: "](", with: "|" + String(widths[k % 4]) + "](") + "\n*Caption \(k + 1)*\nText between.\n"
-            text += plain[(k + 1) % 4] + "\n" + plain[(k + 2) % 4] + "\n" + plain[(k + 3) % 4] + "\n*A gallery caption*\n"
-        }
-        return try? await App.store.createPage(body: text).id
+        guard let s = App.store.summaries().first(where: { $0.title == Fixture.Titles.photos }) else { benchLog("no images (-BitFixture YES)"); return nil }
+        return s.id
     }
 
     private func openPages() async {
         benchLog("openpage")
         var out: [String: Any] = [:]
-        if let long = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.long }) {
+        if let long = App.store.summaries().first(where: { $0.title == Fixture.Titles.long }) {
             out["long20k"] = await timeOpen(long.id)
         }
         if let images = await imagePageId() {
@@ -158,16 +146,16 @@ extension MacBench {
         let stall = await maxMainThreadStall(seconds: 1.5)
         func stats(_ a: [Double]) -> [String: Double] {
             let s = a.sorted()
-            return ["p50": round1(s[s.count / 2]), "p95": round1(s[min(s.count - 1, Int(Double(s.count) * 0.95))]), "max": round1(s.last ?? 0)]
+            return ["p50": oneDecimal(s[s.count / 2]), "p95": oneDecimal(s[min(s.count - 1, Int(Double(s.count) * 0.95))]), "max": oneDecimal(s.last ?? 0)]
         }
-        return ["afterSaveMaxStallMs": round1(stall), "latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean), "structuralEditMs": stats(structural),
-                "latinWallPerKeyMs": round1(latinWall), "tenFramesAfterMs": round1((CACurrentMediaTime() - settle0) * 1000)]
+        return ["afterSaveMaxStallMs": oneDecimal(stall), "latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean), "structuralEditMs": stats(structural),
+                "latinWallPerKeyMs": oneDecimal(latinWall), "tenFramesAfterMs": oneDecimal((CACurrentMediaTime() - settle0) * 1000)]
     }
 
     /// A real page (its session saves each change), for comparison with the detached `typing`.
     private func typingPage() async {
         benchLog("typingpage")
-        guard let page = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.sample }) else { return }
+        guard let page = App.store.summaries().first(where: { $0.title == Fixture.Titles.sample }) else { return }
         wc.open(page.id)
         await frames(5)
         report.set("typingPage", await typeKeystrokes(tv, at: (tv.string as NSString).length))
@@ -202,7 +190,7 @@ extension MacBench {
 
     private func typingEmbed() async {
         benchLog("typingembed")
-        guard let page = App.store.summaries().first(where: { $0.title == "Big embeds" }) else { benchLog("no Big embeds (-BitSeedCollection)"); return }
+        guard let page = App.store.summaries().first(where: { $0.title == Fixture.Titles.bigEmbeds }) else { benchLog("no Big embeds (-BitFixtureRows)"); return }
         wc.open(page.id)
         await frames(10)
         let at = (tv.string as NSString).range(of: "The end.").location
@@ -232,7 +220,7 @@ extension MacBench {
 
     private func cellEdit() async {
         benchLog("celledit")
-        guard let id = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.bigCollection })?.id,
+        guard let id = App.store.summaries().first(where: { $0.title == Fixture.Titles.bigCollection })?.id,
               let schema = App.store.page(id)?.schema, let pages = schema.first(where: { $0.name == "Pages" }) else { benchLog("no Big collection"); return }
         wc.open(id)
         await frames(10)
@@ -256,9 +244,9 @@ extension MacBench {
             await frames(2)
         }
         observation.cancel()
-        func p50(_ a: [Double]) -> Double { round1(a.sorted()[a.count / 2]) }
+        func p50(_ a: [Double]) -> Double { oneDecimal(a.sorted()[a.count / 2]) }
         report.set("cellEdit", ["rows": rows.count, "view": LaunchOptions.current.collectionKind?.rawValue ?? "table",
-                                "writeMsP50": p50(writes), "roundTripMsP50": p50(roundTrips), "roundTripMsMax": round1(roundTrips.max() ?? 0)])
+                                "writeMsP50": p50(writes), "roundTripMsP50": p50(roundTrips), "roundTripMsMax": oneDecimal(roundTrips.max() ?? 0)])
     }
 
     // MARK: - A 5,000-page vault
@@ -266,14 +254,14 @@ extension MacBench {
     private func vault() async {
         benchLog("vault")
         let summaries = App.store.summaries()
-        guard let hub = summaries.first(where: { $0.title == SampleDocuments.Titles.vaultHub }) else { benchLog("no vault (-BitSeedPages)"); return }
+        guard let hub = summaries.first(where: { $0.title == Fixture.Titles.vaultHub }) else { benchLog("no vault (-BitFixturePages)"); return }
         var out: [String: Any] = ["pages": summaries.count]
 
         // Store calls alone.
         func timed(_ n: Int, _ body: () -> Void) -> Double {
             let t0 = CACurrentMediaTime()
             for _ in 0..<n { body() }
-            return round1((CACurrentMediaTime() - t0) * 1000 / Double(n))
+            return oneDecimal((CACurrentMediaTime() - t0) * 1000 / Double(n))
         }
         out["summariesFetchMs"] = timed(5) { _ = App.store.summaries() }
         var storeSearch: [String: Any] = [:]
@@ -304,13 +292,13 @@ extension MacBench {
                 toAll.append((CACurrentMediaTime() - t0) * 1000)
                 await Task.yield()
             }
-            quickOpen[q] = ["perKeyMs": perKey.map(round1), "maxMs": round1(perKey.max() ?? 0),
-                            "toAllResultsMs": toAll.map(round1), "toAllResultsMaxMs": round1(toAll.max() ?? 0)]
+            quickOpen[q] = ["perKeyMs": perKey.map(oneDecimal), "maxMs": oneDecimal(perKey.max() ?? 0),
+                            "toAllResultsMs": toAll.map(oneDecimal), "toAllResultsMaxMs": oneDecimal(toAll.max() ?? 0)]
         }
         QuickOpenController.shared.searchCompleted = nil
         let s0 = CACurrentMediaTime()
         QuickOpenController.shared.show(for: wc, query: "")
-        out["quickOpenShowMs"] = round1((CACurrentMediaTime() - s0) * 1000)
+        out["quickOpenShowMs"] = oneDecimal((CACurrentMediaTime() - s0) * 1000)
         QuickOpenController.shared.close()
         out["quickOpen"] = quickOpen
 
@@ -355,8 +343,8 @@ extension MacBench {
             await frames(2)
         }
         treeObs.cancel()
-        out["treeAfterEditMs"] = treeMs.map(round1)
-        out["sidebarTreeChangeMs"] = sidebarMs.mapValues { $0.map(round1) }
+        out["treeAfterEditMs"] = treeMs.map(oneDecimal)
+        out["sidebarTreeChangeMs"] = sidebarMs.mapValues { $0.map(oneDecimal) }
 
         // A saved search refreshing after an edit makes a page match.
         if let search = try? await App.store.createSearch(name: "Bench search", query: "quietmatch") {
@@ -373,7 +361,7 @@ extension MacBench {
                 await frames(2)
             }
             obs.cancel()
-            out["savedSearchRefreshMs"] = refresh.map(round1)
+            out["savedSearchRefreshMs"] = refresh.map(oneDecimal)
             try? await App.store.trash(search.id)
         }
 
@@ -391,7 +379,7 @@ extension MacBench {
             if let f = OverlayChecks.all(PageFooterView.self, in: wc.editor.view).first, !f.isEmpty { footerMs = (CACurrentMediaTime() - t0) * 1000; break }
             await Task.yield()
         }
-        out["hubOpenToFooterMs"] = round1(footerMs)
+        out["hubOpenToFooterMs"] = oneDecimal(footerMs)
         out["backlinks"] = App.store.backlinks(hub.id).count
 
         // Typing in a page of the vault (a real page: each change saves, and the tree observes it).
@@ -411,7 +399,7 @@ extension MacBench {
         let kr = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        return kr == KERN_SUCCESS ? round1(Double(info.phys_footprint) / 1_048_576) : -1
+        return kr == KERN_SUCCESS ? oneDecimal(Double(info.phys_footprint) / 1_048_576) : -1
     }
 
     private func memory() async {

@@ -3,9 +3,9 @@ import BitKit
 import UniformTypeIdentifiers
 
 /// Stock NSOutlineView source list in the stock `.sidebar` split item, on the
-/// system glass, like Finder (M0-9). Fed by the store (`observeSummaries`).
+/// system glass, like Finder. Fed by the store (`observeSummaries`).
 ///
-/// Today, Tasks, Journal (the stream), Searches (saved searches, M6-8, like
+/// Today, Tasks, Journal (the stream), Searches (saved searches, like
 /// Mail's Smart Mailboxes), Pages: the pinned pages first, in pin order, each
 /// with a pin at its trailing edge (a click unpins it, and the row slides back to
 /// its place), then the tree (drag to reorder or nest, rename inline, context
@@ -134,7 +134,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let before = roots.isEmpty ? nil : Snapshot(roots)
         let today = item("today", .today)
         today.title = Place.todayTitle
-        // The journal is the stream (5-1); its days aren't listed here (your note).
+        // The journal is the stream; its days aren't listed here (your note).
         let journal = item("journal", .journal)
         journal.title = Place.journal.title!
         let tasks = item("tasks", .tasks)
@@ -610,12 +610,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             siblings.remove(at: old)
         }
         if parent != nil { setExpanded(target.key, true) }
-        // Edit ▸ Undo moves it back (parity-2).
+        // Edit ▸ Undo moves it back.
         PageUndo.move(id, toParent: parent, index: at, undoManager: view.window?.undoManager)
         return true
     }
 
-    /// Text files dropped on the tree: a page each (M6-7): front matter
+    /// Text files dropped on the tree: a page each: front matter
     /// becomes properties, `title:` or the file's name the title when the
     /// text has no heading first; into a collection, rows.
     private func importFiles(_ urls: [URL], parent: String?) {
@@ -649,7 +649,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let summary = tree.all[id] else { clickedPageId = nil; return }
         clickedPageId = id
         if summary.kind == .search {
-            // A saved search (M6-8): open, its name and query, pin, trash. Each is also in the File menu.
+            // A saved search: open, its name and query, pin, trash. Each is also in the File menu.
             menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
             menu.addItem(.separator())
@@ -665,7 +665,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         menu.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowMenu(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open in Split View", action: #selector(MainWindowController.openInSplitView(_:)), keyEquivalent: "")
-        // Open on <Device>, while one is near (M9-4).
+        // Open on <Device>, while one is near.
         for item in Nearby.items(pageId: id, line: nil) { menu.addItem(item) }
         if summary.kind == .note || summary.kind == .collection {
             menu.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "")
@@ -845,7 +845,7 @@ final class SidebarCell: NSTableCellView {
         let iv = NSImageView()
         // A fixed slot keeps titles aligned. Never scale the symbol to fit it:
         // AppKit already sizes sidebar symbols (larger at the top level, smaller
-        // when nested), and shrinking wide ones made them look smaller (M0).
+        // when nested), and shrinking wide ones made them look smaller.
         iv.imageScaling = .scaleNone
         iv.translatesAutoresizingMaskIntoConstraints = false
         count.textColor = .secondaryLabelColor

@@ -1,13 +1,13 @@
 import UIKit
 import BitKit
 
-/// ⋯ ▸ Revert To ▸ a version (M7-6): what restoring it would change, before
-/// it happens, as a unified diff in GitHub's look (owner feedback, M8):
+/// ⋯ ▸ Revert To ▸ a version: what restoring it would change, before
+/// it happens, as a unified diff in GitHub's look (owner feedback):
 /// `UnifiedDiff` rows in a stock table, line numbers for now and for the
 /// version, lines Restore takes out tinted red, lines it brings back green,
 /// the changed words marked; unchanged stretches folded into rows a tap
-/// opens. Cancel and Restore; Restore goes through the existing path (M2-9:
-/// the current text is kept as "Before reverting"). Now → version (M7-14).
+/// opens. Cancel and Restore; Restore goes through the existing path (the
+/// current text is kept as "Before reverting"). Now → version.
 final class RevisionSheet: UITableViewController {
 
     private let revision: Revision

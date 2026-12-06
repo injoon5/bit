@@ -1,7 +1,7 @@
 import Foundation
 import BitKit
 
-/// What a page's footer shows, on both platforms (Q-G, 4-1, M5-10): a daily
+/// What a page's footer shows, on both platforms (Q-G): a daily
 /// note's "Due today", the pages linking here, and where this page is
 /// mentioned without a link. The footer views only draw `Content`.
 @MainActor
@@ -26,7 +26,7 @@ final class PageFooterModel {
         static let mentionRows = 30
         #endif
 
-        /// Agenda tasks listed (asks-2); past them one row, "N more in Tasks",
+        /// Agenda tasks listed; past them one row, "N more in Tasks",
         /// opens Tasks. The header still counts them all.
         static let agendaRows = 30
 
@@ -65,7 +65,7 @@ final class PageFooterModel {
     private var mentionsTimer: Timer?
     private var pages: [PageSummary]?
 
-    /// The vault's pages, for the subpages under the text (M5-11): from the
+    /// The vault's pages, for the subpages under the text: from the
     /// mentions scan's observation, so a page open fetches them once. Gets
     /// the latest right away when set; nothing comes for daily notes and
     /// templates (they list no subpages).
@@ -83,7 +83,7 @@ final class PageFooterModel {
             self?.content.backlinks = links
             self?.publish()
         })
-        // Unlinked mentions (4-1): not for daily notes or templates. A scan of
+        // Unlinked mentions: not for daily notes or templates. A scan of
         // the other pages off the main thread, again a second after the
         // vault's pages change (a new page, a title).
         if page.kind != .daily, page.kind != .template {
@@ -104,7 +104,7 @@ final class PageFooterModel {
         }
     }
 
-    /// Links a mention (`[[text|p:id]]`, M5-6); it leaves the list right away.
+    /// Links a mention (`[[text|p:id]]`); it leaves the list right away.
     func link(_ mention: Mention) {
         content.mentions.removeAll { $0.id == mention.id }
         publish()

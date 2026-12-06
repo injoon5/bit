@@ -1,11 +1,11 @@
 import AppKit
 import BitKit
 
-/// ⌘O Open Quickly (PLAN §10): a Spotlight-style panel built from stock parts,
+/// ⌘O Open Quickly: a Spotlight-style panel built from stock parts,
 /// an `NSSearchField` and an `NSTableView`. Empty query = recently opened.
 /// ↩ opens here, ⌘↩ in a new window, esc closes. `#` alone lists every tag
-/// with its page count (M6-6; picking one searches it); the last row saves
-/// the query as a saved search (M6-8, also ⌘S). That row is never selected
+/// with its page count (picking one searches it); the last row saves
+/// the query as a saved search (also ⌘S). That row is never selected
 /// by default: ↩ saves only once you've clicked or arrowed onto it.
 final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = QuickOpenController()
@@ -24,7 +24,7 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
     private let runner = PageSearch.Runner()
 
     /// Always centered over the window, a little above the middle, like
-    /// Spotlight. The sidebar's search field is only a button for it (M2-2).
+    /// Spotlight. The sidebar's search field is only a button for it.
     func show(for window: MainWindowController, query: String = "") {
         target = window
         tree = PageFeed.shared.tree
@@ -158,7 +158,7 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
 
     private func search() {
         let q = field.stringValue.trimmingCharacters(in: .whitespaces)
-        // `#` or `#pre` (M6-6): the tags (with their page counts) it starts, until one is typed whole.
+        // `#` or `#pre`: the tags (with their page counts) it starts, until one is typed whole.
         var tags: [TagCount] = []
         if q.hasPrefix("#"), !q.contains(" ") {
             let prefix = String(q.dropFirst()).lowercased()

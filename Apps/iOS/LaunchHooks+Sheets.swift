@@ -2,19 +2,19 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// `-BitShow sheet:<name>` (asks-4) on a `-BitSeed` store: one of the sheets that can sit at a
+/// `-BitShow sheet:<name>` on a `-BitFixture` store: one of the sheets that can sit at a
 /// partial height, opened over the sample page (Settings over the Library) for a screenshot at
 /// that height. `date`, `aa`, `icon`, `pagelink`, `revision`, `table`, `views` (the collection's
 /// Reorder Views), `pdf` (large only), `settings`. Filters, Add Property and Reorder Properties
 /// have their own shows (`filters`, `addproperty`, `propreorder`).
 @MainActor
-enum AsksShow {
+enum SheetShow {
     static func handles(_ what: String) -> Bool { what.hasPrefix("sheet:") }
 
     static func run(_ what: String, library: LibraryViewController) async {
         let name = String(what.dropFirst("sheet:".count))
         if name == "settings" { return library.showSettings() }
-        guard let sample = App.page(matching: SampleDocuments.Titles.sample), let nav = library.navigationController else { return }
+        guard let sample = App.page(matching: Fixture.Titles.sample), let nav = library.navigationController else { return }
         let editor = EditorViewController(pageId: sample.id)
         nav.pushViewController(editor, animated: false)
         try? await Task.sleep(for: .milliseconds(800))

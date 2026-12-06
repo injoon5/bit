@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 else { PageUndo.trash(id, undoManager: NSApp.keyWindow?.undoManager) }
             }
         }
-        // A page link's token (M6-5) opens its page in the key window.
+        // A page link's token opens its page in the key window.
         CollectionSupport.openPage = { id in
             if let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? NSApp.mainWindow?.windowController as? MainWindowController {
                 wc.open(id)
@@ -177,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MarkdownExportFlow.run(rootId: nil, name: Export.allName, window: NSApp.mainWindow)
     }
 
-    // MARK: - Handoff (M9-5)
+    // MARK: - Handoff
 
     func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
         userActivityType == Nearby.activityType
@@ -226,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        // A device may have joined the vault meanwhile (Nearby, M9).
+        // A device may have joined the vault meanwhile (Nearby).
         PeerController.shared.refresh()
     }
 
@@ -242,7 +242,7 @@ final class WindowRestorer: NSObject, NSWindowRestoration {
         var place = (state.decodeObject(of: NSString.self, forKey: MainWindowController.pageKey) as String?).flatMap(Place.init(id:))
         if let id = place?.pageId, App.store.page(id) == nil { place = nil }
         let wc = AppDelegate.shared.newWindow(place, show: false)
-        // A split (M7-5) comes back with both pages and the focused one.
+        // A split comes back with both pages and the focused one.
         if var split = (state.decodeObject(of: NSString.self, forKey: MainWindowController.splitPageKey) as String?).flatMap(Place.init(id:)) {
             if let id = split.pageId, App.store.page(id) == nil { split = place ?? .journal }
             wc.restoreSplit(split, active: state.decodeInteger(forKey: MainWindowController.activePaneKey))

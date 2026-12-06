@@ -3,7 +3,7 @@ import QuartzCore
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// M0 measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
+/// Measurements for the Mac editor. Run with `-BitBench open,scroll,caret,ime`
 /// or Debug ▸ Run Editor Benchmarks. Prints one JSON report (`BITBENCH-BEGIN`).
 final class MacBench {
     let wc: MainWindowController
@@ -50,16 +50,16 @@ final class MacBench {
         await frames(2)
         let firstFrameMs = (CACurrentMediaTime() - t0) * 1000
         report.set("open", [
-            "words": SampleDocuments.wordCount(text),
+            "words": Fixture.Documents.wordCount(text),
             "utf16": (text as NSString).length,
             "lines": tv.document.lines.count,
-            "loadMs": round1(loadMs),
-            "fullParseMs": round1(tv.stats.lastParseMs),
-            "fullStyleMs": round1(tv.stats.lastFullStyleMs),
-            "toFirstFrameMs": round1(firstFrameMs),
-            "estimatedHeightAtOpen": round1(tv.frame.height),
+            "loadMs": oneDecimal(loadMs),
+            "fullParseMs": oneDecimal(tv.stats.lastParseMs),
+            "fullStyleMs": oneDecimal(tv.stats.lastFullStyleMs),
+            "toFirstFrameMs": oneDecimal(firstFrameMs),
+            "estimatedHeightAtOpen": oneDecimal(tv.frame.height),
         ])
-        // M1: the whole document is laid out after open in idle chunks (M0-4).
+        // The whole document is laid out after open in idle chunks.
         var report: FullLayoutScheduler.Report?
         tv.fullLayout.onComplete = { [weak tv] r in report = r; tv?.needsLayout = true }
         let waitStart = CACurrentMediaTime()
@@ -67,21 +67,21 @@ final class MacBench {
         await frames(2)
         if let report {
             self.report.set("fullLayoutIdle", [
-                "workMs": round1(report.totalMs), "chunks": report.chunks, "wallMs": round1(report.wallMs),
-                "heightAfter": round1(tv.frame.height),
+                "workMs": oneDecimal(report.totalMs), "chunks": report.chunks, "wallMs": oneDecimal(report.wallMs),
+                "heightAfter": oneDecimal(tv.frame.height),
             ])
         }
     }
 
-    // MARK: - A collection with many rows (M4)
+    // MARK: - A collection with many rows
 
-    /// `-BitSeedCollection 500 -BitBench collection [-BitCollectionKind table|list|gallery|calendar]`:
+    /// `-BitFixtureRows 500 -BitBench collection [-BitCollectionKind table|list|gallery|calendar]`:
     /// open time, a scroll sweep through the page, and sort + filter time.
     private func collection() async {
         benchLog("collection")
-        guard let id = App.store.summaries().first(where: { $0.title == SampleDocuments.Titles.bigCollection })?.id else { benchLog("no Big collection"); return }
+        guard let id = App.store.summaries().first(where: { $0.title == Fixture.Titles.bigCollection })?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id)
-        // `-BitBenchGrouped YES` (M6): every view grouped by Status, with two filters matched by Any.
+        // `-BitBenchGrouped YES`: every view grouped by Status, with two filters matched by Any.
         let grouped = UserDefaults.standard.bool(forKey: "BitBenchGrouped")
         if grouped, let page = App.store.page(id), let schema = page.schema,
            let status = schema.first(where: { $0.name == "Status" }), let pages = schema.first(where: { $0.name == "Pages" }) {
@@ -118,7 +118,7 @@ final class MacBench {
         var shown = 0
         for _ in 0..<20 { shown = CollectionQuery.apply(view, schema: snap.schema, rows: rows).count }
         let queryMs = (CACurrentMediaTime() - q0) * 1000 / 20
-        // Grouping (M6-2): a pure pass over the sorted rows.
+        // Grouping: a pure pass over the sorted rows.
         var groupView = view
         groupView.group = status.key
         let sorted = CollectionQuery.apply(CollectionView(kind: .table), schema: snap.schema, rows: rows)
@@ -130,15 +130,15 @@ final class MacBench {
         let fetchMs = (CACurrentMediaTime() - r0) * 1000 / 5
         report.set("collection", [
             "rows": rows.count, "view": kind?.rawValue ?? "table",
-            "openToLaidOutMs": round1(openMs), "documentHeight": round1(scrollView.documentView?.frame.height ?? 0),
-            "scroll": stats.summary, "sortFilterMs": round1(queryMs), "matched": shown, "fetchRowsMs": round1(fetchMs),
-            "groupMs": round1(groupMs), "grouped": grouped,
+            "openToLaidOutMs": oneDecimal(openMs), "documentHeight": oneDecimal(scrollView.documentView?.frame.height ?? 0),
+            "scroll": stats.summary, "sortFilterMs": oneDecimal(queryMs), "matched": shown, "fetchRowsMs": oneDecimal(fetchMs),
+            "groupMs": oneDecimal(groupMs), "grouped": grouped,
         ])
     }
 
-    // MARK: - The journal stream (M5)
+    // MARK: - The journal stream
 
-    /// `-BitSeedJournal 365 -BitBench journal`: open the stream, then a scroll
+    /// `-BitFixtureDays 365 -BitBench journal`: open the stream, then a scroll
     /// sweep from today to the oldest day (each step lays out and draws).
     private func journal() async {
         benchLog("journal")
@@ -163,7 +163,7 @@ final class MacBench {
         }
         report.set("journal", [
             "days": journal.benchState.days,
-            "openToDrawnMs": round1(openMs), "height": round1(height), "scroll": stats.summary,
+            "openToDrawnMs": oneDecimal(openMs), "height": oneDecimal(height), "scroll": stats.summary,
         ])
     }
 
@@ -197,18 +197,18 @@ final class MacBench {
         report.set(key, stats.summary.merging(track.summary.merging([
             "method": "per-step main-thread work (scroll + layout + display), budget 8.33 ms",
             "stepPt": step,
-            "heightAtEnd": round1(track.heights.last ?? 0),
+            "heightAtEnd": oneDecimal(track.heights.last ?? 0),
         ]) { a, _ in a }) { a, _ in a })
     }
 
-    /// `-BitSeedM7 YES -BitBench imagescroll` (M7-3): a page of 30 sections, each with an image at a
+    /// `-BitFixture YES -BitBench imagescroll`: a page of 30 sections, each with an image at a
     /// width and its caption and a captioned gallery of three; a first sweep (decodes arrive) and a
     /// second one (warm), like the long-note sweep.
     private func imageScroll() async {
         benchLog("imagescroll")
-        let lines = (App.store.page(App.store.summaries().first { $0.title == Store.M7Titles.trip }?.id ?? "")?.body ?? "")
+        let lines = (App.store.page(App.store.summaries().first { $0.title == Fixture.Titles.trip }?.id ?? "")?.body ?? "")
             .components(separatedBy: "\n").filter { $0.hasPrefix("![") }
-        guard lines.count >= 4 else { benchLog("imagescroll: no M7 images (-BitSeedM7 YES)"); return }
+        guard lines.count >= 4 else { benchLog("imagescroll: no trip images (-BitFixture YES)"); return }
         let plain = lines.map { $0.replacing(/\|[0-9]+\]/, with: "]") }
         var text = "# Many images"
         for k in 0..<30 {
@@ -255,7 +255,7 @@ final class MacBench {
             "cmdUpCaretVisible": startCaret,
             "scrollToEndAtBottom": atBottom,
             "scrollToEndLastLineVisible": lastVisible,
-            "gapBelowLastLinePt": round1(gap),
+            "gapBelowLastLinePt": oneDecimal(gap),
         ])
     }
 
@@ -384,8 +384,8 @@ final class MacBench {
         if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
         let ms = (CACurrentMediaTime() - t0) * 1000
         await frames(2)
-        report.set("fullLayoutOnOpen", ["ensureLayoutMs": round1(ms), "heightBefore": round1(before),
-                                        "heightAfter": round1(tv.frame.height)])
+        report.set("fullLayoutOnOpen", ["ensureLayoutMs": oneDecimal(ms), "heightBefore": oneDecimal(before),
+                                        "heightAfter": oneDecimal(tv.frame.height)])
         await scrollSweep(key: "scrollSweepAfterFullLayout")
     }
 
@@ -478,11 +478,11 @@ final class MacBench {
         structural.append(time { tv.insertText("```\n", replacementRange: tv.selectedRange()) })
         func stats(_ a: [Double]) -> [String: Double] {
             let s = a.sorted()
-            return ["p50": round1(s[s.count / 2]), "p95": round1(s[min(s.count - 1, Int(Double(s.count) * 0.95))]), "max": round1(s.last ?? 0)]
+            return ["p50": oneDecimal(s[s.count / 2]), "p95": oneDecimal(s[min(s.count - 1, Int(Double(s.count) * 0.95))]), "max": oneDecimal(s.last ?? 0)]
         }
         report.set("typingAt90pct", ["latinKeystrokeMs": stats(latin), "koreanCompositionStepMs": stats(korean),
                                      "structuralEditMs": stats(structural), "budgetMs": 8.33,
-                                     "lastParseMs": round1(tv.stats.lastParseMs)])
+                                     "lastParseMs": oneDecimal(tv.stats.lastParseMs)])
     }
 
     // MARK: - Writing Tools menus
@@ -491,7 +491,7 @@ final class MacBench {
     /// Writing Tools from the Edit menu and the context menu.
     private func writingToolsMenus() async {
         benchLog("menus")
-        wc.editor.loadDetached(SampleDocuments.editorSample)
+        wc.editor.loadDetached(Fixture.Documents.editorSample)
         tv.window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: 40, length: 10))
         await frames(2)
@@ -527,7 +527,7 @@ final class MacBench {
     /// 3-Set Korean input methods make, next to hidden markers.
     private func imeProtocol() async {
         benchLog("imeProtocol")
-        wc.editor.loadDetached(SampleDocuments.editorSample)
+        wc.editor.loadDetached(Fixture.Documents.editorSample)
         await frames(2)
         // 2-Set typing "한글": every jamo updates the marked syllable; a new syllable commits the previous one.
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
@@ -543,7 +543,7 @@ final class MacBench {
             ("after closing ** (bold)", after("**quiet**"), twoSet, "한글"),
             ("inside bold", before("iet**."), twoSet, "한글"),
             ("before [[ link", before("[[Craft"), twoSet, "한글"),
-            ("after ]] link (|p:id hidden)", after("|p:\(SampleDocuments.linkId)]]"), threeSet, "한글"),
+            ("after ]] link (|p:id hidden)", after("|p:\(Fixture.Documents.linkId)]]"), threeSet, "한글"),
             ("after @date chip", after("@2026-11-29"), twoSet, "한글"),
             ("task start (hidden - [ ])", after("- [ ] "), twoSet, "한글"),
             ("heading start (hanging ##)", after("## What"), backspace, "어"),
@@ -552,7 +552,7 @@ final class MacBench {
         var results: [[String: Any]] = []
         for (name, location, steps, expected) in scenarios {
             results.append(await runIME(name: name, at: location, steps: steps, expected: expected))
-            wc.editor.loadDetached(SampleDocuments.editorSample)
+            wc.editor.loadDetached(Fixture.Documents.editorSample)
             await frames(1)
         }
         report.set("imeProtocol", results)
@@ -608,7 +608,7 @@ final class MacBench {
     /// and send key events through the window, so the actual IME composes.
     private func imeRealKeyboard() async {
         benchLog("imeRealKeyboard")
-        wc.editor.loadDetached(SampleDocuments.editorSample)
+        wc.editor.loadDetached(Fixture.Documents.editorSample)
         await frames(2)
         guard let ctx = tv.inputContext else { return }
         let id = "com.apple.inputmethod.Korean.2SetKorean"
@@ -624,7 +624,7 @@ final class MacBench {
         // g k s r m f → ㅎ ㅏ ㄴ ㄱ ㅡ ㄹ = 한글, then space commits.
         let keys: [(UInt16, String)] = [(5, "g"), (40, "k"), (1, "s"), (15, "r"), (46, "m"), (3, "f"), (49, " ")]
         for (name, location) in spots {
-            wc.editor.loadDetached(SampleDocuments.editorSample)
+            wc.editor.loadDetached(Fixture.Documents.editorSample)
             await frames(2)
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(NSRange(location: location, length: 0))

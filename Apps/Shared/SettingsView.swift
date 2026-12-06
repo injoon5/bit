@@ -16,7 +16,7 @@ import UIKit
 ///
 /// The Mac shows one pane at a time in its Settings window
 /// (`SettingsPaneView`); the iPhone shows every section in one form (`SettingsView`).
-/// Agents (M8-3): tokens for the agent API, only when signed in to a server
+/// Agents: tokens for the agent API, only when signed in to a server
 /// that lists the feature (a Mac pane; on the iPhone a row that opens the list).
 @MainActor @Observable
 final class SettingsModel {
@@ -168,7 +168,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            // The Mac's General ▸ Pages (parity-9).
+            // The Mac's General ▸ Pages.
             PageDefaultsSection()
             JournalSettingsSection(onEditTemplate: onEditTemplate)
             SyncSettingsSections(model: model)
@@ -220,7 +220,7 @@ struct SettingsPaneView: View {
     }
 }
 
-/// Journal: week start, the language of new daily notes' titles (PLAN §8), the template.
+/// Journal: week start, the language of new daily notes' titles, the template.
 struct JournalSettingsSection: View {
     let onEditTemplate: () -> Void
     @AppStorage(JournalSettings.weekStartKey) private var weekStart = JournalSettings.monday
@@ -270,7 +270,7 @@ struct PageDefaultsSection: View {
 }
 
 #if os(macOS)
-/// Mac ▸ General: the `bit` command for scripts and agents (M8-1).
+/// Mac ▸ General: the `bit` command for scripts and agents.
 struct CommandLineSection: View {
     var body: some View {
         Section {
@@ -345,7 +345,7 @@ struct SyncSettingsSections: View {
     }
 }
 
-/// Agents (M8-3): this account's agent tokens (name, access, last used), a
+/// Agents: this account's agent tokens (name, access, last used), a
 /// new one (shown once, with how to connect), revoke. An agent's edits sync
 /// and merge like yours, and each keeps the text before it in the page's
 /// history (Revert To).

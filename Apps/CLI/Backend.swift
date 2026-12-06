@@ -1,7 +1,7 @@
 import AppKit
 import BitKit
 
-/// Where a tool call goes (M8-1): the running app's socket for its store;
+/// Where a tool call goes: the running app's socket for its store;
 /// when nothing answers there, reads open the database read-only, writes
 /// start the app in the background (no window, no focus) and wait for it.
 actor Backend {

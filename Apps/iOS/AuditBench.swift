@@ -4,18 +4,18 @@ import Darwin
 import BitKit
 import BitTextKit
 
-/// The optimization audit's iPhone benches (research/perf/plan.md), each run
+/// The optimization audit's iPhone benches, each run
 /// alone from a launch on a scratch store:
 ///
 /// - `-BitBench launch [-BitPage long|sample]`: process start (the kernel's
 ///   start time, so dyld and `main` count) to the first frame of the first
 ///   screen (the page's editor, or the Library), and the footprint then.
-/// - `-BitSeedPages 5000 -BitBench search`: the Library search on the vault:
+/// - `-BitFixturePages 5000 -BitBench search`: the Library search on the vault:
 ///   activating the field (the page tree is read then), then per query (Latin,
 ///   a short Latin term, two words, Korean, Korean without its spaces, 초성,
 ///   `#tag`) the store's search, with the title fuzzy match, and the results
 ///   list's whole update (search, snapshot, layout); then a word typed key by key.
-/// - `-BitSeed YES -BitSeedPages 5000 -BitBench memory`: the footprint at launch,
+/// - `-BitFixture YES -BitFixturePages 5000 -BitBench memory`: the footprint at launch,
 ///   then after opening the 50 longest pages one after another (pushed, drawn,
 ///   popped), and after a 3 s settle.
 @MainActor
@@ -33,8 +33,8 @@ enum AuditBench {
         let ms = (now - processStart()) * 1000
         var screen = top.map { String(describing: type(of: $0)) } ?? "none"
         if let editor = top as? EditorViewController { screen += " (\((editor.textView.text as NSString).length) chars)" }
-        report.set("launch", ["screen": screen, "processStartToFirstFrameMs": round1(ms), "footprintMB": round1(footprintMB())])
-        benchLog("launch: \(screen) first frame \(round1(ms)) ms after process start")
+        report.set("launch", ["screen": screen, "processStartToFirstFrameMs": oneDecimal(ms), "footprintMB": oneDecimal(footprintMB())])
+        benchLog("launch: \(screen) first frame \(oneDecimal(ms)) ms after process start")
         report.emit()
     }
 
@@ -59,7 +59,7 @@ enum AuditBench {
         let summariesMs = (CACurrentMediaTime() - s0) * 1000
         let tree = PageTree(summaries)
         let treeMs = (CACurrentMediaTime() - s0) * 1000
-        // The vault's terms (`Store.seedVault`): one in seven pages has "lantern" / "등불".
+        // The vault's terms (`Fixture.Options.pages`): one in seven pages has "lantern" / "등불".
         let queries: [(String, String)] = [("latin", "lantern"), ("latinShort", "le"), ("latinTwoWords", "lantern notes"),
                                            ("korean", "등불"), ("koreanNoSpaces", "커피를마시고"), ("choseong", "ㄷㅂ"), ("tag", "#travel")]
         var rows: [[String: Any]] = []
@@ -103,9 +103,9 @@ enum AuditBench {
             await frames(1)
         }
         search.isActive = false
-        report.set("search", ["pages": pages, "activateCallMs": round1(activateCallMs),
-                              "activateToFrameMs": round1(activateFrameMs), "summariesMs": round1(summariesMs), "pageTreeMs": round1(treeMs),
-                              "queries": rows, "keystrokeMs": keyMs.map(round1)])
+        report.set("search", ["pages": pages, "activateCallMs": oneDecimal(activateCallMs),
+                              "activateToFrameMs": oneDecimal(activateFrameMs), "summariesMs": oneDecimal(summariesMs), "pageTreeMs": oneDecimal(treeMs),
+                              "queries": rows, "keystrokeMs": keyMs.map(oneDecimal)])
         report.emit()
     }
 
@@ -116,7 +116,7 @@ enum AuditBench {
         try? await Task.sleep(for: .seconds(2))
         guard let nav = library.navigationController else { return }
         let atLaunch = footprintMB()
-        // Pages with text, the longest first (the long note and the samples on a `-BitSeed` store).
+        // Pages with text, the longest first (the long note and the samples on a `-BitFixture` store).
         let pages = App.store.summaries().filter { $0.kind == .note }
             .sorted { (App.store.page($0.id)?.body.count ?? 0) > (App.store.page($1.id)?.body.count ?? 0) }.prefix(50)
         var steps: [[String: Any]] = []
@@ -127,13 +127,13 @@ enum AuditBench {
             try? await Task.sleep(for: .milliseconds(150))
             nav.popViewController(animated: false)
             await frames(1)
-            if (i + 1) % 10 == 0 { steps.append(["opened": i + 1, "footprintMB": round1(footprintMB())]) }
+            if (i + 1) % 10 == 0 { steps.append(["opened": i + 1, "footprintMB": oneDecimal(footprintMB())]) }
         }
         let afterOpening = footprintMB()
         try? await Task.sleep(for: .seconds(3))
-        report.set("memory", ["pages": pages.count, "atLaunchMB": round1(atLaunch), "afterOpeningMB": round1(afterOpening),
-                              "afterSettleMB": round1(footprintMB()), "steps": steps])
-        benchLog("memory: \(round1(atLaunch)) → \(round1(footprintMB())) MB after \(pages.count) pages")
+        report.set("memory", ["pages": pages.count, "atLaunchMB": oneDecimal(atLaunch), "afterOpeningMB": oneDecimal(afterOpening),
+                              "afterSettleMB": oneDecimal(footprintMB()), "steps": steps])
+        benchLog("memory: \(oneDecimal(atLaunch)) → \(oneDecimal(footprintMB())) MB after \(pages.count) pages")
         report.emit()
     }
 
@@ -161,7 +161,7 @@ enum AuditBench {
 
     static func spread(_ ms: [Double]) -> [String: Double] {
         let s = ms.sorted()
-        return ["median": round1(s[s.count / 2]), "min": round1(s.first ?? 0), "max": round1(s.last ?? 0)]
+        return ["median": oneDecimal(s[s.count / 2]), "min": oneDecimal(s.first ?? 0), "max": oneDecimal(s.last ?? 0)]
     }
 
     static func frames(_ n: Int) async {

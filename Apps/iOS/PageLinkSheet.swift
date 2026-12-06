@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// Picks pages for a page-link property or filter (M6-5): a stock search
+/// Picks pages for a page-link property or filter: a stock search
 /// list with the `[[` suggestions (recent pages first, fuzzy titles and
 /// aliases). With `multiple`, the chosen pages are listed on top (swipe or
 /// the minus to remove one) and Done saves; otherwise a tap picks and closes.
@@ -66,7 +66,7 @@ final class PageLinkSheet: UITableViewController, UISearchResultsUpdating {
     }
 
     private func update(_ query: String) {
-        // Pages only: a `#` here is part of a title, not a heading (M8-9; M7-13 made it one, and C# found nothing).
+        // Pages only: a `#` here is part of a title, not a heading (else `C#` would find nothing).
         results = Completion.items(for: .link(range: 0..<0, query: query), excluding: excluding, listsCreate: false, headings: false).compactMap { item in
             guard case .page(let id, _) = item.action else { return nil }
             // A link names the page by its own title (an alias found it).

@@ -51,13 +51,11 @@ while a launch benchmarks or exports (`-BitBench`, `-BitExportPDF`, `-BitExportM
 
 | Flag | What it does |
 |---|---|
-| `-BitSeed YES` | The sample pages |
-| `-BitSeedExtra N` | N extra empty pages |
-| `-BitSeedCollection N` | A "Big collection" with N rows (the M4 `collection` benchmark), and "Big embeds", a page with two `bit-view` blocks of it (table and gallery; the iPhone `pagescroll` / `editoropen` benches of M6-9) |
-| `-BitSeedJournal N` | N daily notes before today, a few lines each, some tasks and a weekly repeating one (M5 benchmark) |
-| `-BitSeedM6 YES` | M6's samples on the `-BitSeed` Bookshelf: author pages linked from an "Author page" column, a row template, named views (grouped by Status, a filtered list matching Any, a gallery grouped by Tags, a dated table, the calendar), tagged pages, three saved searches (Travel, Novels, Sync notes) |
-| `-BitSeedM7 YES` | M7's samples: "Kyoto in November" (headings, a link to its own heading and to "Packing list › Shoes", an image at 340 pt with a caption, a captioned gallery of three drawn photos, two earlier versions) and "Packing list". Mac `-BitShow split\|headinglink\|linkpreview\|imageresize\|imagedrag\|imagemenu\|revisiondiff` with `-BitPage "Kyoto in November"`; a sheet also goes to `<png>-sheet.png` with `-BitSnapshot` |
-| `-BitSeedElements YES` | "Markdown elements" (made once, on a `-BitSeed` store): every element the editor draws on one page (headings 1 to 6, Latin, Korean and mixed paragraphs, inline styles, lists, tasks, quotes, code, a table, a rule, an image with a caption, math, a footnote, the Bookshelf embed), for the design review's screenshots (research/design-review) |
+| `-BitFixture YES` | The test data (`Store.seedFixture`, `Packages/BitKit/Sources/BitKit/Fixture/`; every title is a `Fixture.Titles` constant): "Essays" with "On writing slowly" (the editor sample), "Craft, and the cost of whimsy", "Typography" and "Notes on AppKit"; "A very long note" (20,000 words); "Bookshelf" (pinned, six books, an "Author page" column to the pages under "People", a row template, seven named views: grouped, filtered with Any, a gallery by Tags, a calendar); saved searches Travel and Novels; "Kyoto in November" (properties, a link to its own heading and to "Packing list › Shoes", an image at 340 pt with a caption, a captioned gallery of three drawn photos, two earlier versions) and "Packing list"; "Photos" (12 sections of a captioned image at a width and a gallery of three); a line in today's note. Seeding again changes nothing |
+| `-BitFixtureRows N` | The fixture, and "Big collection" with N books (the `collection` benchmark) and "Big embeds", a page with two `bit-view` blocks of it (table and gallery) |
+| `-BitFixtureDays N` | The fixture, and N daily notes before today: a few lines each, some tasks and a weekly repeating one (the `journal` benchmark) |
+| `-BitFixturePages N` | The fixture, and a vault of N pages under 50 folders: Latin and Korean text, `#tags`, a few tasks; 1 in 25 links to "Vault hub", 1 in 50 names it (search terms: "lantern", "등불", "ㄷㅂ", `#travel`) |
+| `-BitFixtureExtra N` | The fixture, and N empty pages ("Extra page 1"…) |
 | `-BitDemo YES [-BitDemoPhotos <dir>] [-BitDemoPDF <file>]` | The feature tour ("Start here", pinned, and a page per feature) on whatever store it runs on; skipped if "Start here" exists. Added to your own vault on 2026-11-29 |
 
 **What shows**

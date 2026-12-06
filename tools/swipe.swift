@@ -1,7 +1,7 @@
-// A trackpad swipe against a running bit (research/perf/rend-a): scroll events
+// A trackpad swipe against a running bit: scroll events
 // with phases, then momentum, at a point over that process's own window.
 // usage: swipe <pid> <x> <y> <dx> <dy> [steps [dx2 dy2 steps2]]
-// x, y: global display coordinates (top left origin), as `-BitShow sideways` logs them;
+// x, y: global display coordinates (top left origin);
 // dx, dy: pixels per event (negative dy scrolls down the page, as a finger moving up).
 // dx2 dy2 steps2: a second stretch of the same gesture (a swipe that turns), its momentum
 // from the second stretch.

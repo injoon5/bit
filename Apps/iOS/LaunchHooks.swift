@@ -17,17 +17,17 @@ enum LaunchHooks {
         started = true
         let o = options
         if o.startsSync, let arg = o.sharePage { LaunchShare.run(arg) }
-        // `journal` measures the journal stream (5-1).
+        // `journal` measures the journal stream.
         if o.bench.contains("journal") {
             await JournalBench(library: library).run()
             return true
         }
-        // `collection` measures the "Big collection" screen (M4).
+        // `collection` measures the "Big collection" screen.
         if o.bench.contains("collection") {
             await CollectionBench(library: library).run()
             return true
         }
-        // `editoropen` and `searchdismiss` time those two screens (design pass).
+        // `editoropen` and `searchdismiss` time those two screens.
         if o.bench.contains("editoropen") {
             await ScreenBench.editorOpen(library: library)
             return true
@@ -36,7 +36,7 @@ enum LaunchHooks {
             await ScreenBench.searchDismiss(library: library)
             return true
         }
-        // `search` and `memory` (the optimization audit) on 5,000 pages; `launch` runs after the first screen.
+        // `search` and `memory` on 5,000 pages; `launch` runs after the first screen.
         if o.bench.contains("search") {
             await AuditBench.search(library: library)
             return true
@@ -52,7 +52,7 @@ enum LaunchHooks {
               let today = try? await App.store.dailyPage(DailyNotes.today()) else { return false }
         let editor = EditorViewController(pageId: today.id)
         library.navigationController?.pushViewController(editor, animated: false)
-        editor.loadDetached(SampleDocuments.editorSample)
+        editor.loadDetached(Fixture.Documents.editorSample)
         if let path = o.exportPDF {
             Task { await SamplePDFs.export(to: path, template: o.template, font: o.font ?? .newYork) }
         }
@@ -90,7 +90,7 @@ enum LaunchHooks {
         }
         guard let what = o.show else { return }
         if what == "propreorder" || what == "addproperty" {
-            // The properties grid's sheets (M5, 3-1 / 3-2), for screenshots.
+            // The properties grid's sheets, for screenshots.
             try? await Task.sleep(for: .milliseconds(900))
             func find(_ v: UIView) -> PropertiesGridView? {
                 if let g = v as? PropertiesGridView { return g }
@@ -115,19 +115,17 @@ enum LaunchHooks {
         case "tasks": library.openTasks(animated: false)
         case "undo": Task { await checkUndo(library) }
         case "collectionfind": Task { await checkCollectionFind(library) }
-        case let m6 where M6Show.shows.contains(m6): Task { await M6Show.run(m6, library: library) }
-        case let m7 where M7Show.shows.contains(m7): Task { await M7Show.run(m7, library: library) }
-        case let m8 where M8Show.shows.contains(m8): Task { await M8Show.run(m8, library: library) }
-        case let m9 where M9Show.shows.contains(m9): Task { await M9Show.run(m9, library: library) }
-        case let r where RendAShow.shows.contains(r): Task { await RendAShow.run(r, library: library) }
-        case let r where RenderShow.shows.contains(r): Task { await RenderShow.run(r, library: library) }
-        case let a where AsksShow.handles(a): Task { await AsksShow.run(a, library: library) }
-        case let d where DesignShow.shows.contains(d): Task { await DesignShow.run(d, library: library) }
+        case let w where CollectionShow.shows.contains(w): Task { await CollectionShow.run(w, library: library) }
+        case let w where EditorShow.shows.contains(w): Task { await EditorShow.run(w, library: library) }
+        case let w where HandoffShow.shows.contains(w): Task { await HandoffShow.run(w, library: library) }
+        case let w where RenderShow.shows.contains(w): Task { await RenderShow.run(w, library: library) }
+        case let w where SheetShow.handles(w): Task { await SheetShow.run(w, library: library) }
+        case let w where ScreenShow.shows.contains(w): Task { await ScreenShow.run(w, library: library) }
         default: break
         }
     }
 
-    /// `-BitShow collectionfind` (parity-5): a collection page's ⋯ ▸ Find in Page, without
+    /// `-BitShow collectionfind`: a collection page's ⋯ ▸ Find in Page, without
     /// gestures; logs whether the find navigator shows (`BITCHECK collectionfind:`).
     private static func checkCollectionFind(_ library: LibraryViewController) async {
         func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK collectionfind: \(s)\n".utf8)) }
@@ -146,8 +144,8 @@ enum LaunchHooks {
     /// the action names and whether the pages came back.
     private static func checkUndo(_ library: LibraryViewController) async {
         func log(_ s: String) { FileHandle.standardError.write(Data("BITCHECK undo: \(s)\n".utf8)) }
-        guard let um = library.undoManager, let page = App.page(matching: SampleDocuments.Titles.typography),
-              let other = App.page(matching: SampleDocuments.Titles.appKitNotes) else { return log("no pages") }
+        guard let um = library.undoManager, let page = App.page(matching: Fixture.Titles.typography),
+              let other = App.page(matching: Fixture.Titles.appKitNotes) else { return log("no pages") }
         log("first responder before \(library.isFirstResponder)")
         PageUndo.trash(page.id, undoManager: um)
         library.becomeFirstResponder()   // as a swipe's Trash does
@@ -164,7 +162,7 @@ enum LaunchHooks {
         try? await Task.sleep(for: .milliseconds(400))
         log("moved back \(App.store.page(other.id)?.parentId == parent)")
         // A named text step: Bold on a word of the sample page.
-        guard let sample = App.page(matching: SampleDocuments.Titles.sample) else { return }
+        guard let sample = App.page(matching: Fixture.Titles.sample) else { return }
         let editor = EditorViewController(pageId: sample.id)
         library.navigationController?.pushViewController(editor, animated: false)
         try? await Task.sleep(for: .milliseconds(600))
@@ -180,6 +178,21 @@ enum LaunchHooks {
         tv.undoManager?.undo()
         try? await Task.sleep(for: .milliseconds(300))
         log("after undo ends with task \(tv.text.hasSuffix("- [ ] ")), next undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
+    }
+
+    /// `BITCHECK <name>: <line>` on stderr, and in `tmp/bitcheck.log` in the app's container (read it
+    /// with `simctl get_app_container booted dev.ij5.bit data`; stderr is gone once a launch console closes).
+    static func check(_ name: String, _ s: String) {
+        let line = Data("BITCHECK \(name): \(s)\n".utf8)
+        FileHandle.standardError.write(line)
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("bitcheck.log")
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile()
+            h.write(line)
+            try? h.close()
+        } else {
+            try? line.write(to: url)
+        }
     }
 
     /// Benchmarks start once the editor has settled. The app keeps running

@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 import BitKit
 
-/// Markdown files into pages (M6-7): front matter becomes properties
+/// Markdown files into pages: front matter becomes properties
 /// (`Store.importMarkdown`). Dropped, pasted and picked files (both apps).
 enum MarkdownImport {
     /// What the open panels and pickers offer: Markdown and plain text.

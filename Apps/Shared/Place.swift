@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a window (Mac) or the navigation stack (iPhone) can be: a page, the
-/// journal stream or Tasks (M5).
+/// journal stream or Tasks.
 nonisolated enum Place: Hashable, Sendable {
     case page(String)
     case journal

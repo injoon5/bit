@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 
 /// Under the text: "Due today" (daily notes), "Linked from N pages" and
-/// "Unlinked Mentions" (4-1), each with its own rows.
+/// "Unlinked Mentions", each with its own rows.
 final class PageFooterView: UIView {
     var onOpenPage: ((String) -> Void)?
     var onOpenTasks: (() -> Void)?
@@ -134,7 +134,7 @@ final class PageFooterView: UIView {
     }
 
     /// An unlinked mention: the source and its line with the name in the
-    /// primary color, then Link (writes `[[text|p:id]]`, M5-6).
+    /// primary color, then Link (writes `[[text|p:id]]`).
     private func mentionRow(_ m: Mention) -> UIView {
         let context = NSMutableAttributedString(string: m.context, attributes: [
             .foregroundColor: UIColor.secondaryLabel, .font: UIFont.preferredFont(forTextStyle: .body)])

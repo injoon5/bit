@@ -15,7 +15,7 @@ final class LibraryViewController: UICollectionViewController {
         case journal
         /// A pinned page, at the top of Pages (its subpages under it as `.page`).
         case pinned(String)
-        /// A saved search (M6-8).
+        /// A saved search.
         case search(String)
         case recent(String)
         case page(String)
@@ -158,20 +158,20 @@ final class LibraryViewController: UICollectionViewController {
             self?.newPage(parent: nil)
         })
         compose.accessibilityLabel = "New Page"
-        // Touch and hold: New Collection (M4).
+        // Touch and hold: New Collection.
         compose.menu = UIMenu(children: [
             UIAction(title: "New Page", image: UIImage(systemName: "doc.badge.plus")) { [weak self] _ in self?.newPage(parent: nil) },
             UIAction(title: "New Collection", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                 Task { @MainActor in
                     guard let page = try? await App.store.createCollection(title: "") else { return }
-                    // The collection's screen is the page (M5-12): its title is typed there.
+                    // The collection's screen is the page: its title is typed there.
                     let vc = CollectionViewController(collectionId: page.id)
                     vc.startEditingTitle = true
                     self?.navigationController?.pushViewController(vc, animated: true)
                 }
             },
         ])
-        // Journal and Tasks are rows under Today (5-1, 5-3); the month grid is in the stream.
+        // Journal and Tasks are rows under Today; the month grid is in the stream.
         toolbarItems = [.flexibleSpace(), navigationItem.searchBarPlacementBarButtonItem, .flexibleSpace(), compose]
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
@@ -238,7 +238,7 @@ final class LibraryViewController: UICollectionViewController {
         return UIMenu(children: [places, files, app])
     }
 
-    /// Back to the Library with its search showing `text` (a tapped `#tag`, M6-6).
+    /// Back to the Library with its search showing `text` (a tapped `#tag`).
     func search(_ text: String) {
         guard let search = navigationItem.searchController else { return }
         let show = {
@@ -254,7 +254,7 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
-    /// ⋯ ▸ Import Markdown… (M6-7): several `.md` files from Files become
+    /// ⋯ ▸ Import Markdown…: several `.md` files from Files become
     /// top-level pages; one file opens.
     private func importMarkdown() {
         MarkdownImportPicker.pick(from: self) { [weak self] pages in
@@ -301,7 +301,7 @@ final class LibraryViewController: UICollectionViewController {
     private func configureDataSource() {
         let todayCell = UICollectionView.CellRegistration<FadingListCell, Item> { [weak self] cell, _, _ in
             guard let self else { return }
-            // M0-16 ("today2"): Today + the date, the tasks-left ring and count, a chevron.
+            // Today + the date, the tasks-left ring and count, a chevron.
             var content = UIListContentConfiguration.subtitleCell()
             content.text = Place.todayTitle
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
@@ -321,7 +321,7 @@ final class LibraryViewController: UICollectionViewController {
             cell.accessories = accessories
             cell.accessibilityValue = todayTasks.total == 0 ? nil : (left == 1 ? "1 task left" : "\(left) tasks left")
         }
-        // Tasks (5-3): every open task and dated row, grouped.
+        // Tasks: every open task and dated row, grouped.
         let tasksCell = UICollectionView.CellRegistration<FadingListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
             content.text = Place.tasks.title
@@ -329,7 +329,7 @@ final class LibraryViewController: UICollectionViewController {
             cell.contentConfiguration = content.oneFadingLine
             cell.accessories = [.disclosureIndicator()]
         }
-        // Journal (5-1): one row for the stream; its days aren't listed (your note).
+        // Journal: one row for the stream; its days aren't listed (your note).
         let journalCell = UICollectionView.CellRegistration<FadingListCell, Item> { cell, _, _ in
             var content = UIListContentConfiguration.cell()
             content.text = Place.journal.title
@@ -359,7 +359,7 @@ final class LibraryViewController: UICollectionViewController {
                 accessories.append(.customView(configuration: .init(customView: PinButton { [weak self] in self?.setPinned(id, false) },
                                                                     placement: .trailing(), reservedLayoutWidth: .actual)))
             }
-            // Like folders in Notes (M0-15): a tap opens; only the chevron expands.
+            // Like folders in Notes: a tap opens; only the chevron expands.
             if count > 0, s.kind != .collection {
                 accessories.append(.outlineDisclosure(options: .init(style: .cell)))
             } else {
@@ -367,7 +367,7 @@ final class LibraryViewController: UICollectionViewController {
             }
             cell.accessories = accessories
         }
-        // A saved search (M6-8): its name, the query beside it.
+        // A saved search: its name, the query beside it.
         let searchCell = UICollectionView.CellRegistration<FadingListCell, Item> { [weak self] cell, _, item in
             guard let self, case .search(let id) = item, let s = searches.first(where: { $0.id == id }) else { return }
             var content = UIListContentConfiguration.valueCell()
@@ -483,7 +483,7 @@ final class LibraryViewController: UICollectionViewController {
         let animate = animateNextChange
         animateNextChange = false
         var sections: [Section] = [.today]
-        // Saved searches before the pages (M6-8).
+        // Saved searches before the pages.
         if !searches.isEmpty { sections.append(.searches) }
         if !recent.isEmpty { sections.append(.recent) }
         // An empty vault has no "Pages" header over nothing (S-17); New Page is in the toolbar.
@@ -583,13 +583,13 @@ final class LibraryViewController: UICollectionViewController {
         }
     }
 
-    /// The journal stream (5-1), today on top, ready to write.
+    /// The journal stream, today on top, ready to write.
     func openJournal(animated: Bool = true) {
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
         navigationController?.pushViewController(JournalViewController(), animated: animated)
     }
 
-    /// Tasks (5-3).
+    /// Tasks.
     func openTasks(animated: Bool = true) {
         if navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
         navigationController?.pushViewController(TasksViewController(), animated: animated)

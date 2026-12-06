@@ -3,7 +3,7 @@ import QuartzCore
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// M0 measurements for the iPhone editor. Launch with
+/// Measurements for the iPhone editor. Launch with
 /// `-BitPage long -BitBench open,scroll,caret,ime`. Prints one JSON report.
 final class IOSBench {
     private let editor: EditorViewController
@@ -31,23 +31,23 @@ final class IOSBench {
         let loadMs = (CACurrentMediaTime() - t0) * 1000
         await frames(2)
         report.set("open", [
-            "words": SampleDocuments.wordCount(text),
+            "words": Fixture.Documents.wordCount(text),
             "lines": tv.document.lines.count,
-            "loadMs": round1(loadMs),
-            "fullParseMs": round1(tv.stats.lastParseMs),
-            "fullStyleMs": round1(tv.stats.lastFullStyleMs),
-            "toFirstFrameMs": round1((CACurrentMediaTime() - t0) * 1000),
-            "estimatedHeightAtOpen": round1(tv.contentSize.height),
+            "loadMs": oneDecimal(loadMs),
+            "fullParseMs": oneDecimal(tv.stats.lastParseMs),
+            "fullStyleMs": oneDecimal(tv.stats.lastFullStyleMs),
+            "toFirstFrameMs": oneDecimal((CACurrentMediaTime() - t0) * 1000),
+            "estimatedHeightAtOpen": oneDecimal(tv.contentSize.height),
         ])
-        // M1: the whole document is laid out after open in idle chunks (M0-4).
+        // The whole document is laid out after open in idle chunks.
         var done: FullLayoutScheduler.Report?
         tv.fullLayout.onComplete = { [weak tv] r in done = r; tv?.setNeedsLayout() }
         let waitStart = CACurrentMediaTime()
         while done == nil, CACurrentMediaTime() - waitStart < 5 { await frames(1) }
         await frames(2)
         if let done {
-            report.set("fullLayoutIdle", ["workMs": round1(done.totalMs), "chunks": done.chunks, "wallMs": round1(done.wallMs),
-                                          "heightAfter": round1(tv.contentSize.height)])
+            report.set("fullLayoutIdle", ["workMs": oneDecimal(done.totalMs), "chunks": done.chunks, "wallMs": oneDecimal(done.wallMs),
+                                          "heightAfter": oneDecimal(tv.contentSize.height)])
         }
     }
 
@@ -118,7 +118,7 @@ final class IOSBench {
         if let tlm = tv.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
         let ms = (CACurrentMediaTime() - t0) * 1000
         await frames(2)
-        report.set("fullLayoutOnOpen", ["ensureLayoutMs": round1(ms), "heightBefore": round1(before), "heightAfter": round1(tv.contentSize.height)])
+        report.set("fullLayoutOnOpen", ["ensureLayoutMs": oneDecimal(ms), "heightBefore": oneDecimal(before), "heightAfter": oneDecimal(tv.contentSize.height)])
         await scrollSweep(key: "scrollSweepAfterFullLayout")
         let end = (tv.text as NSString).length
         tv.selectedRange = NSRange(location: end, length: 0)
@@ -129,7 +129,7 @@ final class IOSBench {
         tv.scrollRangeToVisible(tv.selectedRange)
         await frames(3)
         report.set("jumpsAfterFullLayout", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible(),
-                                            "offsetAtStart": round1(tv.contentOffset.y)])
+                                            "offsetAtStart": oneDecimal(tv.contentOffset.y)])
     }
 
     private func jumps() async {
@@ -143,7 +143,7 @@ final class IOSBench {
         tv.selectedRange = NSRange(location: 0, length: 0)
         tv.scrollRangeToVisible(tv.selectedRange)
         await frames(3)
-        report.set("jumps", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible(), "offsetAtStart": round1(tv.contentOffset.y)])
+        report.set("jumps", ["endCaretVisible": caretEnd, "startCaretVisible": caretVisible(), "offsetAtStart": oneDecimal(tv.contentOffset.y)])
     }
 
     private func caretVisible() -> Bool {
@@ -201,10 +201,10 @@ final class IOSBench {
     private func imeProtocol() async {
         enum Step { case mark(String), commit(String) }
         let twoSet: [Step] = [.mark("ㅎ"), .mark("하"), .mark("한"), .commit("한"), .mark("ㄱ"), .mark("그"), .mark("글"), .commit("글")]
-        let spots = imeSpots(in: SampleDocuments.editorSample)
+        let spots = imeSpots(in: Fixture.Documents.editorSample)
         var results: [[String: Any]] = []
         for (name, location) in spots {
-            tv.load(SampleDocuments.editorSample)
+            tv.load(Fixture.Documents.editorSample)
             tv.becomeFirstResponder()
             tv.selectedRange = NSRange(location: location, length: 0)
             await frames(2)
@@ -236,10 +236,10 @@ final class IOSBench {
     }
 }
 
-/// A collection with many rows (M4): `-BitSeedCollection 500 -BitBench collection
+/// A collection with many rows: `-BitFixtureRows 500 -BitBench collection
 /// [-BitCollectionKind table|list|gallery|calendar] [-BitCollectionGroup Status]`.
 /// Open time (push to the screen on the window), then the relayout after the
-/// page's text grows a line. The view is grouped by the named column, or not grouped (M6-2).
+/// page's text grows a line. The view is grouped by the named column, or not grouped.
 final class CollectionBench {
     private let library: LibraryViewController
     private let report = BenchReport()
@@ -248,7 +248,7 @@ final class CollectionBench {
 
     func run() async {
         try? await Task.sleep(for: .seconds(1))
-        guard let id = App.page(matching: SampleDocuments.Titles.bigCollection)?.id else { benchLog("no Big collection"); return }
+        guard let id = App.page(matching: Fixture.Titles.bigCollection)?.id else { benchLog("no Big collection"); return }
         let rows = App.store.collectionRows(id).count
         let view = LaunchOptions.current.collectionKind?.rawValue ?? "table"
         // Grouped or not, as asked (the store keeps the last run's views).
@@ -325,19 +325,19 @@ final class CollectionBench {
                 while applied == nil, CACurrentMediaTime() - e0 < 3 { await frames(1) }
                 let appliedMs = ((applied ?? CACurrentMediaTime()) - e0) * 1000
                 await frames(1)
-                edits.append(["storeMs": round1(storeMs), "toAppliedMs": round1(appliedMs), "toFrameMs": round1((CACurrentMediaTime() - e0) * 1000)])
+                edits.append(["storeMs": oneDecimal(storeMs), "toAppliedMs": oneDecimal(appliedMs), "toFrameMs": oneDecimal((CACurrentMediaTime() - e0) * 1000)])
                 vc.onApply = nil
                 try? await Task.sleep(for: .milliseconds(400))
             }
         }
         report.set("collection", ["rows": rows, "view": view, "groupedBy": grouped ?? "none", "filtered": filtered,
-                                  "openToAppearedMs": round1(openMs), "textHeightRelayoutMs": round1(relayoutMs),
+                                  "openToAppearedMs": oneDecimal(openMs), "textHeightRelayoutMs": oneDecimal(relayoutMs),
                                   "sweepStepWork": sweep, "cellEdit": edits])
         report.emit()
     }
 }
 
-/// The journal stream (5-1): `-BitSeedJournal 365 -BitBench journal`.
+/// The journal stream: `-BitFixtureDays 365 -BitBench journal`.
 /// Open time (push to the first laid-out days), then a sweep down the whole
 /// stream and back up: per frame from the display link, and per step the
 /// main-thread work a frame pays (scroll, cells, text layout, the commit).
@@ -362,9 +362,9 @@ final class JournalBench {
         let firstFrame = (CACurrentMediaTime() - t0) * 1000
         guard let cv = stream else { benchLog("journal: no first layout"); return }
         report.set("open", ["days": days.count, "blankDays": days.filter(\.isBlank).count,
-                            "toFirstLayoutMs": round1(firstLayout ?? -1), "toFirstFrameMs": round1(firstFrame),
+                            "toFirstLayoutMs": oneDecimal(firstLayout ?? -1), "toFirstFrameMs": oneDecimal(firstFrame),
                             "visibleDays": cv.visibleCells.count])
-        benchLog("journal open \(round1(firstLayout ?? -1)) ms, \(days.count) days")
+        benchLog("journal open \(oneDecimal(firstLayout ?? -1)) ms, \(days.count) days")
         try? await Task.sleep(for: .milliseconds(500))
 
         // Display-link sweep: 40 pt a frame (a brisk flick), down then up.

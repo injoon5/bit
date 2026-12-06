@@ -4,20 +4,20 @@ import BitTextKit
 
 /// One main window: stock split view with a `.sidebar` item and the editor.
 /// Each window has its own page, history and focus mode; windows restore with
-/// their page (M1, WWDC26 289). View ▸ Split View (M7-5) puts two panes side
+/// their page (WWDC26 289). View ▸ Split View puts two panes side
 /// by side, each with its own page, history and Aa; the focused one drives
 /// the toolbar, the title and the sidebar's selection.
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation,
                                   NSToolbarItemValidation, NSSharingServicePickerToolbarItemDelegate {
 
     static let pageKey = "page"
-    /// Window restoration with a split (M7-5): the second pane's place and which pane had the focus.
+    /// Window restoration with a split: the second pane's place and which pane had the focus.
     static let splitPageKey = "splitPage"
     static let activePaneKey = "activePane"
 
     let splitViewController = NSSplitViewController()
     let sidebar = SidebarViewController()
-    /// The panes, left to right: one, or two in a split (M7-5).
+    /// The panes, left to right: one, or two in a split.
     private var panes: [ContentPane] = [ContentPane()]
     private var active = 0
     private let paneSplit = PaneSplitController()
@@ -101,7 +101,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
 
-        // ⌥-click a sidebar row: the other pane (M7-5).
+        // ⌥-click a sidebar row: the other pane.
         sidebar.onOpen = { [weak self] place in self?.openFromClick(place) }
         sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         sidebar.onTrash = { [weak self] id in self?.trash(id) }
@@ -154,7 +154,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func open(_ id: String) { open(.page(id)) }
 
     /// A link, a row or a list item was clicked: with ⌥ held it opens in the
-    /// other pane (a split opens for it), else here. A heading link (M7-1)
+    /// other pane (a split opens for it), else here. A heading link
     /// then puts the caret at its heading.
     func openFromClick(_ place: Place, heading: String? = nil) {
         if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
@@ -174,7 +174,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    // MARK: - Split view (M7-5)
+    // MARK: - Split view
 
     /// View ▸ Split View / Close Split View.
     @objc func toggleSplitView(_ sender: Any?) {
@@ -294,7 +294,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func showJournal(_ sender: Any?) { open(.journal) }
 
-    /// Go ▸ Go to Date… (M5-8): a stock calendar; the day opens in the journal stream.
+    /// Go ▸ Go to Date…: a stock calendar; the day opens in the journal stream.
     @objc func goToDate(_ sender: Any?) {
         let picker = NSDatePicker()
         picker.datePickerStyle = .clockAndCalendar
@@ -369,7 +369,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateHandoff()
     }
 
-    // MARK: - Handoff (M9-5)
+    // MARK: - Handoff
 
     /// The window's place as a Handoff activity (current while the window is key,
     /// as AppKit does for a responder's activity); a template or a saved search isn't offered.
@@ -460,7 +460,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// File ▸ New Task (parity-7, the iPhone Tasks' +): today's note, a task
+    /// File ▸ New Task (the iPhone Tasks' +): today's note, a task
     /// line at its end, ready to type.
     @objc func newTask(_ sender: Any?) {
         // With Tasks showing, the task is typed right there (its New Task row).
@@ -472,7 +472,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// A new collection (M4): a page whose children are its rows.
+    /// A new collection: a page whose children are its rows.
     @objc func newCollection(_ sender: Any?) {
         let parent = targetSummary.flatMap { $0.kind == .note ? $0.id : nil }
         Task { @MainActor in
@@ -498,9 +498,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// File ▸ Revert To ▸ <version>: first a sheet with what reverting would
-    /// change (M7-6). Revert saves the open text first, so it is kept as a
+    /// change. Revert saves the open text first, so it is kept as a
     /// version too, and the restored text arrives through the normal merge
-    /// path (M1-8), undoable in the editor.
+    /// path, undoable in the editor.
     @objc func revertToRevision(_ sender: NSMenuItem) {
         guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
         showRevisionDiff(id)
@@ -528,7 +528,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         trash(id)
     }
 
-    /// Move to Trash; Edit ▸ Undo puts it back (parity-2, `PageUndo`, as Finder does).
+    /// Move to Trash; Edit ▸ Undo puts it back (`PageUndo`, as Finder does).
     func trash(_ id: String) {
         guard let summary = App.store.summary(id), summary.kind != .template else { return }
         func isGoing(_ page: String) -> Bool { page == id || App.store.ancestors(of: page).contains { $0.id == id } }
@@ -564,7 +564,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func moveTo(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? MoveTarget else { return }
         let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
-        // Edit ▸ Undo moves it back (parity-2); a refused move beeps.
+        // Edit ▸ Undo moves it back; a refused move beeps.
         let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: window?.undoManager)
         Task { @MainActor in
             guard await move.value else { return }
@@ -611,7 +611,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         picker.show(relativeTo: NSRect(x: content.bounds.maxX - 40, y: top, width: 1, height: 1), of: content, preferredEdge: .minY)
     }
 
-    // MARK: - Saved searches and import (M6-8, M6-7)
+    // MARK: - Saved searches and import
 
     /// File ▸ Edit Query… (a saved search): its query in a sheet.
     @objc func editSearchQuery(_ sender: Any?) {
@@ -634,7 +634,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// File ▸ Import Markdown…: `.md` files become pages with their front
-    /// matter as properties (M6-7); into the open collection as rows, else at the top level.
+    /// matter as properties; into the open collection as rows, else at the top level.
     @objc func importMarkdown(_ sender: Any?) {
         guard let window else { return }
         let panel = NSOpenPanel()
@@ -661,7 +661,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func toggleFocusMode(_ sender: Any?) {
         focusMode.toggle()
-        // Focus mode is per window (PLAN §1): the sidebar and toolbar step back.
+        // Focus mode is per window: the sidebar and toolbar step back.
         if focusMode != sidebarItem.isCollapsed { splitViewController.toggleSidebar(nil) }
         window?.toolbar?.isVisible = !focusMode
         for pane in panes { pane.editor.setFocusMode(focusMode) }
@@ -726,7 +726,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// Restores a split (M7-5): the second pane's place, and the focused pane.
+    /// Restores a split: the second pane's place, and the focused pane.
     func restoreSplit(_ place: Place, active index: Int) {
         openSplit(place, focus: false)
         setActive(min(max(0, index), panes.count - 1))

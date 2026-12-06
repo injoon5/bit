@@ -1,7 +1,7 @@
 import UIKit
 import BitKit
 
-/// A collection's calendar view on iPhone (2-3, M5-7), in the manner of
+/// A collection's calendar view on iPhone, in the manner of
 /// Calendar's month view (your notes: better alignment and design; scroll
 /// sideways between months):
 ///

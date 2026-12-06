@@ -2,13 +2,13 @@ import UIKit
 import QuartzCore
 import BitKit
 
-/// Screen-level timings for the design pass (each runs alone, from a launch):
+/// Screen-level timings (each runs alone, from a launch):
 ///
-/// - `-BitSeed YES -BitBench editoropen`: the first editor of the process,
+/// - `-BitFixture YES -BitBench editoropen`: the first editor of the process,
 ///   pushed without animation: push to `viewDidLoad` done, to appeared, to
 ///   the first frame, then the first focus (the keyboard and the formatting
 ///   bar), and a second editor for comparison.
-/// - `-BitSeed YES -BitBench searchdismiss`: the Library's search with a
+/// - `-BitFixture YES -BitBench searchdismiss`: the Library's search with a
 ///   query, then closed: the frames of the dismiss animation (the hitch you
 ///   saw on the phone shows as long frames here).
 @MainActor
@@ -16,10 +16,10 @@ enum ScreenBench {
     static func editorOpen(library: LibraryViewController) async {
         let report = BenchReport()
         try? await Task.sleep(for: .seconds(1))
-        // The sample page, or the one `-BitPage` names (M6-9: a page with two big embeds).
-        // `-BitPage today`: today's note (its agenda, asks-2).
+        // The sample page, or the one `-BitPage` names (e.g. "Big embeds", two big embeds).
+        // `-BitPage today`: today's note (its agenda).
         let today = LaunchOptions.current.page == "today" ? try? await App.store.dailyPage(DailyNotes.today()).id : nil
-        guard let id = today ?? App.page(matching: LaunchOptions.current.page ?? SampleDocuments.Titles.sample)?.id,
+        guard let id = today ?? App.page(matching: LaunchOptions.current.page ?? Fixture.Titles.sample)?.id,
               let nav = library.navigationController else { benchLog("no sample page"); return }
         var runs: [[String: Any]] = []
         for run in 0..<2 {
@@ -50,10 +50,10 @@ enum ScreenBench {
             try? await Task.sleep(for: .milliseconds(800))
             editor.textView.resignFirstResponder()
             try? await Task.sleep(for: .milliseconds(500))
-            runs.append(["run": run + 1, "viewDidLoadMs": round1(loaded), "toAppearedMs": round1(appeared),
-                         "toFirstFrameMs": round1(firstFrame), "toAgendaFrameMs": round1(agendaFrame),
-                         "focusMs": round1(focusMs), "focusToFrameMs": round1(focusFrame)])
-            benchLog("editor open \(run + 1): load \(round1(loaded)), first frame \(round1(firstFrame)), focus \(round1(focusFrame)) ms")
+            runs.append(["run": run + 1, "viewDidLoadMs": oneDecimal(loaded), "toAppearedMs": oneDecimal(appeared),
+                         "toFirstFrameMs": oneDecimal(firstFrame), "toAgendaFrameMs": oneDecimal(agendaFrame),
+                         "focusMs": oneDecimal(focusMs), "focusToFrameMs": oneDecimal(focusFrame)])
+            benchLog("editor open \(run + 1): load \(oneDecimal(loaded)), first frame \(oneDecimal(firstFrame)), focus \(oneDecimal(focusFrame)) ms")
             nav.popViewController(animated: false)
             try? await Task.sleep(for: .milliseconds(500))
         }
@@ -84,7 +84,7 @@ enum ScreenBench {
             }
             var s = stats.summary
             s["run"] = run + 1
-            s["deactivateCallMs"] = round1(callMs)
+            s["deactivateCallMs"] = oneDecimal(callMs)
             runs.append(s)
             try? await Task.sleep(for: .milliseconds(500))
         }

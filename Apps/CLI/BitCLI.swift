@@ -1,7 +1,7 @@
 import Foundation
 import BitKit
 
-/// `bit`: your notes for scripts and agents (M8-1).
+/// `bit`: your notes for scripts and agents.
 ///
 ///     bit <tool> [--argument value …] [--text]     one tool call, JSON out
 ///     bit mcp                                       MCP over stdio for agent hosts

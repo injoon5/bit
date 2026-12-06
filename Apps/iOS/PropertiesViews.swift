@@ -7,10 +7,10 @@ import BitTextKit
 /// removes; the value is the stock control for its type (a field, a menu
 /// button, the date sheet, a checkbox). Add Property is the last row.
 ///
-/// M5: Add Property opens a sheet whose name suggestions come from the
-/// vault's registry (3-1), a known name bringing its type; a loose page's
+/// Add Property opens a sheet whose name suggestions come from the
+/// vault's registry, a known name bringing its type; a loose page's
 /// select offers the options that name has anywhere; Reorder… (in a label's
-/// menu) is a stock reorder list (3-2).
+/// menu) is a stock reorder list.
 final class PropertiesGridView: UIView, UITextFieldDelegate {
     private var grid = PropertyGrid()
     private var items: [PropertyGrid.Item] { grid.items }
@@ -19,7 +19,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
     private let add = UIButton(type: .system)
     weak var host: UIViewController?
     var onHeightChange: (() -> Void)?
-    /// A page-link value's page was tapped (M6-5).
+    /// A page-link value's page was tapped.
     var onOpenPage: ((String) -> Void)?
     static let rowHeight: CGFloat = 34
     /// Each label and value takes taps over a 44 pt band (S-28): the rows stay
@@ -89,7 +89,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
         host?.presentSheet(sheet)
     }
 
-    /// Reorder… : a stock list in edit mode (3-2).
+    /// Reorder…: a stock list in edit mode.
     func presentReorder() {
         let sheet = ReorderSheet(title: "Reorder Properties", items: items.map { ($0.def.key, $0.def.name, $0.def.type.symbol) }) { [weak self] keys in
             self?.grid.reorder(keys)
@@ -227,7 +227,7 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             b.menu = CollectionSupport.optionsMenu(def, value: value, in: grid.context, ask: ask) { [weak self] in self?.grid.set($0, def) }
             return b
         case .page:
-            // Page links (M6-5): their current titles; a tap opens one, or Edit Links….
+            // Page links: their current titles; a tap opens one, or Edit Links….
             let text = CollectionSupport.text(value)
             let b = button(text, empty: text.isEmpty)
             if !text.isEmpty { b.configuration?.baseForegroundColor = .link }
@@ -320,7 +320,7 @@ extension UITextField {
 /// and dark variants) so the value can stay the stock menu button it is.
 enum TagPills {
     /// Rows share tags, and a table or block draws the same pills again on
-    /// every refresh: two renders each cost ~0.5 ms (M6-9 bench).
+    /// every refresh: two renders each cost ~0.5 ms.
     private static let cache = NSCache<NSString, UIImage>()
     static let padding: CGFloat = 7
     static let gap: CGFloat = 4
@@ -412,7 +412,7 @@ enum TagPills {
     }
 }
 
-/// Add Property on iPhone (3-1): the name, its type, and the vault's names
+/// Add Property on iPhone: the name, its type, and the vault's names
 /// as suggestions under them (filtered as you type; a tap adds one with its
 /// type). Typing a known name sets its type; Return or Add adds.
 final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
@@ -563,7 +563,7 @@ final class AddPropertySheet: UITableViewController, UITextFieldDelegate {
     }
 }
 
-/// Reorder… (3-2, M6-1): a loose page's properties or a collection's views
+/// Reorder…: a loose page's properties or a collection's views
 /// in a stock list in edit mode, grabbers on the right, like Reminders'
 /// lists. Each move writes the whole order (keys).
 final class ReorderSheet: UITableViewController {

@@ -1,7 +1,7 @@
 import Testing
 @testable import BitKit
 
-/// Revert To's GitHub-style diff (M7-6, owner feedback in M8).
+/// Revert To's diffs.
 @Suite struct DiffTests {
 
     /// Hunks keep 3 lines of context, the rest folds into gaps (also before
@@ -48,5 +48,13 @@ import Testing
         let pair = UnifiedDiff.make(from: "a b c d e f", to: "a b X Y e f")
         let r = pair.rows.compactMap { if case .line(let l) = $0 { l } else { nil } }
         #expect(marked(r[0]) == ["c d"] && marked(r[1]) == ["X Y"])
+
+        // The paragraph runs: removed before added at a change.
+        let runs = ParagraphDiff.runs(from: (["# T", "a", "b"] + same + ["c"]).joined(separator: "\n"),
+                                      to: (["# T", "a", "B"] + same + ["c", "d"]).joined(separator: "\n"))
+        #expect(runs == [
+            .init(kind: .same, lines: ["# T", "a"]), .init(kind: .removed, lines: ["b"]), .init(kind: .added, lines: ["B"]),
+            .init(kind: .same, lines: same + ["c"]), .init(kind: .added, lines: ["d"]),
+        ])
     }
 }

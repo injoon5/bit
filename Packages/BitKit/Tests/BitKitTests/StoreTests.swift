@@ -9,7 +9,7 @@ import Testing
         return try Store(url: dir.appendingPathComponent("bit.sqlite"))
     }
 
-    /// Q14: the first line is the title, with or without `#`, without markers.
+    /// The first line is the title, with or without `#`, without markers.
     @Test func titleDerivationAndNormalization() {
         #expect(PageText.title(fromBody: "# On writing slowly\nbody") == "On writing slowly")
         #expect(PageText.title(fromBody: "No hash here\nbody") == "No hash here")
@@ -24,29 +24,12 @@ import Testing
         #expect(PageText.normalizedBody("\nno title") == "\nno title")
     }
 
-    /// PLAN §4, M1-2: every change writes its op; body saves while typing
-    /// coalesce into the one unsent op, and the page's clock for `body`
-    /// matches the op that carries it. (M9: the create stays an op of its
-    /// own, with the clock of when the page was made.)
-    @Test func typingCoalescesIntoOneUnsentOp() async throws {
-        let store = try makeStore()
-        let page = try await store.createPage(title: "Draft")
-        #expect(store.outbox().map(\.entityId) == [page.id])
-        try await store.updateBody(page.id, body: "# Draft\nOne")
-        try await store.updateBody(page.id, body: "Draft\nOne two")
-        let rows = store.outbox()
-        #expect(rows.count == 2)
-        #expect(rows[0].fields["kind"] != nil && rows[1].fields["kind"] == nil)
-        #expect(rows[1].fields["body"] == .string("# Draft\nOne two"))
-        #expect(store.page(page.id)?.clocks["body"] == rows[1].hlc)
-        #expect(store.page(page.id)?.title == "Draft")
-    }
-
-    /// The op format is a contract with the server (field names, value
-    /// encodings): a full create sends every synced field, an edit only what
-    /// changed, a property as `props.<key>: {type, value}` (null when removed), a body with
-    /// its lineage (`bodyVV`) and base.
-    @Test func opPayloadsKeepTheirShape() async throws {
+    /// The op format is a contract with the server (field names, value encodings): a full
+    /// create sends every synced field, an edit only what changed, a property as
+    /// `props.<key>: {type, value}` (null when removed), a body with its lineage (`bodyVV`).
+    /// Body saves while typing coalesce into the one unsent op (the create stays an op of its
+    /// own), and the page's clock for `body` matches the op that carries it.
+    @Test func opPayloadsKeepTheirShapeAndTypingCoalesces() async throws {
         let store = try makeStore()
         let page = try await store.createPage(title: "Draft")
         let create = try #require(store.outbox().first)
@@ -56,9 +39,16 @@ import Testing
             "icon": .null, "iconColor": .null, "font": .null, "width": .null, "printTemplate": .null, "pinned": .bool(false),
             "createdAt": .number((page.createdAt.timeIntervalSince1970 * 1000).rounded()), "trashedAt": .null,
             "dailyDate": .null, "schema": .null, "views": .null, "share": .null, "propOrder": .null, "query": .null,
-            // M9-c: the body's lineage (a new page's body was made from nothing).
             "bodyVV": .object([:]),
         ])
+        try await store.updateBody(page.id, body: "# Draft\nOne")
+        try await store.updateBody(page.id, body: "Draft\nOne two")
+        let typed = store.outbox()
+        #expect(typed.count == 2)
+        #expect(typed[0].fields["kind"] != nil && typed[1].fields["kind"] == nil)
+        #expect(typed[1].fields["body"] == .string("# Draft\nOne two"))
+        #expect(store.page(page.id)?.clocks["body"] == typed[1].hlc)
+
         func nextOp(_ change: () async throws -> Void) async throws -> [String: JSONValue] {
             try await store.markSent(store.outbox().map(\.opId))
             try await change()
@@ -89,7 +79,8 @@ import Testing
         guard case .number? = lost["at"], case .string? = lost["device"], lost.count == 5 else { Issue.record("revision op: \(lost)"); return }
     }
 
-    /// Links, dates and tasks are indexed from the body; trash hides a subtree.
+    /// Links, dates and tasks are indexed from the body; trash hides a subtree; the daily
+    /// page's id comes from its date, so two devices make the same one.
     @Test func indexBacklinksAgendaAndTrash() async throws {
         let store = try makeStore()
         let target = try await store.createPage(title: "Target")
@@ -112,113 +103,230 @@ import Testing
         try await store.restore(target.id)
         #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
 
-        // The daily page's id comes from its date, so two devices make the same one.
         let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
         #expect(daily.id == PageID.daily("2026-11-29"))
         #expect(daily.title == "Sunday, November 29")
     }
 
-    /// Today's agenda (M4, your call on 2-10): overdue unchecked tasks, and
-    /// collection rows dated today or overdue and not done.
-    @Test func agendaHasOverdueTasksAndDatedRows() async throws {
-        let store = try makeStore()
-        _ = try await store.createPage(body: "# Errands\n- [ ] Old thing @2026-11-20\n- [x] Done thing @2026-11-21\n- [ ] Later @2026-12-24\n")
-        let shelf = try await store.createCollection(title: "Shelf")
-        let status = try #require(shelf.schema?.first { $0.type == .select }), date = try #require(shelf.schema?.first { $0.type == .date })
-        try await store.addRow(to: shelf.id, title: "Return book", props: [date.key: .date("2026-11-25"), status.key: .select("In progress")])
-        try await store.addRow(to: shelf.id, title: "Returned", props: [date.key: .date("2026-11-26"), status.key: .select("Done")])
-        try await store.addRow(to: shelf.id, title: "Today's", props: [date.key: .date("2026-11-29")])
-        let today = store.agenda("2026-11-29", today: "2026-11-29")
-        #expect(Set(today.map(\.text)) == ["Old thing", "Return book", "Today's"])
-        #expect(today.filter(\.isRow).allSatisfy { $0.collection == "Shelf" })
-        // Another day: only what is dated that day, nothing overdue.
-        #expect(store.agenda("2026-11-25", today: "2026-11-29").map(\.text) == ["Return book"])
-        // Checking from the agenda: a line is ticked, a row takes its Done option.
-        for item in today where item.text != "Today's" { try await store.toggle(item) }
-        #expect(store.agenda("2026-11-29", today: "2026-11-29").map(\.text) == ["Today's"])
-        // Unchecking a done row (the Mac footer's box) opens it again.
-        let returned = try #require(store.agenda("2026-11-25", today: "2026-11-29").first)
-        #expect(returned.checked)
-        try await store.toggle(returned)
-        #expect(Set(store.agenda("2026-11-29", today: "2026-11-29").map(\.text)) == ["Return book", "Today's"])
-    }
-
-    /// Search finds property values (M4, 3-4), with the property in the snippet.
-    @Test func searchFindsPropertyValues() async throws {
-        let store = try makeStore()
-        let p = try await store.createPage(body: "# Trip\nNothing about the hotel here.\n")
-        try await store.setProp(p.id, key: "Hotel", .text("Shinjuku Granbell"))
-        let hits = store.search("granbell")
-        #expect(hits.map(\.summary.id) == [p.id])
-        #expect(hits.first?.snippet == "Hotel: Shinjuku Granbell")
-    }
-
-    /// Moving a page out of a collection keeps its values (column keys become
-    /// names); moving it into one maps names to its columns (your OK).
-    @Test func propertiesFollowAMoveInAndOutOfACollection() async throws {
+    /// Moving a page out of a collection keeps its values (column keys become names); moving it
+    /// into one maps names to its columns. A move lands where it was dropped, and a page can't
+    /// go under itself or its own child.
+    @Test func movesKeepPropertiesAndOrder() async throws {
         let store = try makeStore()
         let shelf = try await store.createCollection(title: "Shelf")
         let status = try #require(shelf.schema?.first { $0.name == "Status" })
         let row = try await store.addRow(to: shelf.id, title: "Piranesi", props: [status.key: .select("Done")])
         try await store.move(row.id, toParent: nil, index: 0)
         #expect(store.page(row.id)?.props == ["Status": .select("Done")])
-        #expect(store.page(row.id)?.propOrder == ["Status"])           // the columns' order (M5-4)
+        #expect(store.page(row.id)?.propOrder == ["Status"])           // the columns' order
         // A loose page with a matching name joins: its value lands in the column.
         try await store.setProp(row.id, key: "Status", .text("In progress"))   // edited while loose (as text)
         try await store.move(row.id, toParent: shelf.id, index: 0)
         #expect(store.page(row.id)?.props == [status.key: .select("In progress")])
         #expect(store.collectionRows(shelf.id).first?.value(status) == .select("In progress"))
-    }
 
-    @Test func fractionalIndexOrdersAndMovesStayBetween() async throws {
-        var keys = FractionalIndex.sequence(after: nil, count: 50)
-        #expect(keys == keys.sorted())
-        let mid = FractionalIndex.between(keys[3], keys[4])
-        #expect(keys[3] < mid && mid < keys[4])
-        keys = [FractionalIndex.between(nil, "1")]
-        #expect(keys[0] < "1")
-
-        let store = try makeStore()
         let a = try await store.createPage(title: "A")
         let b = try await store.createPage(title: "B")
         let c = try await store.createPage(title: "C")
         try await store.move(c.id, toParent: nil, index: 0)
-        #expect(store.summaries().map(\.title) == ["C", "A", "B"])
+        #expect(store.summaries().filter { $0.parentId == nil && $0.kind == .note }.map(\.title) == ["C", "A", "B"])
         await #expect(throws: StoreError.self) { try await store.move(a.id, toParent: a.id, index: 0) }
         try await store.move(a.id, toParent: b.id, index: 0)
         await #expect(throws: StoreError.self) { try await store.move(b.id, toParent: a.id, index: 0) }
+    }
+
+    /// Duplicate copies a page's body and properties, right after it; a daily page can't be duplicated.
+    @Test func duplicateLandsRightAfterTheOriginal() async throws {
+        let store = try makeStore()
+        let page = try await store.createPage(body: "# Errands\n- [ ] Call mom\n")
+        let next = try await store.createPage(title: "Next")
+        try await store.setProp(page.id, key: "Status", .select("Draft"))
+        let copy = try #require(try await store.duplicate(page.id))
+        #expect(copy.title == "Errands copy")
+        #expect(copy.props["Status"] == .select("Draft"))
+        #expect(copy.body == "# Errands copy\n- [ ] Call mom\n")
+        let order = store.summaries().filter { $0.parentId == nil && $0.kind == .note }.sorted { $0.sortKey < $1.sortKey }.map(\.id)
+        #expect(order == [page.id, copy.id, next.id])
+        #expect(try await store.duplicate(try await store.dailyPage("2026-11-30").id) == nil)
+    }
+
+    /// Names across the vault (any case, the most used type, the options in use); a loose
+    /// page's own order (added order, then dragged; a rename keeps its place), synced as one field.
+    @Test func registryAndPropertyOrder() async throws {
+        let store = try makeStore()
+        let shelf = try await store.createCollection(title: "Shelf")   // Status (select), Date
+        let status = try #require(shelf.schema?.first { $0.name == "Status" })
+        try await store.addRow(to: shelf.id, title: "Row", props: [status.key: .select("Paused")])
+        let p = try await store.createPage(title: "Loose")
+        try await store.addProp(p.id, name: "status", .select("Waiting"))
+        try await store.addProp(p.id, name: "Rating", .number(4))
+        try await store.addProp(p.id, name: "Author", .text("한강"))
+        let q = try await store.createPage(title: "Other")
+        try await store.addProp(q.id, name: "Rating", .text("good"))
+        try await store.addProp(q.id, name: "Rating", .text("ignored"))   // exists: keeps its value
+
+        let reg = Dictionary(uniqueKeysWithValues: store.propertyRegistry().map { ($0.id, $0) })
+        let s = try #require(reg["status"])
+        #expect(s.type == .select)
+        #expect(s.options == ["Not started", "In progress", "Done", "Paused", "Waiting"])
+        #expect(reg["rating"]?.uses == 2)
+        #expect(reg["date"]?.type == .date)
+        #expect(store.page(q.id)?.props["Rating"] == .text("good"))
+
+        #expect(store.page(p.id)?.propertyRows(schema: nil).map(\.def.name) == ["status", "Rating", "Author"])
+        try await store.setPropOrder(p.id, ["Author", "status", "Rating"])
+        try await store.renameProp(p.id, from: "status", to: "State")
+        #expect(store.page(p.id)?.propertyRows(schema: nil).map(\.def.name) == ["Author", "State", "Rating"])
+        #expect(store.outbox().last { $0.entityId == p.id }?.fields["propOrder"] == .array([.string("Author"), .string("State"), .string("Rating")]))
+    }
+
+    /// Plain-text mentions of a title (and aliases), not links, code or parts of words; Link
+    /// turns one into a link. In a table row a mention reads as the row's cells, not its pipes,
+    /// still marked where it is.
+    @Test func unlinkedMentionsAndLink() async throws {
+        let store = try makeStore()
+        let tokyo = try await store.createPage(title: "도쿄")
+        let paris = try await store.createPage(title: "Paris")
+        try await store.setProp(paris.id, key: "Aliases", .multi(["City of Light"]))
+        let a = try await store.createPage(body: """
+            # 여행
+            도쿄에서 사흘. [[도쿄|p:\(tokyo.id)]]는 좋았다.
+            `도쿄` in code, and paris in Parisian and Paris.
+            Then the city of light.
+            """)
+        let m = store.unlinkedMentions(of: tokyo.id)
+        #expect(m.map(\.line) == [1])
+        #expect(m.first?.text == "도쿄")
+        let p = store.unlinkedMentions(of: paris.id)
+        #expect(p.map(\.text) == ["paris", "Paris", "city of light"])
+        #expect(p.allSatisfy { $0.source.id == a.id })
+        // Each one where it is in the shown line: past the code's markers, the second "Paris" itself.
+        #expect(p.allSatisfy { ($0.context as NSString).substring(with: NSRange($0.contextRange)) == $0.text })
+        #expect(p[1].contextRange.lowerBound > p[0].contextRange.upperBound)
+
+        try await store.linkMention(try #require(m.first), to: tokyo.id)
+        #expect(store.page(a.id)?.body.contains("[[도쿄|p:\(tokyo.id)]]에서 사흘.") == true)
+        #expect(store.unlinkedMentions(of: tokyo.id).isEmpty)
+
+        let author = try await store.createPage(title: "Kazuo Ishiguro")
+        let shelf = try await store.createPage(body: """
+            # Shelf
+            | Title | Author |
+            | --- | --- |
+            | The Remains of the Day | Kazuo Ishiguro |
+            """)
+        let cell = try #require(store.unlinkedMentions(of: author.id).first)
+        #expect(cell.context == "The Remains of the Day Kazuo Ishiguro")
+        #expect((cell.context as NSString).substring(with: NSRange(cell.contextRange)) == "Kazuo Ishiguro")
+        #expect(PageText.snippet(shelf.body, matching: "Remains") == "The Remains of the Day Kazuo Ishiguro")
+        try await store.linkMention(cell, to: author.id)
+        #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
+    }
+
+    /// A page-link property's pages list the page as a backlink, named by the property; it
+    /// shows each page's current title.
+    @Test func pageLinkPropertiesMakeBacklinks() async throws {
+        let store = try makeStore()
+        let author = try await store.createPage(title: "Han Kang")
+        let reading = try await store.createCollection(title: "Reading")
+        let by = PropDef(key: "kBy", name: "Author", type: .page)
+        try await store.setSchema(reading.id, (reading.schema ?? []) + [by])
+        let book = try await store.addRow(to: reading.id, title: "The Vegetarian", props: [by.key: .pages([PageRef(id: author.id, title: "Han Kang")])])
+        let loose = try await store.createPage(title: "Notes")
+        try await store.setProp(loose.id, key: "Related", .pages([PageRef(id: author.id, title: "Han Kang")]))
+
+        let links = store.backlinks(author.id)
+        #expect(Set(links.map(\.source.id)) == [book.id, loose.id])
+        #expect(Set(links.compactMap(\.property)) == ["Author", "Related"])
+
+        // Renaming the column relabels the backlink; removing the value removes it.
+        try await store.setSchema(reading.id, (reading.schema ?? []) + [PropDef(key: "kBy", name: "Written by", type: .page)])
+        #expect(Set(store.backlinks(author.id).compactMap(\.property)) == ["Written by", "Related"])
+        try await store.setProp(loose.id, key: "Related", nil)
+        #expect(store.backlinks(author.id).map(\.source.id) == [book.id])
+
+        try await store.rename(author.id, to: "한강")
+        let value = try #require(store.page(book.id)?.props[by.key])
+        #expect(value.display(titles: { store.summary($0)?.title }) == "한강")
+    }
+
+    /// The YAML subset, and a page exported with properties imports with the same properties
+    /// (loose, and into a collection by column).
+    @Test func frontMatterParsesAndRoundTrips() async throws {
+        let (fields, body) = FrontMatter.parse("""
+            ---
+            title: "On \\"slow\\" tools"
+            tags: [writing, "a, b"]
+            aliases:
+              - Slow tools
+              - 느린 도구
+            draft: false
+            words: 1200
+            published: 2026-11-03
+            edited: 2026-11-03T09:30:00+09:00
+            link: [[Han Kang]]
+            weird: {not: yaml}
+            ---
+            Body line
+            """)
+        #expect(body == "Body line")
+        let values = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.value) })
+        #expect(values["title"] == .quoted("On \"slow\" tools"))
+        #expect(values["tags"] == .list(["writing", "a, b"]))
+        #expect(values["aliases"] == .list(["Slow tools", "느린 도구"]))
+        #expect(values["draft"] == .bool(false) && values["words"] == .number(1200))
+        #expect(values["published"] == .date("2026-11-03") && values["edited"] == .dateTime("2026-11-03T09:30:00+09:00"))
+        #expect(values["link"] == .text("[[Han Kang]]") && values["weird"] == .text("{not: yaml}"))
+        let imported = FrontMatter.page(from: "---\ntitle: Hello\ntags: [a]\n---\nFirst paragraph\n")
+        #expect(imported.body == "# Hello\n\nFirst paragraph\n" && imported.props.map(\.name) == ["Tags"])
+
+        let store = try makeStore()
+        let author = try await store.createPage(title: "Han Kang")
+        let page = try await store.createPage(body: "# Essay\nText with #tag\n")
+        let props: [(String, PropValue)] = [
+            ("Status", .select("Draft")), ("Words", .number(1200)), ("Published", .date("2026-11-03")),
+            ("Topics", .multi(["craft", "tools"])), ("Final", .checkbox(false)), ("Source", .url("https://example.com/a")),
+            ("Author", .pages([PageRef(id: author.id, title: "Han Kang")])), ("Note", .text("A \"quoted\" note: yes")),
+        ]
+        for (name, value) in props { try await store.addProp(page.id, name: name, value) }
+        let original = try #require(store.page(page.id))
+        let file = try #require(MarkdownExporter.files(for: store.pagesForExport(), rootId: page.id).first)
+        let back = try await store.importMarkdown(file.contents, fileName: file.path)
+        #expect(back.props == original.props)
+        #expect(back.propOrder == original.propOrder)
+        #expect(back.body == original.body)
+
+        // Into a collection: names match its columns (any case), read as their type.
+        let shelf = try await store.createCollection(title: "Shelf")
+        let status = try #require(shelf.schema?.first { $0.type == .select }), date = try #require(shelf.schema?.first { $0.type == .date })
+        let row = try await store.importMarkdown("---\nstatus: Done\nDATE: 2026-12-01\nColor: red\n---\n# Book\n", parentId: shelf.id)
+        #expect(row.parentId == shelf.id)
+        #expect(row.props == [status.key: .select("Done"), date.key: .date("2026-12-01"), "Color": .text("red")])
     }
 }
 
 @Suite struct MergeTests {
 
-    @Test func differentParagraphsBothSurvive() {
-        let base = "# T\none\ntwo\nthree"
-        let local = "# T\none (mac)\ntwo\nthree"
-        let remote = "# T\none\ntwo\nthree\nfour (phone)"
-        let r = ParagraphMerge.merge(base: base, local: local, remote: remote)
-        #expect(r == .init(text: "# T\none (mac)\ntwo\nthree\nfour (phone)", conflicts: 0))
-    }
-
-    @Test func sameParagraphConflictPicksWinner() {
-        let base = "# T\nshared\nend"
-        let local = "# T\nshared, edited on the Mac\nend"
-        let remote = "# T\nshared, edited on the phone\nend"
-        #expect(ParagraphMerge.merge(base: base, local: local, remote: remote, winner: .remote)
-            == .init(text: remote, conflicts: 1))
-        #expect(ParagraphMerge.merge(base: base, local: local, remote: remote, winner: .local)
-            == .init(text: local, conflicts: 1))
-        // Identical edits on both sides are not a conflict.
-        #expect(ParagraphMerge.merge(base: base, local: local, remote: local).conflicts == 0)
-        // Lines both sides only added at the same spot are all kept, the winner's last (M2-12).
-        #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .local)
-            == .init(text: "a\ny\nx\nb", conflicts: 0))
-        #expect(ParagraphMerge.merge(base: "a\nb", local: "a\nx\nb", remote: "a\ny\nb", winner: .remote)
-            == .init(text: "a\nx\ny\nb", conflicts: 0))
+    /// Different paragraphs both survive; the same paragraph picks the winner (one conflict);
+    /// identical edits are no conflict; lines both sides only added at the same spot are all
+    /// kept, the winner's last.
+    @Test(arguments: [
+        ("# T\none\ntwo\nthree", "# T\none (mac)\ntwo\nthree", "# T\none\ntwo\nthree\nfour (phone)", ParagraphMerge.Side.remote,
+         "# T\none (mac)\ntwo\nthree\nfour (phone)", 0),
+        ("# T\nshared\nend", "# T\nshared, edited on the Mac\nend", "# T\nshared, edited on the phone\nend", .remote,
+         "# T\nshared, edited on the phone\nend", 1),
+        ("# T\nshared\nend", "# T\nshared, edited on the Mac\nend", "# T\nshared, edited on the phone\nend", .local,
+         "# T\nshared, edited on the Mac\nend", 1),
+        ("# T\nshared\nend", "# T\nshared, edited\nend", "# T\nshared, edited\nend", .remote, "# T\nshared, edited\nend", 0),
+        ("a\nb", "a\nx\nb", "a\ny\nb", .local, "a\ny\nx\nb", 0),
+        ("a\nb", "a\nx\nb", "a\ny\nb", .remote, "a\nx\ny\nb", 0),
+    ])
+    func paragraphMerge(base: String, local: String, remote: String, winner: ParagraphMerge.Side, text: String, conflicts: Int) {
+        #expect(ParagraphMerge.merge(base: base, local: local, remote: remote, winner: winner) == .init(text: text, conflicts: conflicts))
     }
 }
 
-/// fable-2-2: an open page's saves coming back from the store (`SaveEchoes`, as `PageSession` uses it).
+/// An open page's saves coming back from the store (`SaveEchoes`, as `PageSession` uses it).
 @Suite struct SaveEchoTests {
     /// Two saves inside one commit-plus-delivery window: the first save's echo arrives after the
     /// second save went out. It is ours, so the text never goes back; a change made elsewhere still

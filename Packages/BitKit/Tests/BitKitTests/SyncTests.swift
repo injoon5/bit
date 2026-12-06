@@ -28,7 +28,7 @@ import Testing
         #expect(state.apply(.ops([op(13)], head: 13)).isEmpty)
     }
 
-    /// One entity that can't be stored or read never stops a sync (soak). A vault where a script
+    /// One entity that can't be stored or read never stops a sync. A vault where a script
     /// had written several pages for one day stopped every new device: each first sync threw
     /// `UNIQUE constraint failed: page.dailyDate` and started over, forever. Now the day's own
     /// page keeps the day and the others become notes (text kept, sent as local edits so the
@@ -80,7 +80,7 @@ import Testing
     }
 
     /// Agents on two devices that edit the same version keep the body before their edits once,
-    /// not twice (soak: two identical "before the agent's edit" entries in Revert To).
+    /// not twice (once seen as two identical "before the agent's edit" entries in Revert To).
     @Test func agentsEditingOneVersionKeepItOnce() async throws {
         let clock = SimClock()
         let a = try Store.sim("aaaa0001", clock: clock), b = try Store.sim("bbbb0002", clock: clock)

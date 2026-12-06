@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BitKit
 
-/// A remote agent's write (M8-4, M8-5, M8-7) through the real Worker: two
+/// A remote agent's write through the real Worker: two
 /// sync engines against `wrangler dev`, an agent token, one device's clock
 /// running ahead. Opt-in, since it needs the local Worker (never a deployed
 /// one: it signs in with DEV_AUTH):
@@ -63,8 +63,8 @@ struct AgentRemoteTests {
     /// An agent's body edit reaches both devices once each: the one whose
     /// clock runs ahead takes it (the Worker stamps after the clock it
     /// replaces), the one offline with an unsent edit merges it per
-    /// paragraph (M2), and the body before it is a revision on both
-    /// (reason `agent`, M8-5), so Revert To undoes it anywhere.
+    /// paragraph, and the body before it is a revision on both
+    /// (reason `agent`), so Revert To undoes it anywhere.
     @Test func remoteAgentWriteAppliedOnceOnTwoDevices() async throws {
         let mac = try await device("mac (ahead)", clockAhead: 600)
         let phone = try await device("phone")

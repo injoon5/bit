@@ -3,7 +3,7 @@ import Testing
 import Synchronization
 @testable import BitKit
 
-/// Peer sync and server sync running together (M9, the owner's requirement):
+/// Peer sync and server sync running together:
 /// three stores, A and B near each other, C far; the in-memory server; the
 /// real `PeerSession` between A and B. Each step is random (seeded): edits to
 /// the same and to different paragraphs, properties, create, move, trash,
@@ -18,12 +18,12 @@ import Synchronization
 /// 3. no duplicate revisions, and every device has the same synced revisions;
 /// 4. no outbox rows left and nothing resent forever (it settles);
 /// 5. `syncedBody` equals the server's body;
-/// 6. nothing deleted for good comes back (except a newer full create of a daily note, M2-15).
+/// 6. nothing deleted for good comes back (except a newer full create of a daily note).
 @Suite(.serialized) struct PeerFuzzTests {
 
     /// `BIT_FUZZ_SEEDS=7` (or `3-9`) runs only those.
     static let seeds: [UInt64] = {
-        // 3339, 5107, 3696: found by the soak's 10,000-seed runs (a guessed merge base dropping a line; a value older than a delete sent again; dropping such rows instead lost text).
+        // 3339, 5107, 3696: found by 10,000-seed runs (a guessed merge base dropping a line; a value older than a delete sent again; dropping such rows instead lost text).
         guard let v = ProcessInfo.processInfo.environment["BIT_FUZZ_SEEDS"] else { return Array(1...40) + [3339, 5107, 3696] }
         let p = v.split(separator: "-").compactMap { UInt64($0) }
         return p.count == 2 ? Array(p[0]...p[1]) : p
@@ -215,7 +215,7 @@ struct Fuzz {
         do {
             switch r {
             case 100..<102:
-                // Revert To (M1-9): the body goes back to a kept version. What this device had
+                // Revert To: the body goes back to a kept version. What this device had
                 // and the version lacks is deleted on purpose (it stays in a local version).
                 guard let p = rng.pick(pages), let rev = rng.pick(s.revisions(p.id)) else { return }
                 let gone = Set(p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }).subtracting(rev.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) })
@@ -344,11 +344,11 @@ struct Fuzz {
         }
     }
 
-    /// The agent API writing through the server (M8-4): a body change with a
-    /// revision of the body before, its clock past every clock of the page (M8-19).
+    /// The agent API writing through the server: a body change with a
+    /// revision of the body before, its clock past every clock of the page.
     /// `stale`: the agent read the page earlier (`baseUpdated`); the Worker merges its body from
     /// that version with the server's, the server's winning a conflict, the agent's losing text
-    /// kept as a revision (M8-2).
+    /// kept as a revision.
     mutating func agentWrite(stale: Bool = false) {
         let alive = server.entities.filter { !$0.value.deleted && $0.value.entity == "page" && $0.value.fields["body"] != nil }
         guard let (id, e) = alive.sorted(by: { $0.key < $1.key }).randomElement(using: &rng),
@@ -391,7 +391,7 @@ struct Fuzz {
         trace.append("agent \(id.suffix(6)) \(t)")
     }
 
-    /// The full lineage of the server's body (what the Worker gives an agent's write, M9-c):
+    /// The full lineage of the server's body (what the Worker gives an agent's write):
     /// its stored lineage when it came with that body, and the body itself.
     static func serverLineage(_ e: SimServer.Entity) -> BodyLineage.VV {
         let vv = e.clocks[BodyLineage.field] == e.clocks["body"] ? BodyLineage.decode(e.fields[BodyLineage.field]) : nil
@@ -489,7 +489,7 @@ struct Fuzz {
         for s in stores.prefix(1) {
             for p in s.allPages() {
                 let tokens = p.body.matches(of: /t[0-9]+x[0-9]+/).map { String($0.output) }
-            // Item 3 (M9-c): how often one token sits in two lines (two edits of one paragraph side by side).
+            // How often one token sits in two lines (two edits of one paragraph side by side).
             let sideBySide = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.count
             if sideBySide > 0 { print("SIDEBYSIDE seed \(seed) page \(p.id.suffix(6)) \(sideBySide)") }
                 let twice = Dictionary(grouping: tokens, by: { $0 }).filter { $0.value.count > 1 }.keys

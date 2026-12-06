@@ -243,7 +243,7 @@ enum Fixtures {
         > 경고 본문
         """
 
-    /// M7: heading links (here, to a shared page, to an unshared one), image widths, captions under an image and a gallery.
+    /// Heading links (here, to a shared page, to an unshared one), image widths, captions under an image and a gallery.
     static let figures = """
         # Figures and headings
         See [[Setup|p:fig1#Setup]] below, [[Shared page › Notes|p:shared1#Notes]] and [[Some page › Gone|p:abc123#Gone]].

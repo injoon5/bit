@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 @testable import BitKit
 
-/// A deterministic world for Nearby tests (M9-6): stores on a simulated
+/// A deterministic world for Nearby tests: stores on a simulated
 /// clock, an in-memory server with the Durable Object's rules, a server link
 /// per device that behaves as `SyncEngine` does, and peer links that run the
 /// real `PeerSession` over in-memory queues. Everything is driven one step at
@@ -65,7 +65,7 @@ final class SimServer {
         broadcast(fresh, except: sender)
     }
 
-    /// A write the server makes itself (the agent API, M8-4).
+    /// A write the server makes itself (the agent API).
     func inject(_ ops: [SyncOp]) {
         var fresh: [SyncOp] = []
         for var op in ops {
@@ -85,7 +85,7 @@ final class SimServer {
         log.append(op)
         seqByOpId[op.opId] = op.seq
         var e = entities[op.id] ?? Entity(entity: op.entity)
-        // The Worker's `fold` (M9-c): a delete is a floor (fields older than it go); the entity is
+        // The Worker's `fold`: a delete is a floor (fields older than it go); the entity is
         // deleted while no create newer than its last delete survives; newer fields stay, hidden.
         if op.fields["deleted"] == .bool(true) {
             let floor = max(e.clocks["deleted"] ?? "", op.hlc)
@@ -126,7 +126,7 @@ final class SimServerLink {
     private var caughtUp = false
     private var resendInFlight = true
     private var awaiting = Set<String>()
-    /// An older build (before M9): its body ops carry no base and no lineage.
+    /// An older build (before body lineage): its body ops carry no base and no lineage.
     var legacy = false
 
     init(store: Store, server: SimServer) {

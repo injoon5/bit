@@ -3,9 +3,9 @@ import Testing
 import Synchronization
 @testable import BitKit
 
-/// M8, the agent API: the tool layer on a scratch store (what the socket,
+/// The agent API: the tool layer on a scratch store (what the socket,
 /// the `bit` tool and `bit mcp` call) and bulk import against the shared
-/// fixtures (`Tests/Fixtures/agent`, M8-8).
+/// fixtures (`Tests/Fixtures/agent`).
 @Suite struct AgentTests {
 
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -74,7 +74,7 @@ import Synchronization
         return .object(o)
     }
 
-    /// M8-6, M8-8: an Obsidian vault and a Notion export import as the shared
+    /// An Obsidian vault and a Notion export import as the shared
     /// fixtures say: the tree, titles, bodies with resolved links and blobs,
     /// typed properties, the CSV's collection, `_source`; the tool's answer too.
     @Test(arguments: ["obsidian", "notion"]) func importMatchesFixtures(_ name: String) async throws {
@@ -86,7 +86,7 @@ import Synchronization
         #expect(snap["pages"] == expected["pages"])
         #expect(snap["blobs"] == expected["blobs"])
         #expect(Self.normalized(result) == expected["result"])
-        // Every write is the agent's (M8-2).
+        // Every write is the agent's.
         #expect(Set(store.outbox().map(\.device)) == ["agent-test"])
     }
 
@@ -159,7 +159,7 @@ import Synchronization
             _ = try await tools.call("update_page", ["id": .string(id), "replace": ["find": "nope", "with": "x"]], agent: "claude-code")
             Issue.record("replace of a missing text succeeded")
         } catch { #expect(error.code == .notFound) }
-        // The body before each agent change is a revision naming the agent (M8-2).
+        // The body before each agent change is a revision naming the agent.
         #expect(store.revisions(id).contains { $0.reason == .agent && $0.agentName == "claude-code" && $0.body.contains("Two, again") })
 
         let day = try await tools.call("append_daily", ["text": "Met Mina", "date": "2026-12-03"], agent: "claude-code")
@@ -199,131 +199,127 @@ import Synchronization
         do { _ = try await ro.call("append_daily", ["text": "x"], agent: "a"); Issue.record("read-only write") } catch { #expect(error.code == .readOnly) }
     }
 
-    /// M8-1: the socket is 0600 next to a scratch store (never the default
-    /// one's), a client names itself, tools answer, errors carry their code,
-    /// and a second server for the same store refuses to take the socket.
-    @Test func socketRoundTrip() async throws {
-        let (store, tools) = try scratch()
-        defer { cleanUp(store) }
-        let url = AgentSocket.url(forDatabase: store.url)
-        #expect(url != AgentSocket.url(forDatabase: Store.defaultURL))
-        #expect(AgentSocket.url(forDatabase: Store.defaultURL).lastPathComponent == "agent.sock")
-        let server = AgentSocketServer(path: url.path) { line, session in await AgentRPC.handle(line, tools: tools, session: session) }
-        try server.start()
-        defer { server.stop() }
-        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-        #expect(mode == 0o600)
-        #expect(throws: AgentSocket.Failure.self) { try AgentSocketServer(path: url.path) { _, _ in nil }.start() }
+    /// The socket is 0600 next to a scratch store (never the default one's), a client names
+    /// itself, tools answer, errors carry their code, and a second server for the same store
+    /// refuses to take the socket. An answer bigger than the socket's buffer (an import's
+    /// report, a big vault's tree) is written whole: accepted sockets are non-blocking (they
+    /// inherit it from the listener), and a write that would block used to drop the rest, so
+    /// `bit import` of 1,000 files never returned.
+    @Test func socketRoundTripAndLargeAnswers() async throws {
+        do {
+            let (store, tools) = try scratch()
+            defer { cleanUp(store) }
+            let url = AgentSocket.url(forDatabase: store.url)
+            #expect(url != AgentSocket.url(forDatabase: Store.defaultURL))
+            let server = AgentSocketServer(path: url.path) { line, session in await AgentRPC.handle(line, tools: tools, session: session) }
+            try server.start()
+            defer { server.stop() }
+            let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+            #expect(throws: AgentSocket.Failure.self) { try AgentSocketServer(path: url.path) { _, _ in nil }.start() }
 
-        let result: JSONValue = try await Task.detached {
-            let client = try #require(AgentSocketClient(path: url.path))
-            _ = try client.call("hello", ["agent": "Claude Code"]).get()
-            let made = try client.call("create_page", ["title": "From the socket"]).get()
-            guard case .failure(let f) = try client.call("read_page", ["id": "nope"]) else { return .null }
-            #expect(f.code == .notFound)
-            return made
-        }.value
-        #expect(store.page(try #require(result["id"]?.string))?.title == "From the socket")
-        #expect(store.outbox().last?.device == "agent-claude-code")
-    }
-
-    /// An answer bigger than the socket's buffer (an import's report, a big vault's tree) is
-    /// written whole: accepted sockets are non-blocking (they inherit it from the listener), and a
-    /// write that would block used to drop the rest, so the client waited forever (perf audit:
-    /// `bit import` of 1,000 files never returned).
-    @Test func socketWritesLargeAnswersWhole() async throws {
-        var fds: [Int32] = [0, 0]
-        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
-        let (writer, reader) = (fds[0], fds[1])
-        _ = fcntl(writer, F_SETFL, fcntl(writer, F_GETFL) | O_NONBLOCK)
-        let big = Data(repeating: 0x61, count: 2 * 1024 * 1024)
-        let sent = Task.detached {
-            AgentSocketServer.Connection.writeAll(writer, big)
-            close(writer)
+            let result: JSONValue = try await Task.detached {
+                let client = try #require(AgentSocketClient(path: url.path))
+                _ = try client.call("hello", ["agent": "Claude Code"]).get()
+                let made = try client.call("create_page", ["title": "From the socket"]).get()
+                guard case .failure(let f) = try client.call("read_page", ["id": "nope"]) else { return .null }
+                #expect(f.code == .notFound)
+                return made
+            }.value
+            #expect(store.page(try #require(result["id"]?.string))?.title == "From the socket")
+            #expect(store.outbox().last?.device == "agent-claude-code")
         }
-        // The reader starts late, so the writer fills the buffer first.
-        try await Task.sleep(for: .milliseconds(200))
-        let received: Int = await Task.detached {
-            var total = 0
-            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
-            while true {
-                let n = read(reader, &chunk, chunk.count)
-                if n < 0, errno == EINTR { continue }
-                guard n > 0 else { break }
-                total += n
+        do {
+            var fds: [Int32] = [0, 0]
+            #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+            let (writer, reader) = (fds[0], fds[1])
+            _ = fcntl(writer, F_SETFL, fcntl(writer, F_GETFL) | O_NONBLOCK)
+            let big = Data(repeating: 0x61, count: 2 * 1024 * 1024)
+            let sent = Task.detached {
+                AgentSocketServer.Connection.writeAll(writer, big)
+                close(writer)
             }
-            close(reader)
-            return total
-        }.value
-        await sent.value
-        #expect(received == big.count)
-    }
-
-    /// M8-2: an agent's ops say who wrote them and never merge into yours
-    /// (or yours into its); seen again from the server, one is ours, not a
-    /// remote edit.
-    @Test func agentOpsKeepTheirDevice() async throws {
-        let (store, _) = try scratch()
-        defer { cleanUp(store) }
-        let page = try await store.createPage(title: "Notes")
-        try await Store.$agent.withValue("claude-code") { try await store.updateBody(page.id, body: "# Notes\nfrom the agent\n") }
-        try await store.updateBody(page.id, body: "# Notes\nfrom the agent\nand you\n")
-        let rows = store.outbox()
-        #expect(rows.filter { $0.entity == "page" }.map(\.device) == [store.deviceId, "agent-claude-code", store.deviceId])
-        // The body before the agent's change, as a revision every device gets (M8-5).
-        #expect(rows.filter { $0.entity == "revision" }.map(\.device) == ["agent-claude-code"])
-        #expect(store.revisions(page.id).map(\.reason) == [.agent])
-
-        let agentOp = try #require(rows.first { $0.entity == "page" && $0.device == "agent-claude-code" })
-        try await store.applyRemote([agentOp.op], lastSeq: 1)
-        #expect(!store.outbox().contains { $0.opId == agentOp.opId })
-        #expect(store.page(page.id)!.body == "# Notes\nfrom the agent\nand you\n")
-    }
-}
-
-extension AgentTests {
-    /// asks-3: an agent's rapid edits make one version. 100 appends keep one revision, the body from
-    /// before them, so Revert To undoes the whole burst; your edit in between, ten minutes, or another
-    /// agent start a new one.
-    @Test func agentBurstKeepsOneRevision() async throws {
-        let ms = Mutex<UInt64>(1_764_374_400_000)
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)")
-        let store = try Store(url: folder.appendingPathComponent("bit.sqlite"), device: "mac", nowMs: { ms.withLock { $0 += 1; return $0 } })
-        defer { cleanUp(store) }
-        let tools = AgentTools(store: store)
-        let page = try await store.createPage(body: "# Log\nyours\n")
-        func append(_ text: String, as agent: String = "claude-code") async throws {
-            _ = try await tools.call("update_page", ["id": .string(page.id), "append": .string(text)], agent: agent)
+            // The reader starts late, so the writer fills the buffer first.
+            try await Task.sleep(for: .milliseconds(200))
+            let received: Int = await Task.detached {
+                var total = 0
+                var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+                while true {
+                    let n = read(reader, &chunk, chunk.count)
+                    if n < 0, errno == EINTR { continue }
+                    guard n > 0 else { break }
+                    total += n
+                }
+                close(reader)
+                return total
+            }.value
+            await sent.value
+            #expect(received == big.count)
         }
-        func kept() -> [Revision] { store.revisions(page.id).filter { $0.reason == .agent } }
+    }
 
-        for n in 1...100 { try await append("line \(n)") }
-        #expect(kept().count == 1)
-        #expect(kept().first?.body == "# Log\nyours\n")
+    /// An agent's ops say who wrote them and never merge into yours (or yours into its); seen
+    /// again from the server, one is ours, not a remote edit. Its rapid edits make one version:
+    /// 100 appends keep one revision, the body from before them, so Revert To undoes the whole
+    /// burst; your edit in between, ten minutes, or another agent start a new one.
+    @Test func agentEditsKeepTheirDeviceAndOneRevisionPerBurst() async throws {
+        do {
+            let (store, _) = try scratch()
+            defer { cleanUp(store) }
+            let page = try await store.createPage(title: "Notes")
+            try await Store.$agent.withValue("claude-code") { try await store.updateBody(page.id, body: "# Notes\nfrom the agent\n") }
+            try await store.updateBody(page.id, body: "# Notes\nfrom the agent\nand you\n")
+            let rows = store.outbox()
+            #expect(rows.filter { $0.entity == "page" }.map(\.device) == [store.deviceId, "agent-claude-code", store.deviceId])
+            // The body before the agent's change, as a revision every device gets.
+            #expect(rows.filter { $0.entity == "revision" }.map(\.device) == ["agent-claude-code"])
+            #expect(store.revisions(page.id).map(\.reason) == [.agent])
 
-        // Your edit in between: the agent's next change starts a new burst.
-        let yours = try #require(store.page(page.id)).body + "and you\n"
-        try await store.updateBody(page.id, body: yours)
-        try await append("after you")
-        try await append("and on")
-        #expect(kept().count == 2)
-        #expect(kept().first?.body == yours)
+            let agentOp = try #require(rows.first { $0.entity == "page" && $0.device == "agent-claude-code" })
+            try await store.applyRemote([agentOp.op], lastSeq: 1)
+            #expect(!store.outbox().contains { $0.opId == agentOp.opId })
+            #expect(store.page(page.id)!.body == "# Notes\nfrom the agent\nand you\n")
+        }
+        do {
+            let ms = Mutex<UInt64>(1_764_374_400_000)
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bit-agent-\(UUID().uuidString)")
+            let store = try Store(url: folder.appendingPathComponent("bit.sqlite"), device: "mac", nowMs: { ms.withLock { $0 += 1; return $0 } })
+            defer { cleanUp(store) }
+            let tools = AgentTools(store: store)
+            let page = try await store.createPage(body: "# Log\nyours\n")
+            func append(_ text: String, as agent: String = "claude-code") async throws {
+                _ = try await tools.call("update_page", ["id": .string(page.id), "append": .string(text)], agent: agent)
+            }
+            func kept() -> [Revision] { store.revisions(page.id).filter { $0.reason == .agent } }
 
-        // Ten minutes after the burst began: another revision.
-        ms.withLock { $0 += UInt64(Store.agentBurst * 1000) }
-        let before = try #require(store.page(page.id)).body
-        try await append("later")
-        #expect(kept().count == 3)
-        #expect(kept().first?.body == before)
+            for n in 1...100 { try await append("line \(n)") }
+            #expect(kept().count == 1)
+            #expect(kept().first?.body == "# Log\nyours\n")
 
-        // Another agent: a revision of its own.
-        let beforeOther = try #require(store.page(page.id)).body
-        try await append("from codex", as: "codex")
-        #expect(kept().count == 4)
-        #expect(kept().first?.agentName == "codex")
-        #expect(kept().first?.body == beforeOther)
-        // The burst's revisions go to the other devices, one each.
-        #expect(store.outbox().filter { $0.entity == "revision" }.count == 4)
+            // Your edit in between: the agent's next change starts a new burst.
+            let yours = try #require(store.page(page.id)).body + "and you\n"
+            try await store.updateBody(page.id, body: yours)
+            try await append("after you")
+            try await append("and on")
+            #expect(kept().count == 2)
+            #expect(kept().first?.body == yours)
+
+            // Ten minutes after the burst began: another revision.
+            ms.withLock { $0 += UInt64(Store.agentBurst * 1000) }
+            let before = try #require(store.page(page.id)).body
+            try await append("later")
+            #expect(kept().count == 3)
+            #expect(kept().first?.body == before)
+
+            // Another agent: a revision of its own.
+            let beforeOther = try #require(store.page(page.id)).body
+            try await append("from codex", as: "codex")
+            #expect(kept().count == 4)
+            #expect(kept().first?.agentName == "codex")
+            #expect(kept().first?.body == beforeOther)
+            // The burst's revisions go to the other devices, one each.
+            #expect(store.outbox().filter { $0.entity == "revision" }.count == 4)
+        }
     }
 }
 

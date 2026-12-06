@@ -256,10 +256,12 @@ extension BitTextView {
     /// so typing before a table edit couldn't be undone. UIKit's `replace`
     /// turns a table's `---` into em dashes while the text isn't first
     /// responder (the table sheet has the focus), smart dashes off or not
-    /// (still so on iOS 27.3): what it wrote is put back as given
-    /// within the same undo step. The caret and scroll position stay.
+    /// (still so on iOS 27.3), and a rule line just above the range with
+    /// them: what it wrote, inside the range or beside it, is put back as
+    /// given within the same undo step. The caret and scroll position stay.
     func replaceBlock(_ range: NSRange, with replacement: String, actionName: String?) {
-        let ns = text as NSString
+        let before = text ?? ""
+        let ns = before as NSString
         guard NSMaxRange(range) <= ns.length, ns.substring(with: range) != replacement,
               let r = textRange(range.location..<NSMaxRange(range)) else { return }
         let length = (replacement as NSString).length
@@ -268,16 +270,16 @@ extension BitTextView {
         undoManager?.beginUndoGrouping()
         isApplying = true
         replace(r, withText: replacement)
-        let landed = NSRange(location: range.location, length: (text as NSString).length - ns.length + range.length)
-        if landed.length >= 0, NSMaxRange(landed) <= (text as NSString).length,
-           (text as NSString).substring(with: landed) != replacement, let back = textRange(landed.location..<NSMaxRange(landed)) {
+        // Q-03: the repair used to assume all of UIKit's change landed in the range, so a rule
+        // turned into an em dash above a table shifted the table's repair by two characters
+        // (`| | a | b |` over a two-column delimiter row).
+        if let fix = (text ?? "").repair(replacing: range, of: before, with: replacement), let back = textRange(fix.range) {
             replacementFixups += 1
-            lastFixup = (text as NSString).substring(with: landed)
-            replace(back, withText: replacement)
+            lastFixup = ((text ?? "") as NSString).substring(with: NSRange(location: fix.range.lowerBound, length: fix.range.count))
+            replace(back, withText: fix.replacement)
             // Still not what we meant: the storage itself (correct text over undo history).
-            let now = NSRange(location: range.location, length: (text as NSString).length - ns.length + range.length)
-            if NSMaxRange(now) <= (text as NSString).length, (text as NSString).substring(with: now) != replacement {
-                engine.storage.replaceCharacters(in: now, with: replacement)
+            if let again = (text ?? "").repair(replacing: range, of: before, with: replacement) {
+                engine.storage.replaceCharacters(in: NSRange(location: again.range.lowerBound, length: again.range.count), with: again.replacement)
             }
         }
         isApplying = false

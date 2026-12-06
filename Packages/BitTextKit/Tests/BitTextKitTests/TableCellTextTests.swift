@@ -31,5 +31,22 @@ import BitKit
         // A click in a cell edits it: nothing in it is a link.
         cell.enumerateAttribute(.link, in: NSRange(location: 0, length: cell.length)) { v, _, _ in #expect(v == nil) }
     }
+
+    /// Q-03: a table cell edit on iPhone goes through UIKit's `replace`, which (while the text
+    /// isn't first responder) also turned the `---` rule above the table into an em dash. The
+    /// repair put the table back two characters late, so the header gained `| ` and an empty
+    /// first column. The repair now compares whole texts.
+    @Test func blockReplaceRepairsTextBesideTheRange() throws {
+        let before = "# T\nIntro\n---\n| a | b |\n| --- | --- |\n| 1 | 2 |"
+        let table = (before as NSString).range(of: "| a | b |\n| --- | --- |\n| 1 | 2 |")
+        let meant = "| a | b |\n| --- | --- |\n| Q | 2 |"
+        // What UIKit left: the rule and the delimiter row as em dashes.
+        let landed = "# T\nIntro\n—\n| a | b |\n| — | — |\n| Q | 2 |"
+        let fix = try #require(landed.repair(replacing: table, of: before, with: meant))
+        let repaired = (landed as NSString).replacingCharacters(in: NSRange(location: fix.range.lowerBound, length: fix.range.count), with: fix.replacement)
+        #expect(repaired == "# T\nIntro\n---\n| a | b |\n| --- | --- |\n| Q | 2 |")
+        // Landed as given: nothing to repair.
+        #expect((before as NSString).replacingCharacters(in: table, with: meant).repair(replacing: table, of: before, with: meant) == nil)
+    }
 }
 #endif

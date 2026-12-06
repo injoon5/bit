@@ -66,4 +66,13 @@ extension String {
         while s > 0, a.count - s < a.count, UTF16.isTrailSurrogate(a[a.count - s]) { s -= 1 }
         return (p..<(a.count - s), String(decoding: b[p..<(b.count - s)], as: UTF16.self))
     }
+
+    /// The edit that turns `self`, the text after `range` of `before` was replaced, into what
+    /// was meant: `before` with exactly `range` replaced by `replacement`. Nil when it landed as
+    /// given. UIKit's `replace` can rewrite text beside the range too (a `---` rule on the line
+    /// above a table became an em dash), so the repair compares whole texts and never guesses
+    /// where the edit landed from the change in length.
+    func repair(replacing range: NSRange, of before: String, with replacement: String) -> (range: Range<Int>, replacement: String)? {
+        minimalEdit(to: (before as NSString).replacingCharacters(in: range, with: replacement))
+    }
 }

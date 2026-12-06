@@ -2,13 +2,11 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import BitKit
 
-/// Four drawn "photos" for M7's samples (`-BitSeedM7`): skies, hills and a
-/// sun, different shapes and colors, so widths, captions and galleries show
-/// on a scratch store without real photos.
-nonisolated enum SamplePhotos {
-    static func make() -> [Store.DemoFile] {
+extension Fixture {
+    /// Four drawn "photos" (skies, hills and a sun, each its own shape and colors),
+    /// so widths, captions and galleries show without real photos.
+    public static func photos() -> [Store.DemoFile] {
         let specs: [(name: String, w: Int, h: Int, top: (CGFloat, CGFloat, CGFloat), bottom: (CGFloat, CGFloat, CGFloat), hill: (CGFloat, CGFloat, CGFloat))] = [
             ("Temple.jpg", 1600, 1067, (0.98, 0.78, 0.55), (0.95, 0.55, 0.42), (0.55, 0.16, 0.12)),
             ("Moss.jpg", 1200, 900, (0.80, 0.90, 0.78), (0.55, 0.70, 0.45), (0.20, 0.38, 0.18)),

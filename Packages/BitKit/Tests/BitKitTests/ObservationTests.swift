@@ -49,9 +49,8 @@ private final class LastValue<T: Sendable>: Sendable {
     /// writes of every kind, and every observation must hold what a fresh read gives.
     @Test func everyObservedFetchReadsOnlyItsTablesAndStaysCurrent() async throws {
         let store = try makeStore()
-        try await store.seedSamples()
-        try await store.seedM6()
-        let shelf = try #require(store.summaries().first { $0.title == "Bookshelf" && $0.kind == .collection })
+        try await store.seedFixture()
+        let shelf = try #require(store.summaries().first { $0.title == Fixture.Titles.bookshelf && $0.kind == .collection })
         let image = try await store.addBlob(Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]), mime: "image/png", name: "Cover.png")
         let row = try await store.addRow(to: shelf.id, title: "A row with a cover")
         try await store.updateBody(row.id, body: "# A row with a cover\n\(image)\nText.\n")

@@ -136,7 +136,7 @@ import Testing
         var rng = SplitMix(seed: 42)
         let snippets = ["**", "*", "_", "`", "```", "\n", "\n```\n", "# ", "- [ ] ", "> ", "[[", "]]", "|p:x",
                         "@2026-11-29", "#tag", "한글", "word ", " ", "1. ", "\n\n", "~~~"]
-        var text = Array(SampleDocuments.editorSample.utf16)
+        var text = Array(Fixture.Documents.editorSample.utf16)
         var doc = MarkdownDocument(text: text)
         for step in 0..<2_000 {
             let a = Int.random(in: 0...text.count, using: &rng)

@@ -15,7 +15,7 @@ extension Store {
 
     @discardableResult
     public func seedDemo(photos: [DemoFile], pdf: DemoFile?) async throws -> Bool {
-        guard !summaries().contains(where: { $0.title == SampleDocuments.Titles.demoStart }) else { return false }
+        guard !summaries().contains(where: { $0.title == Self.demoStart }) else { return false }
         let today = DailyNotes.today()
         func day(_ n: Int) -> String { DailyNotes.adding(days: n, to: today) }
         var images: [String] = []
@@ -28,7 +28,7 @@ extension Store {
         let shelf = try await addBooks(title: "Reading log", body: """
             # Reading log
             Every book is a page under this one: open it to write notes, or edit its properties right in the table. Switch between Table, List and Gallery, and try Sort and Filter.
-            """, SampleBooks.readingLog(today: today, photos: images), date: "Return by", tags: SampleBooks.readingLogTags, link: true)
+            """, Self.readingLog(today: today, photos: images), date: "Return by", tags: ["novel", "classic", "essays", "sci-fi", "poetry"], link: true)
         try await setIcon(shelf.id, symbol: "books.vertical", color: IconColor.brown.rawValue)
         try await setPinned(shelf.id, true)
 
@@ -123,16 +123,16 @@ extension Store {
         try await setIcon(korean.id, symbol: "character.book.closed", color: IconColor.red.rawValue)
 
         // Print: a speech with notecards.
-        let speech = try await createPage(body: SampleDocuments.printSpeech)
+        let speech = try await createPage(body: Fixture.Documents.printSpeech)
         try await setPrintTemplate(speech.id, PrintTemplate.speech.rawValue)
         try await setIcon(speech.id, symbol: "mic", color: IconColor.purple.rawValue)
-        let report = try await createPage(body: SampleDocuments.printKorean)
+        let report = try await createPage(body: Fixture.Documents.printKorean)
         try await setPrintTemplate(report.id, PrintTemplate.report.rawValue)
         try await setIcon(report.id, symbol: "doc.richtext", color: IconColor.indigo.rawValue)
 
         // Start here: the hub, pinned, first in the tree.
         let start = try await createPage(body: """
-            # \(SampleDocuments.Titles.demoStart)
+            # \(Self.demoStart)
             A tour of bit. Each page shows a part of it; everything here is ordinary notes, so change or delete anything.
             - \(PageLink.markdown(id: writing.id, title: "Writing in bit")): the everyday syntax, tasks, quotes, footnotes
             - \(PageLink.markdown(id: tables.id, title: "Tables and math")): tables you edit like a spreadsheet, formulas
@@ -151,7 +151,32 @@ extension Store {
         try await move(start.id, toParent: nil, index: 0)
 
         let todayNote = try await dailyPage(today)
-        try await updateBody(todayNote.id, body: todayNote.body + "Started with bit today. Begin at \(PageLink.markdown(id: start.id, title: SampleDocuments.Titles.demoStart)).\n")
+        try await updateBody(todayNote.id, body: todayNote.body + "Started with bit today. Begin at \(PageLink.markdown(id: start.id, title: Self.demoStart)).\n")
         return true
+    }
+
+    /// The demo's hub; the demo runs only while no page has this title.
+    static let demoStart = "Start here"
+
+    /// The demo's Reading log: return dates around `today`, and some books
+    /// show one of `photos` (attachment lines; none, no photo lines).
+    static func readingLog(today: String, photos: [String]) -> [FixtureBook] {
+        func day(_ n: Int) -> String { DailyNotes.adding(days: n, to: today) }
+        func photo(_ i: Int) -> String? { photos.isEmpty ? nil : photos[i % photos.count] }
+        return [
+            FixtureBook(title: "Piranesi", author: "Susanna Clarke", status: "Reading", pages: 272, date: day(0), tags: ["novel"], owned: false,
+                        summary: "The Beauty of the House is immeasurable; its Kindness infinite.",
+                        link: "https://en.wikipedia.org/wiki/Piranesi_(novel)", attachment: photo(0)),
+            FixtureBook(title: "The Remains of the Day", author: "Kazuo Ishiguro", status: "Done", pages: 258, date: nil, tags: ["novel", "classic"],
+                        owned: true, summary: "Stevens drives west and looks back on a life of service.", attachment: photo(1)),
+            FixtureBook(title: "소년이 온다", author: "한강", status: "Done", pages: 216, date: nil, tags: ["novel"], owned: true,
+                        summary: "1980년 5월 광주. 한 소년과 그를 둘러싼 사람들의 이야기."),
+            FixtureBook(title: "The Dispossessed", author: "Ursula K. Le Guin", status: "To read", pages: 387, date: day(-2), tags: ["sci-fi", "classic"],
+                        owned: false, summary: "An ambiguous utopia. The library copy is overdue.", attachment: photo(2)),
+            FixtureBook(title: "Upstream", author: "Mary Oliver", status: "To read", pages: 192, date: nil, tags: ["essays", "poetry"], owned: true,
+                        summary: "Essays on attention, and on the natural world.", attachment: photo(3)),
+            FixtureBook(title: "채식주의자", author: "한강", status: "Reading", pages: 192, date: day(5), tags: ["novel"], owned: false,
+                        summary: "영혜는 어느 날 고기를 먹지 않겠다고 선언한다."),
+        ]
     }
 }

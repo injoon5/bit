@@ -46,8 +46,8 @@ struct RenderGoldenTests {
     }
 
     @Test func typstOfEveryTemplate() throws {
-        let docs = [("printEnglish", SampleDocuments.printEnglish), ("printKorean", SampleDocuments.printKorean),
-                    ("printSpeech", SampleDocuments.printSpeech), ("kitchen", Fixtures.kitchen)]
+        let docs = [("printEnglish", Fixture.Documents.printEnglish), ("printKorean", Fixture.Documents.printKorean),
+                    ("printSpeech", Fixture.Documents.printSpeech), ("kitchen", Fixtures.kitchen)]
         for (name, md) in docs {
             try check(typst(md, .simple, serif: false, date: "2026-11-29"), "typst/\(name)-simple-sans.typ")
             for t in [PrintTemplate.report, .speech, .letter, .handout] {
@@ -129,10 +129,10 @@ enum Fixtures {
     static let blobD = "blob:" + String(repeating: "d", count: 64)
 
     static let all: [(String, String)] = [
-        ("editorSample", SampleDocuments.editorSample),
-        ("printEnglish", SampleDocuments.printEnglish),
-        ("printKorean", SampleDocuments.printKorean),
-        ("printSpeech", SampleDocuments.printSpeech),
+        ("editorSample", Fixture.Documents.editorSample),
+        ("printEnglish", Fixture.Documents.printEnglish),
+        ("printKorean", Fixture.Documents.printKorean),
+        ("printSpeech", Fixture.Documents.printSpeech),
         ("seedMath", seedMath), ("seedReading", seedReading), ("seedWinter", seedWinter),
         ("demoWriting", demoWriting), ("demoTables", demoTables), ("demoPhotos", demoPhotos), ("demoKorean", demoKorean),
         ("kitchen", kitchen),

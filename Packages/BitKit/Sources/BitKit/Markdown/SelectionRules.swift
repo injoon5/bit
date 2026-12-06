@@ -62,6 +62,9 @@ public struct SelectionRules: Sendable {
     public let codeBlocks: [CodeBlock]
     let length: Int
     private let leafOfLine: [Int: Int]
+    /// The inline span (its whole source) opened on purpose: Edit Link, or a link being typed.
+    /// It is plain text to every rule until the caret leaves it.
+    public var openedSpan: Range<Int>?
 
     public init(document: MarkdownDocument, text: some UTF16Text) {
         self.document = document
@@ -243,17 +246,51 @@ public struct SelectionRules: Sendable {
             let runs = line.style.runs.filter { $0.range.lowerBound >= outer.lowerBound && $0.range.upperBound <= outer.upperBound }
             let hasTarget = markers.contains { $0.kind == .linkTarget && outer.contains($0.range.lowerBound) }
             let kind: Span.Kind
-            if close == nil || hasTarget || runs.contains(where: { $0.style.contains(.link) || $0.style.contains(.date) }) {
-                kind = .pill
-            } else if runs.contains(where: { $0.style.contains(.url) && $0.range.lowerBound == m.range.upperBound }) {
-                kind = .silent
-            } else {
+            if m.content != nil, close != nil {
                 kind = .revealing
+            } else if close == nil || hasTarget || runs.contains(where: { $0.style.contains(.link) || $0.style.contains(.date) }) {
+                kind = .pill
+            } else {
+                kind = .silent
             }
             func abs(_ r: Range<Int>) -> Range<Int> { (r.lowerBound + s)..<(r.upperBound + s) }
-            out.append(Span(kind: kind, open: abs(m.range), close: close.map { abs($0.range) }, outer: abs(outer)))
+            let span = Span(kind: kind, open: abs(m.range), close: close.map { abs($0.range) }, outer: abs(outer))
+            // A span opened on purpose (Edit Link, a link being typed) is plain text.
+            if span.outer != openedSpan { out.append(span) }
         }
         return out
+    }
+
+    /// The page link, date or web link whose hidden source holds `offset`: a place no caret
+    /// rests, unless that span was opened on purpose. Nil in text and inside a web link's own text.
+    public func closedSpan(around offset: Int) -> Range<Int>? {
+        guard !document.lines.isEmpty, offset >= 0, offset <= length else { return nil }
+        for span in spans(ofLine: document.lineIndex(containing: offset)) where span.kind != .revealing {
+            guard offset > span.outer.lowerBound, offset < span.outer.upperBound else { continue }
+            if span.kind == .silent, let close = span.close, offset > span.open.upperBound, offset < close.lowerBound { continue }
+            return span.outer
+        }
+        return nil
+    }
+
+    /// The page link, date or web link that holds `offset` (its edges included), as its whole
+    /// source: what Edit Link opens.
+    public func linkSpan(at offset: Int) -> Range<Int>? {
+        guard !document.lines.isEmpty, offset >= 0, offset <= length else { return nil }
+        return spans(ofLine: document.lineIndex(containing: offset))
+            .first { $0.kind != .revealing && $0.outer.lowerBound <= offset && offset <= $0.outer.upperBound }?.outer
+    }
+
+    /// The content of the closed span an arrow press just stepped into: the caret left the
+    /// span's outer edge at `previous` and stands on the inner edge at `caret`. The caller
+    /// moves it one character on, so the press that shows the marks also moves the caret.
+    public func enteredSpan(from previous: Int, to caret: Int) -> Range<Int>? {
+        guard !document.lines.isEmpty, caret >= 0, caret <= length else { return nil }
+        return spans(ofLine: document.lineIndex(containing: caret)).first {
+            $0.kind == .revealing && $0.close != nil
+                && ((previous == $0.outer.lowerBound && caret == $0.content.lowerBound)
+                    || (previous == $0.outer.upperBound && caret == $0.content.upperBound))
+        }?.content
     }
 
     private func isLineStart(_ offset: Int) -> Bool {

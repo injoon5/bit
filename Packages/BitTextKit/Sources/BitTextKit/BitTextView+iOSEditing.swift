@@ -259,8 +259,9 @@ extension BitTextView {
         let sel = selectedRange
         guard sel.length == 0, markedTextRange == nil else { return false }
         let text = textStorage.string as NSString
-        let atLineEnd = sel.location == text.length || text.character(at: sel.location) == 10
         let rules = engine.selectionRules
+        if EditCommands.inlineDelete(text: text, rules: rules, selection: sel.location..<sel.location, forward: true) != nil { return true }
+        let atLineEnd = sel.location == text.length || text.character(at: sel.location) == 10
         return atLineEnd && (rules.leafAfter(lineEndAt: sel.location) != nil || rules.codeEdge(at: sel.location, forward: true) != nil
                              || EditCommands.deleteForward(text: text, document: engine.document, selection: sel.location..<sel.location) != nil)
     }

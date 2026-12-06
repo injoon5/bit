@@ -312,8 +312,8 @@ public enum LineParser {
             if let closeAt, closeAt > i + n {
                 let span = i..<(closeAt + n)
                 intervals.append(Interval(range: span, style: .code))
-                markers.append(HiddenMarker(range: i..<(i + n), kind: .inline, revealRange: span))
-                markers.append(HiddenMarker(range: closeAt..<(closeAt + n), kind: .inline, revealRange: span))
+                markers.append(HiddenMarker(range: i..<(i + n), kind: .inline, revealRange: span, content: (i + n)..<closeAt))
+                markers.append(HiddenMarker(range: closeAt..<(closeAt + n), kind: .inline, revealRange: span, content: (i + n)..<closeAt))
                 protect(span)
                 i = closeAt + n
             } else {
@@ -343,8 +343,8 @@ public enum LineParser {
             guard let close else { i += 1; continue }
             let span = i..<(close + 1)
             intervals.append(Interval(range: (i + 1)..<close, style: .math, payload: String(decoding: line[(i + 1)..<close], as: UTF16.self)))
-            markers.append(HiddenMarker(range: i..<(i + 1), kind: .inline, revealRange: span))
-            markers.append(HiddenMarker(range: close..<(close + 1), kind: .inline, revealRange: span))
+            markers.append(HiddenMarker(range: i..<(i + 1), kind: .inline, revealRange: span, content: (i + 1)..<close))
+            markers.append(HiddenMarker(range: close..<(close + 1), kind: .inline, revealRange: span, content: (i + 1)..<close))
             protect(span)
             i = close + 1
         }
@@ -426,8 +426,8 @@ public enum LineParser {
                 guard let close else { i += 2; continue }
                 let span = i..<(close + 2)
                 intervals.append(Interval(range: span, style: markStyle))
-                markers.append(HiddenMarker(range: i..<(i + 2), kind: .inline, revealRange: span))
-                markers.append(HiddenMarker(range: close..<(close + 2), kind: .inline, revealRange: span))
+                markers.append(HiddenMarker(range: i..<(i + 2), kind: .inline, revealRange: span, content: (i + 2)..<close))
+                markers.append(HiddenMarker(range: close..<(close + 2), kind: .inline, revealRange: span, content: (i + 2)..<close))
                 protect(i..<(i + 2))
                 protect(close..<(close + 2))
                 i = close + 2
@@ -513,8 +513,9 @@ public enum LineParser {
             let closeMarker = delimiters[ci].pos..<(delimiters[ci].pos + use)
             let span = openMarker.lowerBound..<closeMarker.upperBound
             intervals.append(Interval(range: span, style: use == 2 ? .strong : .emphasis))
-            markers.append(HiddenMarker(range: openMarker, kind: .inline, revealRange: span))
-            markers.append(HiddenMarker(range: closeMarker, kind: .inline, revealRange: span))
+            let content = openMarker.upperBound..<closeMarker.lowerBound
+            markers.append(HiddenMarker(range: openMarker, kind: .inline, revealRange: span, content: content))
+            markers.append(HiddenMarker(range: closeMarker, kind: .inline, revealRange: span, content: content))
             delimiters[found].count -= use
             delimiters[ci].pos += use
             delimiters[ci].count -= use

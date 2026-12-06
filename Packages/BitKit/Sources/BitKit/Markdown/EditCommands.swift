@@ -223,6 +223,65 @@ public enum EditCommands {
         }
     }
 
+    /// What Backspace or forward Delete does next to inline syntax, where deleting one
+    /// character of source would break it.
+    public enum InlineDeletion: Equatable, Sendable {
+        /// A page link or a date next to the caret becomes the selection; the next press deletes it.
+        case select(Range<Int>)
+        case edit(TextEdit)
+    }
+
+    /// Marks are atomic. Next to a page link or a date: it is selected. At the inner edge of
+    /// an open span (Backspace right after its opening mark, Delete right before its closing
+    /// one): the marks go and the text stays. Across a hidden mark (Backspace right after
+    /// bold text): the character beyond the mark goes, not half of the mark. And when a
+    /// span's last character goes, its marks go with it. `nil` = default.
+    public static func inlineDelete(text: NSString, rules: SelectionRules, selection: Range<Int>, forward: Bool) -> InlineDeletion? {
+        let doc = rules.document
+        guard selection.isEmpty, !doc.lines.isEmpty, selection.lowerBound <= text.length else { return nil }
+        var p = selection.lowerBound
+        let index = doc.lineIndex(containing: p)
+        let line = doc.lines[index]
+        let spans = rules.spans(ofLine: index)
+        func pill(at p: Int) -> SelectionRules.Span? {
+            spans.first { $0.kind == .pill && (forward ? $0.outer.lowerBound == p : $0.outer.upperBound == p) }
+        }
+        if let pill = pill(at: p) { return .select(pill.outer) }
+        let open = spans.filter { $0.kind == .revealing && $0.close != nil && (forward ? $0.content.upperBound == p : $0.content.lowerBound == p) }
+        if let s = open.min(by: { $0.outer.count < $1.outer.count }) {
+            let content = text.substring(with: NSRange(location: s.content.lowerBound, length: s.content.count))
+            let caret = s.outer.lowerBound + (forward ? s.content.count : 0)
+            return .edit(TextEdit(range: s.outer, replacement: content, selection: caret..<caret))
+        }
+        // Across the marks between the caret and the nearest character of content.
+        var crossed = false
+        while let s = spans.first(where: { $0.kind != .pill && $0.close != nil && (forward ? $0.outer.lowerBound == p : $0.outer.upperBound == p) }) {
+            p = forward ? s.content.lowerBound : s.content.upperBound
+            crossed = true
+        }
+        if crossed, let pill = pill(at: p) { return .select(pill.outer) }
+        guard forward ? p < line.end : p > line.start else { return nil }
+        let character = text.rangeOfComposedCharacterSequence(at: forward ? p : p - 1)
+        var r = character.location..<NSMaxRange(character)
+        // All of a span's content: its marks go with it.
+        var grew = false
+        var changed = true
+        while changed {
+            changed = false
+            for s in spans where s.kind != .pill && s.close != nil && r.lowerBound <= s.content.lowerBound && r.upperBound >= s.content.upperBound
+                && !(r.lowerBound <= s.outer.lowerBound && r.upperBound >= s.outer.upperBound) {
+                r = min(r.lowerBound, s.outer.lowerBound)..<max(r.upperBound, s.outer.upperBound)
+                changed = true
+                grew = true
+            }
+        }
+        guard crossed || grew else { return nil }
+        // A caret that was outside the span stays outside it: after the closing mark for
+        // Backspace, before the opening one for Delete.
+        let caret = grew || forward ? (grew ? r.lowerBound : selection.lowerBound) : selection.lowerBound - r.count
+        return .edit(TextEdit(range: r, replacement: "", selection: caret..<caret))
+    }
+
     /// Removes a code block's fences: its lines become text. The caret goes to where the code began.
     public static func unwrapCode(text: NSString, document doc: MarkdownDocument, block: SelectionRules.CodeBlock) -> TextEdit {
         let open = doc.lines[block.open]

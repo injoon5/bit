@@ -82,8 +82,21 @@ extension BitTextView {
             deleteUnit(unit, forward: true)
             return true
         }
-        if deleteAtUnitEdge(forward: true) || deleteAtCodeEdge(forward: true) { return true }
+        if deleteAtUnitEdge(forward: true) || deleteAtCodeEdge(forward: true) || deleteInline(forward: true) { return true }
         return runCommand { EditCommands.deleteForward(text: $0, document: $1, selection: $2) }
+    }
+
+    /// Backspace or Delete next to inline syntax: a page link or a date is selected first, a
+    /// hidden mark is never cut in half, and a span left empty loses its marks. False when
+    /// the platform's own delete does the right thing.
+    func deleteInline(forward: Bool) -> Bool {
+        guard let deletion = EditCommands.inlineDelete(text: engine.storage.string as NSString, rules: engine.selectionRules,
+                                                       selection: selectionRange, forward: forward) else { return false }
+        switch deletion {
+        case .select(let range): textSelection = NSRange(location: range.lowerBound, length: range.count)
+        case .edit(let edit): apply(edit)
+        }
+        return true
     }
 
     /// Backspace or Delete where it would join text to a code block's fence: the caret moves

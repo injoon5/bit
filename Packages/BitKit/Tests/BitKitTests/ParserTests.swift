@@ -106,11 +106,24 @@ import Testing
         // |p:id never reveals, even with the caret inside the link.
         let target = try #require(line.markers.first { $0.kind == .linkTarget })
         #expect(!target.isRevealed(by: target.range.lowerBound..<target.range.lowerBound))
-        // ** reveals when the caret touches the span's edge.
+        // ** shows only while the caret is inside the span's content (inner edges included):
+        // not from the outer edges, and never for a range.
         let bold = try #require(line.markers.first { text(s, $0.range) == "**" })
-        let after = bold.revealRange!.upperBound
-        #expect(bold.isRevealed(by: after..<after))
-        #expect(!bold.isRevealed(by: (after + 1)..<(after + 1)))
+        let outer = try #require(bold.revealRange), inner = try #require(bold.content)
+        #expect(inner == (outer.lowerBound + 2)..<(outer.upperBound - 2))
+        #expect(bold.isRevealed(by: inner.lowerBound..<inner.lowerBound))
+        #expect(bold.isRevealed(by: inner.upperBound..<inner.upperBound))
+        #expect(!bold.isRevealed(by: outer.upperBound..<outer.upperBound))
+        #expect(!bold.isRevealed(by: outer.lowerBound..<outer.lowerBound))
+        #expect(!bold.isRevealed(by: inner))
+        // A page link and a date never open by the caret, only when opened on purpose.
+        let link = try #require(line.markers.first { text(s, $0.range) == "[[" })
+        let linkSpan = try #require(link.revealRange)
+        #expect(link.content == nil)
+        #expect(!link.isRevealed(by: (linkSpan.lowerBound + 3)..<(linkSpan.lowerBound + 3)))
+        #expect(link.isRevealed(by: 0..<0, opened: linkSpan))
+        let at = try #require(line.markers.first { text(s, $0.range) == "@" })
+        #expect(!at.isRevealed(by: at.range.upperBound..<at.range.upperBound))
 
         let w = "See [the **docs**](https://example.com/a?b=1), ==marked *well*== and ~~gone~~; not [this](mailto:a@b.c), [^1] or a == b == c."
         let web = MarkdownDocument(w).lines[0].style

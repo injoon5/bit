@@ -267,12 +267,17 @@ extension BitTextView {
         return (font?.pointSize ?? 0) >= 1
     }
 
-    /// Edit Link: the caret goes to the end of the link's text, so its source shows.
+    /// Edit Link: the link's source opens as text, with the caret at the end of the link's
+    /// text. It closes when the caret leaves it.
     func editLink(_ hit: LinkHit) {
         var end = NSMaxRange(hit.range)
         // A web link's range ends with the hidden `]` its arrow stands on.
         if case .web = hit.target, end > hit.range.location, (engine.storage.string as NSString).character(at: end - 1) == 0x5D { end -= 1 }
+        var plain = engine.selectionRules
+        plain.openedSpan = nil
+        engine.openSpan = plain.linkSpan(at: end) ?? plain.linkSpan(at: hit.range.location)
         textSelection = NSRange(location: end, length: 0)
+        flushStyles()
     }
 
     /// What Copy Link puts on the pasteboard: a web link's URL; for a page link, the link the
@@ -563,9 +568,26 @@ extension BitTextView {
     /// source that isn't shown, and a range never covers part of a component.
     func normalizedSelection(_ proposed: NSRange, from old: NSRange, move: SelectionRules.Move) -> NSRange {
         let rules = engine.selectionRules
-        let r = rules.normalize(proposed.location..<NSMaxRange(proposed), previous: old.location..<NSMaxRange(old),
+        var r = rules.normalize(proposed.location..<NSMaxRange(proposed), previous: old.location..<NSMaxRange(old),
                                 move: move, openSource: engine.sourceOpen)
+        // An arrow press into a closed span lands one character inside it: the marks that
+        // appear push the text sideways, and the caret still has to move the way the arrow points.
+        if move == .step, r.isEmpty, old.length == 0, let content = rules.enteredSpan(from: old.location, to: r.lowerBound) {
+            let text = engine.storage.string as NSString
+            let forward = r.lowerBound == content.lowerBound
+            if forward, r.lowerBound < content.upperBound {
+                let next = min(NSMaxRange(text.rangeOfComposedCharacterSequence(at: r.lowerBound)), content.upperBound)
+                r = rules.normalize(next..<next, previous: r, move: .step)
+            } else if !forward, r.lowerBound > content.lowerBound {
+                let next = max(text.rangeOfComposedCharacterSequence(at: r.lowerBound - 1).location, content.lowerBound)
+                r = rules.normalize(next..<next, previous: r, move: .step)
+            }
+        }
         engine.sourceOpen = r.isEmpty && (rules.leaf(at: r.lowerBound) != nil || rules.isOnClosingFence(r.lowerBound))
+        // A link opened on purpose closes when the caret leaves it.
+        if let open = engine.openSpan, !(r.isEmpty && r.lowerBound >= open.lowerBound && r.lowerBound <= open.upperBound) {
+            engine.openSpan = nil
+        }
         return NSRange(location: r.lowerBound, length: r.count)
     }
 
@@ -575,6 +597,18 @@ extension BitTextView {
     func settleSelectionAfterEdit(typed: Bool) {
         guard !isLoading, !composing, !hasComposition else { return }
         let sel = textSelection
+        // An opened link follows its edits; typing that leaves the caret inside a link's
+        // hidden source (its URL, a page link's id) opens that link.
+        var plain = engine.selectionRules
+        plain.openedSpan = nil
+        let wasOpen = engine.openSpan
+        if wasOpen != nil {
+            engine.openSpan = sel.length == 0 ? plain.linkSpan(at: sel.location) : nil
+        } else if typed, sel.length == 0, let span = plain.closedSpan(around: sel.location) {
+            engine.openSpan = span
+        }
+        // The edit was styled with the span as it was before it.
+        if engine.openSpan != wasOpen { flushStyles() }
         let rules = engine.selectionRules
         if typed, sel.length == 0, rules.leaf(at: sel.location) != nil || rules.isOnClosingFence(sel.location) {
             engine.sourceOpen = true
@@ -643,7 +677,7 @@ extension BitTextView {
             deleteUnit(unit, forward: false)
             return true
         }
-        if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) { return true }
+        if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) || deleteInline(forward: false) { return true }
         guard let edit = EditCommands.deleteBackward(text: engine.storage.string as NSString, document: engine.document,
                                                      selection: selectionRange) else { return false }
         if !edit.isNoOp { apply(edit) }

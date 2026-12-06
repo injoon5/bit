@@ -127,11 +127,16 @@ public struct HiddenMarker: Sendable, Hashable {
     /// The marker is revealed when the selection touches this range
     /// (inclusive at both ends). `nil` means it is never revealed.
     public var revealRange: Range<Int>?
+    /// For an inline span whose marks show while the caret is inside it (bold, italic, code,
+    /// math, highlight, strike): the text between its marks. `revealRange` is then the whole
+    /// span. Nil for a span that never opens by the caret (a page link, a date, a web link).
+    public var content: Range<Int>?
 
-    public init(range: Range<Int>, kind: MarkerKind, revealRange: Range<Int>?) {
+    public init(range: Range<Int>, kind: MarkerKind, revealRange: Range<Int>?, content: Range<Int>? = nil) {
         self.range = range
         self.kind = kind
         self.revealRange = revealRange
+        self.content = content
     }
 }
 

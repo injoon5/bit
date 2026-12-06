@@ -1,9 +1,9 @@
 # Shared helpers for tools/*.sh (sourced, not run).
-ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+ROOT=${ROOT:-$(git rev-parse --show-toplevel)}
 DERIVED="$ROOT/build/DerivedData"   # one fixed folder, so repeat builds and scratch launches are incremental
 
 # Drop the harmless wrapper line `error: the following command failed with exit code N`.
-quiet() { rg -v --line-buffered '^error: the following command failed with exit code [0-9]+$' || true; }
+quiet() { rg -v --line-buffered '^error: the following command failed with exit code [0-9]+( but produced no further output)?$' || true; }
 
 # At most two heavy builds on the machine at once (two at once already ran the Mac out of memory).
 wait_for_build_slot() {

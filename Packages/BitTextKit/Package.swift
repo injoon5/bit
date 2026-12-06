@@ -15,6 +15,12 @@ let package = Package(
             resources: [.copy("Resources/Fonts")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
+        // Headless editor tests (macOS): a BitTextView on fixture text, no window server needed.
+        .testTarget(
+            name: "BitTextKitTests",
+            dependencies: ["BitTextKit", .product(name: "BitKit", package: "BitKit")],
+            swiftSettings: [.defaultIsolation(MainActor.self)]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

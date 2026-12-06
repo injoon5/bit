@@ -10,7 +10,7 @@ BASE=$(git merge-base "${1:-main}" HEAD)
 files=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
 [ -z "$files" ] && { echo "nothing changed since ${1:-main}"; exit 0; }
 
-filters=(); full=0; server=0; mac=0; ios=0; lint=0
+filters=(); full=0; server=0; mac=0; ios=0; lint=0; textkit=0
 add() { filters+=("$@"); }
 while read -r f; do
   case $f in
@@ -25,7 +25,8 @@ while read -r f; do
     Packages/BitKit/Sources/BitKit/Store/*) add StoreTests CollectionTests ObservationTests SyncTests;;
     Packages/BitKit/*) full=1;;
     Server/src/*|Server/test/*|Server/wrangler.jsonc) server=1;;
-    Packages/BitTextKit/*|Packages/TypstKit/*|Apps/Shared/*|project.yml) mac=1; ios=1;;
+    Packages/BitTextKit/*) textkit=1; mac=1; ios=1;;
+    Packages/TypstKit/*|Apps/Shared/*|project.yml) mac=1; ios=1;;
     Apps/Mac/*) mac=1;;
     Apps/iOS/*) ios=1;;
   esac
@@ -41,6 +42,11 @@ if [ $full = 1 ] || [ ${#filters[@]} -gt 0 ]; then
     pat=$(printf '%s\n' "${filters[@]}" | sort -u | paste -sd'|' -); cmd=(swift test --filter "$pat"); fi
   echo "+ (cd Packages/BitKit && ${cmd[*]})"
   [ $DRY = 1 ] || { (cd Packages/BitKit && "${cmd[@]}" 2>&1) | quiet | rg 'error:|failed|passed after' | tail -15; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
+fi
+if [ $textkit = 1 ]; then
+  wait_for_build_slot
+  echo "+ (cd Packages/BitTextKit && swift test)"
+  [ $DRY = 1 ] || { (cd Packages/BitTextKit && swift test 2>&1) | quiet | rg 'error:|failed|Test run with' | tail -15; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
 fi
 [ $server = 1 ] && { run tools/server-test.sh || fail=1; }
 for s in $([ $mac = 1 ] && echo BitMac) $([ $ios = 1 ] && echo BitiOS); do

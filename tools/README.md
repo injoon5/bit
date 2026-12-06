@@ -4,7 +4,7 @@ Each tool prints its details with `--help` (Swift scripts: `swift tools/<name>.s
 
 | Tool | Use |
 |---|---|
-| `check.sh [--no-build] [--no-server]` | All checks: lints, BitKit tests, Server tests, Mac and iPhone builds |
+| `check.sh [--no-build] [--no-server]` | All checks: lints, BitKit and BitTextKit tests, Server tests, Mac and iPhone builds |
 | `test-changed.sh [-n] [base]` | Only the checks for files changed since main |
 | `lint.sh` | The repo lints (milestone names, deleted docs, old flags, banned frameworks) |
 | `server-test.sh [test/x.mjs]` | Worker typecheck plus `Server/test/*.mjs` against a throwaway `wrangler dev` |

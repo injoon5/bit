@@ -1,5 +1,5 @@
 #!/bin/bash
-# All checks: lints, BitKit tests, Server tests, Mac and iPhone builds.
+# All checks: lints, BitKit and BitTextKit tests, Server tests, Mac and iPhone builds.
 # Usage: tools/check.sh [--no-build] [--no-server]
 set -uo pipefail
 case "${1:-}" in -h|--help) sed -n '2,3p' "$0" | cut -c3-; exit 0;; esac
@@ -18,6 +18,12 @@ step "BitKit tests"
 wait_for_build_slot
 LOG=$(mktemp -t bit-swift-test)
 if (cd Packages/BitKit && swift test > "$LOG" 2>&1); then tail -1 "$LOG"
+else quiet < "$LOG" | rg 'error:|failed|Expectation failed' | head -30; echo "FAILED (log: $LOG)"; fail=1; fi
+
+step "BitTextKit tests"
+wait_for_build_slot
+LOG=$(mktemp -t bit-swift-test)
+if (cd Packages/BitTextKit && swift test > "$LOG" 2>&1); then rg 'Test run with' "$LOG" | tail -1
 else quiet < "$LOG" | rg 'error:|failed|Expectation failed' | head -30; echo "FAILED (log: $LOG)"; fail=1; fi
 
 if [ $SERVER = 1 ]; then

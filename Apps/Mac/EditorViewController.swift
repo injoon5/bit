@@ -563,6 +563,7 @@ final class EditorDocumentView: NSView {
         footer.isHidden = footer.isEmpty
         let height = max(clip.bounds.height, y + footerHeight + (footer.isEmpty && !hasSubpages ? 0 : 48))
         if frame.size != NSSize(width: width, height: height) { setFrameSize(NSSize(width: width, height: height)) }
+        window?.invalidateCursorRects(for: self)
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -570,11 +571,29 @@ final class EditorDocumentView: NSView {
         layoutContents()
     }
 
-    override func mouseDown(with event: NSEvent) {
+    /// The empty space below the text takes text clicks, so it shows the I-beam.
+    override func resetCursorRects() {
         guard let textView else { return }
-        window?.makeFirstResponder(textView)
-        let end = (textView.string as NSString).length
-        textView.setSelectedRange(NSRange(location: end, length: 0))
+        let below = NSRect(x: 0, y: textView.frame.maxY, width: bounds.width, height: max(0, bounds.maxY - textView.frame.maxY))
+        if !below.isEmpty { addCursorRect(below, cursor: .iBeam) }
+    }
+
+    /// A click below the text is a click at the end of its last line, handed to the text view:
+    /// the caret goes to the end, a drag selects back up, Shift-click extends the selection.
+    override func mouseDown(with event: NSEvent) {
+        guard let textView, let window else { return }
+        window.makeFirstResponder(textView)
+        let inset = textView.textContainerInset
+        let end = textView.convert(NSPoint(x: textView.bounds.maxX - inset.width - 1,
+                                           y: max(0, textView.bounds.maxY - inset.height - 2)), to: nil)
+        guard let forwarded = NSEvent.mouseEvent(with: .leftMouseDown, location: end, modifierFlags: event.modifierFlags,
+                                                 timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                                 eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) else {
+            let length = (textView.string as NSString).length
+            textView.setSelectedRange(NSRange(location: length, length: 0))
+            return
+        }
+        textView.mouseDown(with: forwarded)
     }
 }
 

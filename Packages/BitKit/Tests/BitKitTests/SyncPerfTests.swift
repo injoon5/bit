@@ -3,7 +3,7 @@ import QuartzCore
 import Testing
 @testable import BitKit
 
-/// The optimization audit's sync timings (research/perf), opt-in: `BIT_PERF=1 swift test --filter SyncPerfTests`.
+/// Sync timings, opt-in: `BIT_PERF=1 swift test --filter SyncPerfTests`.
 /// Not tests of behaviour (they only check that everything arrived): wall times and the
 /// footprint growth of applying a 5,000-op backlog, bootstrapping from a 5,000-page
 /// snapshot, and a peer exchange of 1,000 changed pages. Prints `SYNCPERF` lines.

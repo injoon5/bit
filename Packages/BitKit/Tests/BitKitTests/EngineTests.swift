@@ -37,7 +37,7 @@ actor FakeVault: SyncTransport {
         if featureFailures > 0 { featureFailures -= 1; throw URLError(.notConnectedToInternet) }
         return featureList ?? SyncFeatures.all.union(["blobs"])
     }
-    /// What the M5 Worker rejects: an op with an unknown kind or property type (the client drops it).
+    /// What an older Worker rejects: an op with an unknown kind or property type (the client drops it).
     private func rejected(_ op: SyncOp) -> Bool {
         guard let features = featureList else { return false }
         if !features.contains("searches"), op.fields["kind"] == .string("search") { return true }
@@ -100,7 +100,7 @@ actor FakeVault: SyncTransport {
 
     func remove(_ c: FakeConnection) { connections.removeAll { $0 === c } }
 
-    // Share links, as the Worker does them (M4): a claim per page, images
+    // Share links, as the Worker does them: a claim per page, images
     // copied from the blob store (missing ones reported), Off deletes.
     struct Share { var pageId: String; var html: String; var images: Set<String> }
     private(set) var shares: [String: Share] = [:]
@@ -193,30 +193,64 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         for d in devices { await d.engine.stop() }
     }
 
-    /// Per-field LWW: the newest write of each field wins on both devices,
-    /// and an older pending value never overwrites a newer remote one.
-    @Test func lastWriterWinsPerField() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(title: "Shared")
-        await settle([a, b])
-        #expect(b.store.page(page.id)?.title == "Shared")
+    /// Per-field LWW: the newest write of each field wins on both devices, and an older pending
+    /// value never overwrites a newer remote one. Properties are per key: two devices editing
+    /// different properties offline both keep their edit, the same property takes the newer
+    /// write, and a removed property stays removed against an older set. A new device gets the
+    /// same from the snapshot.
+    @Test func lastWriterWinsPerFieldAndPropertyKey() async throws {
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(title: "Shared")
+            await settle([a, b])
+            #expect(b.store.page(page.id)?.title == "Shared")
 
-        await offline([a, b])
-        try await a.store.setIcon(page.id, symbol: "star", color: "red")      // older
-        try await Task.sleep(for: .milliseconds(5))
-        try await b.store.setIcon(page.id, symbol: "flag", color: "blue")     // newer
-        try await a.store.setPinned(page.id, true)                            // only A touched it
-        try await b.store.updateBody(page.id, body: "# Shared\nfrom B")      // only B touched it
-        await settle([a, b])
+            await offline([a, b])
+            try await a.store.setIcon(page.id, symbol: "star", color: "red")      // older
+            try await Task.sleep(for: .milliseconds(5))
+            try await b.store.setIcon(page.id, symbol: "flag", color: "blue")     // newer
+            try await a.store.setPinned(page.id, true)                            // only A touched it
+            try await b.store.updateBody(page.id, body: "# Shared\nfrom B")      // only B touched it
+            await settle([a, b])
 
-        for d in [a, b] {
-            let p = try #require(d.store.page(page.id))
-            #expect(p.icon == "flag" && p.iconColor == "blue")
-            #expect(p.pinned)
-            #expect(p.body == "# Shared\nfrom B")
+            for d in [a, b] {
+                let p = try #require(d.store.page(page.id))
+                #expect(p.icon == "flag" && p.iconColor == "blue")
+                #expect(p.pinned)
+                #expect(p.body == "# Shared\nfrom B")
+            }
+            #expect(a.store.outboxCount == 0 && b.store.outboxCount == 0)
         }
-        #expect(a.store.outboxCount == 0 && b.store.outboxCount == 0)
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(title: "Essay")
+            try await a.store.setProp(page.id, key: "Status", .select("Draft"))
+            try await a.store.setProp(page.id, key: "Tags", .multi(["writing"]))
+            await settle([a, b])
+            #expect(b.store.page(page.id)?.props["Status"] == .select("Draft"))
+
+            await offline([a, b])
+            try await a.store.setProp(page.id, key: "Status", .select("Review"))       // A: Status
+            try await b.store.setProp(page.id, key: "Due", .date("2026-12-03"))         // B: a new key
+            try await a.store.setProp(page.id, key: "Tags", .multi(["writing", "m4"]))  // older…
+            try await Task.sleep(for: .milliseconds(5))
+            try await b.store.setProp(page.id, key: "Tags", nil)                         // …newer: removed
+            await settle([a, b])
+
+            let c = try device(vault)
+            await settle([c])
+            for d in [a, b, c] {
+                let p = try #require(d.store.page(page.id))
+                #expect(p.props["Status"] == .select("Review"))
+                #expect(p.props["Due"] == .date("2026-12-03"))
+                #expect(p.props["Tags"] == nil)
+                #expect(d.store.outboxCount == 0)
+            }
+            // Each key travelled as its own field.
+            #expect(await vault.log.contains { $0.fields["props.Due"] != nil && $0.fields["props.Status"] == nil })
+        }
     }
 
     /// The iPhone going to the background and back (`stop()`, `start()`): a
@@ -255,121 +289,120 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(a.store.page(page.id)?.syncedBody == "# Once\nline")
     }
 
-    /// Offline edits to different paragraphs both survive; edits to the same
-    /// paragraph: the newer one wins on both devices and the other is kept
-    /// as a revision on both.
-    @Test func concurrentBodyEditsMergeAndKeepTheLoser() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(body: "# Plan\none\ntwo\nthree\n")
-        await settle([a, b])
+    /// Offline edits to different paragraphs both survive; edits to the same paragraph: the
+    /// newer one wins on both devices and the other is kept as a revision on both. Both devices
+    /// make today's note offline (same id, both from the template) and write in it: one page,
+    /// both lines, no conflict.
+    @Test func offlineBodyEditsMerge() async throws {
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(body: "# Plan\none\ntwo\nthree\n")
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo\nthree\n")
-        try await b.store.updateBody(page.id, body: "# Plan\none\ntwo\nTHREE (phone)\n")
-        await settle([a, b])
-        for d in [a, b] {
-            #expect(d.store.page(page.id)?.body == "# Plan\nONE (mac)\ntwo\nTHREE (phone)\n")
+            await offline([a, b])
+            try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo\nthree\n")
+            try await b.store.updateBody(page.id, body: "# Plan\none\ntwo\nTHREE (phone)\n")
+            await settle([a, b])
+            for d in [a, b] {
+                #expect(d.store.page(page.id)?.body == "# Plan\nONE (mac)\ntwo\nTHREE (phone)\n")
+            }
+
+            await offline([a, b])
+            try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the mac\nTHREE (phone)\n")
+            try await Task.sleep(for: .milliseconds(5))
+            try await b.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n")   // newer
+            await settle([a, b])
+            let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
+            #expect(a.store.page(page.id)?.body == final)
+            #expect(b.store.page(page.id)?.body == final)
+            // The losing version is on both devices (revisions sync as their own entity), once each.
+            for d in [a, b] {
+                let kept = d.store.revisions(page.id).filter { $0.reason == .sync }
+                #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
+            }
         }
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let iso = "2026-11-29"
+            let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+            let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+            #expect(da.id == db.id)
+            try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
+            try await b.store.updateBody(db.id, body: db.body + "From the phone\n")
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the mac\nTHREE (phone)\n")
-        try await Task.sleep(for: .milliseconds(5))
-        try await b.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n")   // newer
-        await settle([a, b])
-        let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
-        #expect(a.store.page(page.id)?.body == final)
-        #expect(b.store.page(page.id)?.body == final)
-        // The losing version is on both devices (M3: revisions sync as their own entity), once each.
-        for d in [a, b] {
-            let kept = d.store.revisions(page.id).filter { $0.reason == .sync }
-            #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
+            for d in [a, b] {
+                let body = try #require(d.store.page(da.id)?.body)
+                #expect(body.contains("From the Mac") && body.contains("From the phone"))
+                #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
+                #expect(d.store.revisions(da.id).filter { $0.reason == .sync }.isEmpty)
+            }
+            #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
         }
     }
 
-    /// A page deleted for good on one device while the other edited it
-    /// offline: the delete is final, and the late edit survives as a new page
-    /// with its icon and properties.
-    @Test func tombstoneBeatsALateEditButKeepsItsText() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(body: "# Doomed\nold text\n")
-        try await a.store.setIcon(page.id, symbol: "star", color: "red")
-        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
-        try await a.store.addProp(page.id, name: "Due", .date("2026-12-03"))
-        await settle([a, b])
+    /// A page deleted for good on one device while the other edited it offline: the delete is
+    /// final, and the late edit survives as a new page with its icon and properties. A page
+    /// moved under a parent that the other device deletes for good (the tombstone misses it: it
+    /// wasn't in that subtree there) comes back at the top level on both instead of dangling.
+    @Test func deleteForeverBeatsOfflineEdits() async throws {
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(body: "# Doomed\nold text\n")
+            try await a.store.setIcon(page.id, symbol: "star", color: "red")
+            try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+            try await a.store.addProp(page.id, name: "Due", .date("2026-12-03"))
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.trash(page.id)
-        try await a.store.deleteForever(page.id)
-        try await b.store.updateBody(page.id, body: "# Doomed\nold text\nwritten offline\n")
-        await settle([a])
-        await settle([a, b])
+            await offline([a, b])
+            try await a.store.trash(page.id)
+            try await a.store.deleteForever(page.id)
+            try await b.store.updateBody(page.id, body: "# Doomed\nold text\nwritten offline\n")
+            await settle([a])
+            await settle([a, b])
 
-        #expect(a.store.page(page.id) == nil && b.store.page(page.id) == nil)
-        for d in [a, b] {
-            let rescued = d.store.summaries().filter { $0.title == "Doomed" }
-            #expect(rescued.count == 1)
-            let copy = try #require(rescued.first.flatMap { d.store.page($0.id) })
-            #expect(copy.body.contains("written offline"))
-            #expect(copy.icon == "star" && copy.props == ["Status": .select("Draft"), "Due": .date("2026-12-03")])
-            #expect(copy.propOrder == ["Status", "Due"])
+            #expect(a.store.page(page.id) == nil && b.store.page(page.id) == nil)
+            for d in [a, b] {
+                let rescued = d.store.summaries().filter { $0.title == "Doomed" }
+                #expect(rescued.count == 1)
+                let copy = try #require(rescued.first.flatMap { d.store.page($0.id) })
+                #expect(copy.body.contains("written offline"))
+                #expect(copy.icon == "star" && copy.props == ["Status": .select("Draft"), "Due": .date("2026-12-03")])
+                #expect(copy.propOrder == ["Status", "Due"])
+            }
+            // A late op for the deleted id doesn't bring it back.
+            await offline([a, b])
+            try await a.store.applyRemote([SyncOp(entity: "page", id: page.id, fields: ["pinned": .bool(true)],
+                                                  hlc: HLC(wallMs: UInt64(Date().timeIntervalSince1970 * 1000) + 1000, counter: 0, node: "zz"),
+                                                  device: "zz")], lastSeq: nil)
+            #expect(a.store.page(page.id) == nil)
         }
-        // A late op for the deleted id doesn't bring it back.
-        await offline([a, b])
-        try await a.store.applyRemote([SyncOp(entity: "page", id: page.id, fields: ["pinned": .bool(true)],
-                                              hlc: HLC(wallMs: UInt64(Date().timeIntervalSince1970 * 1000) + 1000, counter: 0, node: "zz"),
-                                              device: "zz")], lastSeq: nil)
-        #expect(a.store.page(page.id) == nil)
-    }
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let parent = try await a.store.createPage(title: "Parent")
+            let child = try await a.store.createPage(title: "Moved in")
+            await settle([a, b])
 
-    /// One device moves a page under a parent that the other deletes for
-    /// good: the tombstone misses it (it wasn't in that subtree there), so it
-    /// must come back at the top level on both instead of dangling.
-    @Test func pageUnderADeletedParentIsRehomed() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let parent = try await a.store.createPage(title: "Parent")
-        let child = try await a.store.createPage(title: "Moved in")
-        await settle([a, b])
+            await offline([a, b])
+            try await a.store.move(child.id, toParent: parent.id, index: 0)
+            try await b.store.trash(parent.id)
+            try await b.store.deleteForever(parent.id)
+            await settle([b])
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.move(child.id, toParent: parent.id, index: 0)
-        try await b.store.trash(parent.id)
-        try await b.store.deleteForever(parent.id)
-        await settle([b])
-        await settle([a, b])
-
-        for d in [a, b] {
-            #expect(d.store.page(parent.id) == nil)
-            let p = try #require(d.store.page(child.id))
-            #expect(p.parentId == nil)
-            #expect(d.store.summaries().contains { $0.id == child.id })
-            #expect(d.store.outboxCount == 0)
+            for d in [a, b] {
+                #expect(d.store.page(parent.id) == nil)
+                let p = try #require(d.store.page(child.id))
+                #expect(p.parentId == nil)
+                #expect(d.store.summaries().contains { $0.id == child.id })
+                #expect(d.store.outboxCount == 0)
+            }
+            #expect(a.store.page(child.id)?.sortKey == b.store.page(child.id)?.sortKey)
         }
-        #expect(a.store.page(child.id)?.sortKey == b.store.page(child.id)?.sortKey)
-    }
-
-    /// Both devices make today's note offline (same id, both from the
-    /// template) and write in it: one page, both lines, no conflict.
-    @Test func dailyNoteCreatedOnTwoDevices() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let iso = "2026-11-29"
-        let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
-        let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
-        #expect(da.id == db.id)
-        try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
-        try await b.store.updateBody(db.id, body: db.body + "From the phone\n")
-        await settle([a, b])
-
-        for d in [a, b] {
-            let body = try #require(d.store.page(da.id)?.body)
-            #expect(body.contains("From the Mac") && body.contains("From the phone"))
-            #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
-            #expect(d.store.revisions(da.id).filter { $0.reason == .sync }.isEmpty)
-        }
-        #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
     }
 
     /// A third device starts from the snapshot and ends up with the same pages.
@@ -378,7 +411,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         let a = try device(vault)
         let p = try await a.store.createPage(body: "# Hello\nworld\n")
         try await a.store.setIcon(p.id, symbol: "star", color: "red")
-        // An attachment: uploaded by the engine, downloaded on demand elsewhere (M3).
+        // An attachment: uploaded by the engine, downloaded on demand elsewhere.
         let png = Data((0..<4096).map { UInt8($0 % 251) })
         let markdown = try await a.store.addBlob(png, mime: "image/png", name: "pic")
         try await a.store.updateBody(p.id, body: "# Hello\nworld\n\(markdown)\n")
@@ -399,92 +432,56 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(c.store.outboxCount == 0)
     }
 
-    // MARK: - M4
-
-    /// Properties are per-key LWW: two devices editing different properties
-    /// of one page offline both keep their edit; the same property: the
-    /// newer write wins on both; a removed property stays removed against an
-    /// older set. A new device gets the same from the snapshot.
-    @Test func propsArePerKeyLastWriterWins() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(title: "Essay")
-        try await a.store.setProp(page.id, key: "Status", .select("Draft"))
-        try await a.store.setProp(page.id, key: "Tags", .multi(["writing"]))
-        await settle([a, b])
-        #expect(b.store.page(page.id)?.props["Status"] == .select("Draft"))
-
-        await offline([a, b])
-        try await a.store.setProp(page.id, key: "Status", .select("Review"))       // A: Status
-        try await b.store.setProp(page.id, key: "Due", .date("2026-12-03"))         // B: a new key
-        try await a.store.setProp(page.id, key: "Tags", .multi(["writing", "m4"]))  // older…
-        try await Task.sleep(for: .milliseconds(5))
-        try await b.store.setProp(page.id, key: "Tags", nil)                         // …newer: removed
-        await settle([a, b])
-
-        let c = try device(vault)
-        await settle([c])
-        for d in [a, b, c] {
-            let p = try #require(d.store.page(page.id))
-            #expect(p.props["Status"] == .select("Review"))
-            #expect(p.props["Due"] == .date("2026-12-03"))
-            #expect(p.props["Tags"] == nil)
-            #expect(d.store.outboxCount == 0)
+    /// No answer from `GET /api/health` (offline, an error page) is not an old server: the
+    /// engine tries again, and properties and the other gated fields go out once it knows,
+    /// instead of being stripped for good. A saved search and a page-link value never reach a
+    /// server without their features (an older Worker rejects them, and a rejected op is
+    /// dropped with the body edit coalesced into it): the body edit goes now, the rest waits in
+    /// the outbox and goes once the feature appears.
+    @Test func gatedFieldsWaitForTheServer() async throws {
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(title: "Essay")
+            try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+            try await a.store.setPrintTemplate(page.id, "simple:serif")
+            await vault.setFeatureFailures(1)
+            await settle([a])
+            await settle([a, b])
+            for d in [a, b] {
+                let p = try #require(d.store.page(page.id))
+                #expect(p.props == ["Status": .select("Draft")] && p.propOrder == ["Status"])
+                #expect(p.printTemplate == "simple:serif")
+                #expect(d.store.outboxCount == 0)
+            }
         }
-        // Each key travelled as its own field.
-        #expect(await vault.log.contains { $0.fields["props.Due"] != nil && $0.fields["props.Status"] == nil })
-    }
+        do {
+            let vault = FakeVault()
+            await vault.setFeatures(SyncFeatures.all.subtracting(["searches", "pageLinks"]).union(["blobs"]))
+            let a = try device(vault), b = try device(vault)
+            let target = try await a.store.createPage(title: "Target")
+            let page = try await a.store.createPage(title: "Notes")
+            await settle([a, b])
 
-    /// No answer from `GET /api/health` (offline, an error page) is not an
-    /// M2 server: the engine tries again, and properties and the other gated
-    /// fields go out once it knows, instead of being stripped for good.
-    @Test func healthFailureIsNotAnOldServer() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(title: "Essay")
-        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
-        try await a.store.setPrintTemplate(page.id, "simple:serif")
-        await vault.setFeatureFailures(1)
-        await settle([a])
-        await settle([a, b])
-        for d in [a, b] {
-            let p = try #require(d.store.page(page.id))
-            #expect(p.props == ["Status": .select("Draft")] && p.propOrder == ["Status"])
-            #expect(p.printTemplate == "simple:serif")
-            #expect(d.store.outboxCount == 0)
+            await offline([a])
+            let search = try await a.store.createSearch(name: "Travel", query: "#travel")
+            try await a.store.setProp(page.id, key: "Related", .pages([PageRef(id: target.id, title: "Target")]))
+            try await a.store.updateBody(page.id, body: "# Notes\nTyped while offline")       // coalesced with the property
+            await settle([a, b])
+            #expect(b.store.page(page.id)?.body == "# Notes\nTyped while offline")
+            #expect(b.store.page(page.id)?.props.isEmpty == true)
+            #expect(b.store.page(search.id) == nil)
+            #expect(a.store.outboxCount == 2)                                                  // held, not dropped
+
+            // The Worker is deployed: on the next connect they go up.
+            await vault.setFeatures(nil)
+            await offline([a])
+            await settle([a, b])
+            #expect(b.store.page(page.id)?.props["Related"]?.pageRefs.map(\.id) == [target.id])
+            #expect(b.store.page(search.id)?.kind == .search && b.store.page(search.id)?.query == "#travel")
+            #expect(a.store.outboxCount == 0)
+            #expect(b.store.backlinks(target.id).map(\.source.id) == [page.id])
         }
-    }
-
-    /// M6: a saved search and a page-link value never reach a server
-    /// without their features (the M5 Worker rejects them, and a rejected op
-    /// is dropped with the body edit coalesced into it); the body edit goes
-    /// now, the rest waits in the outbox and goes once the feature appears.
-    @Test func newKindsAndTypesWaitForTheServer() async throws {
-        let vault = FakeVault()
-        await vault.setFeatures(SyncFeatures.all.subtracting(["searches", "pageLinks"]).union(["blobs"]))
-        let a = try device(vault), b = try device(vault)
-        let target = try await a.store.createPage(title: "Target")
-        let page = try await a.store.createPage(title: "Notes")
-        await settle([a, b])
-
-        await offline([a])
-        let search = try await a.store.createSearch(name: "Travel", query: "#travel")
-        try await a.store.setProp(page.id, key: "Related", .pages([PageRef(id: target.id, title: "Target")]))
-        try await a.store.updateBody(page.id, body: "# Notes\nTyped while offline")       // coalesced with the property
-        await settle([a, b])
-        #expect(b.store.page(page.id)?.body == "# Notes\nTyped while offline")
-        #expect(b.store.page(page.id)?.props.isEmpty == true)
-        #expect(b.store.page(search.id) == nil)
-        #expect(a.store.outboxCount == 2)                                                  // held, not dropped
-
-        // The Worker is deployed: on the next connect they go up.
-        await vault.setFeatures(nil)
-        await offline([a])
-        await settle([a, b])
-        #expect(b.store.page(page.id)?.props["Related"]?.pageRefs.map(\.id) == [target.id])
-        #expect(b.store.page(search.id)?.kind == .search && b.store.page(search.id)?.query == "#travel")
-        #expect(a.store.outboxCount == 0)
-        #expect(b.store.backlinks(target.id).map(\.source.id) == [page.id])
     }
 
     /// A schema change on one device (rename a column, change its type, add
@@ -590,7 +587,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(pass.deleted == ["mine"] && left.isEmpty)
     }
 
-    /// M9-c: a nudge (a nearby device that reaches the server, the network back) retries at once
+    /// A nudge (a nearby device that reaches the server, the network back) retries at once
     /// and starts the backoff over. The server is down for a while, so the engine waits longer
     /// each time; a nudge's try fails too (still down); then the server is back: the next try
     /// comes after the first delay again, not after the doubled one (before: 3.2 s here).

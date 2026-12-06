@@ -1,11 +1,11 @@
 import Testing
 @testable import BitKit
 
-/// Sort keys (perf audit, Mac #13): appends grow with the log of the list,
+/// Sort keys: appends grow with the log of the list,
 /// and keys from old and new builds interleave.
 @Suite struct FractionalIndexTests {
 
-    /// The key-making before the perf audit (appends halved the room left),
+    /// The old key-making (appends halved the room left),
     /// standing in for an old build that syncs with this one.
     enum OldBuild {
         static let digits = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")

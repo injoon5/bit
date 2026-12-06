@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Vault's fold against `wrangler dev` (M9-c). Never point it at bit.ij5.dev: it signs in with
+// The Vault's fold against `wrangler dev`. Never point it at a deployed Worker: it signs in with
 // DEV_AUTH (only `wrangler dev` has it) and writes test pages.
 //
 //   cd Server && npx wrangler dev --port 8787          # .dev.vars: DEV_AUTH=1, ACCESS_* empty
@@ -41,9 +41,9 @@ async function http(method, path, token, body) {
 }
 
 const health = await http("GET", "/api/health");
-check(health.json?.features?.includes("bodyVV"), "health lists the bodyVV feature", health.json);
 const signIn = await http("GET", "/api/auth/device?name=fold-test&format=json");
-check(signIn.status === 200 && signIn.json?.token, "a scratch device signs in (DEV_AUTH)", signIn);
+check(health.json?.features?.includes("bodyVV") && signIn.status === 200 && signIn.json?.token,
+  "health lists the bodyVV feature; a scratch device signs in (DEV_AUTH)", { health: health.json, signIn });
 const device = signIn.json.token;
 const me = signIn.json.device;
 
@@ -89,21 +89,15 @@ const orders = [
   (o) => [o.made, o.tagged, o.deleted, o.madeAgain, o.moved],
   (o) => [o.made, o.tagged, o.deleted, o.moved, o.madeAgain],
 ];
-for (let i = 0; i < 3; i++) {
-  const acked = await push(orders[i](ops(ids[i])));
-  check(acked.every((a) => a && !a.error), `order ${i + 1}: every op stored`, acked);
-}
+const acked = [];
+for (let i = 0; i < 3; i++) acked.push(...await push(orders[i](ops(ids[i]))));
+check(acked.every((a) => a && !a.error), "every op of the three orders stored", acked);
 let snap = (await http("GET", "/api/snapshot", device)).json;
 const ents = ids.map((id) => snap.entities.find((e) => e.id === id));
-for (let i = 0; i < 3; i++) {
-  const e = ents[i];
-  check(e && !e.deleted && e.fields.sortKey === "moved" && !("props.Status" in e.fields) && e.fields.kind === "daily",
-    `order ${i + 1}: alive, moved, the older property gone`, e);
-}
 const canon = (f) => JSON.stringify(Object.keys(f).sort().map((k) => [k, f[k]]));
-check(canon(ents[0].fields) === canon(ents[1].fields) && canon(ents[1].fields) === canon(ents[2].fields),
-  "the three orders give the same fields", ents.map((e) => e.fields));
-check(ents.every((e) => e.clocks.deleted === hlc(20, "bbbb0002")), "each keeps the delete as its floor", ents.map((e) => e.clocks));
+check(ents.every((e) => e && !e.deleted && e.fields.sortKey === "moved" && !("props.Status" in e.fields) && e.fields.kind === "daily"
+    && canon(e.fields) === canon(ents[0].fields) && e.clocks.deleted === hlc(20, "bbbb0002")),
+  "every order: alive, moved, the older property gone, the same fields, the delete kept as the floor", ents);
 
 // A field older than the floor that arrives late is ignored.
 const late = { opId: crypto.randomUUID(), entity: "page", id: ids[0], hlc: hlc(18, "aaaa0001"), device: me, fields: { icon: "star" } };
@@ -118,36 +112,38 @@ const h = ops(hid);
 const newer = { opId: crypto.randomUUID(), entity: "page", id: hid, hlc: hlc(25, "cccc0003"), device: me, fields: { "props.Mood": { type: "text", value: "kept" } } };
 await push([h.made, h.deleted, newer]);
 snap = (await http("GET", "/api/snapshot", device)).json;
-let e = snap.entities.find((x) => x.id === hid);
-check(e.deleted && e.fields["props.Mood"]?.value === "kept" && !("kind" in e.fields), "deleted, with the newer property kept out of sight", e);
+const e = snap.entities.find((x) => x.id === hid);
+const hidden = e.deleted && e.fields["props.Mood"]?.value === "kept" && !("kind" in e.fields);
 await push([h.madeAgain]);
 snap = (await http("GET", "/api/snapshot", device)).json;
-e = snap.entities.find((x) => x.id === hid);
-check(!e.deleted && e.fields["props.Mood"]?.value === "kept", "a newer create brings it back with the kept property", e);
+const back = snap.entities.find((x) => x.id === hid);
+check(hidden && !back.deleted && back.fields["props.Mood"]?.value === "kept",
+  "a property newer than the delete is kept out of sight, and a newer create brings it back", { e, back });
 
 // MARK: - bodyVV
 
 const page = `fold-v-${stamp}`;
 const bad = { opId: crypto.randomUUID(), entity: "page", id: page, hlc: hlc(50, "aaaa0001"), device: me, fields: { body: "x\n", bodyVV: { "bad node!": "nope" } } };
-check((await push([bad]))[0]?.error?.includes("bodyVV"), "a malformed bodyVV is refused");
+const refused = (await push([bad]))[0]?.error?.includes("bodyVV");
 const made = { opId: crypto.randomUUID(), entity: "page", id: page, hlc: hlc(51, "aaaa0001"), device: me,
   fields: { kind: "note", createdAt: t0 + 51, parentId: null, sortKey: "zz", body: "# Lineage\none\n", bodyVV: {} } };
 const edit = { opId: crypto.randomUUID(), entity: "page", id: page, hlc: hlc(52, "aaaa0001"), device: me,
   fields: { body: "# Lineage\none\ntwo\n", bodyBase: made.hlc, bodyVV: { aaaa0001: made.hlc } } };
-check((await push([made, edit])).every((a) => a && !a.error), "a create and an edit with their lineage are stored");
+const stored = (await push([made, edit])).every((a) => a && !a.error);
 const W = (await http("POST", "/api/agents", device, { name: "Fold Writer", scope: "write" })).json.token;
 const before = seen.length;
 const r = await http("POST", "/api/agent/update_page", W, { id: page, append: "three" });
-check(r.status === 200, "an agent appends", r.json);
 for (let i = 0; i < 40 && !seen.slice(before).some((o) => o.id === page && o.fields.body); i++) await new Promise((r) => setTimeout(r, 50));
 const op = seen.slice(before).find((o) => o.id === page && o.fields.body);
-check(op && op.fields.bodyBase === edit.hlc && op.fields.bodyVV?.aaaa0001 === edit.hlc,
-  "the agent's body carries its base and the lineage of the body it changed", op);
+check(refused && stored && r.status === 200 && op && op.fields.bodyBase === edit.hlc && op.fields.bodyVV?.aaaa0001 === edit.hlc,
+  "bodyVV: refused when malformed, stored when well formed; an agent's body carries its base and lineage", { refused, stored, r: r.json, op });
 
 // Leave the vault joinable: four live daily pages for one date under made-up ids (a device's are
 // `PageID.daily(date)`, one per date) would stop any device bootstrapping it later (dailyDate is unique).
 const cleanup = [...ids, hid].map((id) => ({ opId: crypto.randomUUID(), entity: "page", id, hlc: hlc(60, "dddd0004"), device: me, fields: { deleted: true } }));
 check((await push(cleanup)).every((a) => a && !a.error), "this run's daily pages deleted again");
 
-ws.close();
 console.log(`\n${passed} checks passed`);
+// The socket and fetch's keep-alive connections would hold the process open for ~10 s more.
+ws.terminate();
+process.exit(0);

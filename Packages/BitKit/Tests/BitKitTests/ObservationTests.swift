@@ -9,7 +9,7 @@ private final class LastValue<T: Sendable>: Sendable {
     let value = Mutex<T?>(nil)
 }
 
-/// The store's observations (perf phase 2): a write never waits for them, and none of them
+/// The store's observations: a write never waits for them, and none of them
 /// ever misses a change.
 @Suite(.serialized) @MainActor struct ObservationTests {
 

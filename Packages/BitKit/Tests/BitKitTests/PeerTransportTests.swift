@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BitKit
 
-/// The Network.framework transport on loopback (M9-6): TLS with the vault's
+/// The Network.framework transport on loopback: TLS with the vault's
 /// peer key. The right key connects and a page goes across; a wrong key
 /// can't connect, so nothing does.
 @Suite(.serialized) struct PeerTransportTests {
@@ -26,21 +26,29 @@ import Testing
         return (a, b, pa, pb)
     }
 
-    @Test func rightKeySyncs() async throws {
+    /// The right key connects and a page goes across; a wrong key can't connect, so nothing does.
+    @Test(arguments: [true, false]) func onlyTheVaultsKeyConnects(sameKey: Bool) async throws {
         let key = Data((0..<32).map { UInt8($0) })
-        let (a, b, pa, pb) = try await pair(keyA: key, keyB: key)
+        let (a, b, pa, pb) = try await pair(keyA: key, keyB: sameKey ? key : Data(repeating: 2, count: 32))
         let page = try await a.createPage(body: "# Over the air\nhello")
-        var got: Page?
-        for _ in 0..<300 where got == nil {
-            got = b.page(page.id)
-            try await Task.sleep(for: .milliseconds(10))
+        if sameKey {
+            var got: Page?
+            for _ in 0..<300 where got == nil {
+                got = b.page(page.id)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(got?.body == "# Over the air\nhello")
+            #expect(await pa.peers.map(\.device) == ["b0000002"])
+        } else {
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(b.page(page.id) == nil)
+            #expect(await pa.peers.isEmpty)
+            #expect(await pb.peers.isEmpty)
         }
-        #expect(got?.body == "# Over the air\nhello")
-        #expect(await pa.peers.map(\.device) == ["b0000002"])
         await pa.stop(); await pb.stop()
     }
 
-    /// The iPhone leaving the foreground (M9-1): a write made just before is
+    /// The iPhone leaving the foreground: a write made just before is
     /// on the other device once `flush` returns, without waiting `pushDelay`.
     @Test func flushDeliversBeforeStop() async throws {
         let key = Data((0..<32).map { UInt8($0) })
@@ -52,17 +60,7 @@ import Testing
         await pa.stop(); await pb.stop()
     }
 
-    @Test func wrongKeyCantConnect() async throws {
-        let (a, b, pa, pb) = try await pair(keyA: Data(repeating: 1, count: 32), keyB: Data(repeating: 2, count: 32))
-        let page = try await a.createPage(body: "# Secret")
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(b.page(page.id) == nil)
-        #expect(await pa.peers.isEmpty)
-        #expect(await pb.peers.isEmpty)
-        await pa.stop(); await pb.stop()
-    }
-
-    /// M9-c: an attachment comes from a connected device without waiting for the server to fail
+    /// An attachment comes from a connected device without waiting for the server to fail
     /// (before: server first, ~2 s with it unreachable), and from the server at once when the
     /// device says it doesn't have it.
     @Test func blobFromThePeerFirst() async throws {

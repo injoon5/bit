@@ -16,6 +16,7 @@ wait_for_build_slot() {
 xcbuild() {
   local dest='platform=macOS'
   [ "$1" = BitiOS ] && dest='platform=iOS Simulator,name=iPhone 17'
-  [ -d "$ROOT/bit.xcodeproj" ] || (cd "$ROOT" && xcodegen -q)
+  # Regenerated every time (well under a second): a merge or a new file otherwise builds a stale project.
+  (cd "$ROOT" && xcodegen -q)
   xcodebuild -quiet -project "$ROOT/bit.xcodeproj" -scheme "$1" -destination "$dest" -derivedDataPath "$DERIVED" build
 }

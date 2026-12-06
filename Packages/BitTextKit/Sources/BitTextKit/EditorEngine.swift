@@ -215,10 +215,7 @@ import UIKit
         styler.typingAttributes(in: document, caret: min(caret, storage.length), storage: storage)
     }
 
-    /// A caret on an empty line sits in a deliberately short blank line (60%
-    /// of a line, so blank lines don't open big gaps). The caret there should
-    /// still be a full body line tall: this is that height, or nil when the
-    /// caret's line has text.
+    /// The caret's height on a blank line (a body line), or nil when the caret's line has text (checks).
     func emptyLineCaretHeight(at caret: Int) -> CGFloat? {
         guard !document.lines.isEmpty, caret <= storage.length else { return nil }
         let line = document.lines[document.lineIndex(containing: caret)]

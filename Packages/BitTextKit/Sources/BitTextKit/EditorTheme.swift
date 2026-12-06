@@ -93,7 +93,9 @@ public struct EditorTheme: Sendable, Equatable {
         case .heading: return (size * headingLineHeight).rounded()
         case .code, .codeFence, .math, .mathFence, .mathLine: return (size * codeLineHeight).rounded()
         case .tableRow, .tableDelimiter, .tableAttributes: return (size * 1.4).rounded()
-        case .blank: return (bodySize * bodyLineHeight * 0.6).rounded()
+        // A blank line is a full body line, so the caret on it is as tall as on text (TextKit's
+        // caret is the line's height; a shorter line gave a short caret on the Mac).
+        case .blank: return (bodySize * bodyLineHeight).rounded()
         default: return (size * bodyLineHeight).rounded()
         }
     }

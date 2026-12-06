@@ -11,74 +11,75 @@ import Testing
     /// Block kinds and the title rule; `> >` is a quote in a quote (every `>` belongs to the
     /// marker, and the line knows its depth); `![name|320](src)` and `|320x200` set an image's
     /// width (height ignored), and a line right after image lines that is wholly emphasized is
-    /// their caption.
-    @Test func blocksQuotesAndImages() {
-        let doc = MarkdownDocument("""
-        Untitled without hash
-        ## Heading
-        - [ ] open task
-        - [x] done
-        * bullet
-        12. ordered
-        > quote
-        ```swift
-        let x = **not bold**
-        ```
+    /// their caption. bit has no callouts: `> [!tip] Title` is a quote whose text is
+    /// `[!tip] Title`, on every surface.
+    @Test func blocksQuotesAndImages()  {
+        do {
+            let doc = MarkdownDocument("""
+            Untitled without hash
+            ## Heading
+            - [ ] open task
+            - [x] done
+            * bullet
+            12. ordered
+            > quote
+            ```swift
+            let x = **not bold**
+            ```
 
-        #tag is not a heading
-        """)
-        let kinds = doc.lines.map(\.style.block)
-        #expect(kinds == [
-            .heading(level: 1), .heading(level: 2), .task(indent: 0, checked: false), .task(indent: 0, checked: true),
-            .bullet(indent: 0), .ordered(indent: 0, number: 12), .quote, .codeFence, .code, .codeFence, .blank, .paragraph,
-        ])
-        #expect(doc.lines[0].style.isTitle)
-        #expect(doc.lines[0].style.markers.isEmpty)       // no `#` to hide, still H1
-        #expect(doc.lines[8].style.runs.isEmpty)           // code is never parsed inline
-        #expect(doc.lines[11].style.runs.first?.style == .tag)
+            #tag is not a heading
+            """)
+            let kinds = doc.lines.map(\.style.block)
+            #expect(kinds == [
+                .heading(level: 1), .heading(level: 2), .task(indent: 0, checked: false), .task(indent: 0, checked: true),
+                .bullet(indent: 0), .ordered(indent: 0, number: 12), .quote, .codeFence, .code, .codeFence, .blank, .paragraph,
+            ])
+            #expect(doc.lines[0].style.isTitle)
+            #expect(doc.lines[0].style.markers.isEmpty)       // no `#` to hide, still H1
+            #expect(doc.lines[8].style.runs.isEmpty)           // code is never parsed inline
+            #expect(doc.lines[11].style.runs.first?.style == .tag)
 
-        let title = MarkdownDocument("# Title\nbody").lines[0].style
-        #expect(title.isTitle && title.contentStart == 2)
-        #expect(title.markers.first?.kind == .heading)
+            let title = MarkdownDocument("# Title\nbody").lines[0].style
+            #expect(title.isTitle && title.contentStart == 2)
+            #expect(title.markers.first?.kind == .heading)
 
-        let quotes = MarkdownDocument("T\n> one\n> > two\n>> two again\n>>>three\nplain").lines.map(\.style)
-        #expect(quotes.map(\.quoteDepth) == [0, 1, 2, 2, 3, 0])
-        #expect(quotes.map(\.contentStart) == [0, 2, 4, 3, 3, 0])
-        #expect(quotes[2].markers.first?.range == 0..<4)
-        #expect(quotes[2].markers.first?.kind == .quote)
+            let quotes = MarkdownDocument("T\n> one\n> > two\n>> two again\n>>>three\nplain").lines.map(\.style)
+            #expect(quotes.map(\.quoteDepth) == [0, 1, 2, 2, 3, 0])
+            #expect(quotes.map(\.contentStart) == [0, 2, 4, 3, 3, 0])
+            #expect(quotes[2].markers.first?.range == 0..<4)
+            #expect(quotes[2].markers.first?.kind == .quote)
 
-        let images = MarkdownDocument("# T\n![a.png|320](blob:x)\n![b|200x100](blob:y)\n*One caption*\n![c|wide](blob:z)\n*part* of it\n![d](blob:w)\n\n*after a gap*")
-        let l = images.lines.map(\.style)
-        #expect(l[1].imageWidth == 320 && l[2].imageWidth == 200 && l[4].imageWidth == nil)
-        #expect(l[1].attachment(Array("![a.png|320](blob:x)".utf16))?.alt == "a.png")
-        #expect(l[4].attachment(Array("![c|wide](blob:z)".utf16))?.alt == "c|wide")
-        #expect(l[3].isCaption && l[3].block == .paragraph)
-        #expect(!l[5].isCaption && !l[8].isCaption)
-        // Editing the image line away re-reads the next line.
-        var d = MarkdownDocument("# T\n![a](blob:x)\n*cap*")
-        #expect(d.lines[2].style.isCaption)
-        let edited = Array("# T\nxa](blob:x)\n*cap*".utf16)
-        d.applyEdit(replacing: 4..<6, newLength: 1, in: edited)
-        #expect(!d.lines[2].style.isCaption)
-    }
-
-    /// bit has no callouts: `> [!tip] Title` is a quote whose text is `[!tip] Title`, on every surface.
-    @Test func calloutSyntaxStaysPlainTextInAQuote() {
-        let s = "T\n> [!tip] Read **this**\n> and this"
-        let doc = MarkdownDocument(s)
-        let line = doc.lines[1]
-        #expect(line.style.block == .quote)
-        #expect(line.style.markers.map(\.kind).filter { $0 != .inline } == [.quote])
-        let units = Array(Array(s.utf16)[line.start..<line.end])
-        let visible = line.style.visiblePieces(units).map { piece -> String in
-            switch piece { case .text(let t): t; case .run(let t, _): t }
-        }.joined()
-        #expect(visible == "[!tip] Read this")
-        // Share pages and print: a plain quote, the words as typed.
-        let html = HTMLRenderer.render(s).html
-        #expect(html.contains("<blockquote>") && html.contains("[!tip] Read <strong>this</strong>") && !html.contains("class=\"callout"))
-        let typst = TypstRenderer.render(s, options: TypstRenderer.Options(template: .simple))
-        #expect(typst.contains("#bit-quote[") && typst.contains("!tip") && !typst.contains("bit-callout("))
+            let images = MarkdownDocument("# T\n![a.png|320](blob:x)\n![b|200x100](blob:y)\n*One caption*\n![c|wide](blob:z)\n*part* of it\n![d](blob:w)\n\n*after a gap*")
+            let l = images.lines.map(\.style)
+            #expect(l[1].imageWidth == 320 && l[2].imageWidth == 200 && l[4].imageWidth == nil)
+            #expect(l[1].attachment(Array("![a.png|320](blob:x)".utf16))?.alt == "a.png")
+            #expect(l[4].attachment(Array("![c|wide](blob:z)".utf16))?.alt == "c|wide")
+            #expect(l[3].isCaption && l[3].block == .paragraph)
+            #expect(!l[5].isCaption && !l[8].isCaption)
+            // Editing the image line away re-reads the next line.
+            var d = MarkdownDocument("# T\n![a](blob:x)\n*cap*")
+            #expect(d.lines[2].style.isCaption)
+            let edited = Array("# T\nxa](blob:x)\n*cap*".utf16)
+            d.applyEdit(replacing: 4..<6, newLength: 1, in: edited)
+            #expect(!d.lines[2].style.isCaption)
+        }
+        do {
+            let s = "T\n> [!tip] Read **this**\n> and this"
+            let doc = MarkdownDocument(s)
+            let line = doc.lines[1]
+            #expect(line.style.block == .quote)
+            #expect(line.style.markers.map(\.kind).filter { $0 != .inline } == [.quote])
+            let units = Array(Array(s.utf16)[line.start..<line.end])
+            let visible = line.style.visiblePieces(units).map { piece -> String in
+                switch piece { case .text(let t): t; case .run(let t, _): t }
+            }.joined()
+            #expect(visible == "[!tip] Read this")
+            // Share pages and print: a plain quote, the words as typed.
+            let html = HTMLRenderer.render(s).html
+            #expect(html.contains("<blockquote>") && html.contains("[!tip] Read <strong>this</strong>") && !html.contains("class=\"callout"))
+            let typst = TypstRenderer.render(s, options: TypstRenderer.Options(template: .simple))
+            #expect(typst.contains("#bit-quote[") && typst.contains("!tip") && !typst.contains("bit-callout("))
+        }
     }
 
     /// Inline runs and their markers. `[text](https://…)`, `==highlight==` and `~~strike~~` are

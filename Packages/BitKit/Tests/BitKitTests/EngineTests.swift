@@ -289,35 +289,57 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(a.store.page(page.id)?.syncedBody == "# Once\nline")
     }
 
-    /// Offline edits to different paragraphs both survive; edits to the same
-    /// paragraph: the newer one wins on both devices and the other is kept
-    /// as a revision on both.
-    @Test func concurrentBodyEditsMergeAndKeepTheLoser() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let page = try await a.store.createPage(body: "# Plan\none\ntwo\nthree\n")
-        await settle([a, b])
+    /// Offline edits to different paragraphs both survive; edits to the same paragraph: the
+    /// newer one wins on both devices and the other is kept as a revision on both. Both devices
+    /// make today's note offline (same id, both from the template) and write in it: one page,
+    /// both lines, no conflict.
+    @Test func offlineBodyEditsMerge() async throws {
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let page = try await a.store.createPage(body: "# Plan\none\ntwo\nthree\n")
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo\nthree\n")
-        try await b.store.updateBody(page.id, body: "# Plan\none\ntwo\nTHREE (phone)\n")
-        await settle([a, b])
-        for d in [a, b] {
-            #expect(d.store.page(page.id)?.body == "# Plan\nONE (mac)\ntwo\nTHREE (phone)\n")
+            await offline([a, b])
+            try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo\nthree\n")
+            try await b.store.updateBody(page.id, body: "# Plan\none\ntwo\nTHREE (phone)\n")
+            await settle([a, b])
+            for d in [a, b] {
+                #expect(d.store.page(page.id)?.body == "# Plan\nONE (mac)\ntwo\nTHREE (phone)\n")
+            }
+
+            await offline([a, b])
+            try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the mac\nTHREE (phone)\n")
+            try await Task.sleep(for: .milliseconds(5))
+            try await b.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n")   // newer
+            await settle([a, b])
+            let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
+            #expect(a.store.page(page.id)?.body == final)
+            #expect(b.store.page(page.id)?.body == final)
+            // The losing version is on both devices (revisions sync as their own entity), once each.
+            for d in [a, b] {
+                let kept = d.store.revisions(page.id).filter { $0.reason == .sync }
+                #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
+            }
         }
+        do {
+            let vault = FakeVault()
+            let a = try device(vault), b = try device(vault)
+            let iso = "2026-11-29"
+            let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+            let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+            #expect(da.id == db.id)
+            try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
+            try await b.store.updateBody(db.id, body: db.body + "From the phone\n")
+            await settle([a, b])
 
-        await offline([a, b])
-        try await a.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the mac\nTHREE (phone)\n")
-        try await Task.sleep(for: .milliseconds(5))
-        try await b.store.updateBody(page.id, body: "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n")   // newer
-        await settle([a, b])
-        let final = "# Plan\nONE (mac)\ntwo, said the phone\nTHREE (phone)\n"
-        #expect(a.store.page(page.id)?.body == final)
-        #expect(b.store.page(page.id)?.body == final)
-        // The losing version is on both devices (revisions sync as their own entity), once each.
-        for d in [a, b] {
-            let kept = d.store.revisions(page.id).filter { $0.reason == .sync }
-            #expect(kept.filter { $0.body.contains("two, said the mac") }.count == 1)
+            for d in [a, b] {
+                let body = try #require(d.store.page(da.id)?.body)
+                #expect(body.contains("From the Mac") && body.contains("From the phone"))
+                #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
+                #expect(d.store.revisions(da.id).filter { $0.reason == .sync }.isEmpty)
+            }
+            #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
         }
     }
 
@@ -381,28 +403,6 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
             }
             #expect(a.store.page(child.id)?.sortKey == b.store.page(child.id)?.sortKey)
         }
-    }
-
-    /// Both devices make today's note offline (same id, both from the
-    /// template) and write in it: one page, both lines, no conflict.
-    @Test func dailyNoteCreatedOnTwoDevices() async throws {
-        let vault = FakeVault()
-        let a = try device(vault), b = try device(vault)
-        let iso = "2026-11-29"
-        let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
-        let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
-        #expect(da.id == db.id)
-        try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
-        try await b.store.updateBody(db.id, body: db.body + "From the phone\n")
-        await settle([a, b])
-
-        for d in [a, b] {
-            let body = try #require(d.store.page(da.id)?.body)
-            #expect(body.contains("From the Mac") && body.contains("From the phone"))
-            #expect(d.store.summaries().filter { $0.dailyDate == iso }.count == 1)
-            #expect(d.store.revisions(da.id).filter { $0.reason == .sync }.isEmpty)
-        }
-        #expect(a.store.page(da.id)?.body == b.store.page(da.id)?.body)
     }
 
     /// A third device starts from the snapshot and ends up with the same pages.

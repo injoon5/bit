@@ -79,39 +79,99 @@ import Testing
         #expect(w.server.entities[page.id]?.fields["body"] == .string(merged))
     }
 
-    /// A body a peer gave us, then edited here in the same paragraph: the
-    /// server's later copy of the peer's op is a no-op (no merge, no
-    /// revision, no new outbox op, no body change).
-    @Test func serverCopyOfPeerOpIsNoop() async throws {
-        let w = try World()
-        try await w.online()
-        let page = try await w.a.createPage(body: "# Notes\nmilk")
-        try await w.drain()
-        await w.peer.connect()
-        try await w.drain()
+    /// A body a peer gave us, then edited here in the same paragraph: the server's later copy of
+    /// the peer's op is a no-op (no merge, no revision, no new outbox op, no body change).
+    /// Watermarks persist: after a reconnect only what changed since goes out, and nothing is
+    /// offered back that the other device already has, nor what both got from the server.
+    @Test func nothingComesBackTwice() async throws {
+        do {
+            let w = try World()
+            try await w.online()
+            let page = try await w.a.createPage(body: "# Notes\nmilk")
+            try await w.drain()
+            await w.peer.connect()
+            try await w.drain()
 
-        w.tick(); _ = try await w.a.updateBody(page.id, body: "# Notes\nmilk, eggs")
-        try await w.la.send()
-        w.la.deliverUp()                       // the server has A's op; its copy to B waits
-        await w.peer.push()
-        try await w.peer.deliver(toB: true)     // B gets it from A first
-        #expect(w.b.page(page.id)?.body == "# Notes\nmilk, eggs")
+            w.tick(); _ = try await w.a.updateBody(page.id, body: "# Notes\nmilk, eggs")
+            try await w.la.send()
+            w.la.deliverUp()                       // the server has A's op; its copy to B waits
+            await w.peer.push()
+            try await w.peer.deliver(toB: true)     // B gets it from A first
+            #expect(w.b.page(page.id)?.body == "# Notes\nmilk, eggs")
 
-        w.tick(); _ = try await w.b.updateBody(page.id, body: "# Notes\nmilk, eggs, bread")
-        let before = w.b.pendingOps(includeInFlight: true)
-        #expect(w.lb.inbox.count == 1)
-        try await w.lb.deliverDown()            // now the server's copy of A's op
-        #expect(w.b.page(page.id)?.body == "# Notes\nmilk, eggs, bread")
-        #expect(w.b.revisions(page.id).filter { $0.reason == .sync }.isEmpty)
-        #expect(w.b.pendingOps(includeInFlight: true) == before)
-        #expect(w.b.page(page.id)?.syncedBody == "# Notes\nmilk, eggs")   // the server has A's now
+            w.tick(); _ = try await w.b.updateBody(page.id, body: "# Notes\nmilk, eggs, bread")
+            let before = w.b.pendingOps(includeInFlight: true)
+            #expect(w.lb.inbox.count == 1)
+            try await w.lb.deliverDown()            // now the server's copy of A's op
+            #expect(w.b.page(page.id)?.body == "# Notes\nmilk, eggs, bread")
+            #expect(w.b.revisions(page.id).filter { $0.reason == .sync }.isEmpty)
+            #expect(w.b.pendingOps(includeInFlight: true) == before)
+            #expect(w.b.page(page.id)?.syncedBody == "# Notes\nmilk, eggs")   // the server has A's now
 
-        try await w.drain()
-        for s in [w.a, w.b] {
-            #expect(s.page(page.id)?.body == "# Notes\nmilk, eggs, bread")
-            #expect(s.page(page.id)?.syncedBody == "# Notes\nmilk, eggs, bread")
-            #expect(s.revisions(page.id).filter { $0.reason == .sync }.isEmpty)
-            #expect(s.outboxCount == 0)
+            try await w.drain()
+            for s in [w.a, w.b] {
+                #expect(s.page(page.id)?.body == "# Notes\nmilk, eggs, bread")
+                #expect(s.page(page.id)?.syncedBody == "# Notes\nmilk, eggs, bread")
+                #expect(s.revisions(page.id).filter { $0.reason == .sync }.isEmpty)
+                #expect(s.outboxCount == 0)
+            }
+        }
+        do {
+            do {
+                let w = try World()
+                var ids: [String] = []
+                for i in 0..<20 { ids.append(try await w.a.createPage(body: "# Page \(i)\ntext").id) }
+                await w.peer.connect()
+                try await w.drain()
+                #expect(w.b.allPages().count == 20)
+                await w.peer.cut()
+
+                w.tick(); _ = try await w.a.createPage(body: "# New one")
+                w.tick(); _ = try await w.a.updateBody(ids[3], body: "# Page 3\nchanged")
+                await w.peer.connect()
+                try await w.drain()
+                let sent = Set(w.peer.aToB.sentOps.flatMap { $0 }.map(\.id))
+                #expect(sent.count == 2)
+                #expect(sent.contains(ids[3]))
+                // B's copies came from A: nothing goes back.
+                #expect(w.peer.bToA.sentOps.isEmpty)
+                #expect(w.b.page(ids[3])?.body == "# Page 3\nchanged")
+            }
+            do {
+                let w = try World()
+                try await w.online()
+                // A page B made, which both have from an earlier connection (A's watermark covers it).
+                await w.peer.connect()
+                let page = try await w.b.createPage(body: "# Echo\none")
+                try await w.drain()
+                await w.peer.cut()
+                await w.peer.connect()
+                try await w.drain()
+                func sent(_ q: FrameQueue) -> Int { q.sentOpCount }
+
+                // Edits on A, one at a time, each delivered everywhere.
+                let back = sent(w.peer.bToA)
+                for i in 0..<5 {
+                    w.tick(); _ = try await w.a.updateBody(page.id, body: "# Echo\none\nline \(i)")
+                    w.tick(); try await w.a.setIcon(page.id, symbol: i % 2 == 0 ? "star" : "leaf", color: nil)
+                    try await w.drain()
+                }
+                #expect(sent(w.peer.bToA) - back == 0, "B offered \(sent(w.peer.bToA) - back) ops back")
+
+                // The peer link drops; both get C's edits... here, an agent's, from the server; then the
+                // peers meet again: neither offers the other what the server gave both.
+                await w.peer.cut()
+                w.tick()
+                let e = try #require(w.server.entities[page.id])
+                w.server.inject([SyncOp(opId: "agent-1", entity: "page", id: page.id, fields: ["body": .string("# Echo\nfrom the server"),
+                                                                                              BodyLineage.field: BodyLineage.encode(Fuzz.serverLineage(e))],
+                                        hlc: HLC(wallMs: w.clock.now + 1_000, counter: 0, node: "agent-x"), device: "agent-x")])
+                try await w.drain()
+                #expect(w.a.page(page.id)?.body == "# Echo\nfrom the server" && w.b.page(page.id)?.body == "# Echo\nfrom the server")
+                await w.peer.connect()
+                try await w.drain()
+                #expect(sent(w.peer.aToB) + sent(w.peer.bToA) == 0, "re-offered \(sent(w.peer.aToB)) + \(sent(w.peer.bToA)) ops")
+            }
         }
     }
 
@@ -145,68 +205,6 @@ import Testing
         #expect(w.b.page(gone.id) == nil && w.a.page(gone.id) == nil)
         #expect(w.a.allPages().contains { $0.body.contains("keep this") })
         #expect(w.a.outboxCount == 0 && w.b.outboxCount == 0)
-    }
-
-    /// Watermarks persist: after a reconnect only what changed since goes out. Nothing comes back
-    /// that the other device already has: edits from A reach B over the peer link (and the
-    /// server); B offers none of them back, nor what both got from the server, after a
-    /// reconnect either.
-    @Test func nothingIsOfferedTwiceOrBack() async throws {
-        do {
-            let w = try World()
-            var ids: [String] = []
-            for i in 0..<20 { ids.append(try await w.a.createPage(body: "# Page \(i)\ntext").id) }
-            await w.peer.connect()
-            try await w.drain()
-            #expect(w.b.allPages().count == 20)
-            await w.peer.cut()
-
-            w.tick(); _ = try await w.a.createPage(body: "# New one")
-            w.tick(); _ = try await w.a.updateBody(ids[3], body: "# Page 3\nchanged")
-            await w.peer.connect()
-            try await w.drain()
-            let sent = Set(w.peer.aToB.sentOps.flatMap { $0 }.map(\.id))
-            #expect(sent.count == 2)
-            #expect(sent.contains(ids[3]))
-            // B's copies came from A: nothing goes back.
-            #expect(w.peer.bToA.sentOps.isEmpty)
-            #expect(w.b.page(ids[3])?.body == "# Page 3\nchanged")
-        }
-        do {
-            let w = try World()
-            try await w.online()
-            // A page B made, which both have from an earlier connection (A's watermark covers it).
-            await w.peer.connect()
-            let page = try await w.b.createPage(body: "# Echo\none")
-            try await w.drain()
-            await w.peer.cut()
-            await w.peer.connect()
-            try await w.drain()
-            func sent(_ q: FrameQueue) -> Int { q.sentOpCount }
-
-            // Edits on A, one at a time, each delivered everywhere.
-            let back = sent(w.peer.bToA)
-            for i in 0..<5 {
-                w.tick(); _ = try await w.a.updateBody(page.id, body: "# Echo\none\nline \(i)")
-                w.tick(); try await w.a.setIcon(page.id, symbol: i % 2 == 0 ? "star" : "leaf", color: nil)
-                try await w.drain()
-            }
-            #expect(sent(w.peer.bToA) - back == 0, "B offered \(sent(w.peer.bToA) - back) ops back")
-
-            // The peer link drops; both get C's edits... here, an agent's, from the server; then the
-            // peers meet again: neither offers the other what the server gave both.
-            await w.peer.cut()
-            w.tick()
-            let e = try #require(w.server.entities[page.id])
-            w.server.inject([SyncOp(opId: "agent-1", entity: "page", id: page.id, fields: ["body": .string("# Echo\nfrom the server"),
-                                                                                          BodyLineage.field: BodyLineage.encode(Fuzz.serverLineage(e))],
-                                    hlc: HLC(wallMs: w.clock.now + 1_000, counter: 0, node: "agent-x"), device: "agent-x")])
-            try await w.drain()
-            #expect(w.a.page(page.id)?.body == "# Echo\nfrom the server" && w.b.page(page.id)?.body == "# Echo\nfrom the server")
-            await w.peer.connect()
-            try await w.drain()
-            #expect(sent(w.peer.aToB) + sent(w.peer.bToA) == 0, "re-offered \(sent(w.peer.aToB)) + \(sent(w.peer.bToA)) ops")
-        }
     }
 
     /// Both devices merge the same conflict (each had its edit unsent): the

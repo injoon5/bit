@@ -80,74 +80,102 @@ import Testing
     }
 
     /// Links, dates and tasks are indexed from the body; trash hides a subtree; the daily
-    /// page's id comes from its date, so two devices make the same one.
-    @Test func indexBacklinksAgendaAndTrash() async throws {
-        let store = try makeStore()
-        let target = try await store.createPage(title: "Target")
-        let child = try await store.createPage(title: "Child", parentId: target.id)
-        let today = DailyNotes.today()
-        let source = try await store.createPage(body: "# Source\nSee [[Target|p:\(target.id)]].\n- [ ] Due @\(today)\n- [x] Done")
+    /// page's id comes from its date, so two devices make the same one. A page-link property's
+    /// pages list the page as a backlink, named by the property, showing its current title.
+    @Test func indexBacklinksAndTrash() async throws {
+        do {
+            let store = try makeStore()
+            let target = try await store.createPage(title: "Target")
+            let child = try await store.createPage(title: "Child", parentId: target.id)
+            let today = DailyNotes.today()
+            let source = try await store.createPage(body: "# Source\nSee [[Target|p:\(target.id)]].\n- [ ] Due @\(today)\n- [x] Done")
 
-        let hits = store.search("Targ")
-        #expect(hits.contains { $0.id == target.id && $0.titleMatch })
-        #expect(hits.contains { $0.id == source.id })
-        #expect(store.search("도쿄").isEmpty)
+            let hits = store.search("Targ")
+            #expect(hits.contains { $0.id == target.id && $0.titleMatch })
+            #expect(hits.contains { $0.id == source.id })
+            #expect(store.search("도쿄").isEmpty)
 
-        #expect(store.taskGroups(today: today).today.map(\.text) == ["Due"])
-        try await store.toggleTask(source.id, line: 2)
-        #expect(store.page(source.id)?.body.contains("- [x] Due") == true)
-        #expect(store.taskGroups(today: today).today.isEmpty)
+            #expect(store.taskGroups(today: today).today.map(\.text) == ["Due"])
+            try await store.toggleTask(source.id, line: 2)
+            #expect(store.page(source.id)?.body.contains("- [x] Due") == true)
+            #expect(store.taskGroups(today: today).today.isEmpty)
 
-        try await store.trash(target.id)
-        #expect(store.summaries().map(\.id) == [source.id])
-        try await store.restore(target.id)
-        #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
+            try await store.trash(target.id)
+            #expect(store.summaries().map(\.id) == [source.id])
+            try await store.restore(target.id)
+            #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
 
-        let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
-        #expect(daily.id == PageID.daily("2026-11-29"))
-        #expect(daily.title == "Sunday, November 29")
+            let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
+            #expect(daily.id == PageID.daily("2026-11-29"))
+            #expect(daily.title == "Sunday, November 29")
+        }
+        do {
+            let store = try makeStore()
+            let author = try await store.createPage(title: "Han Kang")
+            let reading = try await store.createCollection(title: "Reading")
+            let by = PropDef(key: "kBy", name: "Author", type: .page)
+            try await store.setSchema(reading.id, (reading.schema ?? []) + [by])
+            let book = try await store.addRow(to: reading.id, title: "The Vegetarian", props: [by.key: .pages([PageRef(id: author.id, title: "Han Kang")])])
+            let loose = try await store.createPage(title: "Notes")
+            try await store.setProp(loose.id, key: "Related", .pages([PageRef(id: author.id, title: "Han Kang")]))
+
+            let links = store.backlinks(author.id)
+            #expect(Set(links.map(\.source.id)) == [book.id, loose.id])
+            #expect(Set(links.compactMap(\.property)) == ["Author", "Related"])
+
+            // Renaming the column relabels the backlink; removing the value removes it.
+            try await store.setSchema(reading.id, (reading.schema ?? []) + [PropDef(key: "kBy", name: "Written by", type: .page)])
+            #expect(Set(store.backlinks(author.id).compactMap(\.property)) == ["Written by", "Related"])
+            try await store.setProp(loose.id, key: "Related", nil)
+            #expect(store.backlinks(author.id).map(\.source.id) == [book.id])
+
+            try await store.rename(author.id, to: "한강")
+            let value = try #require(store.page(book.id)?.props[by.key])
+            #expect(value.display(titles: { store.summary($0)?.title }) == "한강")
+        }
     }
 
     /// Moving a page out of a collection keeps its values (column keys become names); moving it
     /// into one maps names to its columns. A move lands where it was dropped, and a page can't
-    /// go under itself or its own child.
-    @Test func movesKeepPropertiesAndOrder() async throws {
-        let store = try makeStore()
-        let shelf = try await store.createCollection(title: "Shelf")
-        let status = try #require(shelf.schema?.first { $0.name == "Status" })
-        let row = try await store.addRow(to: shelf.id, title: "Piranesi", props: [status.key: .select("Done")])
-        try await store.move(row.id, toParent: nil, index: 0)
-        #expect(store.page(row.id)?.props == ["Status": .select("Done")])
-        #expect(store.page(row.id)?.propOrder == ["Status"])           // the columns' order
-        // A loose page with a matching name joins: its value lands in the column.
-        try await store.setProp(row.id, key: "Status", .text("In progress"))   // edited while loose (as text)
-        try await store.move(row.id, toParent: shelf.id, index: 0)
-        #expect(store.page(row.id)?.props == [status.key: .select("In progress")])
-        #expect(store.collectionRows(shelf.id).first?.value(status) == .select("In progress"))
+    /// go under itself or its own child. Duplicate copies a page's body and properties, right
+    /// after it; a daily page can't be duplicated.
+    @Test func movesAndDuplicates() async throws {
+        do {
+            let store = try makeStore()
+            let shelf = try await store.createCollection(title: "Shelf")
+            let status = try #require(shelf.schema?.first { $0.name == "Status" })
+            let row = try await store.addRow(to: shelf.id, title: "Piranesi", props: [status.key: .select("Done")])
+            try await store.move(row.id, toParent: nil, index: 0)
+            #expect(store.page(row.id)?.props == ["Status": .select("Done")])
+            #expect(store.page(row.id)?.propOrder == ["Status"])           // the columns' order
+            // A loose page with a matching name joins: its value lands in the column.
+            try await store.setProp(row.id, key: "Status", .text("In progress"))   // edited while loose (as text)
+            try await store.move(row.id, toParent: shelf.id, index: 0)
+            #expect(store.page(row.id)?.props == [status.key: .select("In progress")])
+            #expect(store.collectionRows(shelf.id).first?.value(status) == .select("In progress"))
 
-        let a = try await store.createPage(title: "A")
-        let b = try await store.createPage(title: "B")
-        let c = try await store.createPage(title: "C")
-        try await store.move(c.id, toParent: nil, index: 0)
-        #expect(store.summaries().filter { $0.parentId == nil && $0.kind == .note }.map(\.title) == ["C", "A", "B"])
-        await #expect(throws: StoreError.self) { try await store.move(a.id, toParent: a.id, index: 0) }
-        try await store.move(a.id, toParent: b.id, index: 0)
-        await #expect(throws: StoreError.self) { try await store.move(b.id, toParent: a.id, index: 0) }
-    }
-
-    /// Duplicate copies a page's body and properties, right after it; a daily page can't be duplicated.
-    @Test func duplicateLandsRightAfterTheOriginal() async throws {
-        let store = try makeStore()
-        let page = try await store.createPage(body: "# Errands\n- [ ] Call mom\n")
-        let next = try await store.createPage(title: "Next")
-        try await store.setProp(page.id, key: "Status", .select("Draft"))
-        let copy = try #require(try await store.duplicate(page.id))
-        #expect(copy.title == "Errands copy")
-        #expect(copy.props["Status"] == .select("Draft"))
-        #expect(copy.body == "# Errands copy\n- [ ] Call mom\n")
-        let order = store.summaries().filter { $0.parentId == nil && $0.kind == .note }.sorted { $0.sortKey < $1.sortKey }.map(\.id)
-        #expect(order == [page.id, copy.id, next.id])
-        #expect(try await store.duplicate(try await store.dailyPage("2026-11-30").id) == nil)
+            let a = try await store.createPage(title: "A")
+            let b = try await store.createPage(title: "B")
+            let c = try await store.createPage(title: "C")
+            try await store.move(c.id, toParent: nil, index: 0)
+            #expect(store.summaries().filter { $0.parentId == nil && $0.kind == .note }.map(\.title) == ["C", "A", "B"])
+            await #expect(throws: StoreError.self) { try await store.move(a.id, toParent: a.id, index: 0) }
+            try await store.move(a.id, toParent: b.id, index: 0)
+            await #expect(throws: StoreError.self) { try await store.move(b.id, toParent: a.id, index: 0) }
+        }
+        do {
+            let store = try makeStore()
+            let page = try await store.createPage(body: "# Errands\n- [ ] Call mom\n")
+            let next = try await store.createPage(title: "Next")
+            try await store.setProp(page.id, key: "Status", .select("Draft"))
+            let copy = try #require(try await store.duplicate(page.id))
+            #expect(copy.title == "Errands copy")
+            #expect(copy.props["Status"] == .select("Draft"))
+            #expect(copy.body == "# Errands copy\n- [ ] Call mom\n")
+            let order = store.summaries().filter { $0.parentId == nil && $0.kind == .note }.sorted { $0.sortKey < $1.sortKey }.map(\.id)
+            #expect(order == [page.id, copy.id, next.id])
+            #expect(try await store.duplicate(try await store.dailyPage("2026-11-30").id) == nil)
+        }
     }
 
     /// Names across the vault (any case, the most used type, the options in use); a loose
@@ -221,33 +249,6 @@ import Testing
         #expect(PageText.snippet(shelf.body, matching: "Remains") == "The Remains of the Day Kazuo Ishiguro")
         try await store.linkMention(cell, to: author.id)
         #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
-    }
-
-    /// A page-link property's pages list the page as a backlink, named by the property; it
-    /// shows each page's current title.
-    @Test func pageLinkPropertiesMakeBacklinks() async throws {
-        let store = try makeStore()
-        let author = try await store.createPage(title: "Han Kang")
-        let reading = try await store.createCollection(title: "Reading")
-        let by = PropDef(key: "kBy", name: "Author", type: .page)
-        try await store.setSchema(reading.id, (reading.schema ?? []) + [by])
-        let book = try await store.addRow(to: reading.id, title: "The Vegetarian", props: [by.key: .pages([PageRef(id: author.id, title: "Han Kang")])])
-        let loose = try await store.createPage(title: "Notes")
-        try await store.setProp(loose.id, key: "Related", .pages([PageRef(id: author.id, title: "Han Kang")]))
-
-        let links = store.backlinks(author.id)
-        #expect(Set(links.map(\.source.id)) == [book.id, loose.id])
-        #expect(Set(links.compactMap(\.property)) == ["Author", "Related"])
-
-        // Renaming the column relabels the backlink; removing the value removes it.
-        try await store.setSchema(reading.id, (reading.schema ?? []) + [PropDef(key: "kBy", name: "Written by", type: .page)])
-        #expect(Set(store.backlinks(author.id).compactMap(\.property)) == ["Written by", "Related"])
-        try await store.setProp(loose.id, key: "Related", nil)
-        #expect(store.backlinks(author.id).map(\.source.id) == [book.id])
-
-        try await store.rename(author.id, to: "한강")
-        let value = try #require(store.page(book.id)?.props[by.key])
-        #expect(value.display(titles: { store.summary($0)?.title }) == "한강")
     }
 
     /// The YAML subset, and a page exported with properties imports with the same properties

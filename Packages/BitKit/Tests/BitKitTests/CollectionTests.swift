@@ -56,100 +56,101 @@ import Testing
     }
 
     /// Groups in option order, then other values, then "No Status"; a multi-select row in each
-    /// of its groups; a checkbox as Checked / Unchecked. New in a group starts with its value.
-    @Test func groupsFollowOptionsAndValues() throws {
-        let rows = [
-            CollectionRow(id: "a", title: "A", props: ["s": .select("Done"), "t": .multi(["work", "home"]), "c": .checkbox(true)], sortKey: "1"),
-            CollectionRow(id: "b", title: "B", props: ["s": .select("Todo"), "t": .multi(["errand"])], sortKey: "2"),
-            CollectionRow(id: "c", title: "C", props: ["s": .select("Waiting")], sortKey: "3"),
-            CollectionRow(id: "d", title: "D", sortKey: "4"),
-            CollectionRow(id: "e", title: "E", props: ["s": .select("Todo")], sortKey: "5"),
-        ]
-        var view = CollectionView(kind: .table, group: "s")
-        let byStatus = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
-        #expect(byStatus.map(\.title) == ["Todo", "Done", "Waiting", "No Status"])
-        #expect(byStatus.map { $0.rows.map(\.id) } == [["b", "e"], ["a"], ["c"], ["d"]])
+    /// of its groups; a checkbox as Checked / Unchecked; New in a group starts with its value.
+    /// Filters: ops per type, relative dates against a given today and week start, Overdue by
+    /// the done rules, Any, lenient decoding. A new row starts with the filters' values (only
+    /// when the view matches all, and from a calendar day with that date in the calendar's
+    /// column) so it stays visible; only an ISO date places a row on a day.
+    @Test func groupsAndFiltersOverRows() throws {
+        do {
+            let rows = [
+                CollectionRow(id: "a", title: "A", props: ["s": .select("Done"), "t": .multi(["work", "home"]), "c": .checkbox(true)], sortKey: "1"),
+                CollectionRow(id: "b", title: "B", props: ["s": .select("Todo"), "t": .multi(["errand"])], sortKey: "2"),
+                CollectionRow(id: "c", title: "C", props: ["s": .select("Waiting")], sortKey: "3"),
+                CollectionRow(id: "d", title: "D", sortKey: "4"),
+                CollectionRow(id: "e", title: "E", props: ["s": .select("Todo")], sortKey: "5"),
+            ]
+            var view = CollectionView(kind: .table, group: "s")
+            let byStatus = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
+            #expect(byStatus.map(\.title) == ["Todo", "Done", "Waiting", "No Status"])
+            #expect(byStatus.map { $0.rows.map(\.id) } == [["b", "e"], ["a"], ["c"], ["d"]])
 
-        view.group = "t"
-        let byTag = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
-        #expect(byTag.map(\.title) == ["work", "home", "errand", "No Tags"])
-        #expect(byTag[1].rows.map(\.id) == ["a"] && byTag[3].rows.map(\.id) == ["c", "d", "e"])
+            view.group = "t"
+            let byTag = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
+            #expect(byTag.map(\.title) == ["work", "home", "errand", "No Tags"])
+            #expect(byTag[1].rows.map(\.id) == ["a"] && byTag[3].rows.map(\.id) == ["c", "d", "e"])
 
-        view.group = "c"
-        let byBox = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
-        #expect(byBox.map(\.title) == ["Checked", "Unchecked"] && byBox[0].rows.map(\.id) == ["a"])
+            view.group = "c"
+            let byBox = try #require(CollectionQuery.groups(view, schema: schema, rows: rows))
+            #expect(byBox.map(\.title) == ["Checked", "Unchecked"] && byBox[0].rows.map(\.id) == ["a"])
 
-        // New in a group: its value wins over a filter's; "No …" starts without one.
-        view.group = "s"
-        view.filters = [.init(key: "s", op: .is, value: "Todo"), .init(key: "c", op: .checked)]
-        #expect(CollectionQuery.newRowProps(view, schema: schema, dated: nil, group: byStatus[1]) == ["s": .select("Done"), "c": .checkbox(true)])
-        #expect(CollectionQuery.newRowProps(view, schema: schema, dated: nil, group: byStatus[3]) == ["c": .checkbox(true)])
-        // The calendar ignores grouping; a date column can't group.
-        #expect(CollectionQuery.groups(CollectionView(kind: .calendar, group: "s"), schema: schema, rows: rows) == nil)
-        #expect(CollectionQuery.groups(CollectionView(kind: .table, group: "d"), schema: schema, rows: rows) == nil)
-    }
-
-    /// Ops per type, relative dates against a given today and week start, Overdue by the done
-    /// rules, Any, lenient decoding. A new row starts with the filters' values (only when the
-    /// view matches all, and from a calendar day with that date in the calendar's column) so it
-    /// stays visible; only an ISO date places a row on a day.
-    @Test func filtersEvaluateOpsRelativeDatesAndAny() throws {
-        // Monday, November 30, 2026; weeks start on Monday (2) or Sunday (1).
-        let day = CollectionQuery.Day(today: "2026-11-30", firstWeekday: 2)
-        let rows = [
-            CollectionRow(id: "late", title: "Late essay", props: ["d": .date("2026-11-25"), "n": .number(12)], sortKey: "1"),
-            CollectionRow(id: "lateDone", title: "Filed", props: ["d": .date("2026-11-26"), "c": .checkbox(true)], sortKey: "2"),
-            CollectionRow(id: "today", title: "Today", props: ["d": .date("2026-11-30"), "n": .number(300)], sortKey: "3"),
-            CollectionRow(id: "sun", title: "Sunday", props: ["d": .date("2026-12-06")], sortKey: "4"),
-            CollectionRow(id: "next", title: "Next week", props: ["d": .date("2026-12-07")], sortKey: "5"),
-            CollectionRow(id: "none", title: "No date", sortKey: "6"),
-        ]
-        func ids(_ filters: [CollectionView.Filter], match: CollectionView.Match = .all, day: CollectionQuery.Day = day) -> [String] {
-            CollectionQuery.apply(CollectionView(kind: .table, filters: filters, match: match), schema: schema, rows: rows, day: day).map(\.id)
+            // New in a group: its value wins over a filter's; "No …" starts without one.
+            view.group = "s"
+            view.filters = [.init(key: "s", op: .is, value: "Todo"), .init(key: "c", op: .checked)]
+            #expect(CollectionQuery.newRowProps(view, schema: schema, dated: nil, group: byStatus[1]) == ["s": .select("Done"), "c": .checkbox(true)])
+            #expect(CollectionQuery.newRowProps(view, schema: schema, dated: nil, group: byStatus[3]) == ["c": .checkbox(true)])
+            // The calendar ignores grouping; a date column can't group.
+            #expect(CollectionQuery.groups(CollectionView(kind: .calendar, group: "s"), schema: schema, rows: rows) == nil)
+            #expect(CollectionQuery.groups(CollectionView(kind: .table, group: "d"), schema: schema, rows: rows) == nil)
         }
-        #expect(ids([.init(key: "d", op: .today)]) == ["today"])
-        #expect(ids([.init(key: "d", op: .thisWeek)]) == ["today", "sun"])
-        #expect(ids([.init(key: "d", op: .thisWeek)], day: .init(today: "2026-11-30", firstWeekday: 1)) == ["today"])   // Sun 29 – Sat 5
-        #expect(ids([.init(key: "d", op: .past)]) == ["late", "lateDone"])
-        #expect(ids([.init(key: "d", op: .next7Days)]) == ["today", "sun", "next"])
-        #expect(ids([.init(key: "d", op: .overdue)]) == ["late"])                       // the checked one is done
-        #expect(ids([.init(key: "d", op: .before, value: "2026-11-30")]) == ["late", "lateDone"])
-        #expect(ids([.init(key: "d", op: .isEmpty)]) == ["none"])
-        // A log (nothing marks a row done) is never overdue.
-        let log = schema.filter { $0.type != .checkbox && $0.type != .select }
-        #expect(CollectionQuery.apply(CollectionView(kind: .table, filters: [.init(key: "d", op: .overdue)]), schema: log, rows: rows, day: day).isEmpty)
+        do {
+            // Monday, November 30, 2026; weeks start on Monday (2) or Sunday (1).
+            let day = CollectionQuery.Day(today: "2026-11-30", firstWeekday: 2)
+            let rows = [
+                CollectionRow(id: "late", title: "Late essay", props: ["d": .date("2026-11-25"), "n": .number(12)], sortKey: "1"),
+                CollectionRow(id: "lateDone", title: "Filed", props: ["d": .date("2026-11-26"), "c": .checkbox(true)], sortKey: "2"),
+                CollectionRow(id: "today", title: "Today", props: ["d": .date("2026-11-30"), "n": .number(300)], sortKey: "3"),
+                CollectionRow(id: "sun", title: "Sunday", props: ["d": .date("2026-12-06")], sortKey: "4"),
+                CollectionRow(id: "next", title: "Next week", props: ["d": .date("2026-12-07")], sortKey: "5"),
+                CollectionRow(id: "none", title: "No date", sortKey: "6"),
+            ]
+            func ids(_ filters: [CollectionView.Filter], match: CollectionView.Match = .all, day: CollectionQuery.Day = day) -> [String] {
+                CollectionQuery.apply(CollectionView(kind: .table, filters: filters, match: match), schema: schema, rows: rows, day: day).map(\.id)
+            }
+            #expect(ids([.init(key: "d", op: .today)]) == ["today"])
+            #expect(ids([.init(key: "d", op: .thisWeek)]) == ["today", "sun"])
+            #expect(ids([.init(key: "d", op: .thisWeek)], day: .init(today: "2026-11-30", firstWeekday: 1)) == ["today"])   // Sun 29 – Sat 5
+            #expect(ids([.init(key: "d", op: .past)]) == ["late", "lateDone"])
+            #expect(ids([.init(key: "d", op: .next7Days)]) == ["today", "sun", "next"])
+            #expect(ids([.init(key: "d", op: .overdue)]) == ["late"])                       // the checked one is done
+            #expect(ids([.init(key: "d", op: .before, value: "2026-11-30")]) == ["late", "lateDone"])
+            #expect(ids([.init(key: "d", op: .isEmpty)]) == ["none"])
+            // A log (nothing marks a row done) is never overdue.
+            let log = schema.filter { $0.type != .checkbox && $0.type != .select }
+            #expect(CollectionQuery.apply(CollectionView(kind: .table, filters: [.init(key: "d", op: .overdue)]), schema: log, rows: rows, day: day).isEmpty)
 
-        #expect(ids([.init(key: "n", op: .greaterOrEqual, value: "12")]) == ["late", "today"])
-        #expect(ids([.init(key: "n", op: .lessThan, value: "100")]) == ["late"])
-        #expect(ids([.init(key: "title", op: .contains, value: "ESSAY")]) == ["late"])
-        #expect(ids([.init(key: "title", op: .doesNotContain, value: "e")]) == ["today", "sun"])
-        #expect(ids([.init(key: "d", op: .today), .init(key: "n", op: .lessThan, value: "100")], match: .any) == ["late", "today"])
-        #expect(ids([.init(key: "d", op: .today), .init(key: "n", op: .lessThan, value: "100")]) == [])
+            #expect(ids([.init(key: "n", op: .greaterOrEqual, value: "12")]) == ["late", "today"])
+            #expect(ids([.init(key: "n", op: .lessThan, value: "100")]) == ["late"])
+            #expect(ids([.init(key: "title", op: .contains, value: "ESSAY")]) == ["late"])
+            #expect(ids([.init(key: "title", op: .doesNotContain, value: "e")]) == ["today", "sun"])
+            #expect(ids([.init(key: "d", op: .today), .init(key: "n", op: .lessThan, value: "100")], match: .any) == ["late", "today"])
+            #expect(ids([.init(key: "d", op: .today), .init(key: "n", op: .lessThan, value: "100")]) == [])
 
-        // One filter with an op this build doesn't know is skipped on its own.
-        let json = #"{"id":"v","kind":"table","match":"any","filters":[{"key":"d","op":"inTheFuture"},{"key":"d","op":"today"}]}"#
-        let view = try JSONDecoder().decode(CollectionView.self, from: Data(json.utf8))
-        #expect(view.match == .any && view.filters == [.init(key: "d", op: .today)])
+            // One filter with an op this build doesn't know is skipped on its own.
+            let json = #"{"id":"v","kind":"table","match":"any","filters":[{"key":"d","op":"inTheFuture"},{"key":"d","op":"today"}]}"#
+            let view = try JSONDecoder().decode(CollectionView.self, from: Data(json.utf8))
+            #expect(view.match == .any && view.filters == [.init(key: "d", op: .today)])
 
-        // New rows: the filters' values only with All.
-        let filters: [CollectionView.Filter] = [.init(key: "s", op: .is, value: "Doing"), .init(key: "d", op: .today)]
-        #expect(CollectionQuery.newRowProps(CollectionView(kind: .table, filters: filters), schema: schema, dated: nil, day: day)
-                == ["s": .select("Doing"), "d": .date("2026-11-30")])
-        #expect(CollectionQuery.newRowProps(CollectionView(kind: .table, filters: filters, match: .any), schema: schema, dated: nil, day: day).isEmpty)
-        #expect(CollectionQuery.newRowProps(CollectionView(kind: .table), schema: schema, dated: nil).isEmpty)
-        var calendar = CollectionView(id: "calendar", kind: .calendar, filters: [
-            .init(key: "s", op: .is, value: "Todo"), .init(key: "t", op: .is, value: "work"),
-            .init(key: "c", op: .checked), .init(key: "d", op: .isNotEmpty),
-        ])
-        calendar.dateKey = "e"
-        #expect(CollectionQuery.newRowProps(calendar, schema: schema, dated: "2026-12-03")
-                == ["s": .select("Todo"), "t": .multi(["work"]), "c": .checkbox(true), "e": .date("2026-12-03")])
+            // New rows: the filters' values only with All.
+            let filters: [CollectionView.Filter] = [.init(key: "s", op: .is, value: "Doing"), .init(key: "d", op: .today)]
+            #expect(CollectionQuery.newRowProps(CollectionView(kind: .table, filters: filters), schema: schema, dated: nil, day: day)
+                    == ["s": .select("Doing"), "d": .date("2026-11-30")])
+            #expect(CollectionQuery.newRowProps(CollectionView(kind: .table, filters: filters, match: .any), schema: schema, dated: nil, day: day).isEmpty)
+            #expect(CollectionQuery.newRowProps(CollectionView(kind: .table), schema: schema, dated: nil).isEmpty)
+            var calendar = CollectionView(id: "calendar", kind: .calendar, filters: [
+                .init(key: "s", op: .is, value: "Todo"), .init(key: "t", op: .is, value: "work"),
+                .init(key: "c", op: .checked), .init(key: "d", op: .isNotEmpty),
+            ])
+            calendar.dateKey = "e"
+            #expect(CollectionQuery.newRowProps(calendar, schema: schema, dated: "2026-12-03")
+                    == ["s": .select("Todo"), "t": .multi(["work"]), "c": .checkbox(true), "e": .date("2026-12-03")])
 
-        // A text column retyped to Date keeps its text, and ten characters of it are not a date.
-        let dated = [CollectionRow(id: "a", title: "A", props: ["d": .text("next month")]),
-                     CollectionRow(id: "b", title: "B", props: ["d": .date("2026-12-03")])]
-        let byDay = CollectionQuery.byDay(CollectionView(id: "calendar", kind: .calendar), schema: schema, rows: dated)
-        #expect(byDay.mapValues { $0.map(\.id) } == ["2026-12-03": ["b"]])
+            // A text column retyped to Date keeps its text, and ten characters of it are not a date.
+            let dated = [CollectionRow(id: "a", title: "A", props: ["d": .text("next month")]),
+                         CollectionRow(id: "b", title: "B", props: ["d": .date("2026-12-03")])]
+            let byDay = CollectionQuery.byDay(CollectionView(id: "calendar", kind: .calendar), schema: schema, rows: dated)
+            #expect(byDay.mapValues { $0.map(\.id) } == ["2026-12-03": ["b"]])
+        }
     }
 
     /// A value typed into a field, the same on both platforms; clearing keeps

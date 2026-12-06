@@ -41,6 +41,26 @@ import Testing
         #expect(pressReturn("# Title\ntext", after: "# ") == nil)
     }
 
+    /// Q-02: Return inside a bold span never leaves its marks as text on two lines. At the
+    /// inner end the break goes after the closing marks; at the inner start before the opening
+    /// ones; in the middle the span is closed and opened again.
+    @Test func returnInsideSpanKeepsMarksWhole() throws {
+        let end = try #require(pressReturn("# T\nzzz**abc**", after: "zzz**abc"))
+        #expect(end.text == "# T\nzzz**abc**\n")
+        #expect(end.caret == ("# T\nzzz**abc**\n" as NSString).length)
+        #expect(pressReturn("# T\nzzz**abc** tail", after: "zzz**abc")?.text == "# T\nzzz**abc**\n tail")
+        let start = try #require(pressReturn("# T\nzzz**abc**", after: "zzz**"))
+        #expect(start.text == "# T\nzzz\n**abc**")
+        let middle = try #require(pressReturn("# T\n**ab*cd*ef**", after: "**ab*c"))
+        #expect(middle.text == "# T\n**ab*c***\n***d*ef**")
+        #expect(middle.caret == ("# T\n**ab*c***\n***" as NSString).length)
+        // In a list: the item continues, the marks stay whole.
+        #expect(pressReturn("# T\n- **ab**", after: "- **ab")?.text == "# T\n- **ab**\n- ")
+        #expect(pressReturn("# T\n- **ab**", after: "- **a")?.text == "# T\n- **a**\n- **b**")
+        // Outside any span: the platform's own Return.
+        #expect(pressReturn("# T\nplain **b** text", after: "plain") == nil)
+    }
+
     /// P-15: Return inside a code block keeps the line's indentation.
     @Test func returnInCodeKeepsIndent() throws {
         let r = try #require(pressReturn("# T\n```\nif x {\n    call()\n}\n```", after: "call()"))

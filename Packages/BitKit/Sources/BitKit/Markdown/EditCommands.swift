@@ -66,7 +66,57 @@ public enum EditCommands {
         return TextEdit(range: n..<n, replacement: insert, selection: end..<end)
     }
 
+    /// Return. Inside an inline span the line break never cuts the span in two halves that
+    /// show their marks as text: at an inner edge the break goes outside the span (`**abc|**`
+    /// keeps `**abc**` and the new line starts plain, as a markdown line can't carry bold
+    /// into an empty line), and in the middle the span closes before the break and opens
+    /// again after it (`**ab**` / `**c**`). Nil: the platform's own Return.
     public static func newline(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        guard selection.isEmpty, !doc.lines.isEmpty, let cut = spanCut(text: text, document: doc, caret: selection.lowerBound) else {
+            return lineBreak(text: text, document: doc, selection: selection)
+        }
+        let at = cut.caret..<cut.caret
+        let edit = lineBreak(text: text, document: doc, selection: at)
+            ?? TextEdit(range: at, replacement: "\n", selection: (cut.caret + 1)..<(cut.caret + 1))
+        guard !cut.close.isEmpty, edit.range.lowerBound == cut.caret, edit.selection.isEmpty else { return edit }
+        // The break's own text (newline and list prefix) ends at the caret; marks go around it.
+        let replacement = edit.replacement as NSString
+        let inserted = min(max(0, edit.selection.lowerBound - edit.range.lowerBound), replacement.length)
+        let head = replacement.substring(to: inserted), tail = replacement.substring(from: inserted)
+        let caret = edit.selection.lowerBound + (cut.close as NSString).length + (cut.open as NSString).length
+        return TextEdit(range: edit.range, replacement: cut.close + head + cut.open + tail, selection: caret..<caret)
+    }
+
+    /// Where Return breaks a line inside inline spans: the caret moved out across the marks
+    /// of a span it stands at an inner edge of, and the marks to close before the break and
+    /// open after it for the spans it is in the middle of. Nil when no span is involved.
+    static func spanCut(text: NSString, document doc: MarkdownDocument, caret: Int) -> (caret: Int, close: String, open: String)? {
+        let rules = SelectionRules(document: doc, text: text)
+        let index = doc.lineIndex(containing: caret)
+        let spans = rules.spans(ofLine: index).filter { $0.kind == .revealing && $0.close != nil }
+        guard !spans.isEmpty else { return nil }
+        var p = caret
+        var moved = true
+        while moved {
+            moved = false
+            for s in spans {
+                if p == s.content.upperBound, p != s.outer.upperBound {
+                    p = s.outer.upperBound
+                    moved = true
+                } else if p == s.content.lowerBound, p != s.outer.lowerBound {
+                    p = s.outer.lowerBound
+                    moved = true
+                }
+            }
+        }
+        // Outermost first.
+        let inside = spans.filter { $0.content.lowerBound < p && p < $0.content.upperBound }.sorted { $0.outer.count > $1.outer.count }
+        guard p != caret || !inside.isEmpty else { return nil }
+        func marks(_ r: Range<Int>?) -> String { r.map { text.substring(with: NSRange(location: $0.lowerBound, length: $0.count)) } ?? "" }
+        return (p, inside.reversed().map { marks($0.close) }.joined(), inside.map { marks($0.open) }.joined())
+    }
+
+    private static func lineBreak(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
         guard !doc.lines.isEmpty else { return nil }
         let index = doc.lineIndex(containing: selection.lowerBound)
         let line = doc.lines[index]

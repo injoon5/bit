@@ -7,8 +7,8 @@ import BitKit
 /// and below, hairlines between rows, a semibold header). Wide tables scroll
 /// sideways. A tap on a cell edits it in place: a field over the cell,
 /// Return / Tab move on like the Mac, each committed cell is one undoable
-/// text edit of one line. A tap on the header row opens the sheet for the
-/// table's structure; long-press for quick actions.
+/// text edit of one line. Header cells edit the same way; the sheet for the
+/// table's structure is Edit Table in the long-press quick actions.
 final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate {
 
     var onEdit: (() -> Void)?
@@ -74,7 +74,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         table = new
         theme = newTheme
         accessibilityLabel = "Table, \(table.columnCount) columns, \(table.rows.count) rows: " + table.header.joined(separator: ", ")
-        accessibilityHint = "Tap a cell to edit it, or the header row to edit columns"
+        accessibilityHint = "Tap a cell to edit it; touch and hold to edit columns"
         if let e = editing, e.row >= table.rows.count || e.column >= table.columnCount { endEditing(commit: false) }
         setNeedsLayout()
     }
@@ -110,19 +110,19 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         // Rows are drawn 32 pt tall but take taps over 44 pt (the first and last reach past the rules).
         guard let row = EditorMetrics.tableTapRow(y: p.y, rowHeight: theme.tableRowHeight, rows: table.rows.count + 1) else { return }
         let displayRow = row - 1
-        if displayRow < 0 {
-            // The header row: structure lives in the sheet. The cell commits
-            // first and the keyboard goes; the sheet comes up on the next turn.
-            let wasEditing = editing != nil
-            endEditing(commit: true)
-            if wasEditing { DispatchQueue.main.async { [weak self] in self?.onEdit?() } } else { onEdit?() }
-            return
-        }
+        guard let c = column(at: p.x) else { return }
+        // Q-05: the header row is edited in place like any cell (S4: a tap puts a caret in the
+        // cell), as a double-click renames a column on the Mac; the structure sheet stays in
+        // the long-press menu (Edit Table).
+        if displayRow < 0 { return begin(row: Self.header, column: c, at: p) }
         let order = table.displayOrder()
-        guard displayRow < order.count, let c = column(at: p.x) else { return }
+        guard displayRow < order.count else { return }
         // Q-04: a tap puts the caret where it lands; it doesn't select the value.
         begin(row: order[displayRow], column: c, at: p)
     }
+
+    /// The row number `editing` uses for the header row.
+    private static let header = -1
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         touch.view !== field        // taps inside the field place its caret
@@ -137,9 +137,9 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         return widths.isEmpty ? nil : widths.count - 1
     }
 
-    /// A cell's frame in `content`, by its storage row.
+    /// A cell's frame in `content`, by its storage row (`header` for the header row).
     private func cellRect(row: Int, column c: Int) -> CGRect? {
-        guard let displayRow = table.displayOrder().firstIndex(of: row), c < widths.count else { return nil }
+        guard let displayRow = row == Self.header ? -1 : table.displayOrder().firstIndex(of: row), c < widths.count else { return nil }
         let h = theme.tableRowHeight
         let x = widths.prefix(c).reduce(0, +)
         return CGRect(x: x, y: h * CGFloat(displayRow + 1), width: widths[c], height: h)
@@ -150,7 +150,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
     private func begin(row: Int, column c: Int, at point: CGPoint? = nil) {
         if let e = editing, e.row == row, e.column == c { return }
         endEditing(commit: true, resign: false)
-        guard row < table.rows.count, c < table.columnCount else { return }
+        guard row == Self.header || row < table.rows.count, c < table.columnCount else { return }
         editing = (row, c)
         let padding = TableLook.padding(theme)
         field.font = BitFonts.font(theme.font, size: theme.tableFontSize)
@@ -159,7 +159,7 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
         field.leftViewMode = .always
         field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: padding - 2, height: 1))
         field.rightViewMode = .always
-        field.text = table.rows[row][c]         // raw markdown while editing, like the Mac
+        field.text = row == Self.header ? table.header[c] : table.rows[row][c]   // raw markdown while editing, like the Mac
         field.returnKeyType = isLastCell(row: row, column: c) ? .done : .next
         field.accessibilityLabel = table.columnTitle(c)
         setNeedsLayout()
@@ -191,9 +191,15 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
                 DispatchQueue.main.async { [weak self] in self?.onFieldResigning?(false) }
             }
         }
-        guard commit, e.row < table.rows.count, e.column < table.columnCount, value != table.rows[e.row][e.column] else { return }
+        guard commit, e.column < table.columnCount else { return }
         var t = table
-        t.rows[e.row][e.column] = value
+        if e.row == Self.header {
+            guard value != table.header[e.column] else { return }
+            t.header[e.column] = value
+        } else {
+            guard e.row < table.rows.count, value != table.rows[e.row][e.column] else { return }
+            t.rows[e.row][e.column] = value
+        }
         table = t              // shown at once; the text edit comes back as the same table
         onChange?(t)
         setNeedsLayout()
@@ -204,6 +210,13 @@ final class BitTableGrid: UIView, UIContextMenuInteractionDelegate, UITextFieldD
     private func move(by step: Int, addingRows: Bool) {
         guard let e = editing else { return }
         let order = table.displayOrder()
+        // From the header: along it, then into the first row (Shift-Tab stops at its first cell).
+        if e.row == Self.header {
+            let c = e.column + step
+            if c >= 0, c < table.columnCount { return begin(row: Self.header, column: c) }
+            guard c >= 0, let first = order.first else { return }
+            return begin(row: first, column: 0)
+        }
         guard let displayRow = order.firstIndex(of: e.row) else { return endEditing(commit: true) }
         let next = table.cell(after: displayRow, column: e.column, step: step)
         endEditing(commit: true, resign: next == nil && !addingRows)

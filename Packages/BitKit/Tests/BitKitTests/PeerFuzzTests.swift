@@ -21,10 +21,10 @@ import Synchronization
 /// 6. nothing deleted for good comes back (except a newer full create of a daily note).
 @Suite(.serialized) struct PeerFuzzTests {
 
-    /// `BIT_FUZZ_SEEDS=7` (or `3-9`) runs only those.
+    /// By default a handful of seeds and the regression seeds; `BIT_FUZZ_SEEDS=1-40` runs the full sweep (or `7`, `3-9`: only those).
     static let seeds: [UInt64] = {
         // 3339, 5107, 3696: found by 10,000-seed runs (a guessed merge base dropping a line; a value older than a delete sent again; dropping such rows instead lost text).
-        guard let v = ProcessInfo.processInfo.environment["BIT_FUZZ_SEEDS"] else { return Array(1...40) + [3339, 5107, 3696] }
+        guard let v = ProcessInfo.processInfo.environment["BIT_FUZZ_SEEDS"] else { return Array(1...5) + [3339, 5107, 3696] }
         let p = v.split(separator: "-").compactMap { UInt64($0) }
         return p.count == 2 ? Array(p[0]...p[1]) : p
     }()

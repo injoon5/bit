@@ -77,10 +77,16 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             wordCount.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
             wordCount.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            // The macOS minimum click target (HIG Layout: 20×20 pt); the small label sits in it.
+            wordCount.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
+            wordCount.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
         ])
         view = root
 
         textView.completionDelegate = completion
+        // Each pane's text keeps its own undo (split view puts two editors in one window):
+        // opening a page clears only this pane's steps, and ⌘Z never takes the other pane's.
+        textView.ownsUndo = true
         _ = linkPreview
         textView.callbacks.textChanged = { [weak self] in
             self?.session?.textChanged()
@@ -120,20 +126,28 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         textView.titleAccessory = properties
         properties.onHeightChange = { [weak self] in self?.updatePropertiesHeight() }
         // A selection shows its own count in the corner ("12 of 1,234 characters").
-        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleWordCount() }
-        }
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
+        })
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.layoutContents() }
-        }
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+        })
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.document.layoutContents() }
-        }
+        })
         scrollView.contentView.postsFrameChangedNotifications = true
         // Settings ▸ General: the font and width of pages without their own.
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.defaultsChanged() }
-        }
+        })
+    }
+
+    /// Block observers stay registered until removed: they go with the editor.
+    private var observers: [any NSObjectProtocol] = []
+
+    isolated deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 
     private static func themeFromDefaults() -> EditorTheme {
@@ -169,6 +183,24 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         view.window?.makeFirstResponder(textView)
         // Daily notes open with the caret at the end, ready to write.
         if session.page?.kind == .daily { focusEnd() }
+    }
+
+    /// Where you are in the page: the scroll position and the selection (Back and Forward keep it).
+    struct Spot {
+        var origin: NSPoint
+        var selection: NSRange
+    }
+
+    var spot: Spot { Spot(origin: scrollView.contentView.bounds.origin, selection: textView.selectedRange()) }
+
+    func restore(_ spot: Spot) {
+        view.layoutSubtreeIfNeeded()
+        let length = (textView.string as NSString).length
+        let location = min(spot.selection.location, length)
+        textView.setSelectedRange(NSRange(location: location, length: min(spot.selection.length, length - location)))
+        document.layoutContents()
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(spot.origin.y, max(0, document.frame.height - scrollView.contentView.bounds.height))))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     /// Loads text with no page behind it (benchmarks).
@@ -557,6 +589,7 @@ final class EditorDocumentView: NSView {
         footer.isHidden = footer.isEmpty
         let height = max(clip.bounds.height, y + footerHeight + (footer.isEmpty && !hasSubpages ? 0 : 48))
         if frame.size != NSSize(width: width, height: height) { setFrameSize(NSSize(width: width, height: height)) }
+        window?.invalidateCursorRects(for: self)
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -564,11 +597,29 @@ final class EditorDocumentView: NSView {
         layoutContents()
     }
 
-    override func mouseDown(with event: NSEvent) {
+    /// The empty space below the text takes text clicks, so it shows the I-beam.
+    override func resetCursorRects() {
         guard let textView else { return }
-        window?.makeFirstResponder(textView)
-        let end = (textView.string as NSString).length
-        textView.setSelectedRange(NSRange(location: end, length: 0))
+        let below = NSRect(x: 0, y: textView.frame.maxY, width: bounds.width, height: max(0, bounds.maxY - textView.frame.maxY))
+        if !below.isEmpty { addCursorRect(below, cursor: .iBeam) }
+    }
+
+    /// A click below the text is a click at the end of its last line, handed to the text view:
+    /// the caret goes to the end, a drag selects back up, Shift-click extends the selection.
+    override func mouseDown(with event: NSEvent) {
+        guard let textView, let window else { return }
+        window.makeFirstResponder(textView)
+        let inset = textView.textContainerInset
+        let end = textView.convert(NSPoint(x: textView.bounds.maxX - inset.width - 1,
+                                           y: max(0, textView.bounds.maxY - inset.height - 2)), to: nil)
+        guard let forwarded = NSEvent.mouseEvent(with: .leftMouseDown, location: end, modifierFlags: event.modifierFlags,
+                                                 timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                                 eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) else {
+            let length = (textView.string as NSString).length
+            textView.setSelectedRange(NSRange(location: length, length: 0))
+            return
+        }
+        textView.mouseDown(with: forwarded)
     }
 }
 
@@ -604,13 +655,19 @@ final class WordCountButton: NSButton {
         contentTintColor = .tertiaryLabelColor
         setButtonType(.momentaryChange)
         alignment = .right
-        NotificationCenter.default.addObserver(forName: EditorViewController.wordCountToggled, object: nil, queue: .main) { [weak self] _ in
+        toggled = NotificationCenter.default.addObserver(forName: EditorViewController.wordCountToggled, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isHidden = UserDefaults.standard.bool(forKey: "BitWordCountHidden")
                 (self.target as? EditorViewController)?.updateWordCount()
             }
         }
+    }
+
+    private var toggled: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let toggled { NotificationCenter.default.removeObserver(toggled) }
     }
 
     @available(*, unavailable)

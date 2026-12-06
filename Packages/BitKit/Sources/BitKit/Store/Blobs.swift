@@ -16,6 +16,9 @@ public struct BlobInfo: Codable, Sendable, Hashable, FetchableRecord, Persistabl
     public var createdAt: Date
 
     public var isImage: Bool { BlobRef.isImage(mime: mime) }
+
+    /// The largest attachment the server stores (`MAX_BLOB_BYTES` in Server/src/index.ts).
+    public static let maxBytes = 50 * 1024 * 1024
 }
 
 /// How a page names an attachment: `blob:<sha>`, the file's SHA-256 as 64
@@ -97,12 +100,22 @@ extension Store {
 
     nonisolated func pendingBlobUploads(limit: Int = 20) -> [BlobInfo] {
         (try? pool.read { db in
-            try BlobInfo.fetchAll(db, sql: "SELECT * FROM blob WHERE uploaded = 0 ORDER BY createdAt LIMIT ?", arguments: [limit])
+            try BlobInfo.fetchAll(db, sql: "SELECT * FROM blob WHERE uploaded = 0 AND refused = 0 ORDER BY createdAt LIMIT ?", arguments: [limit])
         }) ?? []
     }
 
     func markBlobUploaded(_ sha: String) async throws {
         try await pool.write { db in try db.execute(sql: "UPDATE blob SET uploaded = 1 WHERE sha = ?", arguments: [sha]) }
+    }
+
+    /// The server refused this blob for good: it leaves the upload queue (see `SyncError.isRefusal`).
+    func markBlobRefused(_ sha: String) async throws {
+        try await pool.write { db in try db.execute(sql: "UPDATE blob SET refused = 1 WHERE sha = ?", arguments: [sha]) }
+    }
+
+    /// Blobs the server refused (too large, a hash mismatch): never uploaded.
+    public nonisolated func refusedBlobs() -> Set<String> {
+        Set((try? pool.read { db in try String.fetchAll(db, sql: "SELECT sha FROM blob WHERE refused = 1") }) ?? [])
     }
 
     /// A blob downloaded from the server (it is uploaded, by definition), or

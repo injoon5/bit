@@ -45,6 +45,9 @@ final class EditorViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // Each pushed page keeps its own undo while it lives: opening another page doesn't
+        // clear it, and a merge into a page below never lands on the top page's stack.
+        textView.ownsUndo = true
         textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
         // Without the keyboard, run to the bottom edge (the text scrolls under the

@@ -14,7 +14,7 @@ import BitTextKit
 /// when Tasks opens) the arrows move, Space checks, Return opens and ⌘↩ opens
 /// in a new window. The right-click menu and the button a row shows under the
 /// pointer reschedule (Things 3).
-final class TasksViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+final class TasksViewController: NSViewController, NSMenuItemValidation, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpenPage: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
@@ -29,6 +29,11 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     let scrollView = NSScrollView()
     private let table = TasksTableView()
+    private var scrollObserver: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+    }
     private let empty = NSTextField(labelWithString: "No Open Tasks")
     private let emptyDetail = NSTextField(wrappingLabelWithString: TaskWording.emptyDetail)
     private var rows: [Row] = [.add]
@@ -53,13 +58,21 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         table.dataSource = self
         table.delegate = self
         table.target = self
+        // A click selects (and starts a new task in its row); a double click opens, as in Finder and Reminders.
         table.action = #selector(clicked)
+        table.doubleAction = #selector(doubleClicked)
         table.onSpace = { [weak self] in self?.toggleSelected() }
         table.onReturn = { [weak self] newWindow in self?.openSelected(newWindow: newWindow) }
         let menu = NSMenu()
         menu.delegate = self
         table.menu = menu
         scrollView.documentView = table
+        // The row under the pointer moves with a scroll (the pointer stays put).
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView,
+                                                                queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.table.refreshHover() }
+        }
 
         let root = NSView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -122,6 +135,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         _ = view
         guard observation == nil else { return }
         linger.onChange = { [weak self] in self?.rebuild() }
+        linger.undoManager = { [weak self] in self?.view.window?.undoManager }
         observation = App.store.observeTasks { [weak self] groups in
             self?.linger.update(groups)
             self?.rebuild()
@@ -160,6 +174,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
             }
             scrollView.contentView.scroll(to: scroll)
         }
+        table.refreshHover()
         // The selection stays on its task (or the row that took its place).
         if let selected, table.window?.firstResponder === table {
             let row = rows.firstIndex { Self.key($0) == selected } ?? min(table.selectedRow, rows.count - 1)
@@ -240,6 +255,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = tableView.makeView(withIdentifier: TaskRowView.id, owner: self) as? TaskRowView ?? TaskRowView()
         if case .task = rows[row] { view.isTask = true } else { view.isTask = false }
+        view.hovered = row == table.hoveredRow
         return view
     }
 
@@ -273,20 +289,56 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
+    /// The box or Space: ticks an open task, unticks one still lingering (it stays, open).
     private func check(_ item: TaskItem) {
-        guard !linger.contains(item.id) else { return }
-        justChecked = item.id
-        linger.check(item)
+        if !linger.contains(item.id) { justChecked = item.id }
+        linger.toggle(item)
         rebuild()
     }
 
     @objc private func clicked() {
         let row = table.clickedRow
-        guard row >= 0, row < rows.count else { return }
-        switch rows[row] {
-        case .task(let item, _): onOpenPage?(item.page.id)
-        case .add: beginNewTask()
-        case .header: break
+        guard row >= 0, row < rows.count, case .add = rows[row] else { return }
+        beginNewTask()
+    }
+
+    @objc private func doubleClicked() {
+        let row = table.clickedRow
+        guard row >= 0, row < rows.count, case .task(let item, _) = rows[row] else { return }
+        onOpenPage?(item.page.id)
+    }
+
+    // MARK: - Menu bar (Edit ▸ Mark as Done, Edit ▸ Reschedule): the selected task
+
+    @objc func markTaskDone(_ sender: Any?) {
+        guard let item = selectedItem else { return }
+        check(item)
+    }
+
+    /// Edit ▸ Reschedule ▸ Today / Tomorrow / Next Week (tag: the choice), Pick Date… (tag -1).
+    @objc func rescheduleTask(_ sender: NSMenuItem) {
+        guard let item = selectedItem else { return }
+        menuItem = item
+        if sender.tag < 0 { return menuPickDate(sender) }
+        let choices = Reschedule.choices()
+        guard choices.indices.contains(sender.tag) else { return }
+        reschedule(item, to: choices[sender.tag].iso)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(markTaskDone(_:)):
+            return selectedItem.map { !$0.checked } ?? false
+        case #selector(rescheduleTask(_:)):
+            guard let task = selectedItem else { return false }
+            let choices = Reschedule.choices()
+            if choices.indices.contains(item.tag) {
+                item.state = task.due == choices[item.tag].iso ? .on : .off
+                return task.due != choices[item.tag].iso
+            }
+            return true
+        default:
+            return true
         }
     }
 
@@ -297,7 +349,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     private func toggleSelected() {
-        guard let item = selectedItem, !item.checked else { NSSound.beep(); return }
+        guard let item = selectedItem, !item.checked || linger.contains(item.id) else { NSSound.beep(); return }
         check(item)
     }
 
@@ -694,6 +746,9 @@ final class TaskCell: NSTableCellView {
             meta.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
             more.centerXAnchor.constraint(equalTo: column.trailingAnchor, constant: -TaskColumn.trailingSlot / 2 + 2),
             more.centerYAnchor.constraint(equalTo: column.centerYAnchor),
+            // The macOS minimum click target (HIG Layout: 20×20 pt).
+            more.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
+            more.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
         ])
         strike.fillColor = nil
         strike.lineWidth = 1
@@ -707,7 +762,8 @@ final class TaskCell: NSTableCellView {
     func configure(_ item: TaskItem, group: TaskGroups.Group, animateCheck: Bool) {
         self.item = item
         box.setChecked(item.checked, animated: animateCheck)
-        box.isEnabled = !item.checked
+        // A ticked task still lingering takes a click: it unticks (and stays).
+        box.isEnabled = item.repeats == nil || !item.checked
         title.stringValue = item.text.isEmpty ? PageText.untitled : item.text
         repeats.isHidden = item.repeats == nil
         repeats.toolTip = item.repeatsLabel
@@ -815,10 +871,53 @@ enum TaskColumn {
 }
 
 
-/// Tasks' table: Space checks, Return opens (⌘↩ in a new window).
+/// Tasks' table: Space checks, Return opens (⌘↩ in a new window). It owns the hover: one
+/// tracking area (made once; `.inVisibleRect` follows scrolling) names the row under the
+/// pointer, so at most one row shows it, whatever scrolls, rebuilds or animates.
 final class TasksTableView: NSTableView {
     var onSpace: (() -> Void)?
     var onReturn: ((_ newWindow: Bool) -> Void)?
+
+    /// The row under the pointer, -1 for none.
+    private(set) var hoveredRow = -1
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        setHover(row(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        setHover(row(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        setHover(-1)
+    }
+
+    /// After a scroll or a rebuild: the row now under the pointer (it didn't move).
+    func refreshHover() {
+        guard let window, window.isKeyWindow else { return setHover(-1) }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHover(visibleRect.contains(p) ? row(at: p) : -1)
+    }
+
+    /// Exactly the hovered row shows it; every other row drops it.
+    func setHover(_ row: Int) {
+        hoveredRow = row
+        enumerateAvailableRowViews { view, r in (view as? TaskRowView)?.hovered = r == row }
+    }
 
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
@@ -836,8 +935,8 @@ final class TasksTableView: NSTableView {
 final class TaskRowView: NSTableRowView {
     static let id = NSUserInterfaceItemIdentifier("task-row")
     var isTask = false { didSet { if !isTask { hovered = false } } }
-    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true; updateActions() } } }
-    private var tracking: NSTrackingArea?
+    /// Set by the table (`TasksTableView.setHover`), never by the row's own tracking.
+    var hovered = false { didSet { if hovered != oldValue { needsDisplay = true; updateActions() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -859,7 +958,9 @@ final class TaskRowView: NSTableRowView {
 
     override func drawBackground(in dirtyRect: NSRect) {
         guard hovered, isTask, !isSelected else { return }
-        NSColor.quaternarySystemFill.setFill()
+        // Quieter than the selection (unemphasized selection is a grey of its own), so a
+        // hovered row never reads as selected.
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
         NSBezierPath(roundedRect: columnRect, xRadius: 6, yRadius: 6).fill()
     }
 
@@ -873,17 +974,6 @@ final class TaskRowView: NSTableRowView {
     private func updateActions() {
         for case let cell as TaskCell in subviews { cell.showsActions = hovered || isSelected }
     }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovered = isTask }
-    override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func prepareForReuse() {
         super.prepareForReuse()

@@ -230,7 +230,8 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         edge.scrollView = scrollView
         edge.edge = .bottom
         bar.addInteraction(edge)
-        for (name, showing) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)] {
+        for o in keyboardObservers { NotificationCenter.default.removeObserver(o) }
+        keyboardObservers = [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardWillHideNotification, false)].map { name, showing in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak scrollView, weak view] note in
                 let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
                 MainActor.assumeIsolated {
@@ -246,6 +247,12 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     }
 
     private(set) var isPinned = false
+    /// Removed with the host (block observers stay registered until removed).
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    isolated deinit {
+        for o in keyboardObservers { NotificationCenter.default.removeObserver(o) }
+    }
 
     /// A hardware keyboard leaves only the small shortcuts row (or nothing)
     /// on screen: the bar's tools are keys there (⌘K, ⇧⌘L, ⌘B, Tab), so it
@@ -357,15 +364,21 @@ extension FormattingBarHost: PHPickerViewControllerDelegate {
         guard !results.isEmpty, let textView else { return }
         Task { @MainActor in
             var lines: [String] = []
+            var failed = 0
             for r in results {
                 let p = r.itemProvider
                 let type = [UTType.heic, .jpeg, .png, .image].first { p.hasItemConformingToTypeIdentifier($0.identifier) } ?? .image
-                guard let data = await Self.load(p, type: type) else { continue }
-                // HEIC stays HEIC (small, and both apps read it).
-                let mime = type.preferredMIMEType ?? "image/jpeg"
+                guard let data = await Self.load(p, type: type) else { failed += 1; continue }
+                // HEIC stays HEIC (small, and both apps read it; share pages get a JPEG copy).
+                // The type from the bytes: the `.image` fallback can be WebP, GIF or RAW.
+                let mime = ShareMedia.sniffedMime(data) ?? type.preferredMIMEType ?? "application/octet-stream"
                 if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
             }
-            textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) }
+            if !lines.isEmpty { textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) } }
+            if failed > 0 {
+                AppAlert.show(failed == 1 ? "A Photo Couldn’t Be Added" : "\(failed) Photos Couldn’t Be Added",
+                              "It couldn’t be loaded from your library. Try adding it again.")
+            }
         }
     }
 }

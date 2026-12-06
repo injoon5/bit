@@ -13,9 +13,9 @@ import BitKit
 /// iPhone (shake, three-finger swipe, ⌘Z): they have their own undo manager,
 /// which the page lists (Library, a collection's rows) answer with: the
 /// window's also holds text steps of pages already closed, which must never
-/// be undone from a list. Mac (Edit ▸ Undo, ⌘Z): the window's, which holds
-/// only the open page's text steps (opening a page clears it), so the step
-/// is registered once the window has left a trashed page.
+/// be undone from a list. Mac (Edit ▸ Undo, ⌘Z): the focused editor's (each
+/// pane's text owns its undo, cleared when it opens a page), else the window's,
+/// so the step is registered once the window has left a trashed page.
 ///
 /// Each step is registered at once (an undo registered after an `await`
 /// would land on the wrong stack); the store work follows.

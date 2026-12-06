@@ -33,6 +33,22 @@ public enum HTMLRenderer {
         public var url: String? = nil
         /// The page's own id: a heading link to it is an anchor on this page.
         public var pageId: String? = nil
+        /// A share's attachment: where it is served, the blob to copy there (a JPEG copy for a
+        /// photo browsers can't show), and whether it shows as an image or downloads as a file
+        /// (by the blob's type, not its name). Nil: not shown (no copy, a plain name).
+        public struct Attachment: Sendable, Equatable {
+            public var url: String
+            public var sha: String
+            public var isImage: Bool
+            public init(url: String, sha: String, isImage: Bool) {
+                self.url = url
+                self.sha = sha
+                self.isImage = isImage
+            }
+        }
+        /// When set, decides every `blob:` attachment (share pages); `image` is then only for other sources.
+        public var attachment: (@Sendable (_ source: String) -> Attachment?)? = nil
+
         /// Link the server's brand icons (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`):
         /// only when the server serves them (its `icons` feature).
         public var icons = false
@@ -213,6 +229,15 @@ public enum HTMLRenderer {
 
         /// `![name](src)` → an image, or a file name for PDFs and other files.
         mutating func attachment(_ alt: String, _ src: String, width: Int? = nil) -> String {
+            if let decide = options.attachment, BlobRef.sha(of: src) != nil {
+                guard let a = decide(src) else { return "<span class=\"file\">\(esc(alt.isEmpty ? "File" : alt))</span>" }
+                blobs.append(a.sha)
+                if a.isImage {
+                    return "<img src=\"\(esc(a.url))\" alt=\"\(esc(alt))\"\(width.map { " width=\"\($0)\"" } ?? "") loading=\"lazy\">"
+                }
+                let name = alt.isEmpty ? "File" : alt
+                return "<a class=\"file\" href=\"\(esc(a.url))\" download=\"\(esc(name))\">\(esc(name))</a>"
+            }
             // Share pages have always shown `.md` and `.json` attachments as images.
             let isFile = !PageText.isImage(name: alt) && !["md", "json"].contains((alt as NSString).pathExtension.lowercased())
             if !isFile, let url = options.image(src) {

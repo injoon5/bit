@@ -86,7 +86,17 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         share.menu = UIMenu(children: ShareService.modes.enumerated().map { i, choice in
             UIAction(title: choice.title, state: i == shareIndex ? .on : .off) { [weak self] _ in
                 guard let self else { return }
-                self.showLink(ShareService.shared.setMode(choice.mode, for: self.pageId))
+                let id = self.pageId
+                Task { @MainActor in
+                    do {
+                        self.showLink(try await ShareService.shared.setMode(choice.mode, for: id))
+                    } catch {
+                        self.showLink(ShareSetting(App.store.page(id)?.share))
+                        let a = UIAlertController(title: "Couldn’t Change Sharing", message: error.localizedDescription, preferredStyle: .alert)
+                        a.addAction(UIAlertAction(title: "OK", style: .default))
+                        self.present(a, animated: true)
+                    }
+                }
             }
         })
         share.isEnabled = signedIn
@@ -157,6 +167,13 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             caption.trailingAnchor.constraint(equalTo: captionWrap.trailingAnchor, constant: -16),
         ])
         showLink(setting)
+        // A failed or waiting share update shows under the link as it changes.
+        statusObserver = NotificationCenter.default.addObserver(forName: ShareService.statusChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.showLink(ShareSetting(App.store.page(self.pageId)?.share))
+            }
+        }
 
         // Counts: characters, words and reading time, as figures (the Mac's Aa has the same).
         func figure(_ f: PageText.Stats.Figure) -> UIView {
@@ -247,6 +264,12 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         if copied { capsule.show(copied: true) }
     }
 
+    private var statusObserver: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+    }
+
     private func showLink(_ setting: ShareSetting?) {
         linkSection.isHidden = setting == nil
         updateButton?.isHidden = setting?.mode != .snapshot
@@ -256,7 +279,9 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
         case .snapshot: "Anyone with the link sees the page as it was when you shared it. Update publishes your changes."
         case .live: "Anyone with the link sees the page as it is now. It follows your edits within a few seconds."
         }
-        caption.text = SyncController.shared.isSignedIn ? meaning : "Sign in to sync in Settings to share pages."
+        var text = SyncController.shared.isSignedIn ? meaning : "Sign in to sync in Settings to share pages."
+        if let setting, let status = ShareService.shared.statusText(setting.slug) { text += "\n" + status }
+        caption.text = text
         view.setNeedsLayout()
     }
 

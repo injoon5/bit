@@ -45,7 +45,14 @@ actor FakeVault: SyncTransport {
         return false
     }
     private var blobs: [String: (Data, String)] = [:]
-    func putBlob(_ sha: String, data: Data, mime: String) async throws { blobs[sha] = (data, mime) }
+    /// Blobs this vault turns down for good (413, as the Worker does over `MAX_BLOB_BYTES`).
+    private var refused: Set<String> = []
+    func setRefused(_ shas: Set<String>) { refused = shas }
+    func hasBlob(_ sha: String) -> Bool { blobs[sha] != nil }
+    func putBlob(_ sha: String, data: Data, mime: String) async throws {
+        if refused.contains(sha) { throw SyncError.server(413) }
+        blobs[sha] = (data, mime)
+    }
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String) {
         guard let b = blobs[sha] else { throw SyncError.server(404) }
         return b
@@ -105,9 +112,10 @@ actor FakeVault: SyncTransport {
     struct Share { var pageId: String; var html: String; var images: Set<String> }
     private(set) var shares: [String: Share] = [:]
 
-    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String] {
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String], wait: Bool) async throws -> [String] {
         if let held = shares[slug], held.pageId != pageId, shareFieldSlug(held.pageId) == slug { throw SyncError.conflict }
         let missing = blobs.filter { self.blobs[$0] == nil }
+        if wait, !missing.isEmpty { return missing }
         shares[slug] = Share(pageId: pageId, html: html, images: Set(blobs).subtracting(missing))
         return missing
     }
@@ -432,6 +440,25 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(c.store.outboxCount == 0)
     }
 
+    /// A blob the server refuses for good (too large) is marked and skipped: the attachments
+    /// added after it still upload (before, the first refusal stopped every later upload).
+    @Test func aRefusedBlobDoesNotHoldBackTheRest() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        let big = Data((0..<4096).map { UInt8($0 % 7) }), small = Data((0..<4096).map { UInt8($0 % 11) })
+        let bigSha = Store.sha256(big), smallSha = Store.sha256(small)
+        await vault.setRefused([bigSha])
+        _ = try await a.store.addBlob(big, mime: "video/quicktime", name: "big.mov")
+        try await Task.sleep(for: .milliseconds(5))
+        _ = try await a.store.addBlob(small, mime: "image/png", name: "pic.png")
+        await settle([a])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await vault.hasBlob(smallSha))
+        #expect(!(await vault.hasBlob(bigSha)))
+        #expect(a.store.refusedBlobs() == [bigSha])
+        #expect(a.store.pendingBlobUploads().isEmpty)
+    }
+
     /// No answer from `GET /api/health` (offline, an error page) is not an old server: the
     /// engine tries again, and properties and the other gated fields go out once it knows,
     /// instead of being stripped for good. A saved search and a page-link value never reach a
@@ -585,6 +612,54 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         pass = await shareB.reconcile()
         let left = await vault.shares
         #expect(pass.deleted == ["mine"] && left.isEmpty)
+    }
+
+    /// One attachment the server refuses (too large) doesn't stop a live share: the other new
+    /// photo still uploads, the page goes up without the refused one, and the pass is done.
+    @Test func shareUploadsPastARefusedBlob() async throws {
+        let vault = FakeVault()
+        let a = try device(vault)
+        let render: ShareSync.Renderer = { page, slug, _ in
+            HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
+        }
+        let share = ShareSync(store: a.store, transport: vault, render: render)
+        let big = Data((0..<3000).map { UInt8($0 % 17) }), photo = Data((0..<3000).map { UInt8($0 % 19) })
+        let bigSha = Store.sha256(big), photoSha = Store.sha256(photo)
+        await vault.setRefused([bigSha])
+        let first = try await a.store.addBlob(big, mime: "image/png", name: "big.png")
+        let second = try await a.store.addBlob(photo, mime: "image/png", name: "new.png")
+        let page = try await a.store.createPage(body: "# Trip\n\(first)\n\(second)\n")
+        try await a.store.setShare(page.id, ShareSetting(mode: .live, slug: "refusedblobtest"))
+        let pass = await share.reconcile()
+        #expect(pass.uploaded == ["refusedblobtest"] && pass.isDone)
+        let s = try #require(await vault.shares["refusedblobtest"])
+        #expect(s.images == [photoSha])
+        #expect(a.store.refusedBlobs() == [bigSha])
+        #expect(await share.reconcile().uploaded.isEmpty)       // recorded: nothing to redo
+    }
+
+    /// A device that has the page but not its new photo (another device added it and hasn't
+    /// uploaded it yet) publishes without it but doesn't record the page as uploaded; once the
+    /// photo reaches the server, its next pass copies it into the share.
+    @Test func shareStaysPendingUntilTheBlobArrives() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let render: ShareSync.Renderer = { page, slug, _ in
+            HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
+        }
+        let shareB = ShareSync(store: b.store, transport: vault, render: render)
+        let photo = Data((0..<3000).map { UInt8($0 % 23) })
+        let md = try await a.store.addBlob(photo, mime: "image/jpeg", name: "p.jpg")    // only A has it
+        let page = try await b.store.createPage(body: "# Live\n\(md)\n")
+        try await b.store.setShare(page.id, ShareSetting(mode: .live, slug: "pendingblobtest"))
+        var pass = await shareB.reconcile()
+        #expect(pass.pending == ["pendingblobtest"] && pass.uploaded.isEmpty)
+        #expect(await vault.shares["pendingblobtest"]?.images.isEmpty == true)
+        await settle([a])                                                              // A uploads it
+        #expect(await vault.hasBlob(Store.sha256(photo)))
+        pass = await shareB.reconcile()
+        #expect(pass.uploaded == ["pendingblobtest"] && pass.isDone)
+        #expect(await vault.shares["pendingblobtest"]?.images == [Store.sha256(photo)])
     }
 
     /// A nudge (a nearby device that reaches the server, the network back) retries at once

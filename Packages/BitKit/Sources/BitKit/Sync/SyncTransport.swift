@@ -18,8 +18,9 @@ public protocol SyncTransport: Sendable {
     func putBlob(_ sha: String, data: Data, mime: String) async throws
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
     /// Share links: the rendered page and the blobs it shows; returns the
-    /// blobs the server doesn't have yet. Throws `.conflict` if another page holds the slug.
-    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String]
+    /// blobs the server doesn't have yet. With `wait`, a page with missing blobs isn't
+    /// written (put it again after uploading them). Throws `.conflict` if another page holds the slug.
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String], wait: Bool) async throws -> [String]
     func deleteShare(_ slug: String) async throws
 }
 
@@ -50,6 +51,13 @@ public enum SyncError: Error, Sendable, Equatable, LocalizedError {
         case .server(let s): "The server answered \(s)."
         case .conflict: "That link is already used by another page."
         }
+    }
+
+    /// The server turned the request down for good (a 4xx such as 413 too large or 400 hash
+    /// mismatch): trying it again gives the same answer. Not 401 (sign in again), 408 or 429.
+    public var isRefusal: Bool {
+        guard case .server(let status) = self else { return false }
+        return (400..<500).contains(status) && ![401, 408, 429].contains(status)
     }
 }
 

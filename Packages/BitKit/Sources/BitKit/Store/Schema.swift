@@ -248,6 +248,11 @@ enum Schema {
                                         error TEXT NOT NULL, at DATETIME NOT NULL);
                 """)
         }
+        m.registerMigration("v12-blob-refused") { db in
+            // A blob the server refused for good (too large, a hash mismatch): kept here, never
+            // retried, so it can't hold back every attachment added after it.
+            try db.execute(sql: "ALTER TABLE blob ADD COLUMN refused INTEGER NOT NULL DEFAULT 0")
+        }
         return m
     }
 

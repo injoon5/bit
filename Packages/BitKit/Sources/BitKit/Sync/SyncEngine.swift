@@ -243,8 +243,10 @@ public actor SyncEngine {
         }
     }
 
-    /// Uploads attachments the server doesn't have yet, oldest first.
-    private func uploadBlobs() async {
+    /// Uploads attachments the server doesn't have yet, oldest first. One the server refuses
+    /// for good (too large, a hash mismatch) is marked and skipped, so it never holds back the
+    /// ones after it; any other failure (offline, a 5xx) stops the pass until the next send.
+    func uploadBlobs() async {
         guard serverFeatures.contains("blobs"), !uploadingBlobs else { return }
         uploadingBlobs = true
         defer { uploadingBlobs = false }
@@ -254,6 +256,9 @@ public actor SyncEngine {
                 try await transport.putBlob(info.sha, data: data, mime: info.mime)
                 try await store.markBlobUploaded(info.sha)
                 log?("uploaded blob \(info.sha.prefix(8)) (\(data.count) bytes)")
+            } catch let error as SyncError where error.isRefusal {
+                log?("blob \(info.sha.prefix(8)) refused: \(error)")
+                try? await store.markBlobRefused(info.sha)
             } catch {
                 log?("blob upload failed: \(error)")
                 return

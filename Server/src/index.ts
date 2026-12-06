@@ -853,6 +853,11 @@ const MAX_SHARE_HTML = 5 * 1024 * 1024;
  * never parses markdown) and names the blobs it shows; each is copied from
  * the private blob store to `share/<slug>/b/<sha>`, so a share never exposes
  * the blob store itself and turning it off removes every copy.
+ *
+ * With `wait: true`, a page that names a blob the store doesn't have yet isn't
+ * written: the answer (202) lists what's missing, the device uploads it and puts
+ * again without `wait`, so a shared page doesn't point at an image that 404s.
+ * (Without `wait`, as older apps send it, the page is written at once.)
  */
 async function share(request: Request, env: Env, slug: string): Promise<Response> {
   if (!env.BLOBS) return new Response("no blob storage", { status: 501 });
@@ -865,7 +870,7 @@ async function share(request: Request, env: Env, slug: string): Promise<Response
   }
   if (request.method !== "PUT") return new Response("method not allowed", { status: 405 });
   if (Number(request.headers.get("Content-Length") ?? "0") > MAX_SHARE_HTML + 64_000) return new Response("too large", { status: 413 });
-  let body: { pageId?: unknown; html?: unknown; blobs?: unknown };
+  let body: { pageId?: unknown; html?: unknown; blobs?: unknown; wait?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -887,11 +892,16 @@ async function share(request: Request, env: Env, slug: string): Promise<Response
     }
     await env.BLOBS.put(prefix + "b/" + sha, object.body, { httpMetadata: object.httpMetadata });
   }
-  // Images the page no longer shows.
+  if (missing.length && body.wait === true) return Response.json({ url: `/s/${slug}`, missing }, { status: 202 });
+  // Images and files the page no longer shows.
   const keep = new Set(shas.map((s) => prefix + "b/" + s));
-  const old = await env.BLOBS.list({ prefix: prefix + "b/", limit: 1000 });
-  const stale = old.objects.map((o) => o.key).filter((k) => !keep.has(k));
-  if (stale.length) await env.BLOBS.delete(stale);
+  let cursor: string | undefined;
+  do {
+    const old = await env.BLOBS.list({ prefix: prefix + "b/", cursor, limit: 1000 });
+    const stale = old.objects.map((o) => o.key).filter((k) => !keep.has(k));
+    if (stale.length) await env.BLOBS.delete(stale);
+    cursor = old.truncated ? old.cursor : undefined;
+  } while (cursor);
   await env.BLOBS.put(prefix + "index.html", html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   return Response.json({ url: `/s/${slug}`, missing });
 }
@@ -912,6 +922,8 @@ async function servePublicShare(request: Request, env: Env, slug: string, sha: s
   object.writeHttpMetadata(headers);
   if (sha) {
     headers.set("Cache-Control", "public, max-age=86400");
+    // A file (PDF, zip…) downloads; the link names it (`download`).
+    if (!(object.httpMetadata?.contentType ?? "").startsWith("image/")) headers.set("Content-Disposition", "attachment");
   } else {
     // Live pages change: revalidate, briefly cached.
     headers.set("Cache-Control", "public, max-age=30, must-revalidate");

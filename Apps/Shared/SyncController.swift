@@ -193,7 +193,11 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in SyncController.shared.reconnect() }
+            Task { @MainActor in
+                SyncController.shared.reconnect()
+                ShareService.shared.retryNow()
+                AttachmentServices.networkBack()
+            }
         }
         monitor.start(queue: .main)
         pathMonitor = monitor

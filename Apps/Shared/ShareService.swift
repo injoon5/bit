@@ -12,6 +12,9 @@ import TypstKit
 /// - **Off:** the share is deleted on the server (its copied images with it).
 ///   If this device is offline, the server's share GC removes it later
 ///   (the synced field no longer points at it).
+/// - A pass never cancels one that is uploading: a change meanwhile runs one
+///   more pass after it. A pass that failed or left a page pending is tried
+///   again with backoff (and when the network comes back); Aa ▸ Share says so.
 ///
 /// The page is rendered here (`HTMLRenderer`, the editor's parse; math as SVG
 /// from the embedded Typst) and the Worker only stores it.
@@ -57,29 +60,55 @@ final class ShareService {
         guard let token = SyncController.shared.credentials?.token else { return nil }
         if let cached, cached.token == token { return cached.sync }
         let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.serverURL, token: token),
-                          render: { page, slug, server in ShareService.render(page, slug: slug, server: server) })
+                          render: { page, slug, server in ShareService.render(page, slug: slug, server: server) },
+                          file: { ShareMedia.file($0) })
         cached = (token, s)
         return s
     }
     private var cached: (token: String, sync: ShareSync)?
-    private var pass: Task<Void, Never>?
+    /// Passes 2 s after the edits settle; never cancels one uploading; retries with backoff.
+    private var runner: PassRunner!
 
-    /// A change to a shared page (or the account): one pass after the edits settle.
-    private func reconcile() {
-        pass?.cancel()
-        pass = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let sync = self?.sync else { return }
-            await sync.reconcile()
+    private init() {
+        runner = PassRunner(debounce: .seconds(2), firstRetry: .seconds(5), maxRetry: .seconds(600)) { [weak self] in
+            guard let self, let sync = self.sync else { return true }
+            let result = await sync.reconcile()
+            self.finished(result)
+            return result.isDone
         }
     }
 
-    /// One pass now, without the debounce (the app is going to sleep).
-    func flushNow() async {
-        pass?.cancel()
-        guard let sync else { return }
-        await sync.reconcile()
+    /// What the last pass left undone, by slug (Aa ▸ Share shows it).
+    enum Status: Equatable { case failed, pending }
+    private(set) var status: [String: Status] = [:]
+    static let statusChanged = Notification.Name("bit.shareStatusChanged")
+
+    /// A line for Aa ▸ Share under the link, or nil when the share is up to date.
+    func statusText(_ slug: String) -> String? {
+        switch status[slug] {
+        case .failed: "Couldn’t update the shared page. bit will try again."
+        case .pending: "Waiting for a photo or file from another device."
+        case nil: nil
+        }
     }
+
+    /// A change to a shared page (or the account): one pass after the edits settle.
+    private func reconcile() { runner.changed() }
+
+    private func finished(_ result: ShareSync.Pass) {
+        var next: [String: Status] = [:]
+        for slug in result.failed { next[slug] = .failed }
+        for slug in result.pending { next[slug] = .pending }
+        guard next != status else { return }
+        status = next
+        NotificationCenter.default.post(name: Self.statusChanged, object: nil)
+    }
+
+    /// The network came back: a pass that failed or waits runs now, not at its backoff.
+    func retryNow() { runner.retryNow() }
+
+    /// One pass now, without the debounce (the app is going to sleep). Waits for a running one.
+    func flushNow() async { await runner.flush() }
 
     /// Update Snapshot.
     func publish(_ id: String) async throws {
@@ -105,9 +134,24 @@ final class ShareService {
             serif: page.font == PageFont.newYork.rawValue,
             properties: properties,
             math: { latex, display in mathSVG(latex, display: display) },
-            image: { src in BlobRef.sha(of: src).map { "/" + blobPath(slug, sha: $0) } },
+            image: { _ in nil },
             collection: collection,
             footer: "Shared from bit, \(DailyNotes.isoDate(page.updatedAt))")
+        // Attachments by the blob's type: images (a JPEG copy when browsers can't show the
+        // original), files as downloads; one the server refused stays a plain name.
+        let refused = App.store.refusedBlobs()
+        let attachment: @Sendable (String) -> HTMLRenderer.Options.Attachment? = { src in
+            guard let sha = BlobRef.sha(of: src), !refused.contains(sha) else { return nil }
+            func served(_ s: String, image: Bool) -> HTMLRenderer.Options.Attachment {
+                .init(url: "/" + blobPath(slug, sha: s), sha: s, isImage: image)
+            }
+            // Not on this device yet (another device added it): an image, most likely.
+            guard let info = App.store.blob(sha) else { return served(sha, image: true) }
+            guard info.isImage else { return served(sha, image: false) }
+            if ShareMedia.webImageTypes.contains(info.mime.lowercased()) { return served(sha, image: true) }
+            return ShareMedia.webCopy(of: sha).map { served($0, image: true) } ?? served(sha, image: false)
+        }
+        options.attachment = attachment
         // Links to pages that are shared too go to their share.
         options.pageURL = { id in
             App.store.page(id).flatMap { ShareSetting($0.share) }.map { url($0.slug).absoluteString }
@@ -117,24 +161,15 @@ final class ShareService {
         // The brand icons, where the server serves them (an older server doesn't).
         options.icons = server.contains("icons")
         // Link previews: the page's first image (it is copied into the share), else a card
-        // with its title, stored as a blob and copied the same way.
-        let card = PageText.firstImage(page.body) == nil ? cardBlob(title: PageText.title(fromBody: page.body)) : nil
-        options.ogImage = (PageText.firstImage(page.body).flatMap(BlobRef.sha(of:)) ?? card)
+        // with its title, made for shares only (`ShareMedia`) and copied the same way.
+        let firstImage = PageText.attachments(page.body).lazy.compactMap { attachment($0.source) }.first { $0.isImage }?.sha
+        let card = firstImage == nil ? ShareMedia.card(title: PageText.title(fromBody: page.body)) : nil
+        options.ogImage = (firstImage ?? card)
             .map { SyncController.serverURL.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }
         var out = HTMLRenderer.render(body, options: options)
         if let card { out.blobs.append(card) }
         return out
     }
-
-    /// The title card's blob (`ShareCard`), made once per title.
-    nonisolated private static func cardBlob(title: String) -> String? {
-        if let hit = cardLock.withLock({ cards[title] }) { return hit }
-        guard let png = ShareCard.png(title: title), let sha = try? App.store.addBlobNow(png, mime: "image/png", name: "Link Preview.png") else { return nil }
-        cardLock.withLock { cards[title] = sha }
-        return sha
-    }
-    nonisolated(unsafe) private static var cards: [String: String] = [:]
-    nonisolated private static let cardLock = NSLock()
 
     /// A formula as SVG from the embedded Typst (the print math font), sized
     /// in em so it scales with the text; drawn in `currentColor` by the CSS.
@@ -154,12 +189,13 @@ final class ShareService {
 
     // MARK: - Changing the setting (Aa ▸ Share)
 
-    /// Off / Snapshot / Live; a new link gets a random 22-character slug.
+    /// Off / Snapshot / Live; a new link gets a random 22-character slug. Returns once the
+    /// setting is stored, so the link shown is one that is saved.
     @discardableResult
-    func setMode(_ mode: ShareSetting.Mode?, for id: String) -> ShareSetting? {
+    func setMode(_ mode: ShareSetting.Mode?, for id: String) async throws -> ShareSetting? {
         let current = App.store.page(id).flatMap { ShareSetting($0.share) }
         let setting = mode.map { ShareSetting(mode: $0, slug: current?.slug ?? ShareSetting.randomSlug()) }
-        Task { try? await App.store.setShare(id, setting) }
+        try await App.store.setShare(id, setting)
         return setting
     }
 

@@ -148,7 +148,7 @@ extension BitTextView {
         if hit.width != nil, !hit.inGallery {
             items.append(UIAction(title: "Reset Size") { [weak self] _ in self?.resetImageSize() })
         }
-        return items
+        return unitEditActions() + items
     }
 
     final class ImageMenuDelegate: NSObject, UIEditMenuInteractionDelegate {

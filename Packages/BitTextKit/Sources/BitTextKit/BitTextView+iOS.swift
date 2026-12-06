@@ -564,6 +564,8 @@ public final class BitTextView: UITextView {
         /// Format submenu that stays open while you pick, after the system's actions.
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let owner, owner.isEditable else { return nil }
+            let unit = owner.unitEditActions()
+            if !unit.isEmpty { return UIMenu(children: unit) }
             let format = UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), options: [], children: [
                 UIAction(title: "Bold", image: UIImage(systemName: "bold")) { [weak owner] _ in owner?.toggleBoldface(nil) },
                 UIAction(title: "Italic", image: UIImage(systemName: "italic")) { [weak owner] _ in owner?.toggleItalics(nil) },

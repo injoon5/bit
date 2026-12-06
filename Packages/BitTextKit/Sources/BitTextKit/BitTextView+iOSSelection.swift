@@ -22,6 +22,22 @@ extension BitTextView {
         override var isVertical: Bool { false }
     }
 
+    /// Q-06: what the edit menu offers on a selected component: Cut, Copy and Delete, never
+    /// the actions meant for words (AutoFill, Look Up, Translate, Share). Empty when the
+    /// selection isn't one component.
+    func unitEditActions() -> [UIMenuElement] {
+        guard let unit = selectedUnit else { return [] }
+        return [UIMenu(options: .displayInline, children: [
+            UIAction(title: "Cut", image: UIImage(systemName: "scissors")) { [weak self] _ in self?.cut(nil) },
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy(nil) },
+            UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                guard let self, self.selectedUnit == unit else { return }
+                self.deselectImage()
+                self.deleteUnit(unit, forward: false)
+            },
+        ])]
+    }
+
     override public func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
         let start = offset(from: beginningOfDocument, to: range.start), end = offset(from: beginningOfDocument, to: range.end)
         guard end > start, !engine.selectionRules.leaves.isEmpty else { return super.selectionRects(for: range) }

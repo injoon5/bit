@@ -5,8 +5,8 @@ import Testing
 /// Print source and share HTML are stored or shipped output: these pin them
 /// byte for byte on the sample documents and on pages like the seed and demo
 /// ones. The template source and the share CSS are replaced by a marker (they
-/// are files, not renderer output). Goldens live in `Tests/Goldens`; run with
-/// `BIT_RECORD_GOLDENS=1` to write them after an intended change.
+/// are files, not renderer output). Goldens live in `Tests/Goldens`; after an
+/// intended change, `tools/regen-goldens.sh` rewrites them (never edit them by hand).
 struct RenderGoldenTests {
 
     static let goldens = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -23,7 +23,12 @@ struct RenderGoldenTests {
         if output != expected {
             let a = output.components(separatedBy: "\n"), b = expected.components(separatedBy: "\n")
             let k = (0..<min(a.count, b.count)).first { a[$0] != b[$0] } ?? min(a.count, b.count)
-            Issue.record("\(name) differs at line \(k + 1):\n  got:      \(k < a.count ? a[k] : "<end>")\n  expected: \(k < b.count ? b[k] : "<end>")")
+            Issue.record("""
+                \(name) differs at line \(k + 1):
+                  got:      \(k < a.count ? a[k] : "<end>")
+                  expected: \(k < b.count ? b[k] : "<end>")
+                If the change is intended, regenerate every golden from the repo root: tools/regen-goldens.sh
+                """)
         }
     }
 

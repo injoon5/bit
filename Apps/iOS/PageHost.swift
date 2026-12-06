@@ -357,15 +357,21 @@ extension FormattingBarHost: PHPickerViewControllerDelegate {
         guard !results.isEmpty, let textView else { return }
         Task { @MainActor in
             var lines: [String] = []
+            var failed = 0
             for r in results {
                 let p = r.itemProvider
                 let type = [UTType.heic, .jpeg, .png, .image].first { p.hasItemConformingToTypeIdentifier($0.identifier) } ?? .image
-                guard let data = await Self.load(p, type: type) else { continue }
-                // HEIC stays HEIC (small, and both apps read it).
-                let mime = type.preferredMIMEType ?? "image/jpeg"
+                guard let data = await Self.load(p, type: type) else { failed += 1; continue }
+                // HEIC stays HEIC (small, and both apps read it; share pages get a JPEG copy).
+                // The type from the bytes: the `.image` fallback can be WebP, GIF or RAW.
+                let mime = ShareMedia.sniffedMime(data) ?? type.preferredMIMEType ?? "application/octet-stream"
                 if let md = await AttachmentServices.store(data, mime: mime, name: p.suggestedName) { lines.append(md) }
             }
-            textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) }
+            if !lines.isEmpty { textView.named(lines.count == 1 ? "Insert Photo" : "Insert Photos") { textView.insertAttachmentLines(lines) } }
+            if failed > 0 {
+                AppAlert.show(failed == 1 ? "A Photo Couldn’t Be Added" : "\(failed) Photos Couldn’t Be Added",
+                              "It couldn’t be loaded from your library. Try adding it again.")
+            }
         }
     }
 }

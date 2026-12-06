@@ -61,4 +61,24 @@ struct RendererTests {
         #expect(html("```bit-view collection=p:c1\na\nb\nc\n```").hasPrefix("<pre><code"))
         #expect(html("```bit-view\n```") == "<pre><code class=\"language-bit-view\"></code></pre>\n")
     }
+
+    /// Share pages decide image or file by the blob's type, not its name: a pasted PDF (no
+    /// name) links as a download and is copied into the share; a photo shows its JPEG copy;
+    /// an attachment the share can't serve stays a plain name and isn't copied.
+    @Test func shareAttachmentsByBlobType() {
+        let pdf = String(repeating: "a", count: 64), heic = String(repeating: "b", count: 64), big = String(repeating: "c", count: 64)
+        var o = HTMLRenderer.Options()
+        o.attachment = { src in
+            switch BlobRef.sha(of: src) {
+            case pdf: .init(url: "/s/x/b/\(pdf)", sha: pdf, isImage: false)
+            case heic: .init(url: "/s/x/b/jpeg", sha: "jpeg", isImage: true)
+            default: nil
+            }
+        }
+        let out = HTMLRenderer.render("# T\n![](blob:\(pdf))\n![IMG.HEIC](blob:\(heic))\n![big.mov](blob:\(big))\n", options: o)
+        #expect(out.html.contains("<a class=\"file\" href=\"/s/x/b/\(pdf)\" download=\"File\">File</a>"))
+        #expect(out.html.contains("<img src=\"/s/x/b/jpeg\" alt=\"IMG.HEIC\""))
+        #expect(out.html.contains("<span class=\"file\">big.mov</span>"))
+        #expect(out.blobs == [pdf, "jpeg"])
+    }
 }

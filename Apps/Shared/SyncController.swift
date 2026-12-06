@@ -196,6 +196,7 @@ final class SyncController: NSObject, ASWebAuthenticationPresentationContextProv
             Task { @MainActor in
                 SyncController.shared.reconnect()
                 ShareService.shared.retryNow()
+                AttachmentServices.networkBack()
             }
         }
         monitor.start(queue: .main)

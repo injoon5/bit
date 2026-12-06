@@ -18,7 +18,15 @@ enum AttachmentServices {
     }
 
     nonisolated(unsafe) private static var downloading = Set<String>()
+    /// A download that failed (offline): not tried again before `until`, which doubles each time
+    /// (5 s to 10 min), so drawing while offline doesn't fire a request on every scroll step.
+    nonisolated(unsafe) private static var failed: [String: (count: Int, until: Date)] = [:]
     nonisolated private static let lock = NSLock()
+
+    /// The network is back: failed downloads may try again at once.
+    nonisolated static func networkBack() {
+        lock.withLock { failed = [:] }
+    }
 
     nonisolated static func info(_ src: String) -> Attachments.Info {
         guard let sha = BlobRef.sha(of: src) else { return Attachments.Info(kind: .file, pixels: nil, name: src) }
@@ -44,13 +52,22 @@ enum AttachmentServices {
 
     /// An image another device added: fetch it once, then the editor redraws.
     nonisolated private static func startDownload(_ sha: String) {
-        guard lock.withLock({ downloading.insert(sha).inserted }) else { return }
+        let now = Date()
+        guard lock.withLock({ (failed[sha].map { now >= $0.until } ?? true) && downloading.insert(sha).inserted }) else { return }
         Task { @MainActor in
             // A connected nearby device first, the server a beat later.
             let engine = SyncController.shared.engine
             let peers = PeerController.shared.peers.isEmpty ? nil : { @Sendable in await PeerController.shared.fetchBlob(sha) }
             let ok = await BlobFetch.fetch(peer: peers, server: { await engine?.fetchBlob(sha) ?? false })
-            lock.withLock { _ = downloading.remove(sha) }
+            lock.withLock {
+                _ = downloading.remove(sha)
+                if ok {
+                    failed[sha] = nil
+                } else {
+                    let count = (failed[sha]?.count ?? 0) + 1
+                    failed[sha] = (count, Date().addingTimeInterval(min(5 * pow(2, Double(count - 1)), 600)))
+                }
+            }
             if ok { NotificationCenter.default.post(name: Attachments.didLoad, object: nil, userInfo: ["src": BlobRef.source(sha)]) }
         }
     }

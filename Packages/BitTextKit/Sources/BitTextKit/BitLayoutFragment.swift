@@ -91,9 +91,12 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
     }
     /// Set by the check while it draws a fragment into a scratch context; nil otherwise.
     nonisolated(unsafe) static var recorder: ((Drawn) -> Void)?
-    private func record(_ kind: String, _ rect: CGRect, _ range: NSRange, at point: CGPoint, ink: (CGFloat, CGFloat)? = nil) {
-        Self.recorder?(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range,
-                             ink: ink.map { ($0.0 - point.x, $0.1 - point.x) }))
+    /// The range and ink are worked out only while the check records (`markerLength` walks the line).
+    private func record(_ kind: String, _ rect: CGRect, _ range: @autoclosure () -> NSRange, at point: CGPoint,
+                        ink: @autoclosure () -> (CGFloat, CGFloat)? = nil) {
+        guard let recorder = Self.recorder else { return }
+        recorder(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range(),
+                       ink: ink().map { ($0.0 - point.x, $0.1 - point.x) }))
     }
 
     /// Where the glyph of the character at `index` starts on its line.

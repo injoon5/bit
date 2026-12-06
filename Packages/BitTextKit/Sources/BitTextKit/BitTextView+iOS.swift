@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import os
 import UniformTypeIdentifiers
 import BitKit
 
@@ -125,11 +126,18 @@ public final class BitTextView: UITextView {
 
     @_spi(Checks) public var isOnTextKit2: Bool { textLayoutManager != nil && BitTextView.fallbackCount == 0 }
 
+    /// Checked after every edit, in release builds too: UIKit has no fallback notification, and a
+    /// view on TextKit 1 would draw and lay out with none of bit's fragments. A fallback is
+    /// counted and reported once (a debug build stops on it).
     func assertTextKit2() {
-        #if DEBUG
-        assert(textLayoutManager != nil, "BitTextView fell back to TextKit 1")
-        #endif
+        guard textLayoutManager == nil, !Self.reportedFallback else { return }
+        Self.reportedFallback = true
+        BitTextView.fallbackCount += 1
+        Self.log.fault("BitTextView fell back to TextKit 1")
+        assertionFailure("BitTextView fell back to TextKit 1")
     }
+    private static var reportedFallback = false
+    private static let log = Logger(subsystem: "dev.ij5.bit", category: "editor")
 
     override public var bounds: CGRect {
         didSet { if oldValue.width != bounds.width { widthDidChange() } }

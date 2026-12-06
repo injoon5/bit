@@ -351,6 +351,7 @@ public final class BitTextView: UITextView {
             }
         }
         flushStyles()
+        if !dragging { updateInputTraits() }
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
     }

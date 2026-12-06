@@ -141,11 +141,20 @@ extension BitTextView {
     }
 
     public func indent(outdent: Bool) {
-        if runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: outdent) }) {
-            undoManager?.setActionName(outdent ? "Outdent" : "Indent")
-        } else if !outdent {
-            insertText("\t")
-        }
+        if !indentLines(outdent: outdent), !outdent { insertText("\t") }
+    }
+
+    /// Autocorrection and capitalisation stay out of code and LaTeX (a code block, a code
+    /// span, a formula). The keyboard reads these when it loads them, so crossing the edge
+    /// reloads them; never while text is being composed.
+    func updateInputTraits() {
+        let sel = selectedRange
+        let code = sel.length == 0 && isCodeContext(at: sel.location)
+        let correction: UITextAutocorrectionType = code ? .no : .default
+        guard autocorrectionType != correction, markedTextRange == nil else { return }
+        autocorrectionType = correction
+        autocapitalizationType = code ? .none : .sentences
+        if isFirstResponder { reloadInputViews() }
     }
 
     /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.

@@ -76,7 +76,22 @@ public enum EditCommands {
         let caretRel = selection.lowerBound - line.start
         guard caretRel >= style.contentStart || style.contentStart == line.length else { return nil }
 
+        // At the start of a heading's text: the new line opens above, so the heading keeps
+        // its marks and its text. (The title is line one: it has no line above.)
+        if case .heading = style.block, index > 0, selection.isEmpty, caretRel == style.contentStart, style.contentStart < line.length {
+            let caret = selection.lowerBound + 1
+            return TextEdit(range: line.start..<line.start, replacement: "\n", selection: caret..<caret)
+        }
+        // Code keeps the indentation before the caret.
+        if case .code = style.block {
+            let indentation = String(s.prefix { $0 == " " || $0 == "\t" }.prefix(caretRel))
+            guard !indentation.isEmpty else { return nil }
+            let caret = selection.lowerBound + 1 + indentation.utf16.count
+            return TextEdit(range: selection, replacement: "\n" + indentation, selection: caret..<caret)
+        }
+
         let prefix: String
+        var renumber: (end: Int, text: String)?
         switch style.block {
         case .bullet, .task, .ordered, .quote: break
         default: return nil
@@ -96,10 +111,11 @@ public enum EditCommands {
             prefix = leadingWS + String(decoding: [units[leadingWS.utf16.count]], as: UTF16.self) + " "
         case .task:
             prefix = leadingWS + String(decoding: [units[leadingWS.utf16.count]], as: UTF16.self) + " [ ] "
-        case .ordered(_, let number):
+        case .ordered(let indent, let number):
             let delimiterIndex = style.contentStart - 2
             let delimiter = String(decoding: [units[delimiterIndex]], as: UTF16.self)
             prefix = leadingWS + "\(number + 1)" + delimiter + " "
+            renumber = renumbered(text: text, document: doc, after: index, indent: indent, from: number + 2)
         case .quote:
             prefix = String(decoding: units[0..<style.contentStart], as: UTF16.self)
         default:
@@ -107,7 +123,43 @@ public enum EditCommands {
         }
         let insert = "\n" + prefix
         let caret = selection.lowerBound + (insert as NSString).length
-        return TextEdit(range: selection, replacement: insert, selection: caret..<caret)
+        guard let renumber else { return TextEdit(range: selection, replacement: insert, selection: caret..<caret) }
+        let rest = text.substring(with: NSRange(location: selection.upperBound, length: line.end - selection.upperBound))
+        return TextEdit(range: selection.lowerBound..<renumber.end, replacement: insert + rest + renumber.text, selection: caret..<caret)
+    }
+
+    /// The ordered items after line `index` at its level (`indent`), counted on from `next`:
+    /// where the last of them ends, and the lines from the end of line `index` up to there
+    /// with the new numbers. Deeper items between them stay as they are; anything else ends
+    /// the list. Nil when no number changes.
+    private static func renumbered(text: NSString, document doc: MarkdownDocument, after index: Int, indent: Int, from next: Int) -> (end: Int, text: String)? {
+        var number = next
+        var out = "", pending = ""
+        var end: Int?
+        var changed = false
+        var i = index + 1
+        while i < doc.lines.count {
+            let line = doc.lines[i]
+            let s = lineText(text, line)
+            if case .ordered(indent, let old) = line.style.block {
+                let units = Array(s.utf16)
+                let leading = units.prefix { $0 == 0x20 || $0 == 0x09 }.count
+                var digits = leading
+                while digits < units.count, (0x30...0x39).contains(units[digits]) { digits += 1 }
+                out += pending + "\n" + String(decoding: units[..<leading], as: UTF16.self) + "\(number)" + String(decoding: units[digits...], as: UTF16.self)
+                pending = ""
+                end = line.end
+                changed = changed || old != number
+                number += 1
+            } else if let info = listInfo(line.style, s), info.indent > indent {
+                pending += "\n" + s
+            } else {
+                break
+            }
+            i += 1
+        }
+        guard let end, changed else { return nil }
+        return (end, out)
     }
 
     // MARK: - Tab / ⇧Tab
@@ -160,6 +212,10 @@ public enum EditCommands {
         let last = doc.lines[lines.upperBound]
         let replacement = newLines.joined(separator: "\n")
         let range = first.start..<last.end
+        // Nothing to go under, or already at the edge: the key is used up and nothing changes.
+        if replacement == text.substring(with: NSRange(location: range.lowerBound, length: range.count)) {
+            return .none(at: selection.lowerBound)
+        }
         if lines.count == 1 && selection.isEmpty {
             let caret = max(first.start, selection.lowerBound + caretShift)
             return TextEdit(range: range, replacement: replacement, selection: caret..<caret)

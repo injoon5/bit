@@ -286,10 +286,23 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         isLoading = false
     }
 
+    /// Undoing a command brings back what was selected before it (the text's own undo leaves
+    /// a caret at the end of what it put back). Redo registers this again for the next undo.
+    private func restoreSelectionOnUndo(_ selection: NSRange) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            guard view.undoManager?.isUndoing == true else { return }
+            let length = (view.string as NSString).length
+            if NSMaxRange(selection) <= length { view.setSelectedRange(selection) }
+            view.undoManager?.registerUndo(withTarget: view) { $0.restoreSelectionOnUndo(selection) }
+        }
+    }
+
     /// Applies a command's edit through the undo-aware path.
     public func apply(_ edit: TextEdit) {
-        guard !edit.isNoOp else { return }
+        guard !edit.isNoOp, isEditable else { return }
         let range = NSRange(location: edit.range.lowerBound, length: edit.range.count)
+        // Registered before the text's own undo, so it runs after it.
+        restoreSelectionOnUndo(selectedRange())
         guard shouldChangeText(in: range, replacementString: edit.replacement) else { return }
         textStorage?.replaceCharacters(in: range, with: edit.replacement)
         didChangeText()
@@ -717,11 +730,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func insertTab(_ sender: Any?) {
-        if !runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: false) }) { super.insertTab(sender) }
+        if !indentLines(outdent: false) { super.insertTab(sender) }
     }
 
     override public func insertBacktab(_ sender: Any?) {
-        if !runCommand({ EditCommands.indent(text: $0, document: $1, selection: $2, outdent: true) }) { super.insertBacktab(sender) }
+        if !indentLines(outdent: true) { super.insertBacktab(sender) }
     }
 
     override public func deleteBackward(_ sender: Any?) {

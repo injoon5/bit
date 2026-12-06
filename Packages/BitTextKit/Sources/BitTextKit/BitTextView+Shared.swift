@@ -671,6 +671,34 @@ extension BitTextView {
         return true
     }
 
+    /// Tab or Shift-Tab on list lines, as one named undo step. A press that changes nothing
+    /// (the first item, the deepest level, the left edge) is used up without an undo step.
+    /// False when no selected line is a list item.
+    func indentLines(outdent: Bool) -> Bool {
+        guard let edit = EditCommands.indent(text: engine.storage.string as NSString, document: engine.document,
+                                             selection: selectionRange, outdent: outdent) else { return false }
+        guard !edit.isNoOp else { return true }
+        apply(edit)
+        undoManager?.setActionName(outdent ? "Outdent" : "Indent")
+        return true
+    }
+
+    /// Whether text typed at `offset` is code or LaTeX (a code block, a code span, a
+    /// formula): autocorrection, capitalisation and spell checking stay out of it.
+    func isCodeContext(at offset: Int) -> Bool {
+        let doc = engine.document
+        guard !doc.lines.isEmpty, offset >= 0, offset <= engine.storage.length else { return false }
+        let line = doc.lines[doc.lineIndex(containing: offset)]
+        switch line.style.block {
+        case .code, .codeFence, .math, .mathFence, .mathLine: return true
+        default: break
+        }
+        let at = offset - line.start
+        return line.style.runs.contains {
+            ($0.style.contains(.code) || $0.style.contains(.math)) && $0.range.lowerBound < at && at < $0.range.upperBound
+        }
+    }
+
     /// Backspace. False when the platform's own delete should run.
     func handleDeleteBackward() -> Bool {
         guard !hasComposition else { return false }

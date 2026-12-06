@@ -9,6 +9,64 @@ import Testing
         text.replacingCharacters(in: NSRange(location: e.range.lowerBound, length: e.range.count), with: e.replacement)
     }
 
+    /// Return with the caret right after `before` (its first occurrence): the text and the caret after it.
+    private func pressReturn(_ text: String, after before: String) -> (text: String, caret: Int)? {
+        let ns = text as NSString
+        let caret = NSMaxRange(ns.range(of: before))
+        return EditCommands.newline(text: ns, document: MarkdownDocument(text: ns), selection: caret..<caret)
+            .map { (apply($0, to: ns), $0.selection.lowerBound) }
+    }
+
+    /// P-13: Return inside an ordered list renumbers the items after it (its own level only).
+    @Test func returnRenumbersOrderedList() throws {
+        let r = try #require(pressReturn("# T\n1. a\n2. b\n   - nested\n3. c\n\n4. apart", after: "1. a"))
+        #expect(r.text == "# T\n1. a\n2. \n3. b\n   - nested\n4. c\n\n4. apart")
+        #expect(r.caret == ("# T\n1. a\n2. " as NSString).length)
+        // In the middle of an item: the rest of it moves to the new item.
+        #expect(pressReturn("# T\n1. ab\n2. c", after: "1. a")?.text == "# T\n1. a\n2. b\n3. c")
+        // A nested list renumbers its own level and leaves the outer one.
+        #expect(pressReturn("# T\n1. a\n   1. x\n   2. y\n2. b", after: "1. x")?.text == "# T\n1. a\n   1. x\n   2. \n   3. y\n2. b")
+        // The last item: nothing below changes.
+        #expect(pressReturn("# T\n1. a\n2. b\ntext", after: "2. b")?.text == "# T\n1. a\n2. b\n3. \ntext")
+    }
+
+    /// P-14: Return at the start of a heading's text opens a line above it; the heading stays a heading.
+    @Test func returnAtHeadingStartKeepsHeading() throws {
+        let r = try #require(pressReturn("# T\ntext\n## Head\nmore", after: "## "))
+        #expect(r.text == "# T\ntext\n\n## Head\nmore")
+        #expect(r.caret == ("# T\ntext\n\n## " as NSString).length)
+        // Inside or at the end of the heading, and on the title: the platform's own Return.
+        #expect(pressReturn("# T\n## Head", after: "## He") == nil)
+        #expect(pressReturn("# T\n## Head", after: "## Head") == nil)
+        #expect(pressReturn("# Title\ntext", after: "# ") == nil)
+    }
+
+    /// P-15: Return inside a code block keeps the line's indentation.
+    @Test func returnInCodeKeepsIndent() throws {
+        let r = try #require(pressReturn("# T\n```\nif x {\n    call()\n}\n```", after: "call()"))
+        #expect(r.text == "# T\n```\nif x {\n    call()\n    \n}\n```")
+        #expect(r.caret == ("# T\n```\nif x {\n    call()\n    " as NSString).length)
+        // A tab stays a tab; an unindented line is the platform's own Return.
+        #expect(pressReturn("# T\n```\n\tx = 1\n```", after: "x = 1")?.text == "# T\n```\n\tx = 1\n\t\n```")
+        #expect(pressReturn("# T\n```\nif x {\n```", after: "if x {") == nil)
+        // In the middle of the indentation: only what is before the caret repeats.
+        #expect(pressReturn("# T\n```\n    call()\n```", after: "```\n  ")?.text == "# T\n```\n  \n    call()\n```")
+    }
+
+    /// P-12: Tab or Shift-Tab that changes nothing is no edit (and so no undo step).
+    @Test func tabThatChangesNothingIsNoEdit() throws {
+        func tab(_ text: String, at needle: String, outdent: Bool = false) -> TextEdit? {
+            let ns = text as NSString
+            let caret = NSMaxRange(ns.range(of: needle))
+            return EditCommands.indent(text: ns, document: MarkdownDocument(text: ns), selection: caret..<caret, outdent: outdent)
+        }
+        #expect(tab("# T\n- one\n- two", at: "- one")?.isNoOp == true)                 // the first item has nothing to go under
+        #expect(tab("# T\n- one\n  - two", at: "- two")?.isNoOp == true)               // already one level deeper
+        #expect(tab("# T\n- one", at: "- one", outdent: true)?.isNoOp == true)         // already at the left edge
+        #expect(tab("# T\n- one\n- two", at: "- two")?.isNoOp == false)
+        #expect(tab("# T\ntext", at: "text") == nil)
+    }
+
     /// Format ▸ Bulleted List over two lines, then again (it toggles back); the title and a code
     /// line are never touched; numbers count from 1; a nested item keeps its indent; a checked
     /// task made a task again goes back to body text. `/` opens slash commands only at a line

@@ -1,4 +1,4 @@
-// bit print templates: the shared parts (M3). A template file follows this
+// bit print templates: the shared parts. A template file follows this
 // one and defines `bit-doc`; it may redefine any `bit-*` element below.
 // Fonts the app ships: New Computer Modern (+ Math), DejaVu Sans Mono,
 // Pretendard (Regular–Bold), Noto Serif KR (Medium, Bold), Nanum Myeongjo;
@@ -69,7 +69,7 @@
   } else {
     image(path, width: w, alt: if alt == "" { none } else { alt })
   }
-  // The caption is the line under the image in the page (M7-3), not its file name.
+  // The caption is the line under the image in the page, not its file name.
   figure(shown, numbering: none, gap: 0.6em,
     caption: if caption == none { none } else { text(size: 0.85em, fill: bit-quiet, caption) })
 }

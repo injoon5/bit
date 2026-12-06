@@ -133,6 +133,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         observation = nil
         linger.reset()
     }
+        linger.undoManager = { [weak self] in self?.view.window?.undoManager }
 
     private func rebuild() {
         var out: [Row] = [.add]
@@ -274,9 +275,8 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     private func check(_ item: TaskItem) {
-        guard !linger.contains(item.id) else { return }
-        justChecked = item.id
-        linger.check(item)
+        if !linger.contains(item.id) { justChecked = item.id }
+        linger.toggle(item)
         rebuild()
     }
 
@@ -286,6 +286,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         switch rows[row] {
         case .task(let item, _): onOpenPage?(item.page.id)
         case .add: beginNewTask()
+    /// The box or Space: ticks an open task, unticks one still lingering (it stays, open).
         case .header: break
         }
     }
@@ -297,7 +298,7 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     private func toggleSelected() {
-        guard let item = selectedItem, !item.checked else { NSSound.beep(); return }
+        guard let item = selectedItem, !item.checked || linger.contains(item.id) else { NSSound.beep(); return }
         check(item)
     }
 
@@ -707,7 +708,8 @@ final class TaskCell: NSTableCellView {
     func configure(_ item: TaskItem, group: TaskGroups.Group, animateCheck: Bool) {
         self.item = item
         box.setChecked(item.checked, animated: animateCheck)
-        box.isEnabled = !item.checked
+        // A ticked task still lingering takes a click: it unticks (and stays).
+        box.isEnabled = item.repeats == nil || !item.checked
         title.stringValue = item.text.isEmpty ? PageText.untitled : item.text
         repeats.isHidden = item.repeats == nil
         repeats.toolTip = item.repeatsLabel

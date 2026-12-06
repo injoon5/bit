@@ -71,6 +71,7 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
         navigationItem.rightBarButtonItem = add
         configureDataSource()
         linger.onChange = { [weak self] in self?.applySnapshot() }
+        linger.undoManager = { PageUndo.manager }
         observation = App.store.observeTasks { [weak self] g in
             self?.today = DailyNotes.today()
             self?.linger.update(g)
@@ -81,6 +82,16 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(true, animated: animated)
+    }
+
+    /// Shake, the three-finger swipe and ⌘Z reach "Undo Complete Task" (`PageUndo.manager`, as the Library).
+    override var canBecomeFirstResponder: Bool { PageUndo.manager.canUndo || PageUndo.manager.canRedo }
+    override var undoManager: UndoManager? { PageUndo.manager }
+
+    /// Leaving Tasks: ticked tasks leave now, not after the pause.
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        linger.flush()
     }
 
     // MARK: - Cells
@@ -170,10 +181,12 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
     /// The box: a task line toggles through the editor's path (a repeating one
     /// moves to its next date); a row is marked done.
     private func check(_ task: TaskItem) {
-        guard !linger.contains(task.id) else { return }
+        let unticking = linger.contains(task.id)
+        guard unticking || !task.checked else { return }
         Haptics.tick()
-        justChecked = task.id
-        linger.check(task)
+        if !unticking { justChecked = task.id }
+        linger.toggle(task)
+        if !unticking, canBecomeFirstResponder { becomeFirstResponder() }
         // Only its row changes, in place: the box fills, the check draws, the title is struck.
         var snap = dataSource.snapshot()
         for (group, list) in linger.shown {
@@ -470,8 +483,8 @@ final class TaskListCell: UICollectionViewListCell {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func configure(_ task: TaskItem, group: TaskGroups.Group, today: String, animateCheck: Bool) {
-        // A checked box still takes its tap (and does nothing, `check` lets a lingering task be),
-        // as before: a tap there doesn't fall through and open the page.
+        // A checked box still takes its tap: a lingering task unticks and stays (a repeating
+        // one has moved on and stays done); a tap there never falls through and opens the page.
         box.setChecked(task.checked, animated: animateCheck)
         box.accessibilityLabel = task.checked ? "Done" : "Mark as done"
         let text = task.text.isEmpty ? PageText.untitled : task.text

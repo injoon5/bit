@@ -9,6 +9,9 @@ extension LaunchHooks {
         case "tasks:tick":
             Task { @MainActor in await tasksTick(in: wc) }
             return true
+        case "tasks:linger":
+            Task { @MainActor in await tasksLinger(in: wc) }
+            return true
         case "copylink", "copylink:copied", "copylink:toast":
             // The link copy component, for screenshots: the Aa popover's link capsule as for a shared
             // page (`:copied`: right after a click), or the pill a menu's Copy Page Link shows (`:toast`).
@@ -26,6 +29,28 @@ extension LaunchHooks {
         default:
             return false
         }
+    }
+
+    /// `-BitShow tasks:linger` (for a screen recording): Tasks opened, three tasks ticked half a
+    /// second apart; they stay, ticked, until the pause after the last tick ends, then leave
+    /// together (`BITCHECK linger:` logs the rows over time).
+    private static func tasksLinger(in wc: MainWindowController) async {
+        func log(_ s: String) { benchLog("BITCHECK linger: \(s)") }
+        wc.open(.tasks)
+        await RenderChecks.settle(wc, 2500)
+        let tasks = wc.content.tasks
+        let start = ContinuousClock.now
+        func ticked() -> Int { tasks.checkRowTitles().filter { $0.hasPrefix("[x]") }.count }
+        for _ in 0..<3 {
+            tasks.checkTickFirst()
+            await RenderChecks.settle(wc, 500)
+            log("t=\(start.duration(to: .now)) ticked rows shown: \(ticked())")
+        }
+        for _ in 0..<8 {
+            await RenderChecks.settle(wc, 500)
+            log("t=\(start.duration(to: .now)) ticked rows shown: \(ticked())")
+        }
+        RenderChecks.finish(wc)
     }
 
     /// `-BitShow tasks:tick`: Tasks opened; a task is added as its New Task row adds one and must

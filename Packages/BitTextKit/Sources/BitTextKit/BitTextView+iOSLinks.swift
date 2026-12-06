@@ -53,6 +53,14 @@ extension BitTextView {
     func handleTap(_ target: EditorEngine.Target, at point: CGPoint) {
         // An image: the first tap selects it, a tap on the selected one opens it.
         if case .attachment(let src) = target, let hit = imageHit(at: point), hit.source == src, selectedImage?.line != hit.line {
+            // Q-01: the image's run becomes the selection (a unit, S3), so typing starts a
+            // paragraph below and Backspace removes it, as for a formula or a gallery. This tap
+            // recognizer keeps UIKit's own tap from moving the selection, so it is set here;
+            // before, only the outline showed and the keyboard still acted on the old caret.
+            let lines = engine.document.lines
+            if hit.line < lines.count, let leaf = engine.selectionRules.leaf(at: lines[hit.line].start), leaf.kind == .attachments {
+                textSelection = NSRange(location: leaf.range.lowerBound, length: leaf.range.count)
+            }
             return selectImage(hit)
         }
         deselectImage()

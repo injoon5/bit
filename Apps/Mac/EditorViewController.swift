@@ -81,6 +81,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         view = root
 
         textView.completionDelegate = completion
+        // Each pane's text keeps its own undo (split view puts two editors in one window):
+        // opening a page clears only this pane's steps, and ⌘Z never takes the other pane's.
+        textView.ownsUndo = true
         _ = linkPreview
         textView.callbacks.textChanged = { [weak self] in
             self?.session?.textChanged()

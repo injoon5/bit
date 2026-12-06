@@ -528,27 +528,31 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         trash(id)
     }
 
+    /// Where Edit ▸ Undo looks first: the focused editor's own manager (each pane's text owns
+    /// its undo), else the window's.
+    private var undoTarget: UndoManager? { window?.firstResponder?.undoManager ?? window?.undoManager }
+
     /// Move to Trash; Edit ▸ Undo puts it back (`PageUndo`, as Finder does).
     func trash(_ id: String) {
         guard let summary = App.store.summary(id), summary.kind != .template else { return }
         func isGoing(_ page: String) -> Bool { page == id || App.store.ancestors(of: page).contains { $0.id == id } }
         guard let current = pageId, isGoing(current) else {
-            PageUndo.trash(id, undoManager: window?.undoManager)
+            PageUndo.trash(id, undoManager: undoTarget)
             return
         }
         // Leave the trashed page first (back in history, else today): opening
-        // a page clears the window's undo, which then takes the step.
+        // a page clears the editor's undo, which then takes the step.
         editor.saveNow()
         if let previous = back.last(where: { place in
             place.pageId.map { !isGoing($0) && App.store.page($0)?.trashedAt == nil } ?? true
         }) {
             open(previous, recordHistory: false)
-            PageUndo.trash(id, undoManager: window?.undoManager)
+            PageUndo.trash(id, undoManager: undoTarget)
             return
         }
         Task { @MainActor in
             if let today = try? await App.store.dailyPage(DailyNotes.today()) { open(.page(today.id), recordHistory: false) }
-            PageUndo.trash(id, undoManager: window?.undoManager)
+            PageUndo.trash(id, undoManager: undoTarget)
         }
     }
 
@@ -565,7 +569,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         guard let target = sender.representedObject as? MoveTarget else { return }
         let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
         // Edit ▸ Undo moves it back; a refused move beeps.
-        let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: window?.undoManager)
+        let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: undoTarget)
         Task { @MainActor in
             guard await move.value else { return }
             if let parent = target.parent { sidebar.expand(parent) }

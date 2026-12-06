@@ -614,10 +614,19 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return types.contains(e.type) && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5
     }
 
+    private func flushStylesNextTurn() {
+        let generation = engine.loadGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.engine.loadGeneration == generation else { return }
+            self.flushStyles()
+        }
+    }
+
     override public func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        // On the next turn: the window's first responder isn't updated yet in here.
-        if ok { DispatchQueue.main.async { [weak self] in self?.flushStyles() } }
+        // On the next turn: the window's first responder isn't updated yet in here (and
+        // `isEditingText` reads it). Not if another page was loaded in between.
+        if ok { flushStylesNextTurn() }
         return ok
     }
 
@@ -625,7 +634,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let ok = super.resignFirstResponder()
         if ok {
             closeCompletion()
-            DispatchQueue.main.async { [weak self] in self?.flushStyles() }
+            flushStylesNextTurn()
         }
         return ok
     }
@@ -945,11 +954,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 out += ours.map { NSTextCheckingResult.spellCheckingResult(range: $0.range) }
                 // The view draws marks only where its own checker flagged a word,
                 // so set ours explicitly once it has applied this round.
-                let ranges = ours.map(\.range)
+                // Each with its word: an edit in between may have moved other text under the range.
+                let marks = ours.map { ($0.range, text.substring(with: $0.range)) }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    let length = (self.string as NSString).length
-                    for r in ranges where NSMaxRange(r) <= length {
+                    let now = self.string as NSString
+                    for (r, word) in marks where NSMaxRange(r) <= now.length && now.substring(with: r) == word {
                         self.setSpellingState(NSAttributedString.SpellingState.spelling.rawValue, range: r)
                     }
                 }

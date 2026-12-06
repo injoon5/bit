@@ -229,7 +229,9 @@ enum LaunchShare {
         let parts = arg.split(separator: ":").map(String.init)
         guard let title = parts.first, let page = App.page(matching: title) else { return }
         let mode = parts.count > 1 ? (parts[1] == "off" ? nil : ShareSetting.Mode(rawValue: parts[1])) : .live
-        let s = ShareService.shared.setMode(mode, for: page.id)
-        print("BITSHARE \(page.title) \(s.map { ShareService.url($0.slug).absoluteString } ?? "off")")
+        Task { @MainActor in
+            let s = try? await ShareService.shared.setMode(mode, for: page.id)
+            print("BITSHARE \(page.title) \(s.map { ShareService.url($0.slug).absoluteString } ?? "off")")
+        }
     }
 }

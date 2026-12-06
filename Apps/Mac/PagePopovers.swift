@@ -132,11 +132,19 @@ final class PageSettingsViewController: FittingPopoverViewController {
         linkRow.spacing = 6
         showLink(setting)
 
+        shareStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        shareStatus.textColor = .secondaryLabelColor
+        shareStatus.lineBreakMode = .byWordWrapping
+        shareStatus.maximumNumberOfLines = 2
+        statusObserver = NotificationCenter.default.addObserver(forName: ShareService.statusChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showStatus() }
+        }
         let grid = NSGridView(views: [
             [formLabel("Font:"), font],
             [formLabel("Width:"), width],
             [formLabel("Share:"), share],
             [NSGridCell.emptyContentView, linkRow],
+            [NSGridCell.emptyContentView, shareStatus],
         ])
         grid.rowSpacing = 12
         grid.columnSpacing = 8
@@ -145,6 +153,9 @@ final class PageSettingsViewController: FittingPopoverViewController {
         width.widthAnchor.constraint(equalToConstant: 236).isActive = true
         font.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
         linkRow.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
+        shareStatus.widthAnchor.constraint(equalTo: width.widthAnchor).isActive = true
+        statusRow = grid.row(at: 4)
+        showStatus()
 
         let stack = NSStackView(views: [grid, separator, focusRow, Self.separator(), stats])
         stack.orientation = .vertical
@@ -193,6 +204,20 @@ final class PageSettingsViewController: FittingPopoverViewController {
     private let capsule = LinkCapsule()
     private let linkRow = NSStackView()
     private let update = NSButton()
+    /// "Couldn’t update…" / "Waiting for…" under the link (`ShareService.statusText`).
+    private let shareStatus = NSTextField(wrappingLabelWithString: "")
+    private var statusRow: NSGridRow?
+    private var statusObserver: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+    }
+
+    private func showStatus() {
+        let text = ShareSetting(page?.share).flatMap { ShareService.shared.statusText($0.slug) }
+        shareStatus.stringValue = text ?? ""
+        statusRow?.isHidden = text == nil
+    }
 
     /// Screenshots (`-BitShow copylink`): the link row as for a shared page, and its capsule right after a copy.
     func showLinkForChecks(copied: Bool) {
@@ -210,7 +235,17 @@ final class PageSettingsViewController: FittingPopoverViewController {
     }
 
     @objc private func shareChanged(_ sender: NSPopUpButton) {
-        showLink(ShareService.shared.setMode(ShareService.modes[sender.indexOfSelectedItem].mode, for: pageId))
+        let id = pageId, mode = ShareService.modes[sender.indexOfSelectedItem].mode
+        let before = ShareService.modeIndex(ShareSetting(page?.share))
+        Task { @MainActor in
+            do {
+                showLink(try await ShareService.shared.setMode(mode, for: id))
+                showStatus()
+            } catch {
+                sender.selectItem(at: before)
+                if let window = view.window { _ = await NSAlert(error: error).beginSheetModal(for: window) }
+            }
+        }
     }
 
     private func copyLink() {

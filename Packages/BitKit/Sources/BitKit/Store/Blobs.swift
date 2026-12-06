@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 import GRDB
 
-/// Attachments (PLAN §2, M3): images and PDFs, content-addressed by SHA-256.
+/// Attachments: images and PDFs, content-addressed by SHA-256.
 /// The file lives next to the database (`blobs/<sha>`); a page body refers to
 /// it as `![name](blob:<sha>)`, so ops carry only the reference. Uploads go to
 /// R2 through the Worker; other devices download on demand.
@@ -79,7 +79,7 @@ extension Store {
         return "![\(label)](\(BlobRef.source(sha)))"
     }
 
-    /// The same, written before it returns (a share's link-preview card, M7-7,
+    /// The same, written before it returns (a share's link-preview card,
     /// which the share upload reads right after): the blob's `sha`.
     public nonisolated func addBlobNow(_ data: Data, mime: String, name: String?) throws -> String {
         let sha = Self.sha256(data)
@@ -107,7 +107,7 @@ extension Store {
 
     /// A blob downloaded from the server (it is uploaded, by definition), or
     /// from a nearby device (`uploaded: false`: the server may not have it
-    /// yet, so this device uploads it too; the server keeps one copy, M9-3).
+    /// yet, so this device uploads it too; the server keeps one copy).
     func saveDownloadedBlob(_ sha: String, data: Data, mime: String, uploaded: Bool = true) async throws {
         guard Self.sha256(data) == sha else { return }
         try FileManager.default.createDirectory(at: blobFolder, withIntermediateDirectories: true)

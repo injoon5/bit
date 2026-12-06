@@ -1,6 +1,6 @@
 import Foundation
 
-/// Print templates (PLAN §9, M3). Each is a Typst file in `Resources/Print`
+/// Print templates. Each is a Typst file in `Resources/Print`
 /// that styles the same body markup, so every template handles headings,
 /// lists, tasks, quotes, code, tables, math, images, footnotes
 /// and links, in Korean, English or both.
@@ -68,9 +68,9 @@ public struct PrintChoice: Sendable, Equatable {
     public var stored: String { font.map { "\(template.rawValue):\($0.rawValue)" } ?? template.rawValue }
 }
 
-/// Renders bit markdown to Typst (D10). It walks the same `MarkdownDocument`
+/// Renders bit markdown to Typst. It walks the same `MarkdownDocument`
 /// the editor uses, so print and screen agree on what each line is. Markers
-/// are dropped; each line is its own paragraph (M0-1); the first line is the
+/// are dropped; each line is its own paragraph; the first line is the
 /// title and goes to the template.
 public enum TypstRenderer {
 
@@ -209,7 +209,7 @@ public enum TypstRenderer {
                 out += "$ " + MathConvert.typst(latex) + (closed ? " $\n\n" : " $\n")
             case .attachments(let items, let captionLine):
                 // One image, or consecutive ones as a gallery; a PDF prints as its name.
-                // A width (M7-3) is points of the editor's standard column; a caption goes under the image or the gallery.
+                // A width is points of the editor's standard column; a caption goes under the image or the gallery.
                 let caption = captionLine.map { ", caption: [\(inl($0))]" } ?? ""
                 if items.count == 1 {
                     let width = items[0].width.map { ", width: \(percent($0))" } ?? ""

@@ -1,6 +1,6 @@
 import Foundation
 
-/// On-device Korean spelling additions (PLAN §16, M3-1): no AI, no network.
+/// On-device Korean spelling additions: no AI, no network.
 ///
 /// The system checker stays on and catches non-words (됬다). It doesn't know
 /// the misspellings that *are* plausible syllables: 몇일, 금새, 왠만하면, 되요,

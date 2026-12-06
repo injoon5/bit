@@ -2,17 +2,17 @@ import Foundation
 import GRDB
 import UniformTypeIdentifiers
 
-/// Bulk import (M8-6): many markdown files in one call, e.g. an Obsidian
+/// Bulk import: many markdown files in one call, e.g. an Obsidian
 /// vault or a Notion export. The rules are pinned by the shared fixtures
 /// (`Tests/Fixtures/agent/RULES.md`), which the Worker's `import` follows too.
 ///
-/// - Every `.md` file is a page; its front matter becomes properties (M6-7).
+/// - Every `.md` file is a page; its front matter becomes properties.
 /// - A folder holding pages is a parent page; a `.md` file of the same name
 ///   next to it is that page (a folder note, Notion's `Title <id>.md` + `Title <id>/`).
 /// - Notion's ` <32 hex>` name suffixes are dropped from names.
 /// - `[[Title]]`, `[[Title|alias]]`, `[[Title#Heading]]`, `[[#Heading]]`
 ///   and relative links to `.md` / `.csv` files become `[[Title|p:id]]` links
-///   (heading links per M7-1); `![[Note]]` an embed; `![[a.png]]`, `![](a.png)`
+///   (with heading links); `![[Note]]` an embed; `![[a.png]]`, `![](a.png)`
 ///   attachments (`blob:`). Code is left alone.
 /// - A CSV is a collection (a Notion database): its first column the rows'
 ///   titles, the others typed columns; its rows the `.md` pages in the folder
@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
 struct AgentImport {
     let store: Store
 
-    /// More than this per attachment isn't imported (the server's blob cap, M3-16).
+    /// More than this per attachment isn't imported (the server's blob cap).
     static let attachmentLimit = 50 * 1024 * 1024
 
     // MARK: - Input

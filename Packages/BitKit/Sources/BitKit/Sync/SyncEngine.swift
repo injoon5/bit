@@ -1,7 +1,7 @@
 import Foundation
 
-/// Keeps one store in sync with the Vault (PLAN §4, §17). There is no UI for
-/// any of this (§0.3): no spinners, no "last synced". It just runs.
+/// Keeps one store in sync with the Vault. There is no UI for
+/// any of this: no spinners, no "last synced". It just runs.
 ///
 /// - **Bootstrap:** a store that has never synced (`lastSeq == 0`), or one the
 ///   server compacted past (`reset`), loads the snapshot first.
@@ -28,9 +28,9 @@ public actor SyncEngine {
     private var resendInFlight = true
     private var awaiting: [String: ContinuousClock.Instant] = [:]
     private var caughtUp = false
-    /// What the server accepts beyond M2, asked before every connect; without
+    /// What the server accepts beyond the base protocol, asked before every connect; without
     /// an answer the engine doesn't connect (it tries again later), so a
-    /// transient failure never strips fields from what it sends (M3-14).
+    /// transient failure never strips fields from what it sends.
     private var serverFeatures: Set<String> = []
     private var uploadingBlobs = false
     private var lastAckedToServer = 0
@@ -117,7 +117,7 @@ public actor SyncEngine {
     private var backoff = 1.0
 
     /// Skip the backoff wait and reconnect now (network back, wake, a nearby device that reaches
-    /// the server). No-op while connected. The backoff starts over (M9-c): before, it kept its
+    /// the server). No-op while connected. The backoff starts over: before, it kept its
     /// doubled delay, so one failed early try left the next a minute away.
     public func reconnectNow() {
         backoff = 1
@@ -243,7 +243,7 @@ public actor SyncEngine {
         }
     }
 
-    /// Uploads attachments the server doesn't have yet (M3), oldest first.
+    /// Uploads attachments the server doesn't have yet, oldest first.
     private func uploadBlobs() async {
         guard serverFeatures.contains("blobs"), !uploadingBlobs else { return }
         uploadingBlobs = true
@@ -274,7 +274,7 @@ public actor SyncEngine {
     private func send() async {
         defer { Task { await uploadBlobs() } }
         guard let connection, caughtUp else { return }
-        // Pages and values the server would reject wait in the outbox until it lists their feature (M6).
+        // Pages and values the server would reject wait in the outbox until it lists their feature.
         let heldPages = store.pageIds(ofKinds: SyncFeatures.heldKinds(supported: serverFeatures))
         var held = Set<String>()
         defer { store.setHeldCount(held.count) }

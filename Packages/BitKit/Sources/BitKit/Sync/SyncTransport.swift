@@ -10,14 +10,14 @@ public protocol SyncTransport: Sendable {
     /// Throws `SyncError.unauthorized` if the device token is no longer valid
     /// (a WebSocket can't report the HTTP status, so the engine asks after a drop).
     func checkToken() async throws
-    /// What the server accepts beyond the M2 protocol (`GET /api/health`).
+    /// What the server accepts beyond the base protocol (`GET /api/health`).
     /// Throws when it can't tell (offline, an error page): that is no answer,
-    /// not an M2 server.
+    /// not an old server.
     func features() async throws -> Set<String>
-    /// Attachments (M3): upload once by SHA-256; download on demand.
+    /// Attachments: upload once by SHA-256; download on demand.
     func putBlob(_ sha: String, data: Data, mime: String) async throws
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
-    /// Share links (M4): the rendered page and the blobs it shows; returns the
+    /// Share links: the rendered page and the blobs it shows; returns the
     /// blobs the server doesn't have yet. Throws `.conflict` if another page holds the slug.
     func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String]
     func deleteShare(_ slug: String) async throws
@@ -53,17 +53,17 @@ public enum SyncError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
-/// Fields and entities newer than the M2 server (M3). The engine sends them
+/// Fields and entities newer than the base protocol. The engine sends them
 /// only when the server lists the feature, so a client that's ahead of the
-/// deployed Worker never gets its ops rejected (the M2 server rejects a whole
+/// deployed Worker never gets its ops rejected (the base server rejects a whole
 /// op for one unknown field).
 enum SyncFeatures {
     static let gatedFields: [String: String] = Dictionary(uniqueKeysWithValues: Page.syncedFields.compactMap { f in f.feature.map { (f.name, $0) } })
         .merging([Page.bodyBaseField: "bodyBase", BodyLineage.field: "bodyVV"]) { a, _ in a }
-    /// Field prefixes (M4: `props.<key>`, one field per property).
+    /// Field prefixes (`props.<key>`, one field per property).
     static let gatedPrefixes: [String: String] = [Page.propsPrefix: Page.propsFeature]
     static let gatedEntities: [String: String] = ["revision": "revisions"]
-    /// What the M5 server rejects outright (M6): a page of a new kind, a
+    /// What an older server rejects outright: a page of a new kind, a
     /// property of a new type. A rejected op is dropped, with whatever was
     /// coalesced into it, so these are *held* in the outbox, not stripped,
     /// until the server lists the feature (`heldFields`).

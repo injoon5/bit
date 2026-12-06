@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Page width setting (PLAN §1). The column width of the text.
+/// Page width setting. The column width of the text.
 public enum PageWidth: String, Sendable, CaseIterable {
     case narrow, standard, wide
     public var columnWidth: CGFloat {
@@ -46,7 +46,7 @@ public struct EditorTheme: Sendable, Equatable {
 
     public var hangsHeadingMarkers: Bool { hangMargin > 0 }
 
-    // MARK: Tables (D8)
+    // MARK: Tables
 
     /// One table row (header included). Fixed, so the text can reserve the
     /// table's height before any view exists.
@@ -119,7 +119,7 @@ nonisolated public enum EditorMetrics {
     /// decoration check found).
     static let hangReach: CGFloat = 84
 
-    /// A `bit-view` embed (M4): the room above and below its view inside the
+    /// A `bit-view` embed: the room above and below its view inside the
     /// reserved line, the least height of the view, and the reserved height
     /// before the view has measured itself.
     static let embedPadding: CGFloat = 6
@@ -135,7 +135,7 @@ nonisolated public enum EditorMetrics {
 
     static func attachmentMaxHeight(bodySize: CGFloat) -> CGFloat { (bodySize * 26).rounded() }
 
-    /// A caption under an image (M7-3): the footnote size of the text, and its line.
+    /// A caption under an image: the footnote size of the text, and its line.
     static func captionSize(bodySize: CGFloat) -> CGFloat { (bodySize * 0.8).rounded() }
     static func captionLineHeight(bodySize: CGFloat) -> CGFloat { (captionSize(bodySize: bodySize) * 1.4).rounded() }
 

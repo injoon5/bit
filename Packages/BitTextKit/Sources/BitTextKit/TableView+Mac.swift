@@ -3,7 +3,7 @@ import AppKit
 import BitKit
 
 /// A pipe table shown as a stock `NSTableView` over the space its first line
-/// reserves in the text (D8). Quiet like the print style: a rule above and
+/// reserves in the text. Quiet like the print style: a rule above and
 /// below, hairlines between rows, a semibold header in secondary color.
 ///
 /// Everything you do here is written back as one plain-text edit of the

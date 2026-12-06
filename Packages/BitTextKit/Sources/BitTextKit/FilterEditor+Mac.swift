@@ -2,7 +2,7 @@
 import AppKit
 import BitKit
 
-/// A view's filters on the Mac (M6-3): a stock `NSPredicateEditor`, as
+/// A view's filters on the Mac: a stock `NSPredicateEditor`, as
 /// Finder's smart folders have it: "[All] of the following are true" over a
 /// flat list of rows, one per filter (property, op, value). The editor is in
 /// list mode (no compound row, so no indented rows and no nested groups,

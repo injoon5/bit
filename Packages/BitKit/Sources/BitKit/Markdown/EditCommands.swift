@@ -18,13 +18,13 @@ public struct TextEdit: Sendable, Equatable {
     public var isNoOp: Bool { range.isEmpty && replacement.isEmpty }
 }
 
-/// What the caret is completing (PLAN §8 completion): `[[query` or `@query`.
+/// What the caret is completing: `[[query` or `@query`.
 public enum CompletionTrigger: Sendable, Equatable {
     /// `range` covers `[[query` (from the brackets to the caret).
     case link(range: Range<Int>, query: String)
     /// `range` covers `@query`.
     case date(range: Range<Int>, query: String)
-    /// `range` covers `/query` (slash commands, M3).
+    /// `range` covers `/query` (slash commands).
     case slash(range: Range<Int>, query: String)
 
     public var range: Range<Int> {
@@ -216,7 +216,7 @@ public enum EditCommands {
         return TextEdit(range: box..<(box + 1), replacement: checked ? " " : "x", selection: box..<box)
     }
 
-    /// The first date run on a line that a repeat rule follows (5-4), the rule,
+    /// The first date run on a line that a repeat rule follows, the rule,
     /// and the rule's length in UTF-16 units from where the date run ends.
     public static func repeatingDate(_ style: LineStyle, units: [UInt16]) -> (run: StyleRun, rule: Recurrence, length: Int)? {
         for run in style.runs where run.style.contains(.date) {

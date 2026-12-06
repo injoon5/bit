@@ -18,7 +18,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var ownUndo: UndoManager?
     override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
     public weak var completionDelegate: BitTextViewCompletionDelegate?
-    /// Lay out the whole document after load in idle chunks (M0-4). Benchmarks
+    /// Lay out the whole document after load in idle chunks. Benchmarks
     /// turn it off, and so do views that lay out their text themselves.
     public var automaticFullLayout = true
 
@@ -30,12 +30,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
     private var isApplyingExternal = false
-    /// A page link under the pointer (M7-2), or nil when it leaves one: the owner shows a preview.
+    /// A page link under the pointer, or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
     var lastHoveredLink: HoveredLink?
     /// The web link under the pointer: its underline comes up to the full accent and its arrow leans out.
     var hoveredWebLink: NSRange?
-    /// The corner handle over a hovered image, the image pan and its drag (M7-3, M7-4).
+    /// The corner handle over a hovered image, the image pan and its drag.
     var imageHandle: ImageResizeHandle?
     var imagePan: NSPanGestureRecognizer?
     var imageDrag: ImageDrag?
@@ -87,7 +87,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         linkTextAttributes = [.cursor: NSCursor.pointingHand]
     }
 
-    /// PLAN §0.6: no AI in the editor. There is no global switch, so every view does this.
+    /// No AI in the editor. There is no global switch, so every view does this.
     private func configureNoAI() {
         writingToolsBehavior = .none
         inlinePredictionType = .no
@@ -337,7 +337,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         setNeedsOverlayLayout()
     }
 
-    /// A view laid over the space after the title (the properties grid, M4).
+    /// A view laid over the space after the title (the properties grid).
     /// Set `titleAccessoryHeight` to its height to make the room.
     public var titleAccessory: NSView? {
         didSet {
@@ -362,7 +362,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         placeTables()
     }
 
-    // MARK: - Collection views in the text (M4)
+    // MARK: - Collection views in the text
 
     /// The panes over the page's `bit-view` blocks, in block order, and each one's block number.
     private var embedPanes: [MacCollectionPane] = []
@@ -457,7 +457,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         replaceBlock(NSRange(location: r.lowerBound, length: r.count), with: "", actionName: "Remove Collection View")
     }
 
-    // MARK: - Tables (D8)
+    // MARK: - Tables
 
     private(set) var tableViews: [BitTableView] = []
     private var tableViewIDs: [Int?] = []
@@ -558,7 +558,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
         // a merge from elsewhere never moves the view).
         // Not while composing Korean (each jamo moves the selection): the commit
-        // right after runs this check, which keeps typing ~0.5 ms cheaper (M2-8).
+        // right after runs this check, which keeps typing ~0.5 ms cheaper.
         if !isRecentMouse([.leftMouseDown, .leftMouseUp, .leftMouseDragged]), !isApplyingExternal, !isLoading, !hasMarkedText(), selectedRange() != old {
             let sel = selectedRange()
             let caret = NSRange(location: sel.location + (sel.location > old.location ? sel.length : 0), length: 0)
@@ -604,7 +604,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         super.doCommand(by: selector)
     }
 
-    // MARK: - Commands (PLAN §16.2)
+    // MARK: - Commands
 
     override public func insertNewline(_ sender: Any?) {
         if !runCommand(EditCommands.newline) { super.insertNewline(sender) }
@@ -645,7 +645,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
     }
 
-    // MARK: - Attachments (M3)
+    // MARK: - Attachments
 
     /// Images and PDFs from a pasteboard (paste or drop): stored as blobs, one
     /// line each. False when there are none (then it's text).
@@ -684,9 +684,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return super.performDragOperation(sender)
     }
 
-    /// Markdown files dropped or pasted from Finder (M6-7): each becomes a page
+    /// Markdown files dropped or pasted from Finder: each becomes a page
     /// (its front matter its properties) and a link to it goes in where they
-    /// landed, as one undoable edit. Other text files: their text (M5-26).
+    /// landed, as one undoable edit. Other text files: their text.
     private func importMarkdownFiles(from pb: NSPasteboard, at index: Int) -> Bool {
         guard let importer = callbacks.importMarkdownFiles else { return false }
         let urls = ((pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? [])
@@ -772,7 +772,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return hit
     }
 
-    // MARK: - Cursors (PLAN §20.6)
+    // MARK: - Cursors
 
     /// The cursor of whatever is laid over the text at this event, if it isn't
     /// the text: subviews (panes, tables, the properties grid) and siblings
@@ -878,7 +878,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     /// No spelling marks on what markdown hides or never shows as prose
-    /// (`EditorEngine.isProse`). Plus bit's own Korean checks (M3-1): 몇일 →
+    /// (`EditorEngine.isProse`). Plus bit's own Korean checks: 몇일 →
     /// 며칠, 할수있다 → 할 수 있다. They are added to the system's results for
     /// the same changed range, so they cost nothing while typing and look
     /// exactly like system spelling.
@@ -934,7 +934,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// Right-click on one of bit's Korean marks: its fixes first, then Ignore
     /// and Learn (the system's own items act on the system's idea of the word).
     override public func menu(for event: NSEvent) -> NSMenu? {
-        // An image's own menu (M7-3): Quick Look, Caption, Size.
+        // An image's own menu: Quick Look, Caption, Size.
         if let images = imageMenu(at: convert(event.locationInWindow, from: nil)) { return images }
         let menu = super.menu(for: event)
         if let menu {

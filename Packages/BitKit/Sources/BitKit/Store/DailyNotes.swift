@@ -1,6 +1,6 @@
 import Foundation
 
-/// Daily notes (PLAN §2, D17): one page per day, titled in the system
+/// Daily notes: one page per day, titled in the system
 /// language, created from the editable template. Also the app's words for
 /// days (titles, labels, due dates, journal gaps).
 public enum DailyNotes {
@@ -48,7 +48,7 @@ public enum DailyNotes {
 
     // MARK: - Words
 
-    /// Settings ▸ Journal ▸ Daily Note Titles (PLAN §8): `en`, `ko`, or unset
+    /// Settings ▸ Journal ▸ Daily Note Titles: `en`, `ko`, or unset
     /// for the system language. A per-device preference; it names new daily
     /// notes only (a title is text once it's written).
     public static let titleLanguageKey = "BitDailyTitleLanguage"
@@ -62,7 +62,7 @@ public enum DailyNotes {
         }
     }
 
-    /// "Saturday, November 29" / "11월 29일 토요일" (Q-H: system language).
+    /// "Saturday, November 29" / "11월 29일 토요일" (the system language).
     public static func title(for iso: String, locale: Locale = .current, calendar: Calendar = .current) -> String {
         format(iso, locale, calendar) { $0.weekday(.wide).month(.wide).day() }
     }
@@ -92,7 +92,7 @@ public enum DailyNotes {
         return format(iso, locale, .current) { $0.month(.abbreviated).day().year() }
     }
 
-    /// The journal's marker for days skipped between two shown days (M5-8):
+    /// The journal's marker for days skipped between two shown days:
     /// "3 days", or the one day's label.
     public static func gapLabel(_ skipped: [String], today: String = DailyNotes.today(), locale: Locale = .current) -> String {
         skipped.count == 1 ? dayLabel(for: skipped[0], today: today, locale: locale) : "\(skipped.count) days"

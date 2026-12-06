@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// The booktabs look every table draws (D8, the print style): pipe tables
+/// The booktabs look every table draws (the print style): pipe tables
 /// and collection tables on both platforms. A firm rule above the header and
 /// under the last row, a lighter one under the header, hairlines between
 /// rows; a sort chevron in the sorted column's header.
@@ -51,7 +51,7 @@ public enum TableLook {
     }
 }
 
-/// How a table cell's markdown looks inside the table views (D8): inline
+/// How a table cell's markdown looks inside the table views: inline
 /// styles render (bold, italic, code, links, dates) and the markers hide,
 /// like in the text. Editing a cell shows its raw markdown.
 enum TableCellText {

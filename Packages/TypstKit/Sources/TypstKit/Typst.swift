@@ -17,7 +17,7 @@ public enum Typst {
         try compileSync(source, fonts: fonts, root: root)
     }
 
-    /// The first page as SVG (M4: math on share pages).
+    /// The first page as SVG (math on share pages).
     public static func svgSync(_ source: String, fonts: [URL]) throws -> String {
         String(decoding: try compileSync(source, fonts: fonts, root: nil, svg: true), as: UTF8.self)
     }

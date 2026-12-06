@@ -1,6 +1,6 @@
 import Foundation
 
-/// Which body versions a page body was made from (M9-c): a version vector.
+/// Which body versions a page body was made from: a version vector.
 ///
 /// A body version is named by its clock (an HLC; its node is the device that
 /// wrote it). A body's **lineage** maps each node to the newest version of

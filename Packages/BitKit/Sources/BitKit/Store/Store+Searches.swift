@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// A saved search (M6-8): a page of kind `search`, its title the name.
+/// A saved search: a page of kind `search`, its title the name.
 public struct SavedSearch: Sendable, Hashable, Identifiable {
     public var summary: PageSummary
     public var query: String
@@ -9,7 +9,7 @@ public struct SavedSearch: Sendable, Hashable, Identifiable {
     public var name: String { summary.displayTitle }
 }
 
-/// Saved searches (M6-8) and tags (M6-6).
+/// Saved searches and tags.
 extension Store {
 
     // MARK: - Saved searches
@@ -60,7 +60,7 @@ extension Store {
     }
 
     /// Ids of live pages of these kinds (sync holds a saved search's ops
-    /// until the server takes them, M6).
+    /// until the server takes them).
     nonisolated func pageIds(ofKinds kinds: [String]) -> Set<String> {
         guard !kinds.isEmpty else { return [] }
         return Set((try? pool.read { db in
@@ -83,7 +83,7 @@ extension Store {
         }) ?? []
     }
 
-    /// The tags a Tags property suggests (M6-6): every known tag, then what
+    /// The tags a Tags property suggests: every known tag, then what
     /// it has already, without repeats (any case).
     public nonisolated func tagSuggestions(adding existing: [String] = []) -> [String] {
         var seen = Set<String>()

@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// The local socket's protocol (M8-1): newline-delimited JSON-RPC 2.0, one
+/// The local socket's protocol: newline-delimited JSON-RPC 2.0, one
 /// request per line, one tool call per request. A client names itself first
 /// (`{"method": "hello", "params": {"agent": "claude-code"}}`); then each
 /// tool is a method (`{"method": "read_page", "params": {"title": "Plan"}}`).
@@ -63,7 +63,7 @@ public enum AgentRPC {
 
 // MARK: - MCP (stdio)
 
-/// MCP for agent hosts (`bit mcp`, M8-1): initialize, tools/list (the
+/// MCP for agent hosts (`bit mcp`): initialize, tools/list (the
 /// contract's tools with JSON schemas), tools/call. The tools run wherever
 /// `call` sends them (the app's socket, or the database read-only).
 public enum AgentMCP {

@@ -3,7 +3,7 @@ import QuartzCore
 import BitKit
 
 /// bit's Korean spelling marks where the platform has no way to add results
-/// to its own checker (iPhone, M3-1). Results are cached by line text: the
+/// to its own checker (iPhone). Results are cached by line text: the
 /// styler underlines a line only when its exact text was checked, so a line
 /// being typed shows no stale marks, and the idle pass fills the cache for
 /// the lines that changed.

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Share links on the device side (M4, D12): makes the server match each
+/// Share links on the device side: makes the server match each
 /// page's synced `share` field.
 ///
 /// - **Snapshot:** uploaded once per link (again only through `publish`).
@@ -14,7 +14,7 @@ import Foundation
 /// What this device last uploaded is kept in `meta` (`share.uploaded.<id>` =
 /// `slug|updatedAt|mode`). Rendering is the app's (`HTMLRenderer` + math SVG).
 public actor ShareSync {
-    /// `server`: the server's features (`icons`: it serves the brand icons, M7-7).
+    /// `server`: the server's features (`icons`: it serves the brand icons).
     public typealias Renderer = @Sendable (_ page: Page, _ slug: String, _ server: Set<String>) -> (html: String, blobs: [String])
 
     let store: Store

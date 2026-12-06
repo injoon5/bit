@@ -1,10 +1,10 @@
 import Foundation
 import GRDB
 
-// Tasks (5-3, M5-2): task lines anywhere, and collection rows with a date,
+// Tasks: task lines anywhere, and collection rows with a date,
 // in the Tasks view, the "Due today" footer and the Today ring.
 
-/// Open tasks and dated collection rows, grouped (5-3).
+/// Open tasks and dated collection rows, grouped.
 public struct TaskGroups: Sendable, Equatable {
     public enum Group: String, Sendable, CaseIterable {
         case overdue, today, upcoming, noDate
@@ -64,7 +64,7 @@ extension Store {
 
     // MARK: - Tasks view
 
-    /// Every open task and dated row (5-3): unchecked task lines anywhere,
+    /// Every open task and dated row: unchecked task lines anywhere,
     /// and rows of collections with a date column that aren't done.
     static func openTasks(today: String, db: Database) throws -> TaskGroups {
         let rows = try Row.fetchAll(db, sql: """
@@ -122,7 +122,7 @@ extension Store {
         (try? pool.read { db in try Self.agenda(iso, today: today, db: db) }) ?? []
     }
 
-    /// The agenda (M4 additions): task lines due that day or written in that
+    /// The agenda: task lines due that day or written in that
     /// day's note; on today, unchecked tasks from earlier days too (overdue);
     /// and collection rows whose date property falls on that day (or, on
     /// today, earlier and not done). Rows come as `TaskItem`s with `line == -1`.
@@ -141,7 +141,7 @@ extension Store {
             TaskItem(page: try PageSummary(row: row), line: row["line"], text: row["text"], due: row["due"], checked: row["checked"],
                      repeats: row["repeats"])
         }
-        // Collection rows with a date (2-10, your call).
+        // Collection rows with a date (your call).
         for (item, mayBeLate) in try datedRows(db) {
             guard let d = item.due, d == iso || (isToday && mayBeLate && d < iso && !item.checked) else { continue }
             items.append(item)
@@ -153,7 +153,7 @@ extension Store {
 
     /// Collection rows with a date (the first date column that has a value),
     /// and whether they may be late: only where their collection can mark a
-    /// row done. A log's rows (no checkbox, no Done option) never go overdue (M5-2).
+    /// row done. A log's rows (no checkbox, no Done option) never go overdue.
     static func datedRows(_ db: Database) throws -> [(TaskItem, mayBeLate: Bool)] {
         var out: [(TaskItem, Bool)] = []
         let collections = try Page.fetchAll(db, sql: "SELECT * FROM page WHERE kind = 'collection' AND trashedAt IS NULL AND schema IS NOT NULL")
@@ -202,7 +202,7 @@ extension Store {
     /// A row is done if a checkbox of it is checked, or a select says Done.
     static func isDone(_ row: Page, schema: [PropDef]) -> Bool { isDone(row.props, schema: schema) }
 
-    /// The same, for a row's values (a view's Overdue filter, M6-3).
+    /// The same, for a row's values (a view's Overdue filter).
     static func isDone(_ props: [String: PropValue], schema: [PropDef]) -> Bool {
         for def in schema {
             guard let v = props[def.key]?.coerced(to: def.type) else { continue }

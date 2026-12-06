@@ -2,7 +2,7 @@
 import AppKit
 import BitKit
 
-/// A collection's calendar view on the Mac (2-3, M5-7), drawn like
+/// A collection's calendar view on the Mac, drawn like
 /// Calendar.app's month view: one view draws the whole grid (not a view per
 /// day), so a month with 500 rows draws as fast as an empty one.
 ///

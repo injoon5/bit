@@ -24,7 +24,7 @@ typedef struct {
 /// the source may read files from (images), never outside it.
 BitTypstResult bit_typst_compile(const char *source, const char *_Nullable const *_Nullable font_paths, size_t font_count, const char *_Nullable root);
 
-/// Like `bit_typst_compile`, but the bytes are the first page as SVG (M4: math on share pages).
+/// Like `bit_typst_compile`, but the bytes are the first page as SVG (math on share pages).
 BitTypstResult bit_typst_compile_svg(const char *source, const char *_Nullable const *_Nullable font_paths, size_t font_count, const char *_Nullable root);
 
 void bit_typst_free(BitTypstResult result);

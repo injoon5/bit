@@ -1,6 +1,6 @@
 import Foundation
 
-/// A GFM pipe table plus bit's `{: }` attribute line (PLAN §3, D8).
+/// A GFM pipe table plus bit's `{: }` attribute line.
 ///
 /// The text stays the source of truth: the editors show a native table over
 /// it and write every change back as plain markdown. `markdown()` never pads
@@ -10,7 +10,7 @@ public struct PipeTable: Sendable, Equatable {
 
     public enum Align: String, Sendable, Equatable { case none = "", left = "l", center = "c", right = "r" }
 
-    /// How a column sorts (Q30: typed columns). `auto` looks at the values.
+    /// How a column sorts (typed columns). `auto` looks at the values.
     public enum ColumnType: String, Sendable, Equatable { case auto = "", text = "t", number = "n", date = "d" }
 
     public struct Sort: Sendable, Equatable {

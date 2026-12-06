@@ -1,7 +1,7 @@
 import Foundation
 
-/// Revert To's diff (M7-6, the owner's GitHub-style look in M8): a unified
-/// diff by line (lines are paragraphs, M0-1) from the merge's own line LCS
+/// Revert To's diff (a GitHub-style look): a unified
+/// diff by line (lines are paragraphs) from the merge's own line LCS
 /// (`ParagraphDiff.runs`). Changes come in hunks with `context` unchanged
 /// lines around them; what lies between (or before the first, after the
 /// last) is a gap that can be opened. A removed and an added line that are

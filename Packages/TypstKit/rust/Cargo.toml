@@ -11,9 +11,9 @@ crate-type = ["staticlib"]
 typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
-# Math on share pages (M4): one page of a formula as SVG.
+# Math on share pages: one page of a formula as SVG.
 typst-svg = "0.15.1"
-# No typst-assets fonts in the binary (M3): the apps ship the few fonts the
+# No typst-assets fonts in the binary: the apps ship the few fonts the
 # print templates use as resource files (New Computer Modern + Math, DejaVu
 # Sans Mono, Pretendard, Noto Serif KR, Nanum Myeongjo) and pass their paths.
 

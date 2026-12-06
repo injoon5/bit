@@ -609,7 +609,7 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         }
     }
 
-    // MARK: - Math (M3)
+    // MARK: - Math
 
     /// Inline formulas over their reserved width, and a display formula
     /// centered in its block's reserved height. The images are masks, filled
@@ -645,7 +645,7 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         }
     }
 
-    // MARK: - Attachments (M3)
+    // MARK: - Attachments
 
     private func drawAttachments(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
         guard text.length > 0 else { return }

@@ -46,7 +46,7 @@ struct RenderPage {
         /// `$$` … `$$` (lines joined by spaces) or `$$x$$`.
         case math(latex: String, closed: Bool)
         /// Consecutive attachment lines: one image, or a gallery; each image's
-        /// width (points of the column, M7-3) and the caption line under them.
+        /// width (points of the column) and the caption line under them.
         case attachments([Figure], caption: Int?)
         case table(PipeTable)
         /// Pipes that don't make a table (no delimiter row).

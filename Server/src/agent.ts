@@ -1,10 +1,10 @@
 /**
- * The agent API's tools on the Worker (M8-4): the same names, arguments and
- * results as the local CLI and MCP (research/m8/plan.md). Reads come from
+ * The agent API's tools on the Worker: the same names, arguments and
+ * results as the local CLI and MCP. Reads come from
  * the Vault's snapshot (`entities`); writes are ops the Vault sequences and
  * broadcasts as the agent's own device (`agent-<name>`), whole-field values
- * as the apps send them, so a device merges them like any remote edit (M2).
- * A body change is preceded by a `revision` op (reason `agent`, M8-5), one
+ * as the apps send them, so a device merges them like any remote edit.
+ * A body change is preceded by a `revision` op (reason `agent`), one
  * per burst (asks-3, `AGENT_BURST_MS`).
  */
 
@@ -427,7 +427,7 @@ export function plain(v: PropValue): unknown {
   }
 }
 
-/** Where a re-import finds the file a page came from (M8-6): a property m8-a's import also writes. */
+/** Where a re-import finds the file a page came from: a property m8-a's import also writes. */
 export const SOURCE_PROP = "_source";
 
 /** Properties the grids, export and the registry leave out (`Page.isHidden`). */
@@ -445,7 +445,7 @@ export function createFields(f: {
     parentId: f.parentId, sortKey: f.sortKey, kind: f.kind, body: f.body, icon: f.icon ?? null, iconColor: f.iconColor ?? null,
     font: f.font ?? null, width: f.width ?? null, printTemplate: null, pinned: false, createdAt: f.createdAt, trashedAt: null,
     dailyDate: f.dailyDate ?? null, schema: f.schema ?? null, views: f.views ?? null, share: null, propOrder: f.propOrder ?? null, query: null,
-    // M9-c: a new page's body was made from nothing.
+    // A new page's body was made from nothing.
     bodyVV: {},
   };
   for (const [k, v] of f.props ?? []) out["props." + k] = { type: v.type, value: v.value };
@@ -477,7 +477,7 @@ export class Writer {
     this.v.ctx.pages.set(id, p);
   }
 
-  /** M8-5: the body before an agent changes it, kept on every device (Revert To). */
+  /** The body before an agent changes it, kept on every device (Revert To). */
   revision(pageId: string, body: string, reason = "agent") {
     if (!body) return;
     // The body before an agent's edit is named by its text (as on devices): kept once however many keep it.
@@ -508,7 +508,7 @@ export class Writer {
       this.revision(p.id, old);
       this.revised.add(p.id);
     }
-    // The body it was made from and that body's lineage (M9-c), so devices merge from what both had.
+    // The body it was made from and that body's lineage, so devices merge from what both had.
     const fields: Record<string, unknown> = { body: next, bodyVV: bodyLineage(p) };
     if (p.clocks.body) fields.bodyBase = p.clocks.body;
     this.page(p.id, fields);
@@ -517,7 +517,7 @@ export class Writer {
 }
 
 /**
- * The full lineage of a page's current body (M9-c, `BodyLineage` in BitKit): the lineage stored
+ * The full lineage of a page's current body (`BodyLineage` in BitKit): the lineage stored
  * with it (when it came with that body), plus the body itself.
  */
 export function bodyLineage(p: PageRec): Record<string, string> {
@@ -680,7 +680,7 @@ function listTree(v: Vault, args: Record<string, unknown>) {
     v.children(pid).map((p) => {
       const node: Record<string, unknown> = { id: p.id, title: v.shownTitle(p), kind: v.kind(p) };
       if (v.kind(p) === "collection") {
-        // Rows stay out of the tree (M4-22): a count instead.
+        // Rows stay out of the tree: a count instead.
         node.rows = v.children(p.id).length;
       } else if (d < depth) {
         const kids = level(p.id, d + 1);
@@ -981,7 +981,7 @@ function updatePage(v: Vault, args: Record<string, unknown>) {
       const changed = exact !== null ? exact !== p.clocks.body : now > base || ambiguous;
       if (changed) {
         // Edited since the agent read it: merge per paragraph from the version it read (the op log
-        // keeps it until compaction), yours winning a conflict (M1-8, M8-2); the agent's losing text is kept.
+        // keeps it until compaction), yours winning a conflict; the agent's losing text is kept.
         const baseBody = exact !== null ? v.ctx.bodyOf(p.id, exact) : ambiguous ? null : v.ctx.bodyAt(p.id, base);
         if (baseBody === null) throw stale();
         const m = merge(baseBody, current, next, "local");
@@ -1091,7 +1091,7 @@ function setProperty(v: Vault, args: Record<string, unknown>) {
     const pv = typed(value, type, resolve);
     fields["props." + key] = { type: pv.type, value: pv.value };
     if (!schema && !raw.has(key) && (Array.isArray(p.f.propOrder) || v.props(p).length > 0)) {
-      // A loose page's grid order (3-2): a new property goes last.
+      // A loose page's grid order: a new property goes last.
       fields.propOrder = [...v.props(p).map(([k]) => k), key];
     }
   }

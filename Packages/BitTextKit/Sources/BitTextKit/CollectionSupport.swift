@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// What both platforms' collection views share (M4, D9): the store they
+/// What both platforms' collection views share: the store they
 /// write through, which view each collection shows, the sort, filter and
 /// property menus as data (mapped to `NSMenu` / `UIMenu`, stock both ways),
 /// and the rules for editing a value.
@@ -14,7 +14,7 @@ public enum CollectionSupport {
 
     /// Set by the app at launch.
     nonisolated(unsafe) public static var store: Store?
-    /// The week's first day for calendar views (Settings ▸ Journal, M4-26;
+    /// The week's first day for calendar views (Settings ▸ Journal;
     /// `Calendar.firstWeekday`: 2 = Monday). Set by the app at launch.
     nonisolated(unsafe) public static var firstWeekday: @MainActor () -> Int = { 2 }
 
@@ -44,13 +44,13 @@ public enum CollectionSupport {
         setCurrentViewId(view.id, for: ctx.pageId)
     }
 
-    /// A view tab (M6-1): that view becomes the one this device shows.
+    /// A view tab: that view becomes the one this device shows.
     public static func switchView(toId id: String, in ctx: CollectionContext) {
         guard ctx.views.contains(where: { $0.id == id }) else { return }
         setCurrentViewId(id, for: ctx.pageId)
     }
 
-    // MARK: - Named views (M6-1)
+    // MARK: - Named views
 
     public static func saveViews(_ views: [CollectionView], in ctx: CollectionContext) {
         let id = ctx.pageId
@@ -105,7 +105,7 @@ public enum CollectionSupport {
         CollectionView.Kind.allCases.map { kind in MenuItem(kind.title, symbol: kind.symbol) { newView(kind, in: ctx) } }
     }
 
-    // MARK: - Rows a view shows (M6-2, M6-3)
+    // MARK: - Rows a view shows
 
     /// The view's rows, filtered (relative dates against the snapshot's day
     /// and Settings ▸ Journal's week start) and sorted.
@@ -142,7 +142,7 @@ public enum CollectionSupport {
         UserDefaults.standard.set(set.isEmpty ? nil : Array(set).sorted(), forKey: "BitCollectionFolds.\(collection).\(view.id)")
     }
 
-    // MARK: - Row templates (M6-4)
+    // MARK: - Row templates
 
     /// Edit Row Template… (makes it on first use and opens it), Remove Row Template.
     public static func templateMenu(_ ctx: CollectionContext, hasTemplate: Bool, open: @escaping @MainActor @Sendable (String) -> Void) -> [MenuItem] {
@@ -159,17 +159,17 @@ public enum CollectionSupport {
         return items
     }
 
-    // MARK: - Tags and page links (M6-5, M6-6)
+    // MARK: - Tags and page links
 
     /// A select's or multi-select's choices: its options and values; a Tags
-    /// property's also every tag the vault knows (M6-6).
+    /// property's also every tag the vault knows.
     public static func choices(_ def: PropDef, value: PropValue?) -> [String] {
         let own = def.choices(value)
         guard PageTags.isTagsProperty(def.name), let store else { return own }
         return store.tagSuggestions(adding: own)
     }
 
-    /// A page id's current title (page-link values show it, M6-5).
+    /// A page id's current title (page-link values show it).
     public static func title(of id: String) -> String? { store?.summary(id)?.title }
 
     /// Opens a page from a value (a page link's token). Set by the app.
@@ -440,7 +440,7 @@ public enum CollectionSupport {
         return items
     }
 
-    /// A loose page's property label (Q-E): Rename…, Type, the platform's
+    /// A loose page's property label: Rename…, Type, the platform's
     /// reorder items, Remove Property.
     public static func loosePropertyMenu(pageId id: String, def: PropDef, value: PropValue?, reorder: [MenuItem], ask: @escaping Ask) -> [MenuItem] {
         [

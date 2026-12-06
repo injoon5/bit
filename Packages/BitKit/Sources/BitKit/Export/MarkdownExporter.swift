@@ -1,6 +1,6 @@
 import Foundation
 
-/// `.md` + front matter export (PLAN §0.5, §16.7). One file per page, one
+/// `.md` + front matter export. One file per page, one
 /// folder per page with children (`Essays.md` + `Essays/`), daily notes in
 /// `Journal/`. Page links become relative markdown links, so the folder reads
 /// well in any editor; ids stay in the front matter.
@@ -103,7 +103,7 @@ public enum MarkdownExporter {
         if p.pinned { lines.append("pinned: true") }
         if let f = p.font { lines.append("font: \(f)") }
         if let w = p.width { lines.append("width: \(w)") }
-        // Properties (M4): by name, in the collection's column order.
+        // Properties: by name, in the collection's column order.
         for (def, value) in p.propertyRows(schema: schema) {
             guard let value, !value.isEmpty || value.type == .checkbox else { continue }
             lines.append("\(yamlKey(def.name)): \(yamlValue(value, titles: titles))")
@@ -120,7 +120,7 @@ public enum MarkdownExporter {
 
     static func yamlValue(_ v: PropValue, titles: (String) -> String? = { _ in nil }) -> String {
         switch v.type {
-        // A page link (M6-5): `"[[Title]]"` per page, by its current title; import reads it back.
+        // A page link: `"[[Title]]"` per page, by its current title; import reads it back.
         case .page: return "[" + v.pageRefs.map { quotedString("[[" + (titles($0.id) ?? $0.title) + "]]") }.joined(separator: ", ") + "]"
         case .number: return v.number.map(PropValue.format) ?? "null"
         case .checkbox: return v.bool ? "true" : "false"
@@ -152,7 +152,7 @@ public enum MarkdownExporter {
                 let isEmbed = run.style.contains(.embed)
                 out += String(decoding: units[cursor..<spanStart], as: UTF16.self)
                 if let file = paths[target.id] {
-                    // A heading link (M7-1): `[Title › Heading](Title.md#heading)`, the anchor other viewers use.
+                    // A heading link: `[Title › Heading](Title.md#heading)`, the anchor other viewers use.
                     let anchor = target.heading.map { "#" + PageHeadings.slug($0) } ?? ""
                     out += (isEmbed ? "!" : "") + "[\(title)](\(relative(file, from: path))\(anchor))"
                 } else {
@@ -177,7 +177,7 @@ public enum MarkdownExporter {
     }
 }
 
-/// A collection as CSV (M4, 13-2): Name, then the columns in schema order,
+/// A collection as CSV: Name, then the columns in schema order,
 /// rows in the view's sort and filter. RFC 4180 quoting; multi-select values
 /// joined with "; "; checkboxes as TRUE/FALSE; a UTF-8 BOM so spreadsheets
 /// read Korean correctly.

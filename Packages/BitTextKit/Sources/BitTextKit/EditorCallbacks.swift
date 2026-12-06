@@ -5,7 +5,7 @@ import AppKit
 #endif
 
 /// Keys the completion UI takes while it is open (the text view keeps focus,
-/// so IME keeps working; PLAN §8).
+/// so IME keeps working).
 public enum CompletionCommand: Sendable {
     case up, down, accept, cancel
 }
@@ -25,7 +25,7 @@ public struct BitTextViewCallbacks {
     public var textChanged: (() -> Void)?
     /// A page link was clicked or tapped (the page id, without `p:`).
     public var openPage: ((String) -> Void)?
-    /// A heading link was clicked or tapped (M7-1): the page id and the heading's
+    /// A heading link was clicked or tapped: the page id and the heading's
     /// text as the link names it. Without it, heading links open through `openPage`.
     public var openHeading: ((_ pageId: String, _ heading: String) -> Void)?
     /// Copy Link on a page link: the markdown link to write for that page (and heading).
@@ -33,13 +33,13 @@ public struct BitTextViewCallbacks {
     public var pageLink: ((_ pageId: String, _ heading: String?) -> String?)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
-    /// An inline `#tag` was clicked or tapped (the tag, without `#`): its search (M6-6).
+    /// An inline `#tag` was clicked or tapped (the tag, without `#`): its search.
     public var openTag: ((String) -> Void)?
     /// An attachment (image, PDF) was clicked or tapped: its source (`blob:<sha>`).
     public var openAttachment: ((String) -> Void)?
     /// Pasted or dropped file data: store it and return the markdown line (`![name](blob:<sha>)`).
     public var storeAttachment: ((_ data: Data, _ mime: String, _ name: String?) async -> String?)?
-    /// Markdown files dropped or pasted (M6-7): make them pages and return a
+    /// Markdown files dropped or pasted: make them pages and return a
     /// link to each (`[[Title|p:id]]`), which goes in where they landed.
     public var importMarkdownFiles: ((_ files: [URL]) async -> [String])?
     /// iPhone: a table was tapped. Show an editor; call `save` with the result.

@@ -2,15 +2,15 @@
 import AppKit
 import BitKit
 
-/// A page's properties (Q-E: a labeled two-column grid under the title,
+/// A page's properties (a labeled two-column grid under the title,
 /// hidden when the page has none). The label is a quiet button whose menu
 /// renames, retypes or removes the property; the value is the stock control
 /// for its type, the same cells as the collection table. A row of a
 /// collection shows the collection's columns; a loose page its own.
 ///
-/// M5: a loose page's rows reorder by dragging a label (an insertion line
+/// A loose page's rows reorder by dragging a label (an insertion line
 /// shows where it lands; the order syncs as `propOrder`, 3-2). Add Property
-/// completes names from the vault's registry (3-1), and a known name brings
+/// completes names from the vault's registry, and a known name brings
 /// its type and options; a loose page's select offers the options that name
 /// has anywhere in the vault.
 public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDelegate {
@@ -122,7 +122,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
     public override func mouseEntered(with event: NSEvent) { add.animator().alphaValue = 1 }
     public override func mouseExited(with event: NSEvent) { add.animator().alphaValue = 0 }
 
-    // MARK: - Reordering (3-2)
+    // MARK: - Reordering
 
     /// Row `index` lifted for a drag: its image as a ghost card over the grid,
     /// the row dimmed under it, and the insertion line ready.

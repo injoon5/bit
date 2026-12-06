@@ -6,7 +6,7 @@ import UIKit
 #endif
 
 extension IconColor {
-    /// A page icon's color (Q-P): the system color of that name.
+    /// A page icon's color: the system color of that name.
     public nonisolated var platformColor: PlatformColor {
         switch self {
         case .red: .systemRed

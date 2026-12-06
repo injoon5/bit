@@ -1,6 +1,6 @@
 import Foundation
 
-/// The protocol with one nearby device over one connection (M9-3), apart from
+/// The protocol with one nearby device over one connection, apart from
 /// any transport: `PeerSync` feeds it frames from the network, tests feed it
 /// frames from memory.
 ///
@@ -37,11 +37,11 @@ public actor PeerSession {
         peerLastSeq = peer.lastSeq ?? 0
     }
 
-    /// An `open` signal from the device (M9-4): the page id and the caret's line.
+    /// An `open` signal from the device: the page id and the caret's line.
     public func setOnOpen(_ handler: @escaping @Sendable (String, Int?) -> Void) { onOpen = handler }
     public func setLog(_ handler: @escaping @Sendable (String) -> Void) { log = handler }
     /// The device has applied more of the server's log than this one: it reaches the server, so
-    /// this one should try now rather than wait out its backoff (M9-c).
+    /// this one should try now rather than wait out its backoff.
     public func setOnServerAhead(_ handler: @escaping @Sendable () -> Void) { onServerAhead = handler }
 
     /// Begins: everything after the device's watermark goes out.
@@ -130,7 +130,7 @@ public actor PeerSession {
         }
     }
 
-    /// Presence (M9-4): asks the device to open a page.
+    /// Presence: asks the device to open a page.
     @discardableResult
     public func sendOpen(page: String, line: Int?) async -> Bool {
         guard !closed else { return false }

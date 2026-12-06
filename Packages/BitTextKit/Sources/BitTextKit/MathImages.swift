@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 import BitKit
 
-/// Formula images for the editor (M3): rendered by the app with the embedded
+/// Formula images for the editor: rendered by the app with the embedded
 /// Typst (the same renderer and math font as print), cached per formula and
 /// size, and drawn as masks in the text colour so they follow dark mode.
 ///

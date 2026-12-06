@@ -1,5 +1,5 @@
 /**
- * The remote MCP endpoint (M8-4): `POST /mcp`, Streamable HTTP without
+ * The remote MCP endpoint: `POST /mcp`, Streamable HTTP without
  * sessions or server-sent events (every request is answered with JSON), so
  * any MCP host that speaks HTTP can use bit's tools with a bearer agent
  * token. Methods: initialize, ping, tools/list, tools/call; notifications

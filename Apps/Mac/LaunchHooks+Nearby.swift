@@ -1,14 +1,14 @@
 import AppKit
 import BitKit
 
-/// M9 checks on a scratch store signed in to `wrangler dev` (no clicks, no system events).
+/// Nearby and Handoff checks on a scratch store signed in to `wrangler dev` (no clicks, no system events).
 extension LaunchHooks {
     /// `-BitShow nearby`: once a device is connected (up to 30 s), logs the sidebar menu and
     /// the File menu's Open on <Device> items for the open page, then sends that device an
     /// `open` for the page at line 2 (`BITCHECK nearby: …`). The other instance logs what it
     /// opened (`-BitSyncLog`).
     /// `-BitShow handoff`: logs the window's Handoff activity (type and what it carries).
-    static func showM9(_ what: String, in wc: MainWindowController) -> Bool {
+    static func showNearby(_ what: String, in wc: MainWindowController) -> Bool {
         switch what {
         case "nearby":
             Task { @MainActor in

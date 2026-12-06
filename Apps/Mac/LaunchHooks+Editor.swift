@@ -2,12 +2,12 @@ import AppKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// M7's screens for `-BitShow` (with `-BitSeedM7 YES -BitPage "Kyoto in November"`):
+/// Editor screens for `-BitShow` (with `-BitFixture YES -BitPage "Kyoto in November"`):
 /// `split`, `headinglink`, `linkpreview`, `imageresize`, `imagedrag`, `imagemenu`, `revisiondiff`.
 extension LaunchHooks {
-    /// True when `what` was one of M7's.
-    static func showM7(_ what: String, in wc: MainWindowController) -> Bool {
-        let packing = App.store.summaries().first { $0.title == Store.M7Titles.packing }?.id
+    /// True when `what` was one of these.
+    static func showEditor(_ what: String, in wc: MainWindowController) -> Bool {
+        let packing = App.store.summaries().first { $0.title == Fixture.Titles.packing }?.id
         let tv = wc.editor.textView
         let lines = tv.markdown.components(separatedBy: "\n")
         func line(_ prefix: String) -> Int? { lines.firstIndex { $0.hasPrefix(prefix) } }

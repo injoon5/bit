@@ -6,7 +6,7 @@ import BitTextKit
 struct CompletionItem: Hashable {
     enum Action: Hashable {
         case page(id: String, title: String)
-        /// A heading of a page (M7-1); `title` nil for a heading of the page being typed in.
+        /// A heading of a page; `title` nil for a heading of the page being typed in.
         case heading(id: String, title: String?, heading: String)
         case create(title: String)
         case date(iso: String)
@@ -55,13 +55,13 @@ enum Completion {
                 createItem(query.trimmingCharacters(in: .whitespaces), pinned: true))
     }
 
-    /// `[[Page#heading` (or `[[#heading` for this page): the page part and the heading part, split at the last `#` (M7-1).
+    /// `[[Page#heading` (or `[[#heading` for this page): the page part and the heading part, split at the last `#`.
     static func headingQuery(_ query: String) -> (page: String, heading: String)? {
         guard let hash = query.lastIndex(of: "#") else { return nil }
         return (String(query[..<hash]).trimmingCharacters(in: .whitespaces), String(query[query.index(after: hash)...]))
     }
 
-    /// The headings of the page a `[[Page#` names, fuzzy (M7-1): the page by its
+    /// The headings of the page a `[[Page#` names, fuzzy: the page by its
     /// exact title (any case), else the best match; `[[#` lists this page's own.
     private static func headingItems(page: String, heading: String, currentId: String?, currentHeadings: [PageHeading]?) -> [CompletionItem] {
         let target: (id: String, title: String?, headings: [PageHeading])
@@ -83,9 +83,9 @@ enum Completion {
         }
     }
 
-    /// Rows for a trigger: recents first, fuzzy, "Create page…" last (D6).
+    /// Rows for a trigger: recents first, fuzzy, "Create page…" last.
     /// `currentHeadings`: the headings of the text being typed in, as it is now (the store may lag a keystroke behind).
-    /// `headings` false (a page-link property's picker): a `#` is part of a title, never `[[Page#heading` (M8-9).
+    /// `headings` false (a page-link property's picker): a `#` is part of a title, never `[[Page#heading`.
     static func items(for trigger: CompletionTrigger, excluding currentId: String?, listsCreate: Bool = true,
                       currentHeadings: [PageHeading]? = nil, headings: Bool = true) -> [CompletionItem] {
         switch trigger {
@@ -124,7 +124,7 @@ enum Completion {
                 } else if let score = FuzzyMatch.score(q, s.displayTitle) {
                     scored.append((s, score * 2 + recency))
                 } else if let (alias, score) = (aliases[s.id] ?? []).compactMap({ a in FuzzyMatch.score(q, a).map { (a, $0) } }).max(by: { $0.1 < $1.1 }) {
-                    // Found by an alias (4-3): the link shows the alias, like Obsidian.
+                    // Found by an alias: the link shows the alias, like Obsidian.
                     viaAlias[s.id] = alias
                     scored.append((s, score * 2 + recency))
                 }
@@ -192,7 +192,7 @@ enum Completion {
     }
 
     /// /collection's choices: every collection in every view kind, as the
-    /// line each one inserts (a ` ```bit-view ``` ` block, M4).
+    /// line each one inserts (a ` ```bit-view ``` ` block).
     struct CollectionChoice {
         let title: String
         let kind: CollectionView.Kind

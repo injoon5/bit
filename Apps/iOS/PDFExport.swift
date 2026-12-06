@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// ⋯ ▸ Print or Export (M3): pick a print template from live previews of
+/// ⋯ ▸ Print or Export: pick a print template from live previews of
 /// this page, then the share sheet (which has Print, Save to Files, AirDrop…).
 /// The choice is remembered on the page (synced).
 enum PDFExport {

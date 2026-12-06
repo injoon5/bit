@@ -2,15 +2,15 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// `-BitShow` checks for M9 (Nearby) on a `-BitSeed` store, without gestures
+/// `-BitShow` checks for Handoff on a `-BitFixture` store, without gestures
 /// (tools/README.md); each logs `BITCHECK <name>:` lines:
-/// - `handoff`: the place activity (M9-5) as the top screen changes (a page,
+/// - `handoff`: the place activity as the top screen changes (a page,
 ///   Tasks, the Library), then a continued activity from "the Mac" for the
 ///   long note at line 120, then for the page already on top at line 40,
 ///   then Journal (`:journal`, the Mac's form) and Tasks (`tasks`, an old
 ///   restoration activity's): which screen is on top and which line is at its top
 @MainActor
-enum M9Show {
+enum HandoffShow {
     static let shows: Set<String> = ["handoff"]
 
     static func run(_ what: String, library: LibraryViewController) async {
@@ -20,7 +20,7 @@ enum M9Show {
         }
     }
 
-    private static func log(_ name: String, _ s: String) { FileHandle.standardError.write(Data("BITCHECK \(name): \(s)\n".utf8)) }
+    private static func log(_ name: String, _ s: String) { LaunchHooks.check(name, s) }
 
     private static func checkHandoff(_ library: LibraryViewController) async {
         func log(_ s: String) { Self.log("handoff", s) }
@@ -32,8 +32,8 @@ enum M9Show {
                 + "handoff \(a?.isEligibleForHandoff ?? false) search \(a?.isEligibleForSearch ?? false) "
                 + "top holds it \(nav.topViewController?.userActivity === a && a != nil)"
         }
-        guard let sample = App.page(matching: SampleDocuments.Titles.sample),
-              let long = App.page(matching: SampleDocuments.Titles.long) else { return log("no sample pages") }
+        guard let sample = App.page(matching: Fixture.Titles.sample),
+              let long = App.page(matching: Fixture.Titles.long) else { return log("no sample pages") }
         library.open(sample.id, animated: false)
         try? await Task.sleep(for: .milliseconds(800))
         log("page: \(describe())")

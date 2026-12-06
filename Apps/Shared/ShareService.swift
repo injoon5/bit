@@ -3,7 +3,7 @@ import BitKit
 import BitTextKit
 import TypstKit
 
-/// Share links (M4, D12). Aa ▸ Share sets the page's synced `share` field
+/// Share links. Aa ▸ Share sets the page's synced `share` field
 /// (`snapshot:<slug>` / `live:<slug>`, nil = Off); this uploads to match it:
 ///
 /// - **Snapshot:** rendered and uploaded once (again only from Update Snapshot).
@@ -14,7 +14,7 @@ import TypstKit
 ///   (the synced field no longer points at it).
 ///
 /// The page is rendered here (`HTMLRenderer`, the editor's parse; math as SVG
-/// from the embedded Typst) and the Worker only stores it (PLAN §5).
+/// from the embedded Typst) and the Worker only stores it.
 @MainActor
 final class ShareService {
     static let shared = ShareService()
@@ -108,16 +108,16 @@ final class ShareService {
             image: { src in BlobRef.sha(of: src).map { "/" + blobPath(slug, sha: $0) } },
             collection: collection,
             footer: "Shared from bit, \(DailyNotes.isoDate(page.updatedAt))")
-        // Links to pages that are shared too go to their share (10-1).
+        // Links to pages that are shared too go to their share.
         options.pageURL = { id in
             App.store.page(id).flatMap { ShareSetting($0.share) }.map { url($0.slug).absoluteString }
         }
         options.url = url(slug).absoluteString
         options.pageId = page.id
-        // The brand icons, where the server serves them (M7-7; an M6 server doesn't).
+        // The brand icons, where the server serves them (an older server doesn't).
         options.icons = server.contains("icons")
         // Link previews: the page's first image (it is copied into the share), else a card
-        // with its title (M7-7), stored as a blob and copied the same way.
+        // with its title, stored as a blob and copied the same way.
         let card = PageText.firstImage(page.body) == nil ? cardBlob(title: PageText.title(fromBody: page.body)) : nil
         options.ogImage = (PageText.firstImage(page.body).flatMap(BlobRef.sha(of:)) ?? card)
             .map { SyncController.serverURL.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }

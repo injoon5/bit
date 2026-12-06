@@ -60,7 +60,7 @@ enum MainMenu {
 
     private static func fileMenu() -> NSMenu {
         let file = NSMenu(title: "File")
-        // Open on <Device> appears after Open in Split View while a device is near (M9-4).
+        // Open on <Device> appears after Open in Split View while a device is near.
         file.delegate = Nearby.FileMenuDelegate.shared
         file.addItem(withTitle: "New Page", action: #selector(MainWindowController.newPage(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Subpage", action: #selector(MainWindowController.newSubpage(_:)), keyEquivalent: "n")
@@ -69,7 +69,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Task", action: #selector(MainWindowController.newTask(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindowAction(_:)), keyEquivalent: "N")
         file.addItem(.separator())
-        // ⌘K is Link to Page (the macOS text convention); quick open is ⌘O (M1-3).
+        // ⌘K is Link to Page (the macOS text convention); quick open is ⌘O.
         file.addItem(withTitle: "Open Quickly…", action: #selector(AppDelegate.openQuickly(_:)), keyEquivalent: "o")
         file.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Open in New Window", action: #selector(MainWindowController.openInNewWindow(_:)), keyEquivalent: "")
@@ -85,7 +85,7 @@ enum MainMenu {
         file.addItem(withTitle: "Duplicate", action: #selector(MainWindowController.duplicatePage(_:)), keyEquivalent: "S")
         file.addItem(withTitle: "Pin", action: #selector(MainWindowController.togglePin(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Icon & Color…", action: #selector(MainWindowController.showIconPicker(_:)), keyEquivalent: "")
-        // Like a document app's File ▸ Revert To: the page's kept versions (M2-9).
+        // Like a document app's File ▸ Revert To: the page's kept versions.
         let revert = file.addItem(withTitle: "Revert To", action: nil, keyEquivalent: "")
         revert.submenu = NSMenu(title: "Revert To")
         revert.submenu?.delegate = RevertMenuDelegate.shared
@@ -227,12 +227,12 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: "")
         view.addItem(.separator())
-        // Retitled Close Split View while the window is split (M7-5).
+        // Retitled Close Split View while the window is split.
         view.addItem(withTitle: "Split View", action: #selector(MainWindowController.toggleSplitView(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Focus Mode", action: #selector(MainWindowController.toggleFocusMode(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Word Count", action: #selector(EditorViewController.toggleWordCount(_:)), keyEquivalent: "")
         view.addItem(.separator())
-        // A collection page's views, grouping and filters (M6-1 … M6-3), filled from the open collection.
+        // A collection page's views, grouping and filters, filled from the open collection.
         for (title, kind) in [("Collection View", CollectionMenuDelegate.Kind.views), ("Group By", .group)] {
             let item = view.addItem(withTitle: title, action: nil, keyEquivalent: "")
             let sub = NSMenu(title: title)
@@ -286,7 +286,7 @@ enum MenuKeys {
 
 /// View: Show Toolbar / Hide Toolbar follows the window (AppKit retitles the
 /// sidebar item itself, but not this one).
-/// View ▸ Collection View and Group By: the open collection's (M6-1, M6-2).
+/// View ▸ Collection View and Group By: the open collection's.
 final class CollectionMenuDelegate: NSObject, NSMenuDelegate {
     enum Kind { case views, group }
     let kind: Kind

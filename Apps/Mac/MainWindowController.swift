@@ -4,20 +4,20 @@ import BitTextKit
 
 /// One main window: stock split view with a `.sidebar` item and the editor.
 /// Each window has its own page, history and focus mode; windows restore with
-/// their page (M1, WWDC26 289). View ▸ Split View (M7-5) puts two panes side
+/// their page (WWDC26 289). View ▸ Split View puts two panes side
 /// by side, each with its own page, history and Aa; the focused one drives
 /// the toolbar, the title and the sidebar's selection.
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation,
                                   NSToolbarItemValidation, NSSharingServicePickerToolbarItemDelegate {
 
     static let pageKey = "page"
-    /// Window restoration with a split (M7-5): the second pane's place and which pane had the focus.
+    /// Window restoration with a split: the second pane's place and which pane had the focus.
     static let splitPageKey = "splitPage"
     static let activePaneKey = "activePane"
 
     let splitViewController = NSSplitViewController()
     let sidebar = SidebarViewController()
-    /// The panes, left to right: one, or two in a split (M7-5).
+    /// The panes, left to right: one, or two in a split.
     private var panes: [ContentPane] = [ContentPane()]
     private var active = 0
     private let paneSplit = PaneSplitController()
@@ -35,11 +35,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         set { panes[active].forward = newValue }
     }
     private var focusMode = false
-    private weak var dayItem: NSToolbarItem?
-    private weak var dateItem: NSToolbarItem?
-    private weak var historyItem: NSToolbarItemGroup?
-    private weak var settingsItem: NSToolbarItem?
-    private weak var shareItem: NSSharingServicePickerToolbarItem?
+    weak var dayItem: NSToolbarItem?
+    weak var dateItem: NSToolbarItem?
+    weak var historyItem: NSToolbarItemGroup?
+    weak var settingsItem: NSToolbarItem?
+    weak var shareItem: NSSharingServicePickerToolbarItem?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -101,7 +101,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
 
-        // ⌥-click a sidebar row: the other pane (M7-5).
+        // ⌥-click a sidebar row: the other pane.
         sidebar.onOpen = { [weak self] place in self?.openFromClick(place) }
         sidebar.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
         sidebar.onTrash = { [weak self] id in self?.trash(id) }
@@ -154,7 +154,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func open(_ id: String) { open(.page(id)) }
 
     /// A link, a row or a list item was clicked: with ⌥ held it opens in the
-    /// other pane (a split opens for it), else here. A heading link (M7-1)
+    /// other pane (a split opens for it), else here. A heading link
     /// then puts the caret at its heading.
     func openFromClick(_ place: Place, heading: String? = nil) {
         if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
@@ -174,7 +174,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    // MARK: - Split view (M7-5)
+    // MARK: - Split view
 
     /// View ▸ Split View / Close Split View.
     @objc func toggleSplitView(_ sender: Any?) {
@@ -294,7 +294,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func showJournal(_ sender: Any?) { open(.journal) }
 
-    /// Go ▸ Go to Date… (M5-8): a stock calendar; the day opens in the journal stream.
+    /// Go ▸ Go to Date…: a stock calendar; the day opens in the journal stream.
     @objc func goToDate(_ sender: Any?) {
         let picker = NSDatePicker()
         picker.datePickerStyle = .clockAndCalendar
@@ -356,7 +356,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateToolbar()
     }
 
-    private func updateToolbar() {
+    func updateToolbar() {
         let page = pageId.flatMap { App.store.summary($0) }
         dayItem?.isHidden = page?.kind != .daily
         dateItem?.isHidden = location != .journal
@@ -369,7 +369,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateHandoff()
     }
 
-    // MARK: - Handoff (M9-5)
+    // MARK: - Handoff
 
     /// The window's place as a Handoff activity (current while the window is key,
     /// as AppKit does for a responder's activity); a template or a saved search isn't offered.
@@ -460,7 +460,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// File ▸ New Task (parity-7, the iPhone Tasks' +): today's note, a task
+    /// File ▸ New Task (the iPhone Tasks' +): today's note, a task
     /// line at its end, ready to type.
     @objc func newTask(_ sender: Any?) {
         // With Tasks showing, the task is typed right there (its New Task row).
@@ -472,7 +472,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// A new collection (M4): a page whose children are its rows.
+    /// A new collection: a page whose children are its rows.
     @objc func newCollection(_ sender: Any?) {
         let parent = targetSummary.flatMap { $0.kind == .note ? $0.id : nil }
         Task { @MainActor in
@@ -498,9 +498,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// File ▸ Revert To ▸ <version>: first a sheet with what reverting would
-    /// change (M7-6). Revert saves the open text first, so it is kept as a
+    /// change. Revert saves the open text first, so it is kept as a
     /// version too, and the restored text arrives through the normal merge
-    /// path (M1-8), undoable in the editor.
+    /// path, undoable in the editor.
     @objc func revertToRevision(_ sender: NSMenuItem) {
         guard let id = (sender.representedObject as? NSNumber)?.int64Value else { return }
         showRevisionDiff(id)
@@ -528,7 +528,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         trash(id)
     }
 
-    /// Move to Trash; Edit ▸ Undo puts it back (parity-2, `PageUndo`, as Finder does).
+    /// Move to Trash; Edit ▸ Undo puts it back (`PageUndo`, as Finder does).
     func trash(_ id: String) {
         guard let summary = App.store.summary(id), summary.kind != .template else { return }
         func isGoing(_ page: String) -> Bool { page == id || App.store.ancestors(of: page).contains { $0.id == id } }
@@ -564,7 +564,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func moveTo(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? MoveTarget else { return }
         let siblings = App.store.summaries().filter { $0.parentId == target.parent && $0.id != target.page }.count
-        // Edit ▸ Undo moves it back (parity-2); a refused move beeps.
+        // Edit ▸ Undo moves it back; a refused move beeps.
         let move = PageUndo.move(target.page, toParent: target.parent, index: siblings, undoManager: window?.undoManager)
         Task { @MainActor in
             guard await move.value else { return }
@@ -611,7 +611,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         picker.show(relativeTo: NSRect(x: content.bounds.maxX - 40, y: top, width: 1, height: 1), of: content, preferredEdge: .minY)
     }
 
-    // MARK: - Saved searches and import (M6-8, M6-7)
+    // MARK: - Saved searches and import
 
     /// File ▸ Edit Query… (a saved search): its query in a sheet.
     @objc func editSearchQuery(_ sender: Any?) {
@@ -634,7 +634,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// File ▸ Import Markdown…: `.md` files become pages with their front
-    /// matter as properties (M6-7); into the open collection as rows, else at the top level.
+    /// matter as properties; into the open collection as rows, else at the top level.
     @objc func importMarkdown(_ sender: Any?) {
         guard let window else { return }
         let panel = NSOpenPanel()
@@ -661,7 +661,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func toggleFocusMode(_ sender: Any?) {
         focusMode.toggle()
-        // Focus mode is per window (PLAN §1): the sidebar and toolbar step back.
+        // Focus mode is per window: the sidebar and toolbar step back.
         if focusMode != sidebarItem.isCollapsed { splitViewController.toggleSidebar(nil) }
         window?.toolbar?.isVisible = !focusMode
         for pane in panes { pane.editor.setFocusMode(focusMode) }
@@ -726,7 +726,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// Restores a split (M7-5): the second pane's place, and the focused pane.
+    /// Restores a split: the second pane's place, and the focused pane.
     func restoreSplit(_ place: Place, active index: Int) {
         openSplit(place, focus: false)
         setActive(min(max(0, index), panes.count - 1))
@@ -741,284 +741,4 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         for pane in panes { pane.content.saveNow() }
     }
 
-    // MARK: - Toolbar
-
-    private static let settingsItemID = NSToolbarItem.Identifier("bit.settings")
-    private static let historyItemID = NSToolbarItem.Identifier("bit.history")
-    private static let dayItemID = NSToolbarItem.Identifier("bit.day")
-    private static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
-    private static let newPageItemID = NSToolbarItem.Identifier("bit.newPage")
-    private static let shareItemID = NSToolbarItem.Identifier("bit.share")
-    private static let searchItemID = NSToolbarItem.Identifier("bit.search")
-
-    /// Navigation leads; then the day's own controls; New Page, Aa and Share trail (Share last, as in Notes and Finder).
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItemID, .flexibleSpace, Self.dayItemID,
-         Self.dateItemID, Self.newPageItemID, Self.settingsItemID, Self.shareItemID]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [Self.searchItemID, .space, .flexibleSpace]
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        switch id {
-        case Self.historyItemID:
-            let group = NSToolbarItemGroup(itemIdentifier: id, images: [
-                NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!,
-                NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!,
-            ], selectionMode: .momentary, labels: ["Back", "Forward"], target: self, action: #selector(history(_:)))
-            group.label = "Back/Forward"
-            group.paletteLabel = "Back/Forward"
-            group.toolTip = "See pages you viewed before"
-            group.subitems.first?.toolTip = "Back (⌘[)"
-            group.subitems.last?.toolTip = "Forward (⌘])"
-            group.controlRepresentation = .expanded
-            // Like Finder: navigation sits at the leading edge, before the title.
-            group.isNavigational = true
-            historyItem = group
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return group
-        case Self.dayItemID:
-            // One glass capsule of three buttons, like Back/Forward: ‹ Today ›.
-            func button(_ itemId: String, image: String?, title: String, tip: String, action: Selector) -> NSToolbarItem {
-                let item = NSToolbarItem(itemIdentifier: .init(itemId))
-                if let image { item.image = NSImage(systemSymbolName: image, accessibilityDescription: title) } else { item.title = title }
-                item.label = title
-                item.toolTip = tip
-                item.target = self
-                item.action = action
-                return item
-            }
-            let group = NSToolbarItemGroup(itemIdentifier: id)
-            group.subitems = [
-                button("bit.day.previous", image: "chevron.left", title: "Previous Day", tip: "Previous Day (⌥⌘[)", action: #selector(previousDay(_:))),
-                button("bit.day.today", image: nil, title: Place.todayTitle, tip: "Today (⌘T)", action: #selector(goToday(_:))),
-                button("bit.day.next", image: "chevron.right", title: "Next Day", tip: "Next Day (⌥⌘])", action: #selector(nextDay(_:))),
-            ]
-            group.label = "Day"
-            group.paletteLabel = "Previous Day, Today, Next Day"
-            group.controlRepresentation = .expanded
-            dayItem = group
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return group
-        case Self.dateItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Go to Date"
-            item.toolTip = "Go to Date (⇧⌘D)"
-            // A button of its own, so the calendar can hang from it.
-            let button = NSButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Go to Date")!,
-                                  target: self, action: #selector(goToDate(_:)))
-            button.bezelStyle = .toolbar
-            item.view = button
-            dateItem = item
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return item
-        case Self.newPageItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "New Page"
-            item.toolTip = "New Page (⌘N)"
-            item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "New Page")
-            item.target = self
-            item.action = #selector(newPage(_:))
-            return item
-        case Self.settingsItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Page Settings"
-            item.paletteLabel = "Page Settings"
-            item.toolTip = "Font, width and sharing for this page"
-            item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page Settings")
-            item.target = self
-            item.action = #selector(showPageSettings(_:))
-            settingsItem = item
-            return item
-        case Self.shareItemID:
-            let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
-            item.label = "Share"
-            item.toolTip = "Share this page"
-            item.delegate = self
-            shareItem = item
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return item
-        case Self.searchItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Open Quickly"
-            item.toolTip = "Open Quickly (⌘O)"
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
-            item.target = AppDelegate.shared
-            item.action = #selector(AppDelegate.openQuickly(_:))
-            return item
-        default:
-            return nil
-        }
-    }
-
-    /// The toolbar's Share: the open page as a Markdown file (and its share link, when it has one).
-    func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
-        guard let id = pageId else { return [] }
-        editor.saveNow()
-        return PageShare.items(id)
-    }
-}
-
-/// The sidebar's bottom bar: "New Page", like the design (a stock split item
-/// accessory). Lined up with the tree: the `+` is centered on the top-level
-/// rows' icons and the label starts where their titles start.
-final class SidebarFooterController: NSSplitViewItemAccessoryViewController {
-    private let row: SidebarActionRow
-    private var plusCenter: NSLayoutConstraint!
-    private var labelLeading: NSLayoutConstraint!
-    private var bottomInset: NSLayoutConstraint!
-    private var topInset: NSLayoutConstraint!
-
-    init(target: MainWindowController) {
-        row = SidebarActionRow(title: "New Page", symbol: "plus", target: target, action: #selector(MainWindowController.newPage(_:)))
-        super.init(nibName: nil, bundle: nil)
-        let root = NSView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(row)
-        plusCenter = row.icon.centerXAnchor.constraint(equalTo: root.leadingAnchor, constant: 24)
-        labelLeading = row.label.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 44)
-        // The + sits as far from the window's bottom edge, and from the top of
-        // this bar, as from the window's left edge.
-        bottomInset = row.icon.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
-        topInset = row.icon.topAnchor.constraint(equalTo: root.topAnchor, constant: 16)
-        NSLayoutConstraint.activate([
-            plusCenter, labelLeading, bottomInset, topInset,
-            row.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8),
-            row.topAnchor.constraint(greaterThanOrEqualTo: root.topAnchor),
-        ])
-        view = root
-        // Rows scrolling under the bar fade out instead of being cut off.
-        preferredScrollEdgeEffectStyle = .soft
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    /// Positions from the outline, in window coordinates.
-    func align(iconCenter: CGFloat, titleLeft: CGFloat) {
-        guard view.window != nil else {
-            DispatchQueue.main.async { [weak self] in
-                if self?.view.window != nil { self?.align(iconCenter: iconCenter, titleLeft: titleLeft) }
-            }
-            return
-        }
-        let c = view.convert(NSPoint(x: iconCenter, y: 0), from: nil).x.rounded()
-        let l = view.convert(NSPoint(x: titleLeft, y: 0), from: nil).x.rounded()
-        if abs(plusCenter.constant - c) > 0.5 { plusCenter.constant = c }
-        if abs(labelLeading.constant - l) > 0.5 { labelLeading.constant = l }
-        // Window x of the glyph's left edge = its distance from the window's left edge.
-        let glyphWidth = row.icon.image?.size.width ?? 12
-        let inset = (iconCenter - glyphWidth / 2).rounded()
-        // This view's bottom may sit above the window's bottom edge; measure from the window.
-        let ownBottom = view.convert(NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), to: nil).y
-        let constant = -(inset - ownBottom).rounded()
-        if abs(bottomInset.constant - constant) > 0.5 { bottomInset.constant = constant }
-        if abs(topInset.constant - inset) > 0.5 { topInset.constant = inset }
-    }
-}
-
-/// A clickable row: a symbol and a title. The owner positions both.
-final class SidebarActionRow: NSControl {
-    let icon = NSImageView()
-    let label: NSTextField
-
-    init(title: String, symbol: String, target: AnyObject, action: Selector) {
-        label = NSTextField(labelWithString: title)
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        icon.imageScaling = .scaleNone
-        icon.contentTintColor = .secondaryLabelColor
-        label.textColor = .secondaryLabelColor
-        for v in [icon, label] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: icon.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor),
-            label.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-        ])
-        let hug = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
-        hug.priority = .defaultLow
-        hug.isActive = true
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(title)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func mouseDown(with event: NSEvent) {
-        alphaValue = 0.5
-        guard let window, let next = window.nextEvent(matching: [.leftMouseUp]) else { alphaValue = 1; return }
-        alphaValue = 1
-        if bounds.contains(convert(next.locationInWindow, from: nil)) { sendAction(action, to: target) }
-    }
-
-    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
-}
-
-/// A zero-height top accessory on the editor pane that asks for the soft
-/// scroll edge effect (a progressive blur under the toolbar). The page has no
-/// fill of its own, so at rest the toolbar and page match, like Finder.
-final class SoftEdgeAccessory: NSSplitViewItemAccessoryViewController {
-    init() {
-        super.init(nibName: nil, bundle: nil)
-        let v = NSView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.heightAnchor.constraint(equalToConstant: 0).isActive = true
-        view = v
-        preferredScrollEdgeEffectStyle = .soft
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-}
-
-/// The search field at the top of the sidebar. It is a launcher: clicking it
-/// (or ⌘O) opens the Open Quickly panel right over it, where typing happens.
-final class SidebarSearchController: NSSplitViewItemAccessoryViewController {
-    let field = LauncherSearchField()
-
-    init() {
-        super.init(nibName: nil, bundle: nil)
-        field.placeholderString = "Search"
-        field.controlSize = .large
-        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.onActivate = { [weak self] in
-            guard let self, let wc = self.view.window?.windowController as? MainWindowController else { return }
-            QuickOpenController.shared.show(for: wc)
-        }
-        let root = NSView()
-        root.addSubview(field)
-        NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            field.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
-            field.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
-        ])
-        view = root
-        automaticallyAppliesContentInsets = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-}
-
-/// A stock search field that never takes focus itself: a click opens the panel.
-final class LauncherSearchField: NSSearchField {
-    var onActivate: (() -> Void)?
-    override func mouseDown(with event: NSEvent) { onActivate?() }
-    override var acceptsFirstResponder: Bool { false }
-    override func accessibilityPerformPress() -> Bool { onActivate?(); return true }
 }

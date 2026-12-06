@@ -3,7 +3,7 @@ import BitKit
 import BitTextKit
 
 /// A collection's cells on iPhone, shared by the collection screen and the
-/// `bit-view` blocks in a page (M6-9): the table's column header and rows
+/// `bit-view` blocks in a page: the table's column header and rows
 /// (stock controls that edit in place), the list row's content, the gallery
 /// tile. Both hosts render the same cells and edit through `CollectionSupport`.
 
@@ -14,9 +14,9 @@ import BitTextKit
     func open(_ id: String)
     func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void)
     func pickDate(_ iso: String?, done: @escaping (String?) -> Void)
-    /// Edit Links… on a page-link value (M6-5): the page search sheet.
+    /// Edit Links… on a page-link value: the page search sheet.
     func pickPages(_ title: String, chosen: [PageRef], done: @escaping ([PageRef]) -> Void)
-    /// Around a value field's resign (a block in a page refuses the text view's focus then, M4-1).
+    /// Around a value field's resign (a block in a page refuses the text view's focus then).
     func fieldResigning(_ on: Bool)
     /// A value field started editing (a block scrolls it into view over the keyboard).
     func fieldBegan(_ field: UIView)
@@ -28,7 +28,7 @@ extension CollectionCellOwner {
 }
 
 enum CollectionCells {
-    /// A page-link value (M6-5): its pages by their current titles (a tap
+    /// A page-link value: its pages by their current titles (a tap
     /// opens one), then Edit Links….
     static func pageLinkMenu(_ value: PropValue?, name: String, open: @escaping (String) -> Void, edit: @escaping () -> Void) -> UIMenu {
         let pages = (value?.pageRefs ?? []).map { ref in
@@ -541,7 +541,7 @@ final class PageTileView: UIView {
     }
 }
 
-/// A group's header in a grouped view (M6-2): a fold chevron, the group's
+/// A group's header in a grouped view: a fold chevron, the group's
 /// name and row count (a tap folds or unfolds it, remembered per device),
 /// and New, which starts a row in the group.
 final class GroupHeaderView: UICollectionReusableView {

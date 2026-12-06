@@ -95,7 +95,7 @@ enum Haptics {
     static func prepare() { impact.prepare() }
 }
 
-/// The few springs bit uses (research/design-pass/wave.md): stock UIKit
+/// The few springs bit uses: stock UIKit
 /// springs, nothing when Reduce Motion is on.
 @MainActor
 enum BitMotion {

@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// A page's subpages under its text, as on iPhone (M5-11; parity-1): the
+/// A page's subpages under its text, as on iPhone: the
 /// editor's dotted list (its bullet, the body size, its indent), each row
 /// with a count of its own subpages and, when it has some, a disclosure
 /// button that opens it in place. A row highlights under the pointer; a click
@@ -119,7 +119,7 @@ final class PageChildrenView: NSView {
 /// A row of the list: the bullet (a plus on the New Page row), the title in
 /// the body size, the count and the disclosure button at the trailing end,
 /// as on iPhone. The pointer gets the arrow, as over every list laid on the
-/// text (M5-14).
+/// text.
 final class SubpageRowView: NSView {
     private(set) var pageId: String?
     var onClick: (() -> Void)?

@@ -1,7 +1,7 @@
 import UIKit
 import BitKit
 
-/// Presence on the iPhone (M9-4): while a nearby device of this vault is
+/// Presence on the iPhone: while a nearby device of this vault is
 /// connected, the page menu offers **Open on <Device>** (the name that device
 /// has in Settings ▸ Devices), which sends it an `open` signal. Nothing else
 /// shows that a device is near (§0.3).

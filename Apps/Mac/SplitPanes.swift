@@ -1,7 +1,7 @@
 import AppKit
 import BitKit
 
-/// One side of a window's content (M7-5): what it shows (a page, the journal,
+/// One side of a window's content: what it shows (a page, the journal,
 /// Tasks, a saved search) and its own back and forward history.
 final class ContentPane {
     let content: ContentController
@@ -15,7 +15,7 @@ final class ContentPane {
 }
 
 /// The window's content side: one pane, or two side by side in a stock
-/// `NSSplitView` with a vertical divider (M7-5).
+/// `NSSplitView` with a vertical divider.
 final class PaneSplitController: NSViewController, NSSplitViewDelegate {
     let splitView = NSSplitView()
     private var shown: [NSViewController] = []

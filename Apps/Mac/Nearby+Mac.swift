@@ -2,13 +2,13 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// Nearby on the Mac (M9-4, M9-5): the quiet **Open on <Device>** items while
+/// Nearby on the Mac: the quiet **Open on <Device>** items while
 /// a device is connected, the incoming `open` signal, and Handoff. No other
 /// UI: no peer list, no badge (§0.3).
 @MainActor
 enum Nearby {
 
-    // MARK: - Open on <Device> (M9-4)
+    // MARK: - Open on <Device>
 
     /// One item per connected device, for a page (and the caret's line, when it's open).
     static func items(pageId: String, line: Int?) -> [NSMenuItem] {
@@ -117,7 +117,7 @@ enum Nearby {
         }
     }
 
-    // MARK: - Handoff (M9-5)
+    // MARK: - Handoff
 
     /// `dev.ij5.bit.page`: `page` (an id) or `place` (`:journal`, `:tasks`), and `line` (the caret's).
     static let activityType = "dev.ij5.bit.page"

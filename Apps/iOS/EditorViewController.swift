@@ -21,13 +21,13 @@ final class EditorViewController: UIViewController {
     var startLine: Int?
     /// Tasks ▸ New Task: a new task line at the end, ready to type.
     var startNewTask = false
-    /// Opened from a heading link (M7-1): the caret at that heading's start.
+    /// Opened from a heading link: the caret at that heading's start.
     var startHeading: String?
-    /// Handoff, restoration or an `open` from a nearby device (M9-5): that
+    /// Handoff, restoration or an `open` from a nearby device: that
     /// line near the top, the keyboard down.
     var startRevealLine: Int?
     private let properties = PropertiesGridView()
-    /// Subpages under the text (M5-11): the drill-in is the page itself.
+    /// Subpages under the text: the drill-in is the page itself.
     private lazy var subpages = PageChildrenListView(pageId: pageId)
     private var parentObservation: StoreObservation?
     private var parentPage: Page?
@@ -94,7 +94,7 @@ final class EditorViewController: UIViewController {
             self?.session?.textChanged()
             self?.userActivity?.needsSave = true
         }
-        // Where you are moves on a scroll too (Handoff reads it when asked, M9-5).
+        // Where you are moves on a scroll too (Handoff reads it when asked).
         textView.panGestureRecognizer.addTarget(self, action: #selector(textPanned(_:)))
         PageHost.wire(textView, in: self, pageId: { [weak self] in self?.pageId }, openPage: { [weak self] id in self?.openPage(id) },
                       openDate: { [weak self] iso in self?.openDay(iso) })
@@ -135,7 +135,7 @@ final class EditorViewController: UIViewController {
         if pan.state == .ended { userActivity?.needsSave = true }
     }
 
-    /// The shared place activity (M9-5), before it goes out: UIKit empties
+    /// The shared place activity, before it goes out: UIKit empties
     /// its `userInfo` first, so the page goes in again with the line.
     override func updateUserActivityState(_ activity: NSUserActivity) {
         super.updateUserActivityState(activity)
@@ -167,14 +167,14 @@ final class EditorViewController: UIViewController {
     private func pageChanged(_ page: Page?) {
         guard let page else { return }
         // The title is the first line of the text; the bar stays quiet (like Notes):
-        // back buttons are a chevron only (M1-x), the menu still lists titles.
+        // back buttons are a chevron only, the menu still lists titles.
         navigationItem.backButtonTitle = page.kind == .template ? "Template" : page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
         configureItems(page)
         updateProperties(page)
         if (page.font, page.width) != lastSettings {
             lastSettings = (page.font, page.width)
-            // A page without its own Aa settings: Settings ▸ Pages (parity-9).
+            // A page without its own Aa settings: Settings ▸ Pages.
             setTheme(font: page.font.flatMap(PageFont.init(rawValue:)) ?? PageDefaults.font,
                      width: page.width.flatMap(PageWidth.init(rawValue:)) ?? PageDefaults.width)
         }
@@ -204,7 +204,7 @@ final class EditorViewController: UIViewController {
         layoutFooter()
     }
 
-    // MARK: - Properties (M4)
+    // MARK: - Properties
 
     private func updateProperties(_ page: Page) {
         if page.parentId != parentPage?.id || parentObservation == nil {
@@ -312,7 +312,7 @@ final class EditorViewController: UIViewController {
             self?.footer.show(content)
             self?.layoutFooter()
         }
-        // Subpages (M5-11), from the footer's own look at the pages (daily notes and templates list none).
+        // Subpages, from the footer's own look at the pages (daily notes and templates list none).
         footerModel?.onPages = { [weak self] pages in self?.subpages.update(pages) }
     }
 
@@ -321,7 +321,7 @@ final class EditorViewController: UIViewController {
         let width = textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right
         guard width > 0 else { return }
         let height = footer.isEmpty ? 0 : footer.fittingHeight(width: width)
-        // Subpages (M5-11) come right after the text, the footer after them.
+        // Subpages come right after the text, the footer after them.
         let childHeight = subpages.fittingHeight
         let bottom = 48 + childHeight + height
         if abs(textView.textContainerInset.bottom - bottom) > 0.5 { textView.textContainerInset.bottom = bottom }

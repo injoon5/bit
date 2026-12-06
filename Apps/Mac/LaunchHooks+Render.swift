@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// Checks for the rendering track (research/perf/rendering-audit.md), on scratch stores.
+/// Checks for the rendering track, on scratch stores.
 /// No system events: the caret is set directly and clicks are sent in-process.
 ///
 /// - `-BitShow reveal[:long|:short|:small|:keys]`: on "Photos and files" (the demo's, or made here),
@@ -16,11 +16,11 @@ import BitKit
 ///   image at 360 pt, so the page is shorter than the window in both states. With
 ///   `-BitSnapshot <png>`, the hidden state goes to `<png>`, the state with the source showing to
 ///   `<png>-source.png` and the state after a 4 pt window resize to `<png>-resized.png`.
-/// - `-BitShow embedswitch` on a `-BitSeed YES` store: a page with two embeds of the Bookshelf;
+/// - `-BitShow embedswitch` on a `-BitFixture YES` store: a page with two embeds of the Bookshelf;
 ///   the first goes through every view and back, then the window narrows and widens. Each time
 ///   the reserved line is compared with what the pane needs, and the text under it with the
 ///   pane's frame (`BITCHECK embedswitch:`). (After perf-a's hand-off sketch.)
-/// - `-BitShow blockheights` on a `-BitSeed YES` store: a page shorter than the window with the
+/// - `-BitShow blockheights` on a `-BitFixture YES` store: a page shorter than the window with the
 ///   blocks whose height changes late (an image, math, an embed), then a first property, a
 ///   30-line paste, its undo and redo; after each the text must all be there (`BITCHECK blockheights:`).
 /// - `-BitShow decode -BitDelayImages 1.5`: "Photos and files" opened with its images arriving
@@ -32,11 +32,11 @@ import BitKit
 ///   back while they are still skeletons, lets them arrive (most of them off screen, where
 ///   nothing is redrawn or restyled), then steps down the page: no photo on screen may still be
 ///   its skeleton, and the page's height must not have changed.
-/// - `-BitShow overlaylag` on a `-BitSeed YES` store: a page with a table and an embed under a
+/// - `-BitShow overlaylag` on a `-BitFixture YES` store: a page with a table and an embed under a
 ///   paragraph. A new line is typed above them and the pending layout pass is run, as the
 ///   display cycle would: the table's and the embed's views must already be on their lines, not
 ///   a run-loop turn later (`BITCHECK overlaylag:`, the distance of each view from its line).
-/// - `-BitShow blockviews` on a `-BitSeed YES` store: a page with an embed, a table and a second
+/// - `-BitShow blockviews` on a `-BitFixture YES` store: a page with an embed, a table and a second
 ///   embed. A new table and a new embed are typed above them, then removed again (undo): every
 ///   block that was there must keep the very view it had, showing what it showed, as tall as
 ///   the line it sits on (`BITCHECK blockviews:`).
@@ -177,7 +177,7 @@ enum RevealCheck {
         var found = App.store.summaries().first(where: { $0.title == "Photos and files" })?.id
         if found == nil {
             var images: [String] = []
-            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
+            for p in Fixture.photos().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
             let pdf = try? await App.store.addBlob(Data("%PDF-1.4\n%%EOF\n".utf8), mime: "application/pdf", name: "Notes.pdf")
             if images.count == 4, let pdf {
                 let body = "# Photos and files\nPaste or drop images (on iPhone: the photo button above the keyboard). One image shows at its own shape:\n\(images[0])\n"
@@ -288,7 +288,7 @@ enum EmbedSwitchCheck {
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
             guard let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id else {
-                benchLog("BITCHECK embedswitch: no collection (-BitSeed YES)")
+                benchLog("BITCHECK embedswitch: no collection (-BitFixture YES)")
                 return RenderChecks.finish(wc)
             }
             page = try? await App.store.createPage(body: "# \(title)\nThe first:\n\(CollectionEmbed.markdown(collection: shelf, view: "gallery"))\n"
@@ -377,7 +377,7 @@ enum BlockHeightsCheck {
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
             var lines: [String] = []
-            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { lines.append(l) } }
+            for p in Fixture.photos().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { lines.append(l) } }
             guard lines.count >= 4 else { benchLog("BITCHECK blockheights: no photos"); return RenderChecks.finish(wc) }
             // Small blocks: the whole page stays shorter than the window, where a late height change showed blank.
             var body = "# \(title)\nOne image:\n\(lines[0].replacingOccurrences(of: "](", with: "|240]("))\nAfter the image.\n"
@@ -443,7 +443,7 @@ enum DecodeCheck {
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
             var body = "# \(title)\n"
-            let photos = SamplePhotos.make()
+            let photos = Fixture.photos()
             for k in 0..<5 where !photos.isEmpty {
                 // Five different files from four pictures: a byte after the JPEG's end changes the hash, not the image.
                 let p = photos[k % photos.count]
@@ -505,7 +505,7 @@ enum DecodeCheck {
         var found = App.store.summaries().first(where: { $0.title == "Photos and files" })?.id
         if found == nil {
             var images: [String] = []
-            for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
+            for p in Fixture.photos().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
             if images.count == 4 {
                 found = try? await App.store.createPage(body: "# Photos and files\nOne image shows at its own shape:\n\(images[0])\nA gallery:\n\(images[1])\n\(images[2])\n\(images[3])\nAnd a line of plain text after them, long enough to move the caret through.\n").id
             }
@@ -614,7 +614,7 @@ enum BlockViewsCheck {
         let title = "Block views"
         var page = App.store.summaries().first { $0.title == title }?.id
         guard let shelf = App.store.summaries().first(where: { $0.kind == .collection })?.id else {
-            benchLog("BITCHECK blockviews: no collection (-BitSeed YES)")
+            benchLog("BITCHECK blockviews: no collection (-BitFixture YES)")
             return RenderChecks.finish(wc)
         }
         if page == nil {

@@ -8,7 +8,7 @@ import UIKit
 typealias DiffColor = UIColor
 #endif
 
-/// Revert To's diff rows (M7-6, GitHub's look; owner feedback in M8), drawn
+/// Revert To's diff rows (GitHub's look), drawn
 /// with Core Text on both apps: two line-number gutters (old, new), a `+` /
 /// `−` column, the line wrapping in its own column, a full-width tint for
 /// removed and added lines (the gutters a little stronger) and a stronger

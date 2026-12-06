@@ -1,8 +1,8 @@
 import UIKit
 import BitKit
 
-/// The screen on top as one `NSUserActivity` per scene (M9-5): Handoff to the
-/// Mac and the scene's state restoration (M5-27) share it, so there is one
+/// The screen on top as one `NSUserActivity` per scene: Handoff to the
+/// Mac and the scene's state restoration share it, so there is one
 /// activity, not two. Type `dev.ij5.bit.page`, ids only: `page` (a page, a
 /// collection or a saved search) or `place` (`:journal`, `:tasks`, as the Mac
 /// writes them), and for a
@@ -84,7 +84,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     private static func make() -> NSUserActivity {
         let a = NSUserActivity(activityType: type)
         a.isEligibleForHandoff = true
-        // Handoff only: no Spotlight, Siri suggestions or public index (§0.6, M5-18).
+        // Handoff only: no Spotlight, Siri suggestions or public index (§0.6).
         a.isEligibleForSearch = false
         a.isEligibleForPrediction = false
         a.isEligibleForPublicIndexing = false
@@ -113,7 +113,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     static func target(_ activity: NSUserActivity?) -> (place: Place, line: Int?)? {
         guard let activity, activity.activityType == type, let info = activity.userInfo else { return nil }
         // `place` is `Place.id` (`:journal`, `:tasks`), as the Mac writes it; a
-        // restoration activity from before M9 has it without the colon.
+        // older restoration activity has it without the colon.
         if let p = info["place"] as? String {
             return Place(id: p.hasPrefix(":") ? p : ":" + p).map { ($0, nil) }
         }

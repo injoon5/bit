@@ -30,7 +30,7 @@ struct PageTree {
             kids[parent, default: []].append(s)
             if let parent { parents[s.id] = parent }
         }
-        // A collection's rows stay out of the tree (2-1): the collection shows them,
+        // A collection's rows stay out of the tree: the collection shows them,
         // and a big one would bury the sidebar. Its row count still shows.
         var nodes: [String: Node] = [:]
         func build(_ parent: String?, depth: Int) -> [Node] {
@@ -77,7 +77,7 @@ struct PageTree {
         rowCounts[id] ?? nodes[id]?.children.count ?? 0
     }
 
-    /// One row of the subpages under a page's text (M5-11, both apps).
+    /// One row of the subpages under a page's text (both apps).
     struct SubpageRow: Equatable {
         var summary: PageSummary
         var depth: Int

@@ -65,12 +65,12 @@ struct FrameStats {
     }
 }
 
-func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
-func round1(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
+func oneDecimal(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+func oneDecimal(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
 
 /// The 20k-word benchmark document, built once.
 enum LongText {
-    static let value = SampleDocuments.longDocument()
+    static let value = Fixture.Documents.longDocument()
 }
 
 /// What a scroll sweep watches besides time: the content height before each
@@ -95,8 +95,8 @@ struct SweepTrack {
             changes += 1
             maxJump = max(maxJump, abs(heights[i] - heights[i - 1]))
         }
-        return ["heightChanges": changes, "maxHeightJumpPt": round1(maxJump),
-                "heightMin": round1(heights.min() ?? 0), "heightMax": round1(heights.max() ?? 0),
+        return ["heightChanges": changes, "maxHeightJumpPt": oneDecimal(maxJump),
+                "heightMin": oneDecimal(heights.min() ?? 0), "heightMax": oneDecimal(heights.max() ?? 0),
                 "knobMovedBackwardFrames": knobBackwards]
     }
 }
@@ -191,8 +191,8 @@ enum SamplePDFs {
     static func export(to path: String, template which: String, font: PageFont) async {
         let templates = which == "all" ? PrintTemplate.allCases : [PrintTemplate(rawValue: which) ?? .simple]
         let pages: [(String, String)] = which == "all"
-            ? [("en", SampleDocuments.printEnglish), ("ko", SampleDocuments.printKorean), ("speech", SampleDocuments.printSpeech)]
-            : [("", SampleDocuments.editorSample)]
+            ? [("en", Fixture.Documents.printEnglish), ("ko", Fixture.Documents.printKorean), ("speech", Fixture.Documents.printSpeech)]
+            : [("", Fixture.Documents.editorSample)]
         // A relative path goes to the temporary folder (an iOS app can't write elsewhere).
         let base = path.hasPrefix("/") ? URL(fileURLWithPath: path) : FileManager.default.temporaryDirectory.appendingPathComponent(path)
         var timings: [String: Double] = [:]

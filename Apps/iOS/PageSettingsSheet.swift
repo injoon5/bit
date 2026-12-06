@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// The page's "Aa" sheet (PLAN §1), redesigned in M2 (your note): two font
+/// The page's "Aa" sheet: two font
 /// tiles that preview themselves (like Books' themes), the width as a
 /// segmented control, the counts as a footnote, and a sheet exactly that tall.
 final class PageSettingsSheet: UIViewController, FittingSheet {
@@ -74,7 +74,7 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             PageSettings.set(pageId, width: PageWidth.allCases[c.selectedSegmentIndex])
         }, for: .valueChanged)
 
-        // Share (D12, M4), as one inset card: the mode (a stock pop-up), the
+        // Share, as one inset card: the mode (a stock pop-up), the
         // link with Copy, then Share / Edit Link / Update. A caption says what
         // the mode means.
         let setting = ShareSetting(page?.share)

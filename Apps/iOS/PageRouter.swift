@@ -1,7 +1,7 @@
 import UIKit
 import BitKit
 
-/// Which screen a page opens in: collections (M4) and saved searches (M6-8) in their own.
+/// Which screen a page opens in: collections and saved searches in their own.
 enum PageRouter {
     static func controller(for id: String) -> UIViewController {
         switch App.store.summary(id)?.kind {

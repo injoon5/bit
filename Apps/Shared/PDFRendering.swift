@@ -13,7 +13,7 @@ import UIKit
 typealias PlatformImage = UIImage
 #endif
 
-/// Markdown → Typst → A4 PDF with a print template (M3), shared by both apps.
+/// Markdown → Typst → A4 PDF with a print template, shared by both apps.
 enum PDFRendering {
 
     struct Result {
@@ -77,7 +77,7 @@ enum PDFRendering {
         return TypstRenderer.Options(template: choice.template, bodyFont: font(choice, pageFont: pageFont), date: iso)
     }
 
-    // MARK: - Math on screen (M3)
+    // MARK: - Math on screen
 
     /// Formula images for the editor, from the same Typst and math font as print.
     static func installMathRenderer() {

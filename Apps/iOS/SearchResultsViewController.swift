@@ -4,9 +4,9 @@ import BitTextKit
 
 /// Results for the toolbar search field (design 07): recents when empty, then
 /// fuzzy title matches (with 초성) and full-text hits with a snippet. `#`
-/// alone lists every tag with its page count (M6-6; `#ta` the tags starting
+/// alone lists every tag with its page count (`#ta` the tags starting
 /// so, above the pages); a tag row searches it. Save Search keeps the query
-/// as a saved search (M6-8): a small button at the end of the results'
+/// as a saved search: a small button at the end of the results'
 /// header (D-32), while the query is new.
 final class SearchResultsViewController: UICollectionViewController, UISearchResultsUpdating, UISearchControllerDelegate {
     private let onOpen: (String) -> Void
@@ -130,7 +130,7 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     /// Shows `q`'s results: the title matches at once, the full-text hits when
     /// the store's search (off the main thread) returns; `completed` then.
     func run(_ q: String, completed: (() -> Void)? = nil) {
-        // Tags (M6-6): `#` alone lists them all; `#ta` the ones starting so, above the pages.
+        // Tags: `#` alone lists them all; `#ta` the ones starting so, above the pages.
         let tagQuery = q.hasPrefix("#") && !q.contains(" ") ? String(q.dropFirst()).lowercased() : nil
         tags = tagQuery.map { prefix in App.store.allTags().filter { prefix.isEmpty || $0.tag.lowercased().hasPrefix(prefix) && $0.tag.lowercased() != prefix } } ?? []
         canSave = !q.isEmpty && q != "#"

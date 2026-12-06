@@ -1,7 +1,7 @@
 import UIKit
 import BitKit
 
-/// Tasks (5-3, M5-2): every open task line and dated collection row, grouped
+/// Tasks: every open task line and dated collection row, grouped
 /// Overdue / Today / Upcoming / No Date.
 ///
 /// A plain list on the page's own background, one line a task: the editor's
@@ -168,7 +168,7 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
     }
 
     /// The box: a task line toggles through the editor's path (a repeating one
-    /// moves to its next date, M5-1); a row is marked done.
+    /// moves to its next date); a row is marked done.
     private func check(_ task: TaskItem) {
         guard !linger.contains(task.id) else { return }
         Haptics.tick()

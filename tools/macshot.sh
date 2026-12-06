@@ -11,7 +11,7 @@ ROOT=${0:a:h:h}
 APP=${BIT_APP:-$ROOT/build/dd/Build/Products/Release/bit.app}
 DB=$(mktemp -d)/shot.sqlite
 TITLE=-; [ "$SHOW" = trash ] && TITLE=Trash
-"$APP/Contents/MacOS/bit" -BitDatabase "$DB" -BitSeed YES -BitBackground YES -ApplePersistenceIgnoreState YES \
+"$APP/Contents/MacOS/bit" -BitDatabase "$DB" -BitFixture YES -BitBackground YES -ApplePersistenceIgnoreState YES \
   -BitPage "${BIT_PAGE:-On writing}" -BitAppearance $APPEARANCE -BitShow $SHOW "$@" >/dev/null 2>&1 &
 PID=$!
 sleep ${BIT_WAIT:-3.5}

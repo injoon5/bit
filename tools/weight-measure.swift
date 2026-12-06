@@ -1,5 +1,5 @@
 // Measures how heavy Korean reads next to Latin for each existing Nanum Myeongjo cut under each
-// New York weight (research/perf/rendering-audit.md §4.6; existing cuts only, nothing synthesized). No app, no window: Core Text into a bitmap.
+// New York weight (existing cuts only, nothing synthesized). No app, no window: Core Text into a bitmap.
 //
 //   swift tools/weight-measure.swift [out.png]
 //

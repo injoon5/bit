@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// `[[` and `@` completion on the Mac (PLAN §8, §16.3): a borderless child
+/// `[[` and `@` completion on the Mac (§16.3): a borderless child
 /// panel holding a stock `NSTableView`, positioned under the trigger. The text
 /// view keeps focus (so the Korean IME keeps working); ↑ ↓ ↩ ⇥ esc reach this
 /// controller through `doCommand(by:)`.
@@ -34,7 +34,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         guard !accepting else { return }
         self.trigger = trigger
         guard let trigger else { close(); return }
-        // `[[Page#` / `[[#` (M7-1): this page's headings come from the text as it is now.
+        // `[[Page#` / `[[#`: this page's headings come from the text as it is now.
         let headings: [PageHeading]? = if case .link(_, let q) = trigger, q.contains("#") { textView.headings } else { nil }
         items = Completion.items(for: trigger, excluding: context().pageId, currentHeadings: headings)
         guard !items.isEmpty else { close(); return }
@@ -88,7 +88,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     }
 
     /// /collection: a stock menu of collections at the caret; the choice
-    /// becomes a ` ```bit-view ``` ` block on its own lines (M4).
+    /// becomes a ` ```bit-view ``` ` block on its own lines.
     private func pickCollection(for textView: BitTextView) {
         let choices = Completion.collectionChoices()
         let menu = NSMenu()
@@ -129,7 +129,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     // MARK: - Panel
 
     /// Sized to its rows like a menu: single-line rows, as wide as the widest
-    /// title + path (within limits). Placement rules (M2-3):
+    /// title + path (within limits). Placement rules:
     /// - never over the typed trigger: the panel sits 4 pt under the trigger's
     ///   own segment rect (TextKit 2), or above it when there isn't room below;
     /// - "room" is the part of the text that is actually visible (the scroll

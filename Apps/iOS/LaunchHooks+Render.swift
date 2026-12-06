@@ -4,8 +4,8 @@ import CryptoKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
-/// The rendering track's checks on the iPhone (research/perf/results-rendering.md), the
-/// counterparts of the Mac's in `Apps/Mac/LaunchHooks+Render.swift`, on a `-BitSeed YES` store.
+/// The rendering track's checks on the iPhone, the
+/// counterparts of the Mac's in `Apps/Mac/LaunchHooks+Render.swift`, on a `-BitFixture YES` store.
 /// No gestures: the caret is set and edits are applied in-process. Each logs `BITCHECK <name>:`
 /// lines on stderr and in `tmp/bitcheck.log` of the app's container, ending in `PASS` or `FAIL`.
 /// `-BitRenderBefore YES` runs any of them on the rendering as it was before steps C, D and F
@@ -108,7 +108,7 @@ enum RenderShow {
         let title = small ? "Photos and files, small" : "Photos and files"
         if let p = App.store.summaries().first(where: { $0.title == title }) { return p.id }
         var images: [String] = []
-        for p in SamplePhotos.make().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
+        for p in Fixture.photos().prefix(4) { if let l = try? await App.store.addBlob(p.data, mime: p.mime, name: p.name) { images.append(l) } }
         guard images.count == 4, let pdf = try? await App.store.addBlob(Data("%PDF-1.4\n%%EOF\n".utf8), mime: "application/pdf", name: "Notes.pdf") else { return nil }
         if small, let r = images[0].range(of: "](") { images[0].replaceSubrange(r, with: "|200](") }
         let body = "# \(title)\nPaste or drop images. One image shows at its own shape:\n\(images[0])\n"
@@ -151,7 +151,7 @@ enum RenderShow {
     /// Find in Page on the sample page with a query, then a scroll: the highlights are for a screenshot.
     private static func find(_ library: LibraryViewController) async {
         func log(_ s: String) { Self.log("find", s) }
-        guard let page = App.page(matching: SampleDocuments.Titles.sample) else { return log("no sample page") }
+        guard let page = App.page(matching: Fixture.Titles.sample) else { return log("no sample page") }
         let editor = await open(page.id, in: library, settle: 1500)
         let tv = editor.textView
         tv.findInteraction?.searchText = LaunchOptions.current.query ?? "the"
@@ -180,7 +180,7 @@ enum RenderShow {
             let digest = SHA256.hash(data: image.pngData() ?? Data())
             return digest.prefix(4).map { String(format: "%02x", $0) }.joined()
         }
-        let titles = [SampleDocuments.Titles.sample, SampleDocuments.Titles.long, "Photos and files", "Two photos", "Block views", "Two embeds"]
+        let titles = [Fixture.Titles.sample, Fixture.Titles.long, "Photos and files", "Two photos", "Block views", "Two embeds"]
         for title in titles {
             guard let page = App.store.summaries().first(where: { $0.title == title }) else { log("\(title): no such page"); continue }
             let editor = await open(page.id, in: library, settle: 2500)
@@ -340,7 +340,7 @@ enum RenderShow {
         let title = "Two embeds"
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
-            guard let shelf = shelf() else { return log("no collection (-BitSeed YES)") }
+            guard let shelf = shelf() else { return log("no collection (-BitFixture YES)") }
             page = try? await App.store.createPage(body: "# \(title)\nThe first:\n\(CollectionEmbed.markdown(collection: shelf, view: "gallery"))\n"
                                                    + "Between the two.\n\(CollectionEmbed.markdown(collection: shelf, view: "table"))\nAfter both.\n").id
         }
@@ -396,7 +396,7 @@ enum RenderShow {
     private static func blockViews(_ library: LibraryViewController) async {
         func log(_ s: String) { Self.log("blockviews", s) }
         let title = "Block views"
-        guard let shelf = shelf() else { return log("no collection (-BitSeed YES)") }
+        guard let shelf = shelf() else { return log("no collection (-BitFixture YES)") }
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
             let body = "# \(title)\nIntro.\n\(CollectionEmbed.markdown(collection: shelf, view: "gallery"))\nBetween.\n"
@@ -552,7 +552,7 @@ enum RenderShow {
         var page = App.store.summaries().first { $0.title == title }?.id
         if page == nil {
             var body = "# \(title)\n"
-            let photos = SamplePhotos.make()
+            let photos = Fixture.photos()
             for k in 0..<2 where !photos.isEmpty {
                 let p = photos[k % photos.count]
                 guard let line = try? await App.store.addBlob(p.data + Data([UInt8(k + 40)]), mime: p.mime, name: "Photo \(k + 1).jpg") else { continue }

@@ -1,7 +1,7 @@
 import UIKit
 import BitKit
 
-/// A page's subpages under its text (12-1, M5-11, your call: the drill-in is
+/// A page's subpages under its text (the drill-in is
 /// the page itself), in bit's own look: the editor's dotted list (its bullet,
 /// body type and indent). A row with subpages has a count and a chevron that
 /// expands it in place; a title opens its page; touch and hold for the

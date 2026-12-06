@@ -4,8 +4,8 @@ import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A share's link-preview image when its page has none of its own (M7-7,
-/// research/brand/brand.md "Open Graph image"): 1200 × 630, paper, the
+/// A share's link-preview image when its page has none of its own (the
+/// Open Graph image): 1200 × 630, paper, the
 /// page's title in the system font in ink, the wordmark small in the lower
 /// left. Drawn here with Core Graphics (both apps), so the same title gives
 /// the same PNG bytes and the same blob.
@@ -70,7 +70,7 @@ nonisolated enum ShareCard {
         }
     }
 
-    /// The wordmark (research/brand/wordmark.svg, 872 × 608) at `height`, its lower left at `origin` (y up).
+    /// The wordmark (872 × 608) at `height`, its lower left at `origin` (y up).
     private static func drawWordmark(height: CGFloat, origin: CGPoint, ctx: CGContext) {
         let s = height / 608
         ctx.saveGState()

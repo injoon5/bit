@@ -4,7 +4,7 @@ import BitTextKit
 
 /// Popover content sized by Auto Layout: the view is a plain container with
 /// its content pinned at the standard 20 pt popover margins, and the popover
-/// takes the fitting size. (M1's popovers set `view` to a stack view whose
+/// takes the fitting size. (Earlier popovers set `view` to a stack view whose
 /// fitting size the popover never asked for, so their content was clipped.)
 class FittingPopoverViewController: NSViewController {
     static let margin: CGFloat = 20
@@ -31,7 +31,7 @@ class FittingPopoverViewController: NSViewController {
     }
 }
 
-/// The page's "Aa" popover (PLAN §1): font, width, share link, focus mode,
+/// The page's "Aa" popover: font, width, share link, focus mode,
 /// counts. Laid out like a macOS form: trailing labels, controls on one
 /// leading edge, a separator before the window-level setting, and the counts
 /// as a footnote.
@@ -108,7 +108,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         let focusRow = NSStackView(views: [focusText, NSView(), focus])
         focusRow.alignment = .centerY
 
-        // Share (D12, M4): Off / Snapshot / Live, the link, Copy, Edit Link…
+        // Share: Off / Snapshot / Live, the link, Copy, Edit Link…
         // A stock pop-up button (the up/down chevron control; your note).
         let share = NSPopUpButton(frame: .zero, pullsDown: false)
         share.addItems(withTitles: ShareService.modes.map(\.title))

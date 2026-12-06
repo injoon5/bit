@@ -5,7 +5,7 @@ import SwiftUI
 /// bit ▸ Settings… (⌘,): a Settings window like the system's own apps. Panes
 /// are toolbar items (General, Journal, Sync); the title is the pane's name;
 /// the window grows or shrinks to each pane's form and opens on the last one
-/// used. Changes apply at once; it has no Minimize or Zoom. Agents (M8-3)
+/// used. Changes apply at once; it has no Minimize or Zoom. Agents
 /// is a pane only while signed in to a server with the agent API.
 final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     static let lastPaneKey = "BitSettingsPane"

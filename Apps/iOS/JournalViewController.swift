@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// The journal stream (5-1, M5-3, M5-8): newest first, the days with
+/// The journal stream: newest first, the days with
 /// writing (plus today, and any day opened this visit), each editable right
 /// where it is.
 ///
@@ -494,7 +494,7 @@ private extension BitTextView {
     }
 }
 
-/// Skipped days between two shown days (M5-8): hairlines either side of a
+/// Skipped days between two shown days: hairlines either side of a
 /// short centered label ("3 days", or the one day's short name). A tap lists
 /// the days, newest first (a stock menu), or past a month opens a date picker.
 final class JournalGapCell: UICollectionViewCell {

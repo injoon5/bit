@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
 
-/// File ▸ Export as PDF… and File ▸ Print… (M3): pick a print template with a
+/// File ▸ Export as PDF… and File ▸ Print…: pick a print template with a
 /// live preview of this page, then the standard save panel or print panel.
 /// The choice is remembered on the page (synced).
 enum PDFExport {

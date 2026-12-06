@@ -97,7 +97,7 @@ final class PageFooterView: NSView {
                 title.attributedTitle = NSAttributedString(string: link.source.displayTitle, attributes: [
                     .foregroundColor: NSColor.labelColor, .font: title.font!,
                 ])
-                // A link from a page-link property (M6-5) says which property.
+                // A link from a page-link property says which property.
                 let context = NSTextField(wrappingLabelWithString: link.property.map { "\($0) property" } ?? link.context)
                 context.textColor = .secondaryLabelColor
                 context.font = .systemFont(ofSize: NSFont.systemFontSize)

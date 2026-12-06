@@ -1,7 +1,7 @@
 import Foundation
 import BitKit
 
-/// The agent socket (M8-1): agents and the `bit` tool talk to this app over
+/// The agent socket: agents and the `bit` tool talk to this app over
 /// a Unix socket next to its store (`agent.sock` for your notes, `<database>.sock`
 /// for a scratch store). Event-driven, so it costs nothing while idle.
 enum AgentServer {
@@ -33,7 +33,7 @@ enum AgentServer {
 }
 
 /// `-BitSoak YES` on a scratch store: what the sync soak needs besides the agent tools, as
-/// `soak.*` methods on the same socket (research/perf/results-soak.md). Never on your notes.
+/// `soak.*` methods on the same socket. Never on your notes.
 /// `soak.move {id, parent, index}`, `soak.trash {id}`, `soak.restore {id}`,
 /// `soak.deleteForever {id}`, `soak.peers {on}`.
 enum Soak {

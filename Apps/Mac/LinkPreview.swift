@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// Link previews (M7-2): resting the pointer on a page link for half a
+/// Link previews: resting the pointer on a page link for half a
 /// second shows a transient stock `NSPopover` with the page's start (its
 /// title, properties and first lines, or from the heading a heading link
 /// names), read-only and styled by the editor itself. Moving off the link

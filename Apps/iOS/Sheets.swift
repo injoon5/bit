@@ -21,7 +21,7 @@ enum PageActions {
         if let open {
             top.append(UIAction(title: "Open", image: UIImage(systemName: "doc.text")) { _ in open() })
         }
-        // A saved search (M6-8): what fits it of the page menu, plus its name and query.
+        // A saved search: what fits it of the page menu, plus its name and query.
         if s.kind == .search {
             top += [
                 UIAction(title: "Rename…", image: UIImage(systemName: "pencil")) { [weak vc] _ in SavedSearches.rename(s.id, from: vc) },
@@ -55,7 +55,7 @@ enum PageActions {
             top.append(move)
             quick.append(move)
         }
-        // As File ▸ Duplicate on the Mac (parity-3): the copy sits after the page and opens.
+        // As File ▸ Duplicate on the Mac: the copy sits after the page and opens.
         if s.kind == .note || s.kind == .collection {
             let duplicate = UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak vc] _ in
                 Task { @MainActor in
@@ -106,8 +106,8 @@ enum PageActions {
     }
 
     /// ⋯ ▸ Revert To on a screen with the page's text (the editor, a
-    /// collection page): its kept versions, newest first (M2-9). Picking one
-    /// shows what restoring it changes, with Cancel and Restore (M7-6).
+    /// collection page): its kept versions, newest first. Picking one
+    /// shows what restoring it changes, with Cancel and Restore.
     static func revertMenu(_ pageId: String, from vc: UIViewController, session: @escaping () -> PageSession?,
                            text: @escaping () -> String) -> UIMenu {
         let revisions = App.store.revisions(pageId).prefix(RevisionLabels.menuLimit)
@@ -144,7 +144,7 @@ enum PageActions {
 /// The context menu preview: the real page, small and read-only (design 05).
 final class PagePreviewController: UIViewController {
     private let pageId: String
-    /// A link's preview (M7-2): the page's start (`PageStart`), from the heading for a heading link.
+    /// A link's preview: the page's start (`PageStart`), from the heading for a heading link.
     private let start: Bool
     private let heading: String?
     init(pageId: String, start: Bool = false, heading: String? = nil) {
@@ -268,7 +268,7 @@ extension UIViewController {
         present(nav, animated: true)
     }
 
-    /// Keeps a sheet opaque at a partial height (rend-a, asks-4). iOS 27 draws
+    /// Keeps a sheet opaque at a partial height (rend-a). iOS 27 draws
     /// a sheet there as glass and draws a system background color on its views
     /// as part of that glass, so the page shows through, washed out; a fixed
     /// color is drawn as it is. So the sheet's view and its first screen's view

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Settings ▸ General ▸ Install Command Line Tool… (M8-1): links the `bit`
+/// Settings ▸ General ▸ Install Command Line Tool…: links the `bit`
 /// tool inside the app (`Contents/Helpers/bit`) into a folder you pick, by
 /// default `~/.local/bin` (or `/usr/local/bin` when it's yours to write).
 enum CommandLineInstall {

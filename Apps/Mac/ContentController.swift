@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 
 /// The window's right side: a page (the editor), the journal stream, Tasks
-/// or a saved search's results (M6-8: a page of kind `search`).
+/// or a saved search's results (a page of kind `search`).
 /// One child shows at a time; the others keep their state but stop observing.
 final class ContentController: NSViewController {
     let editor: EditorViewController

@@ -11,7 +11,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     let scrollView = NSScrollView()
     private let document = EditorDocumentView()
     private let footer = PageFooterView()
-    /// Subpages under the text (M5-11, as on iPhone).
+    /// Subpages under the text (as on iPhone).
     private let subpages = PageChildrenView()
     private let properties = MacPropertiesView()
     private var collectionPane: MacCollectionPane?
@@ -19,7 +19,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var parentPage: Page?
     private let wordCount = WordCountButton()
     private lazy var completion = CompletionController(textView: textView) { [weak self] in .page(self?.session?.pageId) }
-    /// Hovering a page link shows its start (M7-2).
+    /// Hovering a page link shows its start.
     private(set) lazy var linkPreview = LinkPreviewController(textView: textView)
     private(set) var session: PageSession?
     private var footerModel: PageFooterModel?
@@ -31,10 +31,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var launchFont: PageFont?
 
     var onOpenPage: ((String) -> Void)?
-    /// A heading link (M7-1): the page and the heading's text.
+    /// A heading link: the page and the heading's text.
     var onOpenHeading: ((String, String) -> Void)?
     var onOpenDate: ((String) -> Void)?
-    /// The agenda's "N more in Tasks" (asks-2).
+    /// The agenda's "N more in Tasks".
     var onOpenTasks: (() -> Void)?
     var onPageChanged: ((Page?) -> Void)?
     /// The New Page row under the text: a subpage of this page.
@@ -199,7 +199,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     /// File ▸ Rename… with the sidebar hidden: the title's text, selected.
     func selectTitle() { textView.selectTitle() }
 
-    /// File ▸ New Task (parity-7): a task line at the end of the page, ready to type.
+    /// File ▸ New Task: a task line at the end of the page, ready to type.
     func startTaskAtEnd() {
         view.window?.makeFirstResponder(textView)
         textView.apply(EditCommands.taskAtEnd(text: textView.string as NSString))
@@ -227,7 +227,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         updateCollection(page)
     }
 
-    // MARK: - Properties and collections (M4)
+    // MARK: - Properties and collections
 
     private func updateProperties(_ page: Page?) {
         guard let page else { textView.titleAccessoryHeight = 0; return }
@@ -285,10 +285,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     /// The open collection's pane (View ▸ Collection View, Group By), when the editor shows a collection.
     var collectionPaneForMenus: MacCollectionPane? { view.isHidden ? nil : collectionPane }
 
-    /// View ▸ Filter Rows… (M6-3).
+    /// View ▸ Filter Rows…
     @objc func showCollectionFilters(_ sender: Any?) { collectionPane?.showFilters() }
 
-    /// Format ▸ Edit Row Template… (M6-4): made on first use, opened like a page.
+    /// Format ▸ Edit Row Template…: made on first use, opened like a page.
     @objc func editRowTemplate(_ sender: Any?) {
         guard let page = session?.page, page.kind == .collection else { return }
         Task { @MainActor in
@@ -302,7 +302,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         Task { try? await App.store.removeRowTemplate(of: page.id) }
     }
 
-    /// File ▸ Export Collection as CSV… (13-2): the current view's rows.
+    /// File ▸ Export Collection as CSV…: the current view's rows.
     @objc func exportCSV(_ sender: Any?) {
         guard let page = session?.page, page.kind == .collection, let window = view.window else { return }
         let snap = CollectionSnapshot(page: page, rows: App.store.collectionRows(page.id))
@@ -338,7 +338,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             self?.footer.show(content)
             self?.document.layoutContents()
         }
-        // Subpages (M5-11), from the footer's own look at the pages (daily notes and templates list none).
+        // Subpages, from the footer's own look at the pages (daily notes and templates list none).
         footerModel?.onPages = { [weak self] pages in self?.subpages.update(pages) }
     }
 
@@ -434,7 +434,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         PageSettings.set(id, width: width)
     }
 
-    // MARK: - Quick Look (attachments, M3)
+    // MARK: - Quick Look (attachments)
 
     /// Every attachment on the page, in order, so Left and Right page through
     /// them; the one clicked opens first, zooming from where it sits in the text.
@@ -517,7 +517,7 @@ final class EditorDocumentView: NSView {
     weak var footer: PageFooterView?
     /// Subpages, right under the text (before the footer).
     weak var subpages: PageChildrenView?
-    /// A collection page's rows, between the text and the footer (M4).
+    /// A collection page's rows, between the text and the footer.
     weak var collection: MacCollectionPane?
 
     override var isFlipped: Bool { true }

@@ -2,7 +2,7 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// Tasks (5-3, M5-2): every open task line and dated collection row, grouped
+/// Tasks: every open task line and dated collection row, grouped
 /// Overdue / Today / Upcoming / No Date.
 ///
 /// One line a task, in the editor's column: the editor's own checkbox, the

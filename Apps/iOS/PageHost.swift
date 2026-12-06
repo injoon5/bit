@@ -15,7 +15,7 @@ enum PageHost {
     /// attachments in Quick Look, tables in the table editor sheet.
     static func wire(_ textView: BitTextView, in screen: UIViewController, pageId: @escaping () -> String? = { nil },
                      openPage: @escaping (String) -> Void, openDate: @escaping (String) -> Void) {
-        // A heading link (M7-1): in this page, the caret goes to the heading;
+        // A heading link: in this page, the caret goes to the heading;
         // another page opens there (a page without that heading opens at its top).
         let openHeading = { [weak screen, weak textView] (id: String, heading: String) in
             guard let screen, let textView else { return }
@@ -27,7 +27,7 @@ enum PageHost {
                 screen.navigationController?.pushViewController(vc, animated: true)
             }
         }
-        // A pasted or dropped `.md` file becomes a page (M6-7): a subpage of a
+        // A pasted or dropped `.md` file becomes a page: a subpage of a
         // note, a row of a collection, top level from a daily note; its link goes in the text.
         textView.callbacks.importMarkdownFiles = { urls in
             let id = pageId()
@@ -38,7 +38,7 @@ enum PageHost {
             }
         }
         textView.callbacks.openPage = openPage
-        // Touch and hold a link (M7-2): the page's start (at the heading for a
+        // Touch and hold a link: the page's start (at the heading for a
         // heading link), read-only; Open, Copy Page Link.
         textView.callbacks.openHeading = { id, heading in openHeading(id, heading) }
         textView.linkMenu = { id, heading, edit in
@@ -63,7 +63,7 @@ enum PageHost {
                 ])
             })
         }
-        // An inline #tag: the Library's search for it (M6-6).
+        // An inline #tag: the Library's search for it.
         textView.callbacks.openTag = { [weak screen] tag in
             guard let nav = screen?.navigationController, let library = nav.viewControllers.first as? LibraryViewController else { return }
             library.search("#" + tag)
@@ -94,7 +94,7 @@ enum PageHost {
         textView.callbacks.editTable = { [weak screen] table, save in
             screen?.presentSheet(TableEditorController(table: table, save: save))
         }
-        // bit-view blocks (M4).
+        // bit-view blocks.
         textView.makeEmbed = { id, view in
             let v = EmbeddedCollectionView(collectionId: id, view: view)
             v.onOpen = openPage
@@ -172,7 +172,7 @@ final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewCon
 
 // MARK: - The formatting bar
 
-/// A screen's formatting bar (Q10, M2-7) and the completion it shows: while
+/// A screen's formatting bar (Q10) and the completion it shows: while
 /// completing, the bar is the `[[` / `@` / `/` suggestion strip; a pick goes
 /// through `Completion.accept`, and /image and /collection open their pickers
 /// here. The bar is made on first use (its glass buttons cost ~230 ms the
@@ -212,7 +212,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     /// The bar is not the keyboard's accessory (that draws an opaque band and
     /// clips the text at its top edge): it's a view of the page, pinned above
     /// the keyboard, so the text scrolls under the floating buttons with the
-    /// stock soft edge effect behind them (M2-7). It shows with the keyboard,
+    /// stock soft edge effect behind them. It shows with the keyboard,
     /// only while this screen's text is being edited; `scrollView` gets the
     /// bar's height as bottom inset so the caret line never ends up under it.
     func pinAboveKeyboard(in view: UIView, scrollView: UIScrollView) {
@@ -279,7 +279,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         self.textView = textView
         self.trigger = trigger
         // The create row lives in its own pinned button at the end of the row.
-        // `[[#` / `[[Page#` (M7-1): this page's headings as typed, not as last saved.
+        // `[[#` / `[[Page#`: this page's headings as typed, not as last saved.
         var headings: [PageHeading]?
         if case .link(_, let query)? = trigger, Completion.headingQuery(query) != nil { headings = textView.headings }
         let (suggestions, create) = trigger.map {
@@ -308,7 +308,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         }
     }
 
-    // MARK: - Pickers (M3, M4)
+    // MARK: - Pickers
 
     /// /image: the photo picker; each photo becomes a line.
     func pickPhotos() {
@@ -380,7 +380,7 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
     }
 }
 
-/// The keyboard's tool row (Q10), reworked in M2 (M2-7): Link, Heading, Task,
+/// The keyboard's tool row (Q10): Link, Heading, Task,
 /// Bold, Indent (long-press for Outdent) and Attach on the left, Hide
 /// Keyboard on the right. It's a clear view, not a keyboard-style
 /// `UIInputView`, so the glass buttons float over the page instead of

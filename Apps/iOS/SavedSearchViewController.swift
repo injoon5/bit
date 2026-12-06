@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// A saved search (M6-8): its live results in a stock inset-grouped list
+/// A saved search: its live results in a stock inset-grouped list
 /// (title, then where the page is or the matching text), kept current as
 /// pages change. The ⋯ menu is the page menu for a search: Rename, Edit
 /// Query, Pin, Icon & Color, Move to Trash. Restored like any page (by id).
@@ -127,7 +127,7 @@ final class SavedSearchViewController: UICollectionViewController {
     override var undoManager: UndoManager? { PageUndo.manager }
 }
 
-/// Save Search and Edit Query (M6-8): the name or the query in a prompt.
+/// Save Search and Edit Query: the name or the query in a prompt.
 enum SavedSearches {
     static func save(_ query: String, from host: UIViewController?) {
         let q = query.trimmingCharacters(in: .whitespaces)

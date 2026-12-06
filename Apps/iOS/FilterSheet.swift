@@ -2,7 +2,7 @@ import UIKit
 import BitKit
 import BitTextKit
 
-/// A view's filters on iPhone (M6-3): a stock inset-grouped sheet, one row
+/// A view's filters on iPhone: a stock inset-grouped sheet, one row
 /// per filter with menus for the property, the condition and the value,
 /// then Add Filter, and All / Any when there are several. Every change is
 /// saved at once (the rows behind the sheet follow), so Done only closes.

@@ -630,10 +630,11 @@ extension BitTextView {
         let sel = textSelection
         // Markers reveal only while editing (live preview), never in a read-only glance.
         engine.flush(selection: isEditingText ? sel : nil)
-        if sel.length == 0, !engine.isComposing() {
+        // For a range too: text typed (or composed) over it takes the style of where it starts.
+        if !engine.isComposing() {
             let attributes = engine.typingAttributes(at: sel.location)
             typingAttributes = attributes
-            matchEmptyCaret(attributes)
+            if sel.length == 0 { matchEmptyCaret(attributes) }
         }
     }
 

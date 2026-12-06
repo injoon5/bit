@@ -78,6 +78,8 @@ import UIKit
         set {
             guard newValue != styler.theme else { return }
             styler.theme = newValue
+            // Never restyle during marked text: the whole page waits for the composition to end.
+            guard !isComposing() else { deferredLines.insert(integersIn: 0..<document.lines.count); return }
             restyleAll(selection: styledSelection)
         }
     }
@@ -94,9 +96,17 @@ import UIKit
 
     /// Restyles lines whose look changed without a text change (spelling marks).
     func restyleLines(_ indices: [Int]) {
-        guard !indices.isEmpty, !isComposing() else { return }
-        restyle(IndexSet(indices), selection: styledSelection)
+        guard !indices.isEmpty else { return }
+        restyleOrDefer(IndexSet(indices))
     }
+
+    /// Restyles `lines` now, or once the composition ends (never during marked text).
+    private func restyleOrDefer(_ lines: IndexSet) {
+        guard !isComposing() else { deferredLines.formUnion(lines); return }
+        restyle(lines, selection: styledSelection)
+    }
+    /// Lines whose restyle waited for a composition to end (`takeArrivals`).
+    private var deferredLines = IndexSet()
 
     private func restyleAll(selection: Range<Int>?) {
         let t0 = CACurrentMediaTime()
@@ -226,7 +236,7 @@ import UIKit
             guard abs(newValue - styler.titleGap) > 0.5 else { return }
             styler.titleGap = newValue
             guard !document.lines.isEmpty else { return }
-            restyle(lines: 0..<1, selection: styledSelection)
+            restyleOrDefer(IndexSet(integer: 0))
             onOverlaysChanged?()
         }
     }
@@ -568,7 +578,7 @@ import UIKit
         var lines = IndexSet()
         // Captions too: they center under their image, which sizes to the column.
         for (n, _) in blocks.attachments.enumerated() { lines.insert(integersIn: blocks.lines(of: .attachments(n))) }
-        restyle(lines, selection: styledSelection)
+        restyleOrDefer(lines)
     }
 
     /// Lays a run out for the column as it is now: where each attachment goes (its first
@@ -839,8 +849,9 @@ import UIKit
 
     /// The lines of what arrived while composing (their restyle waited).
     private func takeArrivals() -> IndexSet {
-        guard !arrivedSources.isEmpty || !arrivedFormulas.isEmpty || embedsChanged else { return [] }
-        var lines = IndexSet()
+        guard !arrivedSources.isEmpty || !arrivedFormulas.isEmpty || embedsChanged || !deferredLines.isEmpty else { return [] }
+        var lines = deferredLines.filteredIndexSet { $0 < document.lines.count }
+        deferredLines = []
         for b in blocks.attachments where !arrivedSources.isDisjoint(with: b.sources) { lines.insert(integersIn: b.lines) }
         for latex in arrivedFormulas { lines.formUnion(self.lines(showing: latex)) }
         if embedsChanged { for b in blocks.embeds { lines.insert(integersIn: b.lines) } }

@@ -48,6 +48,9 @@ public final class BitTextView: UITextView {
     var isSnapping = false
     /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
     var isTyping = false
+    /// The caret is being put inside a component's source on purpose (`openSource(at:)`).
+    var isOpeningSource = false
+    var isPasting = false
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
@@ -403,6 +406,8 @@ public final class BitTextView: UITextView {
     // MARK: - Marked text (IME)
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        // The first keystroke of a composition on a selected component: it starts the paragraph below.
+        if markedTextRange == nil { _ = typeOnUnit(nil) }
         composing = true
         linesMayHaveMoved = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
@@ -415,6 +420,7 @@ public final class BitTextView: UITextView {
     }
 
     override public func insertText(_ text: String) {
+        if !isPasting, typeOnUnit(text) { return }
         isTyping = true
         super.insertText(text)
         isTyping = false

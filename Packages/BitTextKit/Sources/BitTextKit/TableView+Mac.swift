@@ -294,7 +294,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     /// Starts editing a cell on the next turn: a cell commit rewrites the
     /// text, and the table view reloads after that settles.
-    private func edit(row: Int, column: Int) {
+    func edit(row: Int, column: Int) {
         DispatchQueue.main.async { [weak self] in
             DispatchQueue.main.async {
                 guard let self, row < self.tableView.numberOfRows, column < self.tableView.numberOfColumns else { return }

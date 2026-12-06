@@ -557,7 +557,7 @@ extension BitTextView {
 
     /// Whether selection changes go through the rules now: not while a page loads, text is
     /// being composed, or a key is being typed (the edit settles it after).
-    var normalizesSelection: Bool { !isLoading && !composing && !hasComposition && !isTyping }
+    var normalizesSelection: Bool { !isLoading && !composing && !hasComposition && !isTyping && !isOpeningSource }
 
     /// The selection to take when the platform asks for `proposed`: a caret never rests in
     /// source that isn't shown, and a range never covers part of a component.
@@ -637,20 +637,15 @@ extension BitTextView {
     /// Backspace. False when the platform's own delete should run.
     func handleDeleteBackward() -> Bool {
         guard !hasComposition else { return false }
-        let sel = textSelection
-        // Backspace at the start of the line after a table would pull that line into it.
-        if sel.length == 0, engine.isTableEdge(sel.location, deletingForward: false) { return true }
+        if let unit = selectedUnit {
+            deleteUnit(unit, forward: false)
+            return true
+        }
+        if deleteAtUnitEdge(forward: false) { return true }
         guard let edit = EditCommands.deleteBackward(text: engine.storage.string as NSString, document: engine.document,
                                                      selection: selectionRange) else { return false }
         if !edit.isNoOp { apply(edit) }
         return true
-    }
-
-    /// Forward delete at the end of the line before a table would pull the
-    /// table's first line up into it: it does nothing there.
-    var forwardDeleteWouldMergeTable: Bool {
-        let sel = textSelection
-        return !hasComposition && sel.length == 0 && engine.isTableEdge(sel.location, deletingForward: true)
     }
 
     /// Bold, italic or code: markdown around the selection, not rich text.

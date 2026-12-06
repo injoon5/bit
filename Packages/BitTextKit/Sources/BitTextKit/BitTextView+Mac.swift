@@ -27,6 +27,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var isLoading = false
     /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
     var isTyping = false
+    /// The caret is being put inside a component's source on purpose (`openSource(at:)`).
+    var isOpeningSource = false
+    private var isPasting = false
     /// The move a key binding is making, for the selection rules.
     private var pendingMove = SelectionRules.Move.other
     /// The column Up and Down keep while they cross a component (view coordinates).
@@ -665,6 +668,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Commands
 
     override public func insertNewline(_ sender: Any?) {
+        if !hasMarkedText(), let unit = selectedUnit { return openUnit(unit) }
         if !runCommand(EditCommands.newline) { super.insertNewline(sender) }
     }
 
@@ -681,7 +685,40 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func deleteForward(_ sender: Any?) {
-        if !forwardDeleteWouldMergeTable { super.deleteForward(sender) }
+        if !handleDeleteForward() { super.deleteForward(sender) }
+    }
+
+    // ⌥⌫, ⌘⌫, ⌥⌦ and ⌃K next to a component or on one: the same rule as the plain keys.
+    override public func deleteWordBackward(_ sender: Any?) {
+        if !handleDeleteBackward() { super.deleteWordBackward(sender) }
+    }
+
+    override public func deleteToBeginningOfLine(_ sender: Any?) {
+        if !handleDeleteBackward() { super.deleteToBeginningOfLine(sender) }
+    }
+
+    override public func deleteWordForward(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteWordForward(sender) }
+    }
+
+    override public func deleteToEndOfLine(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteToEndOfLine(sender) }
+    }
+
+    override public func deleteToEndOfParagraph(_ sender: Any?) {
+        if !handleDeleteForward() { super.deleteToEndOfParagraph(sender) }
+    }
+
+    /// Esc: a component's open source closes and the component is selected.
+    override public func cancelOperation(_ sender: Any?) {
+        if !closeOpenSource() { super.cancelOperation(sender) }
+    }
+
+    /// Return on a selected table: its first cell. False for a component with nothing to focus.
+    func focusUnitView(_ leaf: SelectionRules.Leaf) -> Bool {
+        guard leaf.kind == .table, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
+        tableViews[n].edit(row: 0, column: 0)
+        return true
     }
 
     /// ⌘B
@@ -700,6 +737,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if insertAttachments(from: NSPasteboard.general) { return }
         if importMarkdownFiles(from: NSPasteboard.general, at: selectedRange().location) { return }
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        isPasting = true
+        defer { isPasting = false }
         insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
     }
 
@@ -1185,6 +1224,9 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     // MARK: - Marked text (IME)
 
     override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        // The first keystroke of a composition on a selected component: it starts the paragraph below.
+        var replacementRange = replacementRange
+        if !hasMarkedText(), selectedUnit != nil, !typeOnUnit(nil) { replacementRange = NSRange(location: NSNotFound, length: 0) }
         composing = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         markedTextDidChange()
@@ -1196,6 +1238,11 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {
+        var replacementRange = replacementRange
+        if !isPasting, !hasMarkedText(), selectedUnit != nil {
+            if typeOnUnit(string as? String ?? (string as? NSAttributedString)?.string) { return }
+            replacementRange = NSRange(location: NSNotFound, length: 0)
+        }
         isTyping = true
         super.insertText(string, replacementRange: replacementRange)
         isTyping = false

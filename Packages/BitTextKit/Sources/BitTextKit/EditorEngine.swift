@@ -532,15 +532,6 @@ import UIKit
     /// range covers still tint.
     var revealFrozen = false
 
-    /// Whether `caret` sits right after a table (start of the next line) or
-    /// right before one (end of the previous line): deleting the newline there
-    /// would merge text into the table.
-    func isTableEdge(_ caret: Int, deletingForward: Bool) -> Bool {
-        let index = blocks
-        func edge(_ r: Range<Int>) -> Bool { deletingForward ? r.lowerBound == caret + 1 : r.upperBound + 1 == caret }
-        return index.tables.contains { edge($0.range) } || index.embeds.contains { edge($0.range) }
-    }
-
     private func overlaysMoved() -> Bool {
         let index = blocks
         let now = index.tables.map(\.range) + index.embeds.map(\.range)

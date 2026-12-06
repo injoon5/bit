@@ -274,6 +274,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = picker
+        picker.popover = popover
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
 
@@ -359,6 +360,9 @@ final class DatePickerController: NSViewController {
     private let iso: String?
     private let done: (String?) -> Void
     private let picker = NSDatePicker()
+    /// The popover it shows in: Clear closes it (its window's `performClose` only beeped, and
+    /// it isn't presented by a view controller to dismiss it) (B-21).
+    weak var popover: NSPopover?
 
     init(iso: String?, done: @escaping (String?) -> Void) {
         self.iso = iso
@@ -394,8 +398,7 @@ final class DatePickerController: NSViewController {
     @objc private func setToday() { picker.dateValue = Date(); changed() }
     @objc private func clearDate() {
         done(nil)
-        view.window?.performClose(nil)
-        presentingViewController?.dismiss(self)
+        popover?.performClose(nil)
     }
 }
 #endif

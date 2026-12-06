@@ -2,8 +2,9 @@ import UIKit
 import BitKit
 
 /// A page's subpages under its text (the drill-in is
-/// the page itself), in bit's own look: the editor's dotted list (its bullet,
-/// body type and indent). A row with subpages has a count and a chevron that
+/// the page itself), as page rows: each page's icon, its title in the body
+/// type, the editor's list indent. They are not a list in the text (no bullet:
+/// nothing here can be typed in). A row with subpages has a count and a chevron that
 /// expands it in place; a title opens its page; touch and hold for the
 /// Library's menu. A quiet last row adds a subpage. Nothing shows for a page
 /// without subpages.
@@ -102,7 +103,7 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
     }
 }
 
-/// A row of the dotted list: the editor's bullet, the title in the body
+/// A page row: the page's icon in its color, the title in the body
 /// type, a count of subpages and a chevron that expands in place (its own
 /// 44 pt target). The whole row highlights on touch, like a list row.
 ///
@@ -114,7 +115,8 @@ final class PageChildrenListView: UIView, UIContextMenuInteractionDelegate {
 final class OutlineRowView: UIButton {
     private(set) var pageId: String?
     var onToggle: (() -> Void)?
-    private let dot = BulletDotView()
+    private let icon = UIImageView()
+    private static let iconSymbols = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
     private let plus = UIImageView(image: UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)))
     private let label = UILabel()
     private let count = UILabel()
@@ -135,12 +137,13 @@ final class OutlineRowView: UIButton {
         plus.tintColor = .tertiaryLabel
         plus.contentMode = .center
         plus.isHidden = true
+        icon.contentMode = .center
         var c = UIButton.Configuration.plain()
         c.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
         c.baseForegroundColor = .tertiaryLabel
         chevron.configuration = c
         chevron.addAction(UIAction { [weak self] _ in self?.onToggle?() }, for: .primaryActionTriggered)
-        for v in [highlight, dot, plus, label, count] as [UIView] { v.isUserInteractionEnabled = false; addSubview(v) }
+        for v in [highlight, icon, plus, label, count] as [UIView] { v.isUserInteractionEnabled = false; addSubview(v) }
         addSubview(chevron)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -160,6 +163,8 @@ final class OutlineRowView: UIButton {
         self.depth = depth
         label.text = s.displayTitle
         label.textColor = s.title.isEmpty ? .tertiaryLabel : .label
+        icon.image = UIImage(systemName: s.symbol, withConfiguration: Self.iconSymbols)
+        icon.tintColor = s.tint ?? .secondaryLabel
         count.text = n > 0 ? "\(n)" : nil
         chevron.isHidden = !expandable
         chevron.transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
@@ -182,12 +187,12 @@ final class OutlineRowView: UIButton {
         }
     }
 
-    /// The last row: New Page, a plus where the dot goes.
+    /// The last row: New Page, a plus where the icon goes.
     func configureNew() {
         pageId = nil
         label.text = "New Page"
         label.textColor = .tertiaryLabel
-        dot.isHidden = true
+        icon.isHidden = true
         plus.isHidden = false
         chevron.isHidden = true
         count.text = nil
@@ -199,10 +204,12 @@ final class OutlineRowView: UIButton {
         let b = bounds
         highlight.frame = b.insetBy(dx: -8, dy: 2)
         let x = CGFloat(depth) * BitLook.bulletSlot
-        dot.frame = CGRect(x: x, y: 0, width: BitLook.bulletSlot, height: b.height)
-        // The plus stands where a row's dot does.
+        // The icon starts at the text's left edge; the title stands where a list item's text does.
+        let iconWidth = min(BitLook.bulletSlot - 4, 24)
+        icon.frame = CGRect(x: x, y: 0, width: iconWidth, height: b.height)
+        // The plus stands where a row's icon does.
         let plusWidth = BitLook.bodySize * 0.6 + 2
-        plus.frame = CGRect(x: (x + BitLook.bulletCenterX - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
+        plus.frame = CGRect(x: (x + iconWidth / 2 - plusWidth / 2).rounded(), y: 0, width: plusWidth, height: b.height)
         var right = b.width
         if !chevron.isHidden {
             chevron.frame = CGRect(x: right - 36, y: 0, width: 44, height: b.height)

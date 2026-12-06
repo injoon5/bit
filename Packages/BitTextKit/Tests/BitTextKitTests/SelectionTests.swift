@@ -23,6 +23,27 @@ import BitKit
         last line
         """
 
+    /// S12: the list of subpages under the text is not text. Down from the last line stops
+    /// at the end of the text, and Shift-Down and Select All take nothing beyond it.
+    @Test func downFromLastLineStopsAtTextEnd() {
+        let text = "# T\nfirst\n- item\nlast line"
+        let e = HeadlessEditor(text)
+        e.focus()
+        let end = (text as NSString).length
+        e.select(e.at("last", 2))
+        e.press(#selector(NSResponder.moveDown(_:)))
+        #expect(e.selection == NSRange(location: end, length: 0))
+        e.press(#selector(NSResponder.moveDown(_:)), times: 2)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        #expect(e.selection == NSRange(location: end, length: 0))
+        e.select(e.at("item"))
+        e.press(#selector(NSResponder.moveDownAndModifySelection(_:)), times: 3)
+        #expect(e.selection == NSRange(location: e.at("item"), length: end - e.at("item")))
+        e.press(#selector(NSResponder.selectAll(_:)))
+        #expect(e.selection == NSRange(location: 0, length: end))
+        #expect(e.string == text)
+    }
+
     /// One press selects a component, the next leaves on the far side (B-06, A1-11, A2-05).
     @Test func oneArrowPressCrossesAComponent() {
         let e = HeadlessEditor(Self.page)

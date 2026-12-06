@@ -8,11 +8,8 @@ import BitTextKit
 enum BitLook {
     /// The iPhone editor's body size and its list geometry.
     static let bodySize: CGFloat = EditorTheme.iPhone.bodySize
-    static let bodyLineHeight: CGFloat = EditorTheme.iPhone.lineHeight(for: .paragraph, isTitle: false)
     /// The bullet's slot: the text after `- ` starts this far in.
     static let bulletSlot: CGFloat = EditorMetrics.bulletSlot(size: bodySize)
-    /// Where the bullet's dot is centered in its slot.
-    static let bulletCenterX: CGFloat = EditorMetrics.bulletCenterX(size: bodySize)
     /// The text's side margin in the editor.
     static let textMargin: CGFloat = EditorMetrics.textMargin
 
@@ -46,31 +43,6 @@ enum BitLook {
             asset.register(image, with: traits)
         }
         return asset
-    }
-}
-
-/// The editor's list bullet as a view: a dot in the secondary color, centered
-/// where the editor centers it on a body line.
-final class BulletDotView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.setNeedsDisplay() }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override var intrinsicContentSize: CGSize { CGSize(width: BitLook.bulletSlot, height: BitLook.bodyLineHeight) }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        // Where the editor puts it in its slot; the cap height's middle is about the line's middle here.
-        let c = CGPoint(x: BitLook.bulletCenterX, y: bounds.midY)
-        ListMarks.drawBullet(center: c, size: BitLook.bodySize,
-                             color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, in: ctx)
     }
 }
 

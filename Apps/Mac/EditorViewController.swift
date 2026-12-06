@@ -77,6 +77,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             wordCount.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
             wordCount.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            // The macOS minimum click target (HIG Layout: 20×20 pt); the small label sits in it.
+            wordCount.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
+            wordCount.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
         ])
         view = root
 

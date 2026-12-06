@@ -119,6 +119,17 @@ enum MainMenu {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
 
+        // Tasks: the selected task's context-menu commands, in the menu bar too (HIG Context menus).
+        edit.addItem(withTitle: "Mark as Done", action: #selector(TasksViewController.markTaskDone(_:)), keyEquivalent: "")
+        let reschedule = NSMenu(title: "Reschedule")
+        for (n, choice) in Reschedule.choices().enumerated() {
+            reschedule.addItem(withTitle: choice.title, action: #selector(TasksViewController.rescheduleTask(_:)), keyEquivalent: "").tag = n
+        }
+        reschedule.addItem(.separator())
+        reschedule.addItem(withTitle: "Pick Date…", action: #selector(TasksViewController.rescheduleTask(_:)), keyEquivalent: "").tag = -1
+        add(reschedule, to: edit)
+        edit.addItem(.separator())
+
         // The find bar's own actions (NSTextFinder), as TextEdit's menu sends them.
         let find = NSMenu(title: "Find")
         func findItem(_ title: String, _ action: NSTextFinder.Action, _ key: String, _ mods: NSEvent.ModifierFlags = .command) {

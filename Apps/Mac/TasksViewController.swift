@@ -14,7 +14,7 @@ import BitTextKit
 /// when Tasks opens) the arrows move, Space checks, Return opens and ⌘↩ opens
 /// in a new window. The right-click menu and the button a row shows under the
 /// pointer reschedule (Things 3).
-final class TasksViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+final class TasksViewController: NSViewController, NSMenuItemValidation, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpenPage: ((String) -> Void)?
     var onOpenInNewWindow: ((String) -> Void)?
@@ -58,7 +58,9 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
         table.dataSource = self
         table.delegate = self
         table.target = self
+        // A click selects (and starts a new task in its row); a double click opens, as in Finder and Reminders.
         table.action = #selector(clicked)
+        table.doubleAction = #selector(doubleClicked)
         table.onSpace = { [weak self] in self?.toggleSelected() }
         table.onReturn = { [weak self] newWindow in self?.openSelected(newWindow: newWindow) }
         let menu = NSMenu()
@@ -296,11 +298,47 @@ final class TasksViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     @objc private func clicked() {
         let row = table.clickedRow
-        guard row >= 0, row < rows.count else { return }
-        switch rows[row] {
-        case .task(let item, _): onOpenPage?(item.page.id)
-        case .add: beginNewTask()
-        case .header: break
+        guard row >= 0, row < rows.count, case .add = rows[row] else { return }
+        beginNewTask()
+    }
+
+    @objc private func doubleClicked() {
+        let row = table.clickedRow
+        guard row >= 0, row < rows.count, case .task(let item, _) = rows[row] else { return }
+        onOpenPage?(item.page.id)
+    }
+
+    // MARK: - Menu bar (Edit ▸ Mark as Done, Edit ▸ Reschedule): the selected task
+
+    @objc func markTaskDone(_ sender: Any?) {
+        guard let item = selectedItem else { return }
+        check(item)
+    }
+
+    /// Edit ▸ Reschedule ▸ Today / Tomorrow / Next Week (tag: the choice), Pick Date… (tag -1).
+    @objc func rescheduleTask(_ sender: NSMenuItem) {
+        guard let item = selectedItem else { return }
+        menuItem = item
+        if sender.tag < 0 { return menuPickDate(sender) }
+        let choices = Reschedule.choices()
+        guard choices.indices.contains(sender.tag) else { return }
+        reschedule(item, to: choices[sender.tag].iso)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(markTaskDone(_:)):
+            return selectedItem.map { !$0.checked } ?? false
+        case #selector(rescheduleTask(_:)):
+            guard let task = selectedItem else { return false }
+            let choices = Reschedule.choices()
+            if choices.indices.contains(item.tag) {
+                item.state = task.due == choices[item.tag].iso ? .on : .off
+                return task.due != choices[item.tag].iso
+            }
+            return true
+        default:
+            return true
         }
     }
 
@@ -708,6 +746,9 @@ final class TaskCell: NSTableCellView {
             meta.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
             more.centerXAnchor.constraint(equalTo: column.trailingAnchor, constant: -TaskColumn.trailingSlot / 2 + 2),
             more.centerYAnchor.constraint(equalTo: column.centerYAnchor),
+            // The macOS minimum click target (HIG Layout: 20×20 pt).
+            more.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
+            more.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
         ])
         strike.fillColor = nil
         strike.lineWidth = 1

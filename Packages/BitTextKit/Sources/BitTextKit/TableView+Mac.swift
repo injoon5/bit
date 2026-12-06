@@ -10,8 +10,9 @@ import BitKit
 /// table's lines (undoable with the page's ⌘Z):
 /// - click a cell to edit it (raw markdown while editing); Tab / ⇧Tab and
 ///   Return move between cells; Tab past the last cell adds a row;
-/// - double-click a header to rename the column;
-/// - click a header to sort (`sort=` in the `{: }` line; rows keep their order in the text);
+/// - double-click a header to rename the column; a click on a header does nothing else, so
+///   the rename's first click never sorts (B-10);
+/// - the context menu's Sort sorts (`sort=` in the `{: }` line; rows keep their order in the text);
 /// - drag a column edge to resize (`widths=`);
 /// - the context menu inserts and deletes rows and columns, aligns, sorts,
 ///   or deletes the table; the text never shows the pipes (your call);
@@ -125,7 +126,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             for i in 0..<table.columnCount {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("\(i)"))
                 column.headerCell = QuietHeaderCell()
-                column.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true)
                 column.minWidth = (theme.bodySize * 3).rounded()
                 column.maxWidth = 2000
                 tableView.addTableColumn(column)
@@ -136,7 +136,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             column.headerCell.alignment = table.align[i] == .center ? .center : table.align[i] == .right ? .right : .natural
             column.headerToolTip = table.header[i]
         }
-        tableView.sortDescriptors = table.sort.map { [NSSortDescriptor(key: "\($0.column)", ascending: !$0.descending)] } ?? []
         (tableView.headerView as? QuietHeaderView)?.sort = table.sort
         layoutColumns()
         tableView.reloadData()
@@ -218,13 +217,6 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         cell.padding = padding
         cell.field.font = BitFonts.font(theme.font, size: theme.tableFontSize)
         return cell
-    }
-
-    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard !configuring, let d = tableView.sortDescriptors.first, let c = Int(d.key ?? "") else { return }
-        var t = table
-        t.sort = PipeTable.Sort(column: c, descending: !d.ascending)
-        commit(t)
     }
 
     @objc private func columnResized(_ note: Notification) {

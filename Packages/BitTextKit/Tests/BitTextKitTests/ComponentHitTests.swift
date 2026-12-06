@@ -46,5 +46,18 @@ import BitKit
             #expect(e.text.hitTest(e.text.convert(p, to: e.text.superview)) === b)
         }
     }
+
+    /// B-10: one gesture per meaning on a column header. A double-click renames; a single click
+    /// (the rename's first) never sorts: no column carries a sort prototype, so the header view
+    /// has nothing to sort by, and a sorted table still shows its chevron from the `{: }` line.
+    @Test func headerClickNeverSorts() throws {
+        let e = AppLikeEditor()
+        e.text.load("# T\n| a | b |\n| --- | --- |\n| 2 | x |\n| 1 | y |\n{: sort=1}\nafter\n")
+        let t = try table(e)
+        #expect(t.tableView.doubleAction != nil)
+        #expect(t.tableView.tableColumns.allSatisfy { $0.sortDescriptorPrototype == nil })
+        #expect(t.tableView.sortDescriptors.isEmpty)
+        #expect((t.tableView.headerView as? QuietHeaderView)?.sort?.column == 0)
+    }
 }
 #endif

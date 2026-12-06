@@ -428,7 +428,8 @@ public final class BitTextView: UITextView {
 
     override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         // The first keystroke of a composition on a selected component: it starts the paragraph below.
-        if markedTextRange == nil { _ = typeOnUnit(nil) }
+        // Over a whole bold word: the composition goes on inside its marks.
+        if markedTextRange == nil, !typeOnUnit(nil) { _ = typeOverSpan(nil) }
         composing = true
         linesMayHaveMoved = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
@@ -441,7 +442,7 @@ public final class BitTextView: UITextView {
     }
 
     override public func insertText(_ text: String) {
-        if !isPasting, typeOnUnit(text) { return }
+        if !isPasting, typeOnUnit(text) || typeOverSpan(text) { return }
         isTyping = true
         super.insertText(text)
         isTyping = false

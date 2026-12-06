@@ -1352,6 +1352,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // The first keystroke of a composition on a selected component: it starts the paragraph below.
         var replacementRange = replacementRange
         if !hasMarkedText(), selectedUnit != nil, !typeOnUnit(nil) { replacementRange = NSRange(location: NSNotFound, length: 0) }
+        // Over a whole bold word: the composition goes on inside its marks.
+        if !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == self.selectedRange(), typeOverSpan(nil) {
+            replacementRange = NSRange(location: NSNotFound, length: 0)
+        }
         composing = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         markedTextDidChange()
@@ -1368,6 +1372,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             if typeOnUnit(string as? String ?? (string as? NSAttributedString)?.string) { return }
             replacementRange = NSRange(location: NSNotFound, length: 0)
         }
+        if !isPasting, !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(),
+           typeOverSpan(string as? String ?? (string as? NSAttributedString)?.string) { return }
         isTyping = true
         super.insertText(string, replacementRange: replacementRange)
         isTyping = false

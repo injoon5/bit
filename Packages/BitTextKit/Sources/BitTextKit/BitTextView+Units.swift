@@ -182,6 +182,17 @@ extension BitTextView {
         return false
     }
 
+    /// Text typed over a selection that is a whole span with its marks keeps the marks, as
+    /// Notes keeps bold (`EditCommands.typeOverSpan`). `text` nil: the first keystroke of a
+    /// composition, which goes on inside the emptied span. True when it edited the text.
+    func typeOverSpan(_ text: String?) -> Bool {
+        guard !isLoading, !hasComposition, text != "\n", text != "\r", text != "\t",
+              let edit = EditCommands.typeOverSpan(text: engine.storage.string as NSString, rules: engine.selectionRules,
+                                                   selection: selectionRange, typed: text ?? "") else { return false }
+        apply(edit)
+        return true
+    }
+
     /// Return on a selected component: Quick Look for an image or a file, the LaTeX for a
     /// formula, the first cell for a table, a paragraph below for a rule.
     func openUnit(_ leaf: SelectionRules.Leaf) {

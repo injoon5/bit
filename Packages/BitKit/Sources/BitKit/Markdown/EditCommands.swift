@@ -389,6 +389,31 @@ public enum EditCommands {
     }
 
     /// Removes a code block's fences: its lines become text. The caret goes to where the code began.
+    /// Text typed over a selection that is a whole span with its marks (`**bold**`, which a
+    /// selection of all its content grows to): the marks stay around what is typed, as Notes
+    /// keeps bold, and the caret ends inside the span. Nested spans that fill each other
+    /// (`***both***`) all stay. With `typed` empty (the first keystroke of a composition) the
+    /// span is emptied and the caret waits inside it. Nil when the selection isn't such a span.
+    public static func typeOverSpan(text: NSString, rules: SelectionRules, selection: Range<Int>, typed: String) -> TextEdit? {
+        let doc = rules.document
+        guard !selection.isEmpty, !doc.lines.isEmpty, selection.upperBound <= text.length else { return nil }
+        let index = doc.lineIndex(containing: selection.lowerBound)
+        guard doc.lineIndex(containing: selection.upperBound) == index else { return nil }
+        let spans = rules.spans(ofLine: index).filter { $0.kind == .revealing && $0.close != nil }
+        var chain: [SelectionRules.Span] = []
+        var r = selection
+        while let s = spans.first(where: { $0.outer == r }) {
+            chain.append(s)
+            r = s.content
+        }
+        guard !chain.isEmpty else { return nil }
+        func marks(_ r: Range<Int>?) -> String { r.map { text.substring(with: NSRange(location: $0.lowerBound, length: $0.count)) } ?? "" }
+        let open = chain.map { marks($0.open) }.joined()
+        let close = chain.reversed().map { marks($0.close) }.joined()
+        let caret = selection.lowerBound + (open as NSString).length + (typed as NSString).length
+        return TextEdit(range: selection, replacement: open + typed + close, selection: caret..<caret)
+    }
+
     public static func unwrapCode(text: NSString, document doc: MarkdownDocument, block: SelectionRules.CodeBlock) -> TextEdit {
         let open = doc.lines[block.open]
         guard let c = block.close else {

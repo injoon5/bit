@@ -61,6 +61,26 @@ import Testing
         #expect(pressReturn("# T\nplain **b** text", after: "plain") == nil)
     }
 
+    /// Q-08: typing over a selected, fully bold word keeps it bold; the caret ends inside the span.
+    @Test func typingOverWholeSpanKeepsMarks() throws {
+        func type(_ text: String, over needle: String, _ typed: String) -> (text: String, caret: Int)? {
+            let ns = text as NSString
+            let r = ns.range(of: needle)
+            let rules = SelectionRules(document: MarkdownDocument(text: ns), text: ns)
+            return EditCommands.typeOverSpan(text: ns, rules: rules, selection: r.location..<NSMaxRange(r), typed: typed)
+                .map { (apply($0, to: ns), $0.selection.lowerBound) }
+        }
+        let bold = try #require(type("# T\nsay **word** now", over: "**word**", "Q"))
+        #expect(bold.text == "# T\nsay **Q** now")
+        #expect(bold.caret == ("# T\nsay **Q" as NSString).length)
+        #expect(type("# T\n***both*** x", over: "***both***", "z")?.text == "# T\n***z*** x")
+        #expect(type("# T\na ==hi== b", over: "==hi==", "")?.text == "# T\na ==== b")
+        // Not a whole span: an ordinary replacement.
+        #expect(type("# T\nsay **word** now", over: "say", "Q") == nil)
+        #expect(type("# T\nsay **word** now", over: "**word** now", "Q") == nil)
+        #expect(type("# T\nsay **word** now", over: "word", "Q") == nil)
+    }
+
     /// P-15: Return inside a code block keeps the line's indentation.
     @Test func returnInCodeKeepsIndent() throws {
         let r = try #require(pressReturn("# T\n```\nif x {\n    call()\n}\n```", after: "call()"))

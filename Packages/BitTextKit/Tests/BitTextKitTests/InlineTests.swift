@@ -240,5 +240,30 @@ import BitKit
         e.press(left, times: 2)
         #expect(e.selection.location == e.end("sit"))
     }
+
+    /// Q-08: a selected bold word typed over stays bold (the selection of its content grows
+    /// to the marks; the typing keeps them), and typing goes on inside the span.
+    @Test func typingOverSelectedBoldWordKeepsBold() {
+        let e = HeadlessEditor("# T\nsay **word** now")
+        e.focus()
+        e.select(e.at("word"), length: 4)
+        #expect(e.selected == "**word**")
+        e.type("Q")
+        e.type("r")
+        #expect(e.string == "# T\nsay **Qr** now")
+        #expect(e.selection == NSRange(location: e.end("**Qr"), length: 0))
+        e.text.undoManager?.undo()
+        e.text.undoManager?.undo()
+        #expect(e.string == "# T\nsay **word** now")
+    }
+
+    /// Q-02: Return at the inner end of a bold span leaves the span whole on its line.
+    @Test func returnAtInnerEndOfSpanKeepsItWhole() {
+        let e = HeadlessEditor("# T\nzzz**abc** x")
+        e.focus()
+        e.select(e.end("**abc"))
+        e.press(#selector(NSResponder.insertNewline(_:)))
+        #expect(e.string == "# T\nzzz**abc**\n x")
+    }
 }
 #endif

@@ -34,6 +34,7 @@ extension BitTextView {
     /// Hooks the engine, the layout delegate and the full layout to the view (after `super.init`).
     func wireEngine() {
         textLayoutManager?.delegate = engine.layoutDelegate
+        engine.textLayoutManager = textLayoutManager
         engine.isComposing = { [unowned self] in composing || hasComposition }
         engine.onFullRestyle = { [unowned self] in
             if automaticFullLayout { fullLayout.start(textLayoutManager) }

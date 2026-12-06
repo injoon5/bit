@@ -25,6 +25,14 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
         var pressed: Bool
     }
     nonisolated(unsafe) var activeLink: ActiveLink?
+    /// Revealed markers fading in (absolute ranges) and how far: the inline ones fade through a
+    /// rendering attribute, a heading's hanging marker here, at draw time. Set by the engine,
+    /// which has their lines drawn again.
+    struct MarkerFadeState {
+        var ranges: [NSRange]
+        var fraction: CGFloat
+    }
+    nonisolated(unsafe) var markerFade: MarkerFadeState?
     /// The selection, when it is more than a caret: a block it covers (an image, a formula, a
     /// table, an embed) tints itself, because its own text is 0.01 pt wide and the selection's
     /// highlight has no width on it. Set by the engine, which has those blocks drawn again.
@@ -820,7 +828,14 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         let x = point.x + first.typographicBounds.minX + contentX - gap - width
         let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
         record("heading marker", CGRect(x: x, y: baseline - font.ascender, width: width, height: font.ascender - font.descender), range, at: point)
-        context.setFillColor(resolve(color))
+        var fill = resolve(color)
+        if let fade = layoutDelegate?.markerFade, let tlm = textLayoutManager, let start = textElement?.elementRange?.location {
+            let at = tlm.offset(from: tlm.documentRange.location, to: start) + range.location
+            if fade.ranges.contains(where: { NSLocationInRange(at, $0) }) {
+                fill = fill.copy(alpha: fill.alpha * fade.fraction) ?? fill
+            }
+        }
+        context.setFillColor(fill)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = CGPoint(x: x, y: baseline)
         CTLineDraw(line, context)

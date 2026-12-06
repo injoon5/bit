@@ -251,6 +251,12 @@ import Testing
         #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
     }
 
+    /// Q-09: a Recent card's preview reads as text: no table pipes, rules, fences or marks.
+    @Test func previewSkipsTablesAndRules() {
+        let body = "# Page\nIntro **line**\n---\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```swift\nlet x = 1\n```\n- item\ntail line"
+        #expect(PageText.preview(body) == "Intro line item tail line")
+    }
+
     /// The YAML subset, and a page exported with properties imports with the same properties
     /// (loose, and into a collection by column).
     @Test func frontMatterParsesAndRoundTrips() async throws {

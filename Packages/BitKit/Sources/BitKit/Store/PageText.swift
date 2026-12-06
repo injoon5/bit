@@ -212,13 +212,14 @@ public enum PageText {
     /// the paragraph merge and Windows file names treat it differently.
     public static func nfc(_ s: String) -> String { s.precomposedStringWithCanonicalMapping }
 
-    /// A short plain-text preview after the title (Recent cards).
+    /// A short plain-text preview after the title (Recent cards): it reads as text, so
+    /// tables, rules, code and images are left out and marks are dropped.
     public static func preview(_ body: String, maxLength: Int = 160) -> String {
         var parts: [String] = []
         var length = 0
         for (i, (text, block)) in plainLines(body).enumerated() where i > 0 {
             // Prose, plus the LaTeX of display math (previews have always shown it).
-            if text.isEmpty || !(block.isProse || block == .math || block == .mathLine) { continue }
+            if text.isEmpty || !(block.isProse || block == .math || block == .mathLine) || block == .tableRow || Dialect.isRule(text) { continue }
             parts.append(text)
             length += text.count + 1
             if length >= maxLength { break }

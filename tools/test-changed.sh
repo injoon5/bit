@@ -10,10 +10,12 @@ BASE=$(git merge-base "${1:-main}" HEAD)
 files=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
 [ -z "$files" ] && { echo "nothing changed since ${1:-main}"; exit 0; }
 
-filters=(); full=0; server=0; mac=0; ios=0; lint=0; textkit=0
+filters=(); full=0; server=0; mac=0; ios=0; lint=0; textkit=0; fuzz=0
 add() { filters+=("$@"); }
 while read -r f; do
   case $f in
+    # PeerFuzz runs alone (CLAUDE.md), after everything else, and only when its own file changed.
+    Packages/BitKit/Tests/BitKitTests/PeerFuzzTests.swift) fuzz=1;;
     Packages/BitKit/Tests/BitKitTests/*.swift) add "$(basename "$f" .swift)";;
     Packages/BitKit/Tests/*) full=1;;
     Packages/BitKit/Sources/BitKit/Markdown/*) add ParserTests KoreanTests RenderGoldenTests;;
@@ -38,7 +40,7 @@ fail=0
 [ $lint = 1 ] && { run tools/lint.sh || fail=1; }
 if [ $full = 1 ] || [ ${#filters[@]} -gt 0 ]; then
   wait_for_build_slot
-  if [ $full = 1 ]; then cmd=(swift test); else
+  if [ $full = 1 ]; then cmd=(swift test --skip PeerFuzzTests); else
     pat=$(printf '%s\n' "${filters[@]}" | sort -u | paste -sd'|' -); cmd=(swift test --filter "$pat"); fi
   echo "+ (cd Packages/BitKit && ${cmd[*]})"
   [ $DRY = 1 ] || { (cd Packages/BitKit && "${cmd[@]}" 2>&1) | quiet | rg 'error:|failed|passed after' | tail -15; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
@@ -54,4 +56,10 @@ for s in $([ $mac = 1 ] && echo BitMac) $([ $ios = 1 ] && echo BitiOS); do
   echo "+ build $s"
   [ $DRY = 1 ] || { xcbuild "$s" 2>&1 | quiet | rg 'error:' | head -20; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
 done
+if [ $fuzz = 1 ]; then
+  # Alone: no other build or test of this script runs, and none elsewhere on the machine.
+  while pgrep -f 'xcodebuild|swift-build|swift-test|swiftpm-testing-helper' >/dev/null; do echo "waiting to run PeerFuzzTests alone"; sleep 20; done
+  echo "+ (cd Packages/BitKit && swift test --filter PeerFuzzTests)"
+  [ $DRY = 1 ] || { (cd Packages/BitKit && swift test --filter PeerFuzzTests 2>&1) | quiet | rg 'error:|failed|Test run with' | tail -15; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
+fi
 exit $fail

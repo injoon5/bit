@@ -220,9 +220,19 @@ final class PillsView: NSControl, CursorProviding {
         return nil
     }
 
+    /// The page pill a press began on: it opens on the mouse-up, if that is still on it, like a
+    /// button; dragging off and letting go there cancels (B-20).
+    private var pressedLink: String?
+
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if let link = link(at: p) { onOpen?(link.id) } else { onEdit?() }
+        if let link = link(at: p) { pressedLink = link.id } else { pressedLink = nil; onEdit?() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedLink = nil }
+        guard let pressed = pressedLink, link(at: convert(event.locationInWindow, from: nil))?.id == pressed else { return }
+        onOpen?(pressed)
     }
 
     func cursor(at point: NSPoint) -> NSCursor? { link(at: point) != nil ? .pointingHand : .iBeam }

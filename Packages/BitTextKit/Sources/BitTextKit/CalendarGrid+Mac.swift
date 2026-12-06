@@ -226,13 +226,29 @@ final class CalendarGridView: NSView, CursorProviding {
         needsDisplay = true
     }
 
+    /// What a press began on, when it acts on the mouse-up: a chip opens and "+N more" shows its
+    /// menu only if the mouse-up is still on it, like a button; dragging off cancels (B-20).
+    private var pressed: Hit?
+
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        pressed = nil
         switch hit(at: p) {
-        case .chip(let id): onOpen?(id)
-        case .more(let iso): showMore(iso)
+        case .chip(let id): pressed = .chip(id)
+        case .more(let iso): pressed = .more(iso)
         case .day(let iso): if event.clickCount == 2 { onNew?(iso) }
         case .none: break
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let was = pressed else { return }
+        pressed = nil
+        let now = hit(at: convert(event.locationInWindow, from: nil))
+        switch (was, now) {
+        case (.chip(let a), .chip(let b)) where a == b: onOpen?(a)
+        case (.more(let a), .more(let b)) where a == b: showMore(a)
+        default: break
         }
     }
 

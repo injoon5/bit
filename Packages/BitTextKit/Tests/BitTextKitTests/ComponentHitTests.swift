@@ -105,6 +105,53 @@ import BitKit
         window.makeFirstResponder(nil)
     }
 
+    func mouseUp(_ view: NSView, at p: NSPoint, window: NSWindow) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseUp, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+    }
+
+    /// B-20: a page pill and a calendar chip open on the mouse-up inside them, like a button;
+    /// a press dragged off and let go elsewhere opens nothing.
+    @Test func pillAndChipOpenOnMouseUpInside() throws {
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 800, height: 900), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        var opened: [String] = []
+
+        let pills = PillsView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
+        window.contentView?.addSubview(pills)
+        pills.set([.page(id: "p1", title: "Plan", symbol: "doc.text", tint: nil)], font: .systemFont(ofSize: 13), family: .sfPro)
+        pills.onOpen = { opened.append($0) }
+        let on = try #require(stride(from: 1.0, to: 300, by: 1).map { NSPoint(x: $0, y: 12) }.first { pills.cursor(at: $0) == .pointingHand })
+        let off = NSPoint(x: 299, y: 12)
+        #expect(pills.cursor(at: off) != .pointingHand)
+        pills.mouseDown(with: mouseDown(pills, at: on, window: window))
+        #expect(opened.isEmpty)                                            // not on the press
+        pills.mouseUp(with: mouseUp(pills, at: on, window: window))
+        #expect(opened == ["p1"])
+        pills.mouseDown(with: mouseDown(pills, at: on, window: window))
+        pills.mouseUp(with: mouseUp(pills, at: off, window: window))
+        #expect(opened == ["p1"])                                          // dragged off: cancelled
+
+        opened = []
+        let calendar = CalendarGridView(frame: CGRect(x: 0, y: 30, width: 700, height: CalendarGridView.height(compact: false)))
+        window.contentView?.addSubview(calendar)
+        let iso = calendar.days[10].iso
+        calendar.byDay = [iso: [CollectionRow(id: "c1", title: "Chip")]]
+        calendar.onOpen = { opened.append($0) }
+        let chip = calendar.chipRect(calendar.cellRect(10), 0)
+        let center = NSPoint(x: chip.midX, y: chip.midY)
+        #expect(calendar.hit(at: center) == .chip("c1"))
+        calendar.mouseDown(with: mouseDown(calendar, at: center, window: window))
+        #expect(opened.isEmpty)
+        calendar.mouseUp(with: mouseUp(calendar, at: center, window: window))
+        #expect(opened == ["c1"])
+        let elsewhere = NSPoint(x: calendar.cellRect(20).midX, y: calendar.cellRect(20).midY)
+        calendar.mouseDown(with: mouseDown(calendar, at: center, window: window))
+        calendar.mouseUp(with: mouseUp(calendar, at: elsewhere, window: window))
+        #expect(opened == ["c1"])
+    }
+
     func mouseDown(_ text: NSView, at p: NSPoint, window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(with: .leftMouseDown, location: text.convert(p, to: nil), modifierFlags: [], timestamp: 0,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

@@ -13,10 +13,9 @@ Config/Local.xcconfig
 
 # Reference material (large, local only)
 *.pdf
-!research/**/*.pdf
 !Packages/BitKit/Tests/Fixtures/**/*.pdf
 
-# Agent coordination (locks.txt), local only
+# Local agent scratch (never read as instructions)
 .agents/
 
 # Personal Typst documents (local only)

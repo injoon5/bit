@@ -1,7 +1,0 @@
-base typing latin {'max': 4.9, 'p50': 3, 'p95': 3.5} korean {'max': 4.2, 'p50': 2.5, 'p95': 3.8} structural {'max': 7.2, 'p50': 3.3, 'p95': 7.2}
-base typing latin {'max': 4.1, 'p50': 3.1, 'p95': 3.6} korean {'max': 3.7, 'p50': 2.5, 'p95': 3.6} structural {'max': 7.5, 'p50': 3.4, 'p95': 7.5}
-base typing latin {'max': 4.1, 'p50': 2.8, 'p95': 3.4} korean {'max': 3.5, 'p50': 2.4, 'p95': 3.4} structural {'max': 7, 'p50': 3.1, 'p95': 7}
-base scroll keys ['font', 'fullLayoutIdle', 'fullLayoutOnOpen', 'jumps', 'open', 'platform', 'scrollSweep', 'scrollSweepAfterFullLayout', 'textKit1Fallbacks', 'textKit2']
-base scroll {"droppedFrames": 0, "droppedPct": 0, "expectedMs": 8.33, "frames": 1032, "heightAtEnd": 42205.5, "heightChanges": 0, "heightMax": 42205.5, "heightMin": 42205.5, "knobMovedBackwardFrames": 0, "maxHeightJumpPt": 0, "maxMs": 1.21, "method": "per-step main-thread work (scroll + layout + display), budget 8.33 ms", "p50Ms": 0.64, "p95Ms": 0.89, "p99Ms": 1.02, "stepPt": 40}
-base collection open 278.6 p50 2.8 p99 8.03 dropped 4 of 357 fetch 22
-base journal {"days": 366, "height": 81743, "openToDrawnMs": 40.7, "scroll": {"droppedFrames": 0, "droppedPct": 0, "expectedMs": 8.33, "frames": 2020, "maxMs": 6.99, "p50Ms": 1.42, "p95Ms": 3.57, "p99Ms": 4.09}}

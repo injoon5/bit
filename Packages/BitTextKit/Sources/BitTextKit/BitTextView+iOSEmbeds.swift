@@ -7,30 +7,16 @@ import BitKit
 extension BitTextView {
     // MARK: - Overlays (title accessory, embeds, tables)
 
-    /// UIKit marks a fragment's view for display every time it configures it, on every scroll
-    /// step; `FragmentSurfaces` drops the mark when the view already holds that fragment's drawing.
-    override public func textViewportLayoutController(_ controller: NSTextViewportLayoutController,
-                                                      configureRenderingSurfaceFor textLayoutFragment: NSTextLayoutFragment) {
-        super.textViewportLayoutController(controller, configureRenderingSurfaceFor: textLayoutFragment)
-        FragmentSurfaces.didConfigure(textLayoutFragment, in: self)
-    }
-
-    override public func tintColorDidChange() {
-        super.tintColorDidChange()
-        FragmentSurfaces.invalidate()
-    }
-
-    /// Asking the text view itself to draw again still draws every fragment.
-    override public func setNeedsDisplay() {
-        FragmentSurfaces.invalidate()
-        super.setNeedsDisplay()
+    override public func textViewportLayoutControllerWillLayout(_ controller: NSTextViewportLayoutController) {
+        isInViewportLayout = true
+        super.textViewportLayoutControllerWillLayout(controller)
     }
 
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        isInViewportLayout = false
         viewportLayouts += 1
         onViewportLayout?(isInLayoutPass)
-        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 

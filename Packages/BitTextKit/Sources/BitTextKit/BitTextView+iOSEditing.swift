@@ -97,10 +97,7 @@ extension BitTextView {
     func setSpellingVisible(_ on: Bool) {
         guard engine.layoutDelegate.showsSpelling != on else { return }
         engine.layoutDelegate.showsSpelling = on
-        FragmentSurfaces.invalidate()
-        guard let tlm = textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return }
-        tlm.invalidateLayout(for: viewport)
-        tlm.textViewportLayoutController.layoutViewport()
+        redrawOnScreenFragments()
     }
 
     private func refreshSpelling(_ word: String) {
@@ -193,6 +190,9 @@ extension BitTextView {
         undoObservers.forEach { NotificationCenter.default.removeObserver($0) }
         undoObservers = []
         guard window != nil else { return }
+        // Back in a window (a pushed page popped): what UIKit kept of the fragments' drawings
+        // may be stale or purged, and nothing else asks for them again (C-18).
+        redrawOnScreenFragments()
         installTouchInteractions()
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in

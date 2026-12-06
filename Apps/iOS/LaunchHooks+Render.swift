@@ -203,7 +203,6 @@ enum RenderShow {
                 return out
             }
             let bottom = min(max(top, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom), top + 7200)
-            let dropped = FragmentSurfaces.dropped
             let down = sweep(to: bottom, by: 24)
             let up = sweep(to: top, by: -24)
             // An edit (a line typed in after the title, then taken out again before it is saved), and dark and light.
@@ -223,8 +222,7 @@ enum RenderShow {
             await pause(400)
             let light = hash(tv)
             tv.window?.overrideUserInterfaceStyle = .unspecified
-            log("\(title): down \(down.joined(separator: " ")); up \(up.joined(separator: " ")); edited \(edited); undone \(undone); dark \(dark); light \(light) "
-                + "[marks dropped \(FragmentSurfaces.dropped - dropped)]")
+            log("\(title): down \(down.joined(separator: " ")); up \(up.joined(separator: " ")); edited \(edited); undone \(undone); dark \(dark); light \(light)")
             library.navigationController?.popViewController(animated: false)
             await pause(500)
         }
@@ -284,7 +282,9 @@ enum RenderShow {
         let at = image.location + 1
         tv.resignFirstResponder()
         await pause(600)
-        let views = tv.checkFragmentViews(at: at)
+        let views = tv.lineFrame(at: at).map { frame in
+            fragmentViews(of: tv).views.filter { abs($0.convert($0.bounds, to: tv).midY - (frame.midY + tv.textContainerInset.top)) < 1 }
+        } ?? []
         log("the image’s fragment (line at \(at), frame \(tv.lineFrame(at: at).map { "\(Int($0.minY))+\(Int($0.height))" } ?? "none")): \(views.count) view(s) found: "
             + views.map { "\(NSStringFromClass(type(of: $0))) \(Int($0.frame.minY))+\(Int($0.frame.height))" }.joined(separator: ", "))
         let range: NSTextRange? = cm.location(cm.documentRange.location, offsetBy: at).flatMap { a in
@@ -313,8 +313,6 @@ enum RenderShow {
         CATransaction.flush()
         await pause(300)
         var draws: [Int] = [], keptViews: [Int] = [], counts: [Int] = []
-        let dropped0 = FragmentSurfaces.dropped, passed0 = FragmentSurfaces.passed
-        let configured0 = FragmentSurfaces.configured, marks0 = FragmentSurfaces.marks
         var before = Set(fragmentViews(of: tv).views.map(ObjectIdentifier.init))
         for _ in 0..<12 {
             let d0 = BitTextView.drawCounts.all
@@ -327,9 +325,7 @@ enum RenderShow {
             counts.append(now.count)
             before = now
         }
-        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews); "
-            + "display marks dropped \(FragmentSurfaces.dropped - dropped0), let through \(FragmentSurfaces.passed - passed0); "
-            + "hook installed \(FragmentSurfaces.installed), surfaces configured \(FragmentSurfaces.configured - configured0), marks seen \(FragmentSurfaces.marks - marks0)")
+        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews)")
         log("done")
     }
 
@@ -691,12 +687,9 @@ enum RenderShow {
         let grew = revealedHeight - openHeight
         let source = (tv.text as NSString).substring(with: NSRange(location: imageLine, length: imageEnd - imageLine))
         // Its source shows (a blob's source wraps to a few lines on a phone) and the image stays, under it, at its size.
-        // (And its fragment's view is found there, so an arrival or a fade step draws it again without a restyle.)
-        let found = tv.checkFragmentViews(at: imageLine).count
         let keptOK = kept != nil && grew > 0 && grew < 140 && abs((kept?.height ?? 0) - (drawnBefore?.height ?? -1)) < 0.5 && caret.maxY <= (kept?.minY ?? 0) + 0.5
-            && found == 1
         log("with the caret on its line (\(source.prefix(16))…): the image is \(kept.map { "drawn at \(Int($0.minY)) to \(Int($0.maxY))" } ?? "not drawn"), "
-            + "the caret at \(Int(caret.minY)) to \(Int(caret.maxY)), the page \(Int(grew)) pt taller, \(found) fragment view for its line \(keptOK ? "ok" : "WRONG")")
+            + "the caret at \(Int(caret.minY)) to \(Int(caret.maxY)), the page \(Int(grew)) pt taller \(keptOK ? "ok" : "WRONG")")
         if variant == "hold" { return log("holding with the caret on the image’s line") }
         tv.selectedRange = NSRange(location: firstParagraph + 4, length: 0)
         await pause(700)

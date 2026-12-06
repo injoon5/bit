@@ -13,7 +13,7 @@ import UIKit
 /// the end of each platform file: `textSelection`, `textOrigin`,
 /// `columnWidth`, `isEditingText`, `hasComposition`, `focusText()`,
 /// `apply(_:)`, `replaceBlock(_:with:actionName:)`, `matchEmptyCaret(_:)`,
-/// `fragmentViews(showing:)`, `markForRedraw(_:)` and the `staleSources` they fill.
+/// and `redrawFragment(_:)`.
 extension BitTextView {
 
     // MARK: - Setup
@@ -22,11 +22,7 @@ extension BitTextView {
     /// padding), and the engine on its storage.
     static func makeStack(theme: EditorTheme) -> (NSTextContainer, EditorEngine) {
         let contentStorage = NSTextContentStorage()
-        #if os(iOS)
-        let layoutManager: NSTextLayoutManager = BitTextLayoutManager()
-        #else
         let layoutManager = NSTextLayoutManager()
-        #endif
         contentStorage.addTextLayoutManager(layoutManager)
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
@@ -183,8 +179,7 @@ extension BitTextView {
     /// On for a check's or a bench's baseline run (`-BitRenderBefore YES`): the rendering as it
     /// was before steps C, D and F reached the iPhone. An arrival restyles its lines, the views
     /// over the text are placed a turn after their lines move, an image gives way to its
-    /// source while the caret is on its line, and UIKit draws every paragraph on screen again
-    /// on every scroll step (`FragmentSurfaces` off).
+    /// source while the caret is on its line.
     @_spi(Checks) public static var rendersAsBefore = false
 
     // MARK: - Links: where they are, and what a click or tap on one does
@@ -322,41 +317,41 @@ extension BitTextView {
 
     // MARK: - Drawing a fragment again without laying it out
 
-    /// Draws the fragment of the block that starts at `range` again, with its layout left
-    /// alone: for a decode that arrived or a step of a fade, where nothing changed size.
-    /// Each platform shows a fragment in a view of its own and finds it
-    /// (`fragmentViews(showing:)`); when none is found this returns false and the engine
-    /// restyles the lines instead, which lays them out again too.
+    /// Draws the fragments of `range` again: for something that changes how they draw but not
+    /// their text, attributes or size (a decode that arrived, a step of a fade, the link under
+    /// the pointer, a selection over a block). Every fragment the range touches is drawn, not
+    /// only the first. Nothing here reads the viewport: its state is only current inside
+    /// `textViewportLayoutControllerDidLayout` (NSTextViewportLayoutController.h).
+    ///
+    /// - Mac (`redrawFragment(_:)`): the fragment's own view is marked. One that has no view now
+    ///   is kept, and is marked when a viewport layout brings it in (`redrawPendingFragments`).
+    /// - iPhone: the fragment's layout is invalidated, the documented way to say it changed; it
+    ///   is laid out and drawn again by the next viewport layout, at once if it is on screen.
+    ///
+    /// False when the Mac finds no view for a fragment that is on screen (AppKit shows fragments
+    /// another way): the engine restyles the lines instead, which lays them out again too.
     func redrawFragments(in range: Range<Int>) -> Bool {
         guard !Self.rendersAsBefore, let tlm = textLayoutManager, let cm = tlm.textContentManager,
-              let viewport = tlm.textViewportLayoutController.viewportRange,
-              let location = cm.location(cm.documentRange.location, offsetBy: range.lowerBound) else { return false }
-        guard viewport.contains(location) else {
-            // Nothing of it is on screen. It draws when it comes into the viewport.
-            if range.lowerBound < engine.storage.length,
-               let drawing = (engine.storage.attribute(.bitAttachments, at: range.lowerBound, effectiveRange: nil)
-                              ?? engine.storage.attribute(.bitAttachmentsBelow, at: range.lowerBound, effectiveRange: nil)) as? AttachmentDrawing {
-                staleSources.formUnion(drawing.sources)
-            }
-            return true
+              let start = cm.location(cm.documentRange.location, offsetBy: range.lowerBound),
+              let end = cm.location(cm.documentRange.location, offsetBy: max(range.lowerBound, min(range.upperBound, engine.storage.length))) else { return false }
+        var fragments: [NSTextLayoutFragment] = []
+        tlm.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+            fragments.append(fragment)
+            return fragment.rangeInElement.endLocation.compare(end) == .orderedAscending
         }
-        guard let frame = fragmentFrame(at: range.lowerBound) else { return false }
-        let views = fragmentViews(showing: frame)
-        views.forEach { markForRedraw($0) }
-        return !views.isEmpty
+        var ok = true
+        for fragment in fragments where !redrawFragment(fragment) { ok = false }
+        return ok
     }
 
-    /// After a viewport layout: the blocks in it whose image arrived while they were outside draw again.
-    func redrawStaleFragments() {
-        guard !staleSources.isEmpty, let tlm = textLayoutManager, let cm = tlm.textContentManager,
-              let viewport = tlm.textViewportLayoutController.viewportRange else { return }
-        for run in engine.attachmentRuns where !staleSources.isDisjoint(with: run.sources) {
-            guard let at = engine.drawn(run)?.location,
-                  let location = cm.location(cm.documentRange.location, offsetBy: at), viewport.contains(location),
-                  let frame = fragmentFrame(at: at) else { continue }
-            fragmentViews(showing: frame).forEach { markForRedraw($0) }
-            staleSources.subtract(run.sources)
-        }
+    /// Whether the fragment's frame is in the part of the view on screen now.
+    func isOnScreen(_ fragment: NSTextLayoutFragment) -> Bool {
+        let f = fragment.layoutFragmentFrame.offsetBy(dx: textOrigin.x, dy: textOrigin.y)
+        #if os(macOS)
+        return f.intersects(visibleRect)
+        #else
+        return f.intersects(bounds)
+        #endif
     }
 
     // MARK: - Layout stays exact

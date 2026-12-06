@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import os
 import UniformTypeIdentifiers
 import BitKit
 
@@ -48,6 +49,8 @@ public final class BitTextView: UITextView {
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
+    /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
+    var heldAnchor: HeldAnchor?
     private let proxy = DelegateProxy()
     let tapHandler = TapHandler()
     private let pasteHandler = PasteHandler()
@@ -71,11 +74,13 @@ public final class BitTextView: UITextView {
         wireEngine()
         // The caret on an image's line shows its source and keeps the image, under it.
         engine.keepsRevealedBlocks = !Self.rendersAsBefore
-        // Fragments keep what they drew across scroll steps (`FragmentSurfaces`); light and dark
-        // change how they draw without making new fragments.
+        // Fragments keep what they drew across scroll steps (`FragmentSurfaces`); what changes how
+        // they draw without making new ones lets go of it.
         FragmentSurfaces.install()
-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (_: BitTextView, _: UITraitCollection) in
-            FragmentSurfaces.invalidate()
+        engine.layoutDelegate.drawStateChanged = { FragmentSurfaces.invalidateOnMain() }
+        // Light and dark change how fragments draw without making new ones.
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: BitTextView, _: UITraitCollection) in
+            view.redrawOnScreenFragments()
         }
         proxy.owner = self
         delegate = proxy
@@ -125,11 +130,18 @@ public final class BitTextView: UITextView {
 
     @_spi(Checks) public var isOnTextKit2: Bool { textLayoutManager != nil && BitTextView.fallbackCount == 0 }
 
+    /// Checked after every edit, in release builds too: UIKit has no fallback notification, and a
+    /// view on TextKit 1 would draw and lay out with none of bit's fragments. A fallback is
+    /// counted and reported once (a debug build stops on it).
     func assertTextKit2() {
-        #if DEBUG
-        assert(textLayoutManager != nil, "BitTextView fell back to TextKit 1")
-        #endif
+        guard textLayoutManager == nil, !Self.reportedFallback else { return }
+        Self.reportedFallback = true
+        BitTextView.fallbackCount += 1
+        Self.log.fault("BitTextView fell back to TextKit 1")
+        assertionFailure("BitTextView fell back to TextKit 1")
     }
+    private static var reportedFallback = false
+    private static let log = Logger(subsystem: "dev.ij5.bit", category: "editor")
 
     override public var bounds: CGRect {
         didSet { if oldValue.width != bounds.width { widthDidChange() } }
@@ -153,10 +165,14 @@ public final class BitTextView: UITextView {
             linesMayHaveMoved = false
             placeOverlays()
         }
+        holdReadingAnchor()
     }
 
     /// Set by what can move lines; the next layout pass places the views over the text.
     var linesMayHaveMoved = false
+    /// Between TextKit's `WillLayout` and `DidLayout` of the viewport.
+    var isInViewportLayout = false
+    var viewportRedrawPending = false
     /// Whether the full overlay pass has run since the text was loaded.
     var overlaysSettled = false
 
@@ -174,6 +190,7 @@ public final class BitTextView: UITextView {
         isLoading = true
         overlaysSettled = false
         closeCompletion()
+        embedHeights = [:]
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
         lastCaret = 0
@@ -309,12 +326,15 @@ public final class BitTextView: UITextView {
         let sel = Self.shiftedSelection(selectedRange, afterReplacing: NSRange(location: range.lowerBound, length: range.count),
                                         withLength: (replacement as NSString).length)
         let offset = contentOffset
+        let anchor = readingAnchor()
         isApplying = true
         replace(r, withText: replacement)
         isApplying = false
         selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
         setContentOffset(offset, animated: false)
         textDidChange()
+        // What is being read stays where it is on screen (a change above it moved it).
+        restore(anchor, afterReplacing: NSRange(location: range.lowerBound, length: range.count), withLength: (replacement as NSString).length)
     }
 
     func textDidChange() {
@@ -384,43 +404,60 @@ public final class BitTextView: UITextView {
     }
     var textOrigin: CGPoint { CGPoint(x: textContainerInset.left, y: textContainerInset.top) }
     var columnWidth: CGFloat { bounds.width - textContainerInset.left - textContainerInset.right }
+    /// The top of what is on screen (under the bars), in the view's coordinates.
+    var visibleTop: CGFloat { bounds.minY + adjustedContentInset.top }
+    func scrollTop(to y: CGFloat) {
+        let maxY = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+        let target = min(max(y - adjustedContentInset.top, -adjustedContentInset.top), maxY)
+        if abs(target - contentOffset.y) > 0.5 { setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false) }
+    }
     var isEditingText: Bool { isFirstResponder }
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
 
-    /// Images that arrived while their lines were outside the viewport: their fragments
-    /// draw again when they come into it.
-    var staleSources: Set<String> = []
-
-    /// UIKit's views for the fragment with this layout frame (container coordinates), for
-    /// `redrawFragments(in:)`. UIKit shows each fragment in a view of its own too, inside
-    /// views it adds to the text view; they are found by their class's name and by where
-    /// they are (centered on the fragment: its frame plus the room it may draw over). If
-    /// UIKit ever shows fragments another way, none is found and the engine restyles instead.
-    func fragmentViews(showing frame: CGRect) -> [UIView] {
-        let rect = frame.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
-        var out: [UIView] = []
-        func search(_ parent: UIView, depth: Int) {
-            for view in parent.subviews {
-                let name = NSStringFromClass(type(of: view))
-                guard name.hasPrefix("_UIText") else { continue }
-                if name.contains("Fragment") {
-                    let f = view.convert(view.bounds, to: self)
-                    if f.minY <= rect.minY + 0.5, f.maxY >= rect.maxY - 0.5, abs(f.midY - rect.midY) < 1 { out.append(view) }
-                } else if depth < 3 {
-                    search(view, depth: depth + 1)
-                }
-            }
+    /// Has `fragment` drawn again: its views are marked (`FragmentSurfaces.redraw(_:)`), with its
+    /// layout left alone. With the hook off, UIKit has no call that marks one fragment's view, so
+    /// its layout is invalidated (`invalidateLayout(for:)`, the documented way to say a fragment
+    /// changed): the next viewport layout lays it out and draws it, now if it is on screen.
+    func redrawFragment(_ fragment: NSTextLayoutFragment) -> Bool {
+        if FragmentSurfaces.isOn {
+            FragmentSurfaces.redraw(fragment)
+            return true
         }
-        search(self, depth: 0)
-        return out
+        guard let tlm = textLayoutManager else { return false }
+        tlm.invalidateLayout(for: fragment.rangeInElement)
+        if isOnScreen(fragment) { setNeedsViewportRedraw() }
+        return true
     }
 
-    func markForRedraw(_ view: UIView) { FragmentSurfaces.redraw(view) }
+    /// Every fragment on screen draws again (light and dark, back in a window, the spelling marks
+    /// shown or hidden): their layout is invalidated and the viewport laid out again.
+    func redrawOnScreenFragments() {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager, engine.storage.length > 0 else { return }
+        let origin = textOrigin
+        let top = CGPoint(x: 0, y: max(0, bounds.minY - origin.y))
+        let bottom = CGPoint(x: 0, y: max(0, bounds.maxY - origin.y))
+        guard let first = tlm.textLayoutFragment(for: top)?.rangeInElement.location ?? Optional(cm.documentRange.location),
+              let last = tlm.textLayoutFragment(for: bottom)?.rangeInElement.endLocation ?? Optional(cm.documentRange.endLocation),
+              let range = NSTextRange(location: first, end: last) else { return }
+        FragmentSurfaces.invalidate()
+        tlm.invalidateLayout(for: range)
+        setNeedsViewportRedraw()
+    }
 
-    /// UIKit's views for the fragment of the line that starts at `location` (checks).
-    @_spi(Checks) public func checkFragmentViews(at location: Int) -> [UIView] {
-        fragmentFrame(at: location).map { fragmentViews(showing: $0) } ?? []
+    /// A viewport layout now, or right after the one that is running (it would re-enter it).
+    private func setNeedsViewportRedraw() {
+        guard isInViewportLayout else {
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            return
+        }
+        guard !viewportRedrawPending else { return }
+        viewportRedrawPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.viewportRedrawPending = false
+            self.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        }
     }
 
     /// With no text, the caret takes the view's own font: give it the title's.
@@ -530,17 +567,6 @@ public final class BitTextView: UITextView {
             guard let self, self.engine.layoutDelegate.activeLink?.range == range else { return }
             self.setActiveLink(nil, pressed: false)
         }
-    }
-
-    /// The first web link of the page held pressed (checks and screenshots).
-    @_spi(Checks) public func checkPressFirstWebLink() -> Bool {
-        var found: NSRange?
-        engine.storage.enumerateAttribute(.bitURL, in: NSRange(location: 0, length: engine.storage.length)) { value, range, stop in
-            if value != nil { found = range; stop.pointee = true }
-        }
-        guard let found else { return false }
-        setActiveLink(found, pressed: true)
-        return true
     }
 
     final class TapHandler: NSObject, UIGestureRecognizerDelegate {

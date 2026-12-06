@@ -29,6 +29,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
+    /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
+    var heldAnchor: HeldAnchor?
     private var isApplyingExternal = false
     /// A page link under the pointer, or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
@@ -211,27 +213,53 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         // stay without layout (seen: every line under an embed at 0 after an undo). The full pass
         // (panes made, measured, tables updated) still runs on the next turn, outside any layout.
         if overlayLayoutPending { placeOverlays() }
+        holdReadingAnchor()
     }
 
     private var heightAtLastViewportLayout: CGFloat = 0
 
     // MARK: - Drawing a fragment again without laying it out
 
-    /// Images that arrived while their lines were outside the viewport: their fragments
-    /// draw again when they come into it (AppKit may still hold what they drew before).
-    var staleSources: Set<String> = []
+    /// Fragments asked to draw again while they had no view (outside the viewport): AppKit may
+    /// still hold what they drew before, so they are marked when they come into it.
+    let pendingRedraws = NSHashTable<NSTextLayoutFragment>.weakObjects()
 
-    /// AppKit's views for the fragment with this layout frame (container coordinates), for
-    /// `redrawFragments(in:)`: the ones centered on it (a fragment's view is its frame plus the
-    /// room it may draw over, so the neighbors' views overlap it too).
+    /// Marks the view AppKit shows `fragment` in for display; a fragment with no view now is
+    /// marked when a viewport layout brings it in. False when it is on screen and has no view.
+    func redrawFragment(_ fragment: NSTextLayoutFragment) -> Bool {
+        let views = fragmentViews(showing: fragment.layoutFragmentFrame)
+        views.forEach { $0.needsDisplay = true }
+        if !views.isEmpty { return true }
+        pendingRedraws.add(fragment)
+        return !isOnScreen(fragment)
+    }
+
+    /// After a viewport layout (its state is current here): the kept fragments now in it draw again.
+    func redrawPendingFragments(_ controller: NSTextViewportLayoutController) {
+        guard pendingRedraws.count > 0 else { return }
+        let viewport = controller.viewportBounds
+        for fragment in pendingRedraws.allObjects {
+            let frame = fragment.layoutFragmentFrame.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            guard fragment.textLayoutManager != nil, frame.intersects(viewport) else { continue }
+            let views = fragmentViews(showing: fragment.layoutFragmentFrame)
+            views.forEach { $0.needsDisplay = true }
+            if !views.isEmpty { pendingRedraws.remove(fragment) }
+        }
+    }
+
+    /// AppKit's views for the fragment with this layout frame (container coordinates): the ones
+    /// centered on it (a fragment's view is its frame plus the room it may draw over, so the
+    /// neighbors' views overlap it too).
     ///
-    /// There is no public call that draws a fragment again without laying it out on macOS 27.
-    /// The text view shows each fragment in a view of its own (inside a content view AppKit
-    /// adds), and `setNeedsDisplay` on the text view, `invalidateRenderingAttributes` and even
-    /// `invalidateLayout` leave that view's drawing as it was; only marking the fragment's own
-    /// view draws it again. Those views are found by where they are, among the subviews AppKit
-    /// added. If AppKit ever shows fragments another way, none is found and the engine
-    /// restyles the lines instead, which is what it did before.
+    /// This is the one place bit looks at views AppKit made: no documented call draws a
+    /// fragment again without a storage edit on macOS 27. `invalidateRenderingAttributes(for:)`,
+    /// adding or removing a rendering attribute, `invalidateLayout(for:)` or the fragment's own
+    /// `invalidateLayout()` followed by `layoutViewport()`, and `setNeedsDisplay` on the text
+    /// view all leave the fragment's view as drawn, and the rendering-surface query
+    /// (`renderingSurfaceForKey:`) is marked unavailable in the 27.3 SDK. The proof is
+    /// `RedrawTests.onlyTheFragmentViewRedraws`: when it fails, a documented call works and this
+    /// should go. If AppKit ever shows fragments another way, none is found, `redrawFragment`
+    /// returns false, and the engine restyles the lines instead.
     func fragmentViews(showing frame: CGRect) -> [NSView] {
         let rect = frame.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
         var out: [NSView] = []
@@ -243,8 +271,6 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         }
         return out
     }
-
-    func markForRedraw(_ view: NSView) { view.needsDisplay = true }
 
     /// The same when the viewport was laid out outside a layout pass (the idle layout
     /// finishing, a jump): the next pass sizes the views.
@@ -268,13 +294,24 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     // MARK: - Text
 
-    /// Replaces the whole text (opening a page). Clears undo.
+    /// Replaces the whole text (opening a page) and goes to the top. Clears undo. The Mac shows
+    /// every page of a window in this one view: nothing kept for the last page carries over.
     public func load(_ text: String) {
         isLoading = true
         closeCompletion()
+        clearWebLinkHover()
+        embedHeights = [:]
+        pendingRedraws.removeAllObjects()
         engine.load(text)
         setSelectedRange(NSRange(location: 0, length: 0))
         undoManager?.removeAllActions()
+        // From a scrolled page, the caret's scroll-to-visible left the new one 12 pt down. Only
+        // when the page is what scrolls (not a day in the Journal's list).
+        if let scroll = enclosingScrollView, scroll.documentView === self || scroll.documentView === superview {
+            let clip = scroll.contentView
+            clip.scroll(to: .zero)
+            scroll.reflectScrolledClipView(clip)
+        }
         isLoading = false
     }
 
@@ -297,11 +334,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let ns = NSRange(location: range.lowerBound, length: range.count)
         let sel = Self.shiftedSelection(selectedRange(), afterReplacing: ns, withLength: (replacement as NSString).length)
         guard shouldChangeText(in: ns, replacementString: replacement) else { return }
+        let anchor = readingAnchor()
         isApplyingExternal = true
         defer { isApplyingExternal = false }
         textStorage?.replaceCharacters(in: ns, with: replacement)
         didChangeText()
         setSelectedRange(NSRange(location: min(sel.location, (string as NSString).length), length: 0))
+        // What is being read stays where it is on screen (a change above it moved it).
+        restore(anchor, afterReplacing: ns, withLength: (replacement as NSString).length)
     }
 
     /// A block's text replaced as one undoable edit (a table or an embed changed
@@ -333,7 +373,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         super.textViewportLayoutControllerDidLayout(controller)
         viewportLayouts += 1
         noteHeightAfterViewportLayout()
-        redrawStaleFragments()
+        redrawPendingFragments(controller)
         setNeedsOverlayLayout()
     }
 
@@ -574,10 +614,19 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         return types.contains(e.type) && ProcessInfo.processInfo.systemUptime - e.timestamp < 0.5
     }
 
+    private func flushStylesNextTurn() {
+        let generation = engine.loadGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.engine.loadGeneration == generation else { return }
+            self.flushStyles()
+        }
+    }
+
     override public func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        // On the next turn: the window's first responder isn't updated yet in here.
-        if ok { DispatchQueue.main.async { [weak self] in self?.flushStyles() } }
+        // On the next turn: the window's first responder isn't updated yet in here (and
+        // `isEditingText` reads it). Not if another page was loaded in between.
+        if ok { flushStylesNextTurn() }
         return ok
     }
 
@@ -585,7 +634,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let ok = super.resignFirstResponder()
         if ok {
             closeCompletion()
-            DispatchQueue.main.async { [weak self] in self?.flushStyles() }
+            flushStylesNextTurn()
         }
         return ok
     }
@@ -905,11 +954,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
                 out += ours.map { NSTextCheckingResult.spellCheckingResult(range: $0.range) }
                 // The view draws marks only where its own checker flagged a word,
                 // so set ours explicitly once it has applied this round.
-                let ranges = ours.map(\.range)
+                // Each with its word: an edit in between may have moved other text under the range.
+                let marks = ours.map { ($0.range, text.substring(with: $0.range)) }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    let length = (self.string as NSString).length
-                    for r in ranges where NSMaxRange(r) <= length {
+                    let now = self.string as NSString
+                    for (r, word) in marks where NSMaxRange(r) <= now.length && now.substring(with: r) == word {
                         self.setSpellingState(NSAttributedString.SpellingState.spelling.rawValue, range: r)
                     }
                 }
@@ -1149,6 +1199,12 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         set { setSelectedRange(newValue) }
     }
     var textOrigin: CGPoint { textContainerOrigin }
+    /// The top of what is on screen, in the view's coordinates.
+    var visibleTop: CGFloat { visibleRect.minY }
+    func scrollTop(to y: CGFloat) {
+        guard abs(y - visibleRect.minY) > 0.5 else { return }
+        scroll(NSPoint(x: visibleRect.minX, y: max(0, y)))
+    }
     var columnWidth: CGFloat { textContainer?.size.width ?? bounds.width }
     var isEditingText: Bool { window?.firstResponder === self }
     var hasComposition: Bool { hasMarkedText() }

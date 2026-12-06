@@ -12,7 +12,7 @@ import UIKit
 /// Set as the text layout manager's delegate (one per view, owned by its engine).
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
-    nonisolated(unsafe) var showsSpelling = false
+    nonisolated(unsafe) var showsSpelling = false { didSet { if showsSpelling != oldValue { drawStateChanged?() } } }
     /// Whether some line keeps an attachment run drawn under itself right now (the caret is in
     /// a run). Only then is a paragraph looked at before its fragment is made: reading every
     /// paragraph's attributes here cost about 1 ms on an edit that lays the whole page out again.
@@ -24,11 +24,23 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
         var range: NSRange
         var pressed: Bool
     }
-    nonisolated(unsafe) var activeLink: ActiveLink?
+    nonisolated(unsafe) var activeLink: ActiveLink? { didSet { if activeLink != oldValue { drawStateChanged?() } } }
+    /// Revealed markers fading in (absolute ranges) and how far: the inline ones fade through a
+    /// rendering attribute, a heading's hanging marker here, at draw time. Set by the engine,
+    /// which has their lines drawn again.
+    struct MarkerFadeState {
+        var ranges: [NSRange]
+        var fraction: CGFloat
+    }
+    nonisolated(unsafe) var markerFade: MarkerFadeState? { didSet { if markerFade != nil || oldValue != nil { drawStateChanged?() } } }
     /// The selection, when it is more than a caret: a block it covers (an image, a formula, a
     /// table, an embed) tints itself, because its own text is 0.01 pt wide and the selection's
     /// highlight has no width on it. Set by the engine, which has those blocks drawn again.
-    nonisolated(unsafe) var selection: NSRange?
+    nonisolated(unsafe) var selection: NSRange? { didSet { if selection != oldValue { drawStateChanged?() } } }
+    /// Called on every change of the draw state above, which fragments read in `draw` and which
+    /// makes no new fragments: the iPhone lets go of the drawings it keeps (`FragmentSurfaces`).
+    /// Set on the main actor; the state is set there too.
+    nonisolated(unsafe) var drawStateChanged: (() -> Void)?
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,
@@ -83,9 +95,12 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
     }
     /// Set by the check while it draws a fragment into a scratch context; nil otherwise.
     nonisolated(unsafe) static var recorder: ((Drawn) -> Void)?
-    private func record(_ kind: String, _ rect: CGRect, _ range: NSRange, at point: CGPoint, ink: (CGFloat, CGFloat)? = nil) {
-        Self.recorder?(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range,
-                             ink: ink.map { ($0.0 - point.x, $0.1 - point.x) }))
+    /// The range and ink are worked out only while the check records (`markerLength` walks the line).
+    private func record(_ kind: String, _ rect: CGRect, _ range: @autoclosure () -> NSRange, at point: CGPoint,
+                        ink: @autoclosure () -> (CGFloat, CGFloat)? = nil) {
+        guard let recorder = Self.recorder else { return }
+        recorder(Drawn(kind: kind, rect: rect.offsetBy(dx: -point.x, dy: -point.y), range: range(),
+                       ink: ink().map { ($0.0 - point.x, $0.1 - point.x) }))
     }
 
     /// Where the glyph of the character at `index` starts on its line.
@@ -820,7 +835,14 @@ nonisolated class BitLayoutFragment: NSTextLayoutFragment {
         let x = point.x + first.typographicBounds.minX + contentX - gap - width
         let baseline = point.y + first.typographicBounds.minY + first.glyphOrigin.y - offset
         record("heading marker", CGRect(x: x, y: baseline - font.ascender, width: width, height: font.ascender - font.descender), range, at: point)
-        context.setFillColor(resolve(color))
+        var fill = resolve(color)
+        if let fade = layoutDelegate?.markerFade, let tlm = textLayoutManager, let start = textElement?.elementRange?.location {
+            let at = tlm.offset(from: tlm.documentRange.location, to: start) + range.location
+            if fade.ranges.contains(where: { NSLocationInRange(at, $0) }) {
+                fill = fill.copy(alpha: fill.alpha * fade.fraction) ?? fill
+            }
+        }
+        context.setFillColor(fill)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = CGPoint(x: x, y: baseline)
         CTLineDraw(line, context)

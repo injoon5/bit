@@ -35,6 +35,13 @@ import Testing
         let hits = store.search("granbell")
         #expect(hits.map(\.summary.id) == [hotel.id])
         #expect(hits.first?.snippet == "Hotel: Shinjuku Granbell")
+
+        // Two properties match: the snippet names the first in the schema, on every fetch.
+        try await store.setSchema(books.id, (store.page(books.id)?.schema ?? [])
+            + [PropDef(key: "kz", name: "Author", type: .text), PropDef(key: "ka", name: "Author page", type: .text)])
+        let book = try await store.addRow(to: books.id, title: "Piranesi", props: ["kz": .text("Susanna Clarke"), "ka": .text("Clarke's page")])
+        let snippets = Set((0..<20).map { _ in store.search("clarke").first { $0.id == book.id }?.snippet ?? "none" })
+        #expect(snippets == ["Author: Susanna Clarke"])
     }
 
     /// A saved search is a top-level page of kind `search`, out of the Pages tree and out of

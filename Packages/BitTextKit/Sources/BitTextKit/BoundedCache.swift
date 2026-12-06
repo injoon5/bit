@@ -25,6 +25,17 @@ nonisolated struct BoundedCache<Key: Hashable, Value> {
         while values.count > limit, !order.isEmpty { values[order.removeFirst()] = nil }
     }
 
+    /// Drops the entries whose key matches.
+    mutating func removeAll(where shouldRemove: (Key) -> Bool) {
+        values = values.filter { !shouldRemove($0.key) }
+        order.removeAll(where: shouldRemove)
+    }
+
+    mutating func removeAll() {
+        values.removeAll()
+        order.removeAll()
+    }
+
     private mutating func touch(_ key: Key) {
         if let i = order.lastIndex(of: key), i != order.count - 1 { order.remove(at: i); order.append(key) }
     }

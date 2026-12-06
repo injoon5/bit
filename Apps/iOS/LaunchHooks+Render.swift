@@ -31,13 +31,18 @@ import BitKit
 ///   `-BitRenderBefore YES` must be the same.
 /// - `find`: Find in Page on the sample page with `-BitQuery` (default "the"), then a scroll, held
 ///   for a screenshot of the highlights.
+/// - `back[:before]`: "Photos" scrolled to its first gallery, another page pushed over it, dark
+///   switched on while it is hidden, the page popped, then a selection over the gallery. After
+///   each step what is on screen is hashed against the same view with every fragment drawn
+///   afresh: equal, so no fragment kept a stale or lost drawing (C-18). Held at the end (in
+///   dark, the gallery selected) for a screenshot; `:before` holds before the push.
 /// - `reveal[:small|:hold]`: the caret onto the single image's line of "Photos and files" (its
 ///   source shows, the image stays drawn under it) and away again. `:hold` stops with the
 ///   caret on the line, for a screenshot.
 @MainActor
 enum RenderShow {
     static let shows: Set<String> = ["surfaces", "embedswitch", "blockviews", "layoutrepair", "layoutrepair:off", "decode", "decode:scroll",
-                                     "overlaylag", "reveal", "reveal:small", "reveal:hold", "pixels", "find"]
+                                     "overlaylag", "reveal", "reveal:small", "reveal:hold", "pixels", "find", "back", "back:before"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         let before = BitTextView.rendersAsBefore ? " (the rendering before C, D and F)" : ""
@@ -52,6 +57,7 @@ enum RenderShow {
         case "overlaylag": await overlayLag(library)
         case "pixels": await pixels(library)
         case "find": await find(library)
+        case "back", "back:before": await back(library, holdBefore: what == "back:before")
         default: await reveal(library, variant: what.split(separator: ":").dropFirst().first.map(String.init))
         }
     }
@@ -203,7 +209,6 @@ enum RenderShow {
                 return out
             }
             let bottom = min(max(top, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom), top + 7200)
-            let dropped = FragmentSurfaces.dropped
             let down = sweep(to: bottom, by: 24)
             let up = sweep(to: top, by: -24)
             // An edit (a line typed in after the title, then taken out again before it is saved), and dark and light.
@@ -223,8 +228,7 @@ enum RenderShow {
             await pause(400)
             let light = hash(tv)
             tv.window?.overrideUserInterfaceStyle = .unspecified
-            log("\(title): down \(down.joined(separator: " ")); up \(up.joined(separator: " ")); edited \(edited); undone \(undone); dark \(dark); light \(light) "
-                + "[marks dropped \(FragmentSurfaces.dropped - dropped)]")
+            log("\(title): down \(down.joined(separator: " ")); up \(up.joined(separator: " ")); edited \(edited); undone \(undone); dark \(dark); light \(light)")
             library.navigationController?.popViewController(animated: false)
             await pause(500)
         }
@@ -284,7 +288,9 @@ enum RenderShow {
         let at = image.location + 1
         tv.resignFirstResponder()
         await pause(600)
-        let views = tv.checkFragmentViews(at: at)
+        let views = tv.lineFrame(at: at).map { frame in
+            fragmentViews(of: tv).views.filter { abs($0.convert($0.bounds, to: tv).midY - (frame.midY + tv.textContainerInset.top)) < 1 }
+        } ?? []
         log("the image’s fragment (line at \(at), frame \(tv.lineFrame(at: at).map { "\(Int($0.minY))+\(Int($0.height))" } ?? "none")): \(views.count) view(s) found: "
             + views.map { "\(NSStringFromClass(type(of: $0))) \(Int($0.frame.minY))+\(Int($0.frame.height))" }.joined(separator: ", "))
         let range: NSTextRange? = cm.location(cm.documentRange.location, offsetBy: at).flatMap { a in
@@ -313,8 +319,6 @@ enum RenderShow {
         CATransaction.flush()
         await pause(300)
         var draws: [Int] = [], keptViews: [Int] = [], counts: [Int] = []
-        let dropped0 = FragmentSurfaces.dropped, passed0 = FragmentSurfaces.passed
-        let configured0 = FragmentSurfaces.configured, marks0 = FragmentSurfaces.marks
         var before = Set(fragmentViews(of: tv).views.map(ObjectIdentifier.init))
         for _ in 0..<12 {
             let d0 = BitTextView.drawCounts.all
@@ -327,9 +331,7 @@ enum RenderShow {
             counts.append(now.count)
             before = now
         }
-        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews); "
-            + "display marks dropped \(FragmentSurfaces.dropped - dropped0), let through \(FragmentSurfaces.passed - passed0); "
-            + "hook installed \(FragmentSurfaces.installed), surfaces configured \(FragmentSurfaces.configured - configured0), marks seen \(FragmentSurfaces.marks - marks0)")
+        log("12 scroll steps of 24 pt: fragment draws per step \(draws), fragment views \(counts), of them the same objects as the step before \(keptViews)")
         log("done")
     }
 
@@ -655,6 +657,70 @@ enum RenderShow {
 
     // MARK: - reveal (F)
 
+    private static func back(_ library: LibraryViewController, holdBefore: Bool) async {
+        func log(_ s: String) { Self.log("back", s) }
+        func hash(_ tv: BitTextView) -> String {
+            let size = tv.bounds.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                tv.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+            }
+            return SHA256.hash(data: image.pngData() ?? Data()).prefix(4).map { String(format: "%02x", $0) }.joined()
+        }
+        var failed = false
+        // What is on screen, against the same with every fragment view drawn afresh.
+        func check(_ tv: BitTextView, _ step: String) async {
+            let shown = hash(tv)
+            // (Invalidating the layout lets go of every kept drawing, `BitTextLayoutManager`.)
+            if let tlm = tv.textLayoutManager {
+                tlm.invalidateLayout(for: tlm.documentRange)
+                tlm.textViewportLayoutController.layoutViewport()
+            }
+            for v in fragmentViews(of: tv).views { v.setNeedsDisplay() }
+            await pause(300)
+            let fresh = hash(tv)
+            if shown != fresh { failed = true }
+            log("\(step): shown \(shown), drawn afresh \(fresh) \(shown == fresh ? "ok" : "STALE") "
+                + "[marks dropped \(FragmentSurfaces.dropped), let through \(FragmentSurfaces.passed)]")
+        }
+        guard let photos = App.store.summaries().first(where: { $0.title == Fixture.Titles.photos }),
+              let other = App.store.summaries().first(where: { $0.title == Fixture.Titles.trip }) else { return log("no fixture pages") }
+        let editor = await open(photos.id, in: library, settle: 2500)
+        let tv = editor.textView
+        tv.showsVerticalScrollIndicator = false
+        let text = tv.text as NSString
+        let caption = text.range(of: "*A gallery caption*")
+        guard caption.location != NSNotFound, let y = place("*Caption 1*", in: tv) else { return log("no gallery") }
+        tv.contentOffset = CGPoint(x: 0, y: y - tv.adjustedContentInset.top - 40)
+        // Images decoded, and a scroll's worth of marks dropped.
+        await pause(1500)
+        for d in [24.0, -24.0, 24.0, -24.0] { tv.contentOffset.y += d; tv.layoutIfNeeded(); CATransaction.flush() }
+        await pause(300)
+        await check(tv, "open at the gallery")
+        if holdBefore { return log("holding before the push") }
+        _ = await open(other.id, in: library, settle: 1200)
+        // (The page's text view is out of the window now; the navigation controller's view isn't.)
+        let window = library.navigationController?.view.window
+        log("hidden: the page's text view \(tv.window == nil ? "out of" : "in") the window")
+        window?.overrideUserInterfaceStyle = .dark
+        await pause(1200)
+        library.navigationController?.popViewController(animated: false)
+        await pause(1200)
+        await check(tv, "popped back, in dark")
+        // The selection over the gallery: from the first caption to the gallery's caption.
+        _ = tv.becomeFirstResponder()
+        await pause(800)
+        let start = text.range(of: "*Caption 1*").location
+        tv.selectedRange = NSRange(location: start, length: NSMaxRange(caption) - start)
+        await pause(800)
+        if let y = place("*Caption 1*", in: tv) { tv.contentOffset = CGPoint(x: 0, y: y - tv.adjustedContentInset.top - 60) }
+        await pause(500)
+        await check(tv, "the gallery selected")
+        log(failed ? "FAIL" : "PASS")
+        log("holding, in dark, with the gallery selected")
+    }
+
     private static func reveal(_ library: LibraryViewController, variant: String?) async {
         func log(_ s: String) { Self.log("reveal", s) }
         guard let id = await photosAndFiles(small: variant == "small") else { return log("couldn’t make the page") }
@@ -691,12 +757,9 @@ enum RenderShow {
         let grew = revealedHeight - openHeight
         let source = (tv.text as NSString).substring(with: NSRange(location: imageLine, length: imageEnd - imageLine))
         // Its source shows (a blob's source wraps to a few lines on a phone) and the image stays, under it, at its size.
-        // (And its fragment's view is found there, so an arrival or a fade step draws it again without a restyle.)
-        let found = tv.checkFragmentViews(at: imageLine).count
         let keptOK = kept != nil && grew > 0 && grew < 140 && abs((kept?.height ?? 0) - (drawnBefore?.height ?? -1)) < 0.5 && caret.maxY <= (kept?.minY ?? 0) + 0.5
-            && found == 1
         log("with the caret on its line (\(source.prefix(16))…): the image is \(kept.map { "drawn at \(Int($0.minY)) to \(Int($0.maxY))" } ?? "not drawn"), "
-            + "the caret at \(Int(caret.minY)) to \(Int(caret.maxY)), the page \(Int(grew)) pt taller, \(found) fragment view for its line \(keptOK ? "ok" : "WRONG")")
+            + "the caret at \(Int(caret.minY)) to \(Int(caret.maxY)), the page \(Int(grew)) pt taller \(keptOK ? "ok" : "WRONG")")
         if variant == "hold" { return log("holding with the caret on the image’s line") }
         tv.selectedRange = NSRange(location: firstParagraph + 4, length: 0)
         await pause(700)

@@ -15,12 +15,14 @@ final class SpellingMarks {
     /// because its marks can't be filtered and it flags correct Korean).
     var latinIssues: ((String) -> [KoreanCheck.Issue])?
 
-    private var cache: [String: [KoreanCheck.Issue]] = [:]
+    /// Results by line text; the least recently used line is dropped when full, so a long page
+    /// never loses every mark at once.
+    private var cache = BoundedCache<String, [KoreanCheck.Issue]>(limit: 4000)
     /// Text changed since the last pass (new-text coordinates).
     private(set) var dirty: Range<Int>? = nil
 
     /// Cached issues for a line, or nil if it hasn't been checked yet.
-    func issues(forLine text: String) -> [KoreanCheck.Issue]? { cache[text] }
+    func issues(forLine text: String) -> [KoreanCheck.Issue]? { cache.get(text) }
 
     func markAllDirty(length: Int) { dirty = 0..<length }
 
@@ -52,12 +54,11 @@ final class SpellingMarks {
         let t0 = CACurrentMediaTime()
         let doc = engine.document
         let text = engine.storage.string as NSString
-        if cache.count > 4000 { cache.removeAll(keepingCapacity: true) }
         var changed: [Int] = []
         for i in lines where i < doc.lines.count && engine.isProseLine(i) {
             let line = doc.lines[i]
             let s = text.substring(with: NSRange(location: line.start, length: line.length))
-            if cache[s] != nil { continue }
+            if cache.get(s) != nil { continue }
             var found = engine.koreanIssues(line: i, text: s, accepted: accepted)
             if let latinIssues {
                 found += latinIssues(s).filter { issue in
@@ -66,7 +67,7 @@ final class SpellingMarks {
                         && !found.contains { $0.range.overlaps(issue.range) }
                 }
             }
-            cache[s] = found
+            cache.set(s, found)
             if !found.isEmpty { changed.append(i) }
         }
         KoreanCheckStats.shared.record(ms: (CACurrentMediaTime() - t0) * 1000, lines: lines.count)
@@ -75,6 +76,6 @@ final class SpellingMarks {
 
     /// Forgets cached results (after Learn / Ignore), so the next pass rechecks.
     func invalidate(_ text: String? = nil) {
-        if let text { cache = cache.filter { !$0.key.contains(text) } } else { cache.removeAll() }
+        if let text { cache.removeAll { $0.contains(text) } } else { cache.removeAll() }
     }
 }

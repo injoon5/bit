@@ -90,7 +90,7 @@ import UIKit
 
     func load(_ text: String) {
         loadGeneration += 1
-        fade?.cancel()
+        stopFade()
         revealed = [:]
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
@@ -115,7 +115,7 @@ import UIKit
 
     private func restyleAll(selection: Range<Int>?) {
         let t0 = CACurrentMediaTime()
-        fade?.cancel()
+        stopFade()
         dirty = nil
         styledSelection = selection
         restyle(lines: 0..<document.lines.count, selection: selection)
@@ -177,7 +177,7 @@ import UIKit
         guard !lines.isEmpty else { return }
         // A caret that only moved: if it reveals and hides nothing, the lines look the same.
         if !textChanged, arrivals.isEmpty, selectionChangesNothing(from: previousSelection, to: sel, lines: lines) { return }
-        fade?.cancel()
+        stopFade()
         restyle(lines, selection: sel)
         let now = revealedMarkers(for: sel)
         if !textChanged && !MarkerFade.reduceMotion {
@@ -920,32 +920,54 @@ import UIKit
 
     // MARK: - Marker fade
 
+    /// The text layout manager the fade's rendering attributes go on (set by the view).
+    weak var textLayoutManager: NSTextLayoutManager?
+    /// The markers fading in now (absolute ranges); empty when none is.
+    private var fadingMarkers: [NSRange] = []
+
+    /// Revealed markers fade in at draw time: each step sets a rendering attribute (a display-only
+    /// color that never touches storage, so nothing is laid out again) and has their fragments drawn
+    /// again. It doesn't touch the text, so it runs on while composing.
     private func startFade(_ markers: [Range<Int>: MarkerKind]) {
         stats.fades += 1
+        fadingMarkers = markers.keys.filter { !$0.isEmpty && $0.upperBound <= storage.length }
+            .map { NSRange(location: $0.lowerBound, length: $0.count) }
+        guard !fadingMarkers.isEmpty else { return }
         let fade = MarkerFade(duration: 0.12) { [weak self] fraction in
             guard let self else { return false }
-            if self.isComposing() { return false }   // never touch attributes while composing
-            self.applyFade(markers, fraction: fraction)
+            self.applyFade(fraction: fraction)
             return true
         }
         self.fade = fade
         fade.start()
     }
 
-    private func applyFade(_ markers: [Range<Int>: MarkerKind], fraction: CGFloat) {
-        let color = fraction >= 1 ? PlatformColor.bitTertiary : PlatformColor.bitTertiary(fraction: fraction)
-        storage.beginEditing()
-        for (range, _) in markers where range.upperBound <= storage.length && !range.isEmpty {
-            let ns = NSRange(location: range.lowerBound, length: range.count)
-            if let hanging = storage.attribute(.bitHangingMarker, at: ns.location, effectiveRange: nil) as? NSAttributedString {
-                let m = NSMutableAttributedString(attributedString: hanging)
-                m.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: m.length))
-                storage.addAttribute(.bitHangingMarker, value: m, range: ns)
+    private func applyFade(fraction: CGFloat) {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return }
+        let done = fraction >= 1
+        layoutDelegate.markerFade = done ? nil : BitTextLayoutDelegate.MarkerFadeState(ranges: fadingMarkers, fraction: fraction)
+        let color = PlatformColor.bitTertiary(fraction: fraction)
+        for r in fadingMarkers where NSMaxRange(r) <= storage.length {
+            guard let a = cm.location(cm.documentRange.location, offsetBy: r.location),
+                  let range = NSTextRange(location: a, end: cm.location(a, offsetBy: r.length)) else { continue }
+            if done {
+                tlm.removeRenderingAttribute(.foregroundColor, for: range)
             } else {
-                storage.addAttribute(.foregroundColor, value: color, range: ns)
+                tlm.addRenderingAttribute(.foregroundColor, value: color, for: range)
             }
+            _ = onRedraw?(r.location..<NSMaxRange(r))
         }
-        storage.endEditing()
+        if done { fadingMarkers = [] }
+    }
+
+    /// Ends a fade where it is: the markers draw at their own color.
+    private func stopFade() {
+        fade?.cancel()
+        fade = nil
+        guard !fadingMarkers.isEmpty else { return }
+        fadingMarkers = []
+        layoutDelegate.markerFade = nil
+        if let tlm = textLayoutManager { tlm.removeRenderingAttribute(.foregroundColor, for: tlm.documentRange) }
     }
 
     fileprivate func storageDidEdit(editedRange: NSRange, delta: Int) {
@@ -953,7 +975,11 @@ import UIKit
         layoutDelegate.activeLink = nil   // its range is of the text as it was
         layoutDelegate.selection = nil
         editVersion += 1
-        fade?.cancel()
+        if fade != nil || !fadingMarkers.isEmpty {
+            // Not inside the storage's own processing: right after it.
+            fade?.cancel()
+            DispatchQueue.main.async { [weak self] in self?.stopFade() }
+        }
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)
         let oldRange = newRange.lowerBound..<(newRange.upperBound - delta)
         let changed = document.applyEdit(replacing: oldRange, newLength: editedRange.length,

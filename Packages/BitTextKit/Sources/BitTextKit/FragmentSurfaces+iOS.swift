@@ -7,9 +7,14 @@ import ObjectiveC
 /// On iOS 27 a text view shows each layout fragment in a view of its own
 /// (`_UITextLayoutFragmentView`) and keeps those views while their fragments stay in the
 /// viewport. But every viewport layout, so every scroll step, marks each of them for display
-/// again, whether or not anything about it changed: 9 to 13 paragraphs drawn into fresh
-/// backing stores per step, most of a scroll step's time (9.7 ms on the 20,000-word note,
-/// against the 8.33 ms a frame has). A stock text view does the same.
+/// again, whether or not anything about it changed. A stock text view does the same.
+///
+/// Why a private hook: the documented way to keep a fragment's drawing (the rendering-surface
+/// API of WWDC26 session 370, 9:17-11:27) can't be used: `renderingSurfaceForKey:` is marked
+/// unavailable in the iOS 27.3 SDK. Without this hook, a Release build on the iPhone 17
+/// Simulator (`-BitPage long -BitBench pagescroll`, 3 runs, 18,750 steps of 24 pt, budget
+/// 8.33 ms) took p50 10.2 / p95 20.6 / p99 26.4 ms a step, max 199 ms, 12,000+ steps over
+/// budget; with it p50 0.46 / p95 2.0 / p99 2.7 ms, max 19.5 ms, 0 to 5 steps over.
 ///
 /// A view that already holds the drawing of the very fragment it is being configured for, at
 /// the size it has, doesn't need that mark. This drops it, and only it:
@@ -18,14 +23,17 @@ import ObjectiveC
 ///   still says it shows it;
 /// - only if the view last drew this same fragment object (a fragment whose text, attributes
 ///   or layout changed is a new object), at this size, and still has its drawing;
-/// - never the editor's own redraw of an arrived image (`redraw(_:)`);
-/// - never across something that changes how a fragment draws without making a new one
-///   (light and dark, the tint, rendering attributes, the spelling marks showing):
-///   `invalidate()` makes everything draw once more.
+/// - never the editor's own redraw of a fragment (`redraw(_:)`: an image arrived, a fade step,
+///   the link under a finger, a selection over a block); a fragment it can't find a view for
+///   now draws again wherever it shows next;
+/// - never across something that changes how fragments draw without making new ones: the
+///   layout delegate's draw state (selection, active link, spelling marks, marker fade), light
+///   and dark, the tint, rendering attributes, a layout invalidated, the text view put back in a
+///   window: `invalidate()` makes every view draw once more.
 ///
 /// The hook is an override of `setNeedsDisplay` added to that one private class. If the class
-/// isn't there, or UIKit marks its views some other way, nothing is dropped and the text view
-/// behaves as stock.
+/// isn't there, or its views don't say which fragment they show, nothing is dropped and the
+/// text view behaves as stock.
 @MainActor
 @_spi(Checks) public enum FragmentSurfaces {
 
@@ -81,14 +89,35 @@ import ObjectiveC
         return true
     }
 
-    /// Something changed how fragments draw without making new fragments: every view draws once more.
+    /// Something changed how fragments draw without making new fragments: every view draws
+    /// once more, at its next mark (every viewport layout marks every view).
     static func invalidate() { generation += 1 }
 
-    /// Draws a fragment's view again whatever it holds (an image arrived, a step of its fade).
-    static func redraw(_ view: UIView) {
-        forcing = true
-        view.setNeedsDisplay()
-        forcing = false
+    /// `invalidate()` from code that isn't isolated (TextKit's layout manager, the layout
+    /// delegate's draw state). Draw state changes on the main actor only: off it, a debug
+    /// build stops, and a release build invalidates on the main queue.
+    nonisolated static func invalidateOnMain() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { invalidate() }
+        } else {
+            assertionFailure("fragment draw state changed off the main thread")
+            DispatchQueue.main.async { invalidate() }
+        }
+    }
+
+    /// Every view that shows `fragment` draws again, whatever it holds. With none to mark (the
+    /// fragment isn't on screen, or its view isn't configured yet), every view draws at its
+    /// next mark, so wherever the fragment shows next it is drawn.
+    static func redraw(_ fragment: NSTextLayoutFragment) {
+        var found = false
+        for case let view as UIView in configuredFor.keyEnumerator().allObjects
+        where configuredFor.object(forKey: view) === fragment && (view.value(forKey: fragmentKey) as AnyObject?) === fragment {
+            found = true
+            forcing = true
+            view.setNeedsDisplay()
+            forcing = false
+        }
+        if !found { invalidate() }
     }
 
     /// After the text view's `super` configured `fragment`'s surface: which of UIKit's views shows it now.
@@ -132,41 +161,33 @@ import ObjectiveC
     }
 }
 
-/// The layout manager of the iPhone's text view: rendering attributes (find's highlights) and a
-/// layout invalidated from outside change how fragments draw without making new ones, so the
-/// kept drawings are let go.
+/// The layout manager of the iPhone's text view: rendering attributes (find's highlights, the
+/// marker fade) and a layout invalidated from outside change how fragments draw without making
+/// new ones, so the kept drawings are let go, before the change.
 nonisolated final class BitTextLayoutManager: NSTextLayoutManager {
-    private func changed() {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { FragmentSurfaces.invalidate() }
-        } else {
-            DispatchQueue.main.async { FragmentSurfaces.invalidate() }
-        }
-    }
-
     override func setRenderingAttributes(_ renderingAttributes: [NSAttributedString.Key: Any], for textRange: NSTextRange) {
-        changed()
+        FragmentSurfaces.invalidateOnMain()
         super.setRenderingAttributes(renderingAttributes, for: textRange)
     }
 
     override func addRenderingAttribute(_ renderingAttribute: NSAttributedString.Key, value: Any?, for textRange: NSTextRange) {
-        changed()
+        FragmentSurfaces.invalidateOnMain()
         super.addRenderingAttribute(renderingAttribute, value: value, for: textRange)
     }
 
     override func removeRenderingAttribute(_ renderingAttribute: NSAttributedString.Key, for textRange: NSTextRange) {
-        changed()
+        FragmentSurfaces.invalidateOnMain()
         super.removeRenderingAttribute(renderingAttribute, for: textRange)
     }
 
     override func invalidateRenderingAttributes(for textRange: NSTextRange) {
-        changed()
+        FragmentSurfaces.invalidateOnMain()
         super.invalidateRenderingAttributes(for: textRange)
     }
 
     /// A fragment laid out again may be the same object with other lines in it.
     override func invalidateLayout(for range: NSTextRange) {
-        changed()
+        FragmentSurfaces.invalidateOnMain()
         super.invalidateLayout(for: range)
     }
 }

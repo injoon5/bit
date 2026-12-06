@@ -26,11 +26,16 @@ extension BitTextView {
         super.setNeedsDisplay()
     }
 
+    override public func textViewportLayoutControllerWillLayout(_ controller: NSTextViewportLayoutController) {
+        isInViewportLayout = true
+        super.textViewportLayoutControllerWillLayout(controller)
+    }
+
     override public func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
         super.textViewportLayoutControllerDidLayout(controller)
+        isInViewportLayout = false
         viewportLayouts += 1
         onViewportLayout?(isInLayoutPass)
-        redrawStaleFragments()
         setNeedsOverlayLayout()
     }
 

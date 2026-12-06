@@ -46,30 +46,6 @@ extension BitTextView {
         return hit.target
     }
 
-    /// What a tap at `point` would open (checks).
-    @_spi(Checks) public func checkTapTarget(at point: CGPoint) -> String? {
-        tapTarget(at: point).map { String(describing: $0) }
-    }
-
-    /// The first link of the page whose text has `needle`: the rects of its lines, and the end of its text (checks).
-    @_spi(Checks) public func checkLinkRects(containing needle: String) -> (rects: [CGRect], end: Int) {
-        let string = engine.storage.string as NSString
-        let found = string.range(of: needle)
-        guard found.location != NSNotFound else { return ([], 0) }
-        let paragraph = string.paragraphRange(for: found)
-        var range = NSRange()
-        for key in [NSAttributedString.Key.bitLink, .bitURL] where engine.storage.attribute(key, at: found.location, longestEffectiveRange: &range, in: paragraph) != nil {
-            return (lineRects(for: range), NSMaxRange(found))
-        }
-        return ([], 0)
-    }
-
-    /// The titles of the long-press menu at `point` (checks): nil when no menu would show.
-    @_spi(Checks) public func checkLinkMenuTitles(at point: CGPoint) -> [String]? {
-        linkMenuHandler.owner = self
-        return linkMenuHandler.actions(at: point)?.map(\.title)
-    }
-
     func handleTap(_ target: EditorEngine.Target, at point: CGPoint) {
         // An image: the first tap selects it, a tap on the selected one opens it.
         if case .attachment(let src) = target, let hit = imageHit(at: point), hit.source == src, selectedImage?.line != hit.line {

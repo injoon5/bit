@@ -13,6 +13,20 @@ import BitKit
         #expect(BitTextView.fallbackCount == 0)
     }
 
+    /// Every fixture document loads, styles and lays out on TextKit 2 (A1-29).
+    @Test func fixtureDocumentsStayOnTextKit2() {
+        let docs = [Fixture.Documents.editorSample, Fixture.Documents.printEnglish, Fixture.Documents.printKorean,
+                    Fixture.Documents.printSpeech, Fixture.Documents.longDocument(words: 3000)]
+        let e = HeadlessEditor()
+        for doc in docs {
+            e.text.load(doc)
+            e.text.textLayoutManager?.ensureLayout(for: e.text.textLayoutManager!.documentRange)
+            e.layout()
+            #expect(e.text.textLayoutManager != nil)
+        }
+        #expect(BitTextView.fallbackCount == 0)
+    }
+
     @Test func typingAppendsAndUndoes() {
         let e = HeadlessEditor("# Title\n\nHello")
         e.select((e.string as NSString).length)

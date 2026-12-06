@@ -133,7 +133,8 @@ extension BitTextView {
         imagePan = pan
     }
 
-    /// Whether a pan should begin here: only on an image (not its resize handle), while editable.
+    /// Whether a pan should begin here: only on an image, while editable. (Not on its resize
+    /// handle: `gestureRecognizerShouldBegin` turns that away first.)
     func imagePanShouldBegin(_ g: NSGestureRecognizer) -> Bool {
         guard isEditable else { return false }
         return imageHit(at: g.location(in: self)) != nil
@@ -342,7 +343,8 @@ final class ImageResizeHandle: NSView {
     private let outline = OverlayShape(kind: .outline)
     private let label = NSTextField(labelWithString: "")
 
-    static let side: CGFloat = 14
+    /// The least size of a Mac control you point at (HIG, Layout: 20x20 pt on macOS).
+    static let side: CGFloat = 20
 
     override init(frame: NSRect) {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))

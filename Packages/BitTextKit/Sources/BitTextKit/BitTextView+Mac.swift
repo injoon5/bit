@@ -787,6 +787,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     }
 
     public func gestureRecognizerShouldBegin(_ g: NSGestureRecognizer) -> Bool {
+        if g === imagePan || g === attachmentClick, isOnImageHandle(g.location(in: self)) { return false }
         if g === imagePan { return imagePanShouldBegin(g) }
         guard g === attachmentClick else { return true }
         let p = g.location(in: self)
@@ -796,14 +797,22 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     /// The image pan looks only at presses on an image, so every other click reaches the text at once.
     /// The click that opens looks only at plain clicks on an attachment or a link: with ⌥, ⇧ or ⌃
     /// held the click is the text's (⌥-click puts the caret in a link, to edit it).
+    /// Neither looks at a press on the image's resize handle: that press is the handle's (B-11).
     public func gestureRecognizer(_ g: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        let p = convert(event.locationInWindow, from: nil)
+        if g === imagePan || g === attachmentClick, isOnImageHandle(p) { return false }
         if g === attachmentClick {
             guard event.modifierFlags.intersection([.option, .shift, .control]).isEmpty else { return false }
-            let p = convert(event.locationInWindow, from: nil)
             return attachment(at: p) != nil || clickableLink(at: p) != nil
         }
         guard g === imagePan else { return true }
-        return isEditable && imageHit(at: convert(event.locationInWindow, from: nil)) != nil
+        return isEditable && imageHit(at: p) != nil
+    }
+
+    /// Whether `p` (in this view) is on the shown resize handle of a hovered image.
+    func isOnImageHandle(_ p: NSPoint) -> Bool {
+        guard let handle = imageHandle, !handle.isHidden, handle.superview === self else { return false }
+        return handle.frame.contains(p)
     }
 
     @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) { openClick(at: g.location(in: self)) }

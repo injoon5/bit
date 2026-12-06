@@ -51,10 +51,16 @@ public enum TableLook {
     }
 }
 
-/// How a table cell's markdown looks inside the table views: inline
-/// styles render (bold, italic, code, links, dates) and the markers hide,
-/// like in the text. Editing a cell shows its raw markdown.
+/// How a table cell's markdown looks inside the table views: every inline style renders as the
+/// text's own styler sets it (bold, italic, code, links, web links, dates, tags, strike,
+/// highlight, math) and the markers hide, like in the text (B-14). What only the text's own
+/// fragments draw (chips, the highlighter's stroke, formula images) becomes what a stock text
+/// field draws: a highlight is a background, math stays its source in the code face. Editing a
+/// cell shows its raw markdown.
 enum TableCellText {
+
+    /// The text's styler, for the theme the tables are drawn in.
+    private static var styler: MarkdownStyler?
 
     static func attributed(_ raw: String, theme: EditorTheme, header: Bool, align: PipeTable.Align) -> NSAttributedString {
         let units = Array(raw.utf16)
@@ -66,25 +72,24 @@ enum TableCellText {
         let p = NSMutableParagraphStyle()
         p.alignment = align == .center ? .center : align == .right ? .right : .natural
         p.lineBreakMode = .byTruncatingTail
+        let plain: [NSAttributedString.Key: Any] = [.font: base, .paragraphStyle: p,
+                                                    .foregroundColor: header ? PlatformColor.bitSecondary : PlatformColor.bitText]
+        let styler = Self.styler.flatMap { $0.theme == theme ? $0 : nil } ?? MarkdownStyler(theme: theme)
+        Self.styler = styler
+        let ctx = MarkdownStyler.LineContext(size: size, weight: weight, mono: false, font: base, baselineOffset: 0, base: plain)
         let out = NSMutableAttributedString()
         for piece in style.visiblePieces(units) {
             let (text, run): (String, StyleRun?) = switch piece {
             case .text(let s): (s, nil)
             case .run(let s, let r): (s, r)
             }
-            var attrs: [NSAttributedString.Key: Any] = [.font: base, .paragraphStyle: p,
-                                                        .foregroundColor: header ? PlatformColor.bitSecondary : PlatformColor.bitText]
-            if let r = run?.style {
-                var w = weight
-                if r.contains(.strong) { w = .bold }
-                var font = BitFonts.font(theme.font, size: size, weight: w, italic: r.contains(.emphasis))
-                if r.contains(.code) { font = BitFonts.font(theme.font, size: (size * 0.9).rounded(), weight: w, mono: true) }
-                attrs[.font] = font
-                if r.contains(.link) {
-                    attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                    attrs[.underlineColor] = PlatformColor.bitTertiary
-                }
-                if r.contains(.date) || r.contains(.tag) { attrs[.foregroundColor] = PlatformColor.bitAccent }
+            var attrs = plain
+            if let run {
+                attrs = styler.attributes(for: run.style, payload: run.payload, ctx: ctx, base: plain)
+                // A click in a cell edits it: no link opens from one, and nothing is left for the
+                // text's fragments to draw.
+                for key in [NSAttributedString.Key.bitChip, .bitDate, .bitLink, .bitURL, .link] { attrs[key] = nil }
+                if run.style.contains(.highlight) { attrs[.backgroundColor] = PlatformColor.systemYellow.withAlphaComponent(0.4) }
             }
             out.append(NSAttributedString(string: text, attributes: attrs))
         }

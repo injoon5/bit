@@ -16,20 +16,20 @@ import BitTextKit
 final class CollectionViewController: UICollectionViewController {
 
     let collectionId: String
-    private var snap: CollectionSnapshot?
+    var snap: CollectionSnapshot?
     private var rows: [CollectionRow] = []
     /// The rows in sections: one per group of a grouped view, else one
     /// without a header. Collection view section `n + 1` is `sections[n]`.
-    private var sections: [Section] = []
-    private struct Section {
+    var sections: [Section] = []
+    struct Section {
         var group: CollectionGroup?
         var rows: [CollectionRow]
         var folded: Bool
         var shown: [CollectionRow] { folded ? [] : rows }
     }
     var isGrouped: Bool { sections.first?.group != nil }
-    private var current = CollectionView(kind: .table)
-    private var columns: [PropDef] = []
+    var current = CollectionView(kind: .table)
+    var columns: [PropDef] = []
     private var observation: StoreObservation?
     private var thumbnailObserver: NSObjectProtocol?
     private let tableLayout = TableGridLayout()
@@ -37,26 +37,26 @@ final class CollectionViewController: UICollectionViewController {
     /// The views (your note: the stock control, its thumb sliding): made once,
     /// owned here and pinned under the navigation bar, outside the reloaded
     /// content, so nothing reconfigures it while it animates.
-    private let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
+    let tabs = UISegmentedControl(items: CollectionView.Kind.allCases.map(\.title))
     /// The views' ids, in the tabs' order (named views, several of a kind).
-    private var tabIds: [String] = []
+    var tabIds: [String] = []
     /// More than three views: the tabs size to their titles and scroll sideways.
-    private let tabScroll = UIScrollView()
-    private let tabBar = UIView()
+    let tabScroll = UIScrollView()
+    let tabBar = UIView()
     /// The soft scroll edge reaches under the switcher only while it sticks.
     private let tabEdge = UIScrollEdgeElementContainerInteraction()
-    private static let tabBarHeight: CGFloat = 48
+    static let tabBarHeight: CGFloat = 48
     // Calendar: the month shown, the chosen day, rows by day.
     private var month = MonthGrid.containing(DailyNotes.today(), firstWeekday: CollectionSupport.firstWeekday())
     private var selectedDay = DailyNotes.today()
     private var byDay: [String: [CollectionRow]] = [:]
     private var dateDef: PropDef?
-    private var dayRows: [CollectionRow] { byDay[selectedDay] ?? [] }
+    var dayRows: [CollectionRow] { byDay[selectedDay] ?? [] }
     /// The page's text (your call: the collection screen is the page):
     /// a live editor at the top of the content, made once and kept here (not
     /// in a cell), saving through the editor's path.
     let textView = BitTextView(theme: .iPhone)
-    private var session: PageSession?
+    var session: PageSession?
     private var textHeight: CGFloat = 0
     private var lastSettings: (String?, String?) = ("", "")
     var startEditingTitle = false
@@ -254,7 +254,7 @@ final class CollectionViewController: UICollectionViewController {
 
     // MARK: - Data
 
-    private func apply(_ new: CollectionSnapshot?) {
+    func apply(_ new: CollectionSnapshot?) {
         guard let new else {
             navigationController?.popViewController(animated: true)
             return
@@ -355,7 +355,6 @@ final class CollectionViewController: UICollectionViewController {
         animator.addCompletion { [weak self] in self?.open(id) }
     }
 
-
     private func layout(for kind: CollectionView.Kind) -> UICollectionViewLayout {
         if kind == .table { return tableLayout }
         return UICollectionViewCompositionalLayout { [weak self] section, env in
@@ -402,250 +401,6 @@ final class CollectionViewController: UICollectionViewController {
             }
             return s
         }
-    }
-
-    // MARK: - Bars
-
-    private func configureBars() {
-        guard let snap else { return }
-        let view = current, ctx = snap.context
-        let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: CollectionSupport.uiMenu(CollectionSupport.sortMenu(ctx, view: view), title: "Sort By"))
-        sort.accessibilityLabel = "Sort"
-        sort.style = view.sort == nil ? .plain : .prominent
-        // Filters: the sheet; the button is filled while any are on.
-        let filter = UIBarButtonItem(image: UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"),
-                                     primaryAction: UIAction { [weak self] _ in self?.showFilters() })
-        filter.accessibilityLabel = CollectionSupport.filterTitle(view)
-        filter.style = view.filters.isEmpty ? .plain : .prominent
-        // Group By, next to Sort and Filter; a calendar doesn't group.
-        let group = UIBarButtonItem(image: UIImage(systemName: "rectangle.3.group"),
-                                    menu: CollectionSupport.uiMenu(CollectionSupport.groupMenu(ctx, view: view), title: "Group By"))
-        group.accessibilityLabel = "Group By"
-        group.style = CollectionQuery.groupDef(view, schema: snap.schema) == nil ? .plain : .prominent
-        let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
-        add.accessibilityLabel = "New Page"
-        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters, groups and adds.
-        toolbarItems = view.kind == .calendar ? [sort, filter, .flexibleSpace(), add] : [sort, filter, group, .flexibleSpace(), add]
-        // Calendar: which date property places the rows (when there's a choice).
-        let dates = snap.schema.filter { $0.type == .date }
-        if view.kind == .calendar, dates.count > 1 {
-            let chosen = CollectionQuery.calendarDate(view, schema: snap.schema)?.key
-            let menu = UIMenu(title: "Show By", options: .singleSelection, children: dates.map { def in
-                UIAction(title: def.name, state: def.key == chosen ? .on : .off) { [weak self] _ in
-                    guard let self, let snap = self.snap else { return }
-                    var v = self.current
-                    v.dateKey = def.key
-                    CollectionSupport.save(v, in: snap.context)
-                }
-            })
-            let item = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: menu)
-            item.accessibilityLabel = "Date Property"
-            toolbarItems = [sort, filter, item, .flexibleSpace(), add]
-        }
-
-        // Views: one View submenu (the current view's name under it): New View, this
-        // view's Rename, Duplicate and Reorder, Turn into Page, then Delete View.
-        let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
-        var edits = CollectionSupport.uiMenu(Array(viewItems.prefix(2))).children
-        if snap.views.count > 1 {
-            edits.append(UIAction(title: "Reorder Views…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.showReorderViews() })
-        }
-        let views = UIMenu(title: "View", subtitle: view.title, image: UIImage(systemName: view.kind.symbol), children: [
-            UIMenu(options: .displayInline, children: [
-                UIMenu(title: "New View", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
-                       children: CollectionSupport.uiMenu(CollectionSupport.newViewMenu(ctx)).children),
-            ] + edits),
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: "Turn into Page", image: UIImage(systemName: "doc")) { [weak self] _ in self?.turnIntoPage() },
-            ]),
-            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(Array(viewItems.suffix(1))).children),
-        ])
-        // The collection's properties (Add Property first, then each property) and the
-        // row template (New starts a row from it), in one Properties submenu.
-        let properties = UIMenu(title: "Properties", image: UIImage(systemName: "list.bullet.rectangle"), children: [
-            UIMenu(options: .displayInline, children: [
-                UIMenu(title: "Add Property", image: UIImage(systemName: "plus.rectangle.on.rectangle"),
-                       children: CollectionSupport.uiMenu(CollectionSupport.addPropertyMenu(ctx, ask: asker)).children),
-            ]),
-            UIMenu(options: .displayInline, children: snap.schema.map { def in
-                CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: ctx, view: view, ask: asker), title: def.name)
-            } + CollectionSupport.hiddenMenu(ctx, view: view).map { item in
-                UIAction(title: item.title, image: item.symbol.flatMap(UIImage.init(systemName:))) { _ in item.action?() }
-            }),
-            UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(
-                CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
-        ])
-        // The page's own menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in
-        // Page, Share, Print, Revert To, Move to Trash), with the view, the properties and CSV
-        // in its sections; submenus keep it within the screen.
-        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-                guard let self, let s = App.store.summary(self.collectionId) else { return completion([]) }
-                completion(self.pageMenu(s, extra: [views, properties]).children)
-            },
-        ]))
-        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
-        aa.accessibilityLabel = "Page settings"
-        navigationItem.rightBarButtonItems = [more, aa]
-    }
-
-    /// The page's own sections of ⋯ (`PageActions`, as in the editor).
-    private func pageMenu(_ s: PageSummary, extra: [UIMenuElement]) -> UIMenu {
-        PageActions.menu(for: s, from: self, sourceView: nil,
-                         onDeleted: { [weak self] in self?.navigationController?.popViewController(animated: true) },
-            content: [UIAction(title: "Find in Page", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.findInPage() }]
-                + extra,
-            exports: [UIAction(title: "Export as CSV", image: UIImage(systemName: "tablecells")) { [weak self] _ in self?.exportCSV() },
-                      UIAction(title: "Print or Export…", image: UIImage(systemName: "printer")) { [weak self] _ in
-                          guard let self else { return }
-                          session?.save()
-                          PDFExport.run(pageId: collectionId, markdown: textView.text, font: textView.theme.font, from: self)
-                      }],
-            output: [PageActions.revertMenu(collectionId, from: self, session: { [weak self] in self?.session },
-                                            text: { [weak self] in self?.textView.text ?? "" })],
-            screenMenu: true)
-    }
-
-    /// ⋯ ▸ Find in Page: the stock find navigator over the page's text.
-    func findInPage() {
-        textView.findInteraction?.presentFindNavigator(showingReplace: false)
-    }
-
-    /// ⋯ ▸ Turn into Page: the same page, in the editor.
-    private func turnIntoPage() {
-        let id = collectionId
-        CollectionSupport.write { try await $0.setCollection(id, false) }
-        navigationController?.setViewControllers((navigationController?.viewControllers.dropLast() ?? []) + [EditorViewController(pageId: id)], animated: false)
-    }
-
-    /// A view tab: that view becomes the one this device shows.
-    private func switchTo(_ id: String) {
-        guard let snap else { return }
-        CollectionSupport.switchView(toId: id, in: snap.context)
-        apply(snap)
-    }
-
-    /// The tabs follow the views (named, in their order); the current one selected.
-    private func updateTabs(_ views: [CollectionView]) {
-        let ids = views.map(\.id)
-        let titles = views.map(\.title)
-        let shown = (0..<tabs.numberOfSegments).map { tabs.titleForSegment(at: $0) ?? "" }
-        if ids != tabIds || titles != shown {
-            tabIds = ids
-            tabs.removeAllSegments()
-            for (i, t) in titles.enumerated() { tabs.insertSegment(withTitle: t, at: i, animated: false) }
-            // Past three, each tab is as wide as its name and the row scrolls.
-            tabs.apportionsSegmentWidthsByContent = views.count > 3
-            layoutTabs()
-        }
-        let index = ids.firstIndex(of: current.id) ?? 0
-        if tabs.selectedSegmentIndex != index { tabs.selectedSegmentIndex = index }
-    }
-
-    private func layoutTabs() {
-        // The system margin, as the text and the rows use.
-        let m = max(16, collectionView?.layoutMargins.left ?? 16)
-        let available = tabBar.bounds.width - 2 * m
-        guard available > 0 else { return }
-        tabScroll.frame = CGRect(x: 0, y: (tabBar.bounds.height - 32) / 2, width: tabBar.bounds.width, height: 32)
-        tabScroll.contentInset = UIEdgeInsets(top: 0, left: m, bottom: 0, right: m)
-        let width = tabIds.count > 3 ? max(available, ceil(tabs.sizeThatFits(CGSize(width: 0, height: 32)).width)) : available
-        let frame = CGRect(x: 0, y: 0, width: width, height: 32)
-        if tabs.frame != frame {
-            tabs.frame = frame
-            tabScroll.contentSize = frame.size
-            tabScroll.contentOffset.x = -m
-        }
-        tabScroll.isScrollEnabled = width > available
-    }
-
-    func showFilters() {
-        FilterSheet.present(from: self, view: current, collectionId: collectionId, context: { [weak self] in self?.snap?.context },
-                            today: { [weak self] in self?.snap?.today ?? DailyNotes.today() })
-    }
-
-    /// Reorder Views…: a stock list in edit mode, as for properties.
-    private func showReorderViews() {
-        guard let snap else { return }
-        let items = snap.views.map { (key: $0.id, name: $0.title, symbol: $0.kind.symbol) }
-        let sheet = ReorderSheet(title: "Reorder Views", items: items) { [weak self] ids in
-            guard let ctx = self?.snap?.context else { return }
-            // The whole order at once (the snapshot may not have caught up with the last move).
-            let byId = Dictionary(ctx.views.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            CollectionSupport.saveViews(CollectionViews.named(ids.compactMap { byId[$0] }), in: ctx)
-        }
-        presentSheet(sheet)
-    }
-
-    private func showSettings() {
-        let sheet = PageSettingsSheet(pageId: collectionId, text: snap?.page.body ?? "")
-        presentFitting(sheet, keepsPageLive: true)
-    }
-
-    /// ⋯ ▸ Export as CSV: the current view's rows, through the share sheet.
-    private func exportCSV() {
-        guard let snap else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(MarkdownExporter.fileName(snap.page.displayTitle) + ".csv")
-        do { try Data(CollectionCSV.csv(snap, view: current).utf8).write(to: url, options: .atomic) } catch { return CollectionSupport.failed(error) }
-        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        vc.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.first
-        present(vc, animated: true)
-    }
-
-    /// A group's header: folded or open (per device, per view).
-    private func toggleFold(_ group: String) {
-        guard let snap, let i = sections.firstIndex(where: { $0.group?.id == group }) else { return }
-        CollectionSupport.setFolded(!sections[i].folded, group: group, view: current, in: collectionId)
-        apply(snap)
-    }
-
-    /// New in a group's header: the row starts with the group's value.
-    private func newRow(in group: CollectionGroup) { newRow(dated: nil, group: group) }
-
-    private func newRow(dated day: String? = nil, group: CollectionGroup? = nil) {
-        let id = collectionId
-        let starting = snap.map { CollectionQuery.newRowProps(current, schema: $0.schema, dated: day, group: group, day: CollectionSupport.day($0)) } ?? [:]
-        Task { @MainActor in
-            do {
-                let page = try await App.store.addRow(to: id, props: starting)
-                let editor = EditorViewController(pageId: page.id)
-                editor.startEditingTitle = true
-                self.navigationController?.pushViewController(editor, animated: true)
-            } catch { CollectionSupport.failed(error) }
-        }
-    }
-
-    func open(_ id: String) {
-        navigationController?.pushViewController(PageRouter.controller(for: id), animated: true)
-    }
-
-    /// Prompts as alerts on this screen (menus keep it weakly).
-    private var asker: CollectionSupport.Ask {
-        { [weak self] prompt, done in CollectionSupport.ask(prompt, from: self, done: done) }
-    }
-
-    /// The row at an index path (calendar: the chosen day's rows follow the month).
-    private func row(at ip: IndexPath) -> CollectionRow? {
-        if current.kind == .calendar {
-            guard ip.section == 1 else { return nil }
-            let i = ip.item - 1
-            return i >= 0 && i < dayRows.count ? dayRows[i] : nil
-        }
-        guard ip.section >= 1, ip.section - 1 < sections.count else { return nil }
-        let shown = sections[ip.section - 1].shown
-        return ip.item < shown.count ? shown[ip.item] : nil
-    }
-
-    private func swipeActions(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let id = row(at: ip)?.id else { return nil }
-        // As in the Library: Trash, and Undo (shake, three fingers) brings it back.
-        let trash = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, done in
-            PageUndo.trash(id)
-            if self?.textView.isFirstResponder != true { self?.becomeFirstResponder() }
-            done(true)
-        }
-        trash.image = UIImage(systemName: "trash.fill")
-        return UISwipeActionsConfiguration(actions: [trash])
     }
 
     // MARK: - Data source
@@ -898,209 +653,5 @@ final class CollectionViewController: UICollectionViewController {
     private func headerMenu(_ key: String) -> UIMenu? {
         guard let snap, let def = snap.schema.first(where: { $0.key == key }) else { return nil }
         return CollectionSupport.uiMenu(CollectionSupport.propertyMenu(def, in: snap.context, view: current, ask: asker), title: def.name)
-    }
-}
-
-extension CollectionViewController: CollectionTableOwner {
-    var tableColumns: [PropDef] { columns }
-    var sectionRowCounts: [Int] { sections.map(\.shown.count) }
-    var collectionContext: CollectionContext? { snap?.context }
-    var columnHeaderPin: CGFloat { Self.tabBarHeight }
-
-    func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void) { CollectionSupport.ask(prompt, from: self, done: done) }
-
-    func pickDate(_ iso: String?, done: @escaping (String?) -> Void) {
-        presentFitting(DateSheet(iso: iso, done: done))
-    }
-
-    func pickPages(_ title: String, chosen: [PageRef], done: @escaping ([PageRef]) -> Void) {
-        PageLinkSheet.present(from: self, title: title, chosen: chosen, multiple: true, done: done)
-    }
-}
-
-/// What the table's layout asks of the collection screen (the rows ask `CollectionCellOwner`).
-@MainActor protocol CollectionTableOwner: CollectionCellOwner {
-    /// Section 0's height: the text, the view tabs and the count.
-    var headerHeight: CGFloat { get }
-    var tableColumns: [PropDef] { get }
-    /// Rows shown in each section after section 0 (a folded group: 0).
-    var sectionRowCounts: [Int] { get }
-    /// Whether each section has a group header row.
-    var isGrouped: Bool { get }
-    /// How far under the top of the visible area the column header pins
-    /// once scrolled past: the view tabs' height (S-21).
-    var columnHeaderPin: CGFloat { get }
-}
-
-// MARK: - Table layout
-
-/// The table on iPhone: rows as wide as their columns (wider than the screen
-/// scrolls sideways), the page header pinned to the left edge, the column
-/// header as a supplementary row. A plain `UICollectionViewLayout`, because
-/// compositional layouts don't scroll in two directions.
-final class TableGridLayout: UICollectionViewLayout {
-    weak var owner: (any CollectionTableOwner)?
-    static let header = "columns"
-    /// A group's header row, pinned to the screen's left edge like the text.
-    static let groupHeader = "group"
-    let rowHeight: CGFloat = 44
-    /// The system's side margin, so the table lines up with the large title.
-    var margin: CGFloat { collectionView?.layoutMargins.left ?? 16 }
-    private(set) var widths: [CGFloat] = []
-    private var headerHeight: CGFloat = 120
-    private var top: UICollectionViewLayoutAttributes?
-    private var columnHeader: UICollectionViewLayoutAttributes?
-    /// Rows and group headers, top to bottom (uniform height, so a visible
-    /// range is a slice).
-    private var items: [UICollectionViewLayoutAttributes] = []
-    private var cells: [IndexPath: UICollectionViewLayoutAttributes] = [:]
-    private var groupHeaders: [Int: UICollectionViewLayoutAttributes] = [:]
-    private var bottom: CGFloat = 0
-
-    var tableWidth: CGFloat { widths.reduce(0, +) }
-    /// Where the column header starts (the fades cover from here down).
-    var rowsTop: CGFloat { headerHeight }
-
-    /// A vertical scroll moves only the pinned column header (S-21): its
-    /// invalidation says so, and `prepare` then places that one view.
-    private final class Context: UICollectionViewLayoutInvalidationContext {
-        var pinOnly = false
-    }
-    override class var invalidationContextClass: AnyClass { Context.self }
-    private var needsPrepare = true
-
-    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
-        if (context as? Context)?.pinOnly != true { needsPrepare = true }
-        super.invalidateLayout(with: context)
-    }
-
-    /// The column header's y: at its place under the count, or pinned under
-    /// the view tabs once that has scrolled past.
-    private func columnHeaderY(offset: CGFloat) -> CGFloat {
-        guard let cv = collectionView else { return headerHeight }
-        return max(headerHeight, offset + cv.safeAreaInsets.top + (owner?.columnHeaderPin ?? 0))
-    }
-
-    override func prepare() {
-        super.prepare()
-        guard let cv = collectionView, let owner else { return }
-        guard needsPrepare else {
-            columnHeader?.frame.origin.y = columnHeaderY(offset: cv.contentOffset.y)
-            return
-        }
-        needsPrepare = false
-        // Fill the screen when the columns are narrower than it.
-        widths = CollectionCells.tableWidths(owner.tableColumns, available: cv.bounds.width - 2 * margin)
-        let header = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
-        headerHeight = owner.headerHeight
-        header.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: headerHeight)
-        header.zIndex = 2
-        top = header
-        let columns = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.header, with: IndexPath(item: 0, section: 1))
-        columns.frame = CGRect(x: margin, y: columnHeaderY(offset: cv.contentOffset.y), width: tableWidth, height: rowHeight)
-        // Over the rows and the group headers that scroll under it.
-        columns.zIndex = 5
-        columnHeader = columns
-        items = []
-        cells = [:]
-        groupHeaders = [:]
-        var y = headerHeight + rowHeight
-        for (s, count) in owner.sectionRowCounts.enumerated() {
-            if owner.isGrouped {
-                let h = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.groupHeader, with: IndexPath(item: 0, section: s + 1))
-                h.frame = CGRect(x: cv.contentOffset.x, y: y, width: cv.bounds.width, height: rowHeight)
-                h.zIndex = 1
-                items.append(h)
-                groupHeaders[s + 1] = h
-                y += rowHeight
-            }
-            for i in 0..<count {
-                let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: s + 1))
-                a.frame = CGRect(x: margin, y: y, width: tableWidth, height: rowHeight)
-                items.append(a)
-                cells[a.indexPath] = a
-                y += rowHeight
-            }
-        }
-        bottom = y
-    }
-
-    override var collectionViewContentSize: CGSize {
-        CGSize(width: tableWidth + 2 * margin, height: bottom + 40)
-    }
-
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        guard let cv = collectionView else { return nil }
-        var result: [UICollectionViewLayoutAttributes] = []
-        if let h = top {
-            h.frame.origin.x = cv.contentOffset.x + cv.adjustedContentInset.left
-            if h.frame.intersects(rect) { result.append(h) }
-        }
-        if let columnHeader, columnHeader.frame.intersects(rect) { result.append(columnHeader) }
-        // Uniform rows: only the visible range.
-        let start = headerHeight + rowHeight
-        let first = max(0, Int((rect.minY - start) / rowHeight))
-        let last = min(items.count - 1, Int((rect.maxY - start) / rowHeight) + 1)
-        if first <= last {
-            for a in items[first...last] {
-                if a.representedElementCategory == .supplementaryView { a.frame.origin.x = cv.contentOffset.x }
-                if a.frame.intersects(rect) { result.append(a) }
-            }
-        }
-        return result
-    }
-
-    override func layoutAttributesForItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
-        ip.section == 0 ? top : cells[ip]
-    }
-
-    override func layoutAttributesForSupplementaryView(ofKind kind: String, at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
-        kind == Self.groupHeader ? groupHeaders[ip.section] : columnHeader
-    }
-
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        guard let cv = collectionView else { return false }
-        if newBounds.width != cv.bounds.width || newBounds.minX != cv.bounds.minX { return true }
-        // Vertically: only while the column header is (or was) pinned.
-        guard let columnHeader else { return false }
-        return abs(columnHeaderY(offset: newBounds.minY) - columnHeader.frame.minY) > 0.01
-    }
-
-    override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forBoundsChange: newBounds)
-        guard let cv = collectionView, let c = context as? Context,
-              newBounds.width == cv.bounds.width, newBounds.minX == cv.bounds.minX else { return context }
-        c.pinOnly = true
-        c.invalidateSupplementaryElements(ofKind: Self.header, at: [IndexPath(item: 0, section: 1)])
-        return c
-    }
-}
-
-// MARK: - Cells
-
-/// Section 0: room for the page's text and the switcher (both laid over it
-/// by the controller), then the row count.
-private final class HeaderCell: UICollectionViewCell {
-    static let id = "header"
-    private let count = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        count.font = .preferredFont(forTextStyle: .footnote)
-        count.textColor = .tertiaryLabel
-        count.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(count)
-        NSLayoutConstraint.activate([
-            count.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            count.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            count.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    func configure(count n: Int, total: Int) {
-        count.text = n == total ? (n == 1 ? "1 page" : "\(n) pages") : "\(n) of \(total) pages"
     }
 }

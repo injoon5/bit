@@ -18,6 +18,47 @@ extension BitTextView {
         return engine.selectionRules.unit(sel.location..<NSMaxRange(sel))
     }
 
+    /// Where a component is, in view coordinates: the room its lines take over the width of
+    /// the text, and what it draws (and tints when selected) in that room.
+    func unitFrame(_ leaf: SelectionRules.Leaf) -> (lines: CGRect, drawn: CGRect)? {
+        let lines = engine.document.lines
+        var union: CGRect?
+        for i in leaf.lines where i < lines.count {
+            guard let frame = fragmentFrame(at: lines[i].start) else { continue }
+            union = union.map { $0.union(frame) } ?? frame
+        }
+        guard let union, !leaf.lines.isEmpty, leaf.lines.upperBound <= lines.count else { return nil }
+        let origin = textOrigin
+        let room = CGRect(x: origin.x, y: union.minY + origin.y, width: columnWidth, height: union.height)
+        if leaf.kind == .attachments, let run = engine.attachmentRuns.first(where: { $0.range == leaf.range }),
+           let (at, drawing) = drawnOrigin(of: run), !drawing.rects.isEmpty {
+            return (room, drawing.rects.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: at.x, dy: at.y))
+        }
+        let last = lines[leaf.lines.upperBound - 1].start
+        let style = last < engine.storage.length ? engine.storage.attribute(.paragraphStyle, at: last, effectiveRange: nil) as? NSParagraphStyle : nil
+        return (room, CGRect(x: room.minX, y: room.minY, width: room.width, height: max(room.height - (style?.paragraphSpacing ?? 0), 1)))
+    }
+
+    /// The selection's rectangles with the components in it left to tint themselves (`SelectionLook`).
+    func selectionLook(_ system: [SelectionLook.Rect], for selection: Range<Int>) -> [SelectionLook.Rect] {
+        let units = engine.selectionRules.leaves.compactMap { leaf -> SelectionLook.Unit? in
+            let place: SelectionLook.Unit.Place
+            if leaf.range.lowerBound >= selection.lowerBound, leaf.range.upperBound <= selection.upperBound {
+                place = .covered(startsSelection: leaf.range.lowerBound == selection.lowerBound, endsSelection: leaf.range.upperBound == selection.upperBound)
+            } else if leaf.range.lowerBound == selection.upperBound {
+                place = .afterSelection
+            } else if leaf.range.upperBound == selection.lowerBound {
+                place = .beforeSelection
+            } else {
+                return nil
+            }
+            guard let frame = unitFrame(leaf) else { return nil }
+            return SelectionLook.Unit(lines: frame.lines, drawn: frame.drawn, place: place)
+        }
+        guard !units.isEmpty else { return system }
+        return SelectionLook.rects(system, units: units, stem: ceil(theme.bodySize * theme.bodyLineHeight))
+    }
+
     private func deleteName(_ leaf: SelectionRules.Leaf) -> String {
         switch leaf.kind {
         case .attachments:

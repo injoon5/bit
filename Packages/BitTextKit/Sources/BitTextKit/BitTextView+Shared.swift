@@ -22,7 +22,11 @@ extension BitTextView {
     /// padding), and the engine on its storage.
     static func makeStack(theme: EditorTheme) -> (NSTextContainer, EditorEngine) {
         let contentStorage = NSTextContentStorage()
+        #if os(iOS)
+        let layoutManager: NSTextLayoutManager = BitTextLayoutManager()
+        #else
         let layoutManager = NSTextLayoutManager()
+        #endif
         contentStorage.addTextLayoutManager(layoutManager)
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
@@ -326,8 +330,8 @@ extension BitTextView {
     ///
     /// - Mac (`redrawFragment(_:)`): the fragment's own view is marked. One that has no view now
     ///   is kept, and is marked when a viewport layout brings it in (`redrawPendingFragments`).
-    /// - iPhone: the fragment's layout is invalidated, the documented way to say it changed; it
-    ///   is laid out and drawn again by the next viewport layout, at once if it is on screen.
+    /// - iPhone: the views that show the fragment draw again (`FragmentSurfaces.redraw(_:)`); with
+    ///   the hook off, its layout is invalidated and the viewport laid out again.
     ///
     /// False when the Mac finds no view for a fragment that is on screen (AppKit shows fragments
     /// another way): the engine restyles the lines instead, which lays them out again too.

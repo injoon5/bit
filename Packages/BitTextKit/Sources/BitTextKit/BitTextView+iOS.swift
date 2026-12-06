@@ -74,6 +74,10 @@ public final class BitTextView: UITextView {
         wireEngine()
         // The caret on an image's line shows its source and keeps the image, under it.
         engine.keepsRevealedBlocks = !Self.rendersAsBefore
+        // Fragments keep what they drew across scroll steps (`FragmentSurfaces`); what changes how
+        // they draw without making new ones lets go of it.
+        FragmentSurfaces.install()
+        engine.layoutDelegate.drawStateChanged = { FragmentSurfaces.invalidateOnMain() }
         // Light and dark change how fragments draw without making new ones.
         registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: BitTextView, _: UITraitCollection) in
             view.redrawOnScreenFragments()
@@ -411,11 +415,15 @@ public final class BitTextView: UITextView {
     var hasComposition: Bool { markedTextRange != nil }
     func focusText() { _ = becomeFirstResponder() }
 
-    /// Has `fragment` drawn again. UIKit has no call that marks one fragment's view, and its views
-    /// are its own, so the fragment's layout is invalidated (`invalidateLayout(for:)`, the
-    /// documented way to say a fragment changed): the next viewport layout lays it out and draws
-    /// it, now if it is on screen, when it comes into the viewport otherwise.
+    /// Has `fragment` drawn again: its views are marked (`FragmentSurfaces.redraw(_:)`), with its
+    /// layout left alone. With the hook off, UIKit has no call that marks one fragment's view, so
+    /// its layout is invalidated (`invalidateLayout(for:)`, the documented way to say a fragment
+    /// changed): the next viewport layout lays it out and draws it, now if it is on screen.
     func redrawFragment(_ fragment: NSTextLayoutFragment) -> Bool {
+        if FragmentSurfaces.isOn {
+            FragmentSurfaces.redraw(fragment)
+            return true
+        }
         guard let tlm = textLayoutManager else { return false }
         tlm.invalidateLayout(for: fragment.rangeInElement)
         if isOnScreen(fragment) { setNeedsViewportRedraw() }
@@ -432,6 +440,7 @@ public final class BitTextView: UITextView {
         guard let first = tlm.textLayoutFragment(for: top)?.rangeInElement.location ?? Optional(cm.documentRange.location),
               let last = tlm.textLayoutFragment(for: bottom)?.rangeInElement.endLocation ?? Optional(cm.documentRange.endLocation),
               let range = NSTextRange(location: first, end: last) else { return }
+        FragmentSurfaces.invalidate()
         tlm.invalidateLayout(for: range)
         setNeedsViewportRedraw()
     }

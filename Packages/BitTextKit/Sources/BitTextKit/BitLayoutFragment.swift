@@ -12,7 +12,7 @@ import UIKit
 /// Set as the text layout manager's delegate (one per view, owned by its engine).
 final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     /// iPhone: bit's spelling marks show only while the page is being edited, like the system's.
-    nonisolated(unsafe) var showsSpelling = false
+    nonisolated(unsafe) var showsSpelling = false { didSet { if showsSpelling != oldValue { drawStateChanged?() } } }
     /// Whether some line keeps an attachment run drawn under itself right now (the caret is in
     /// a run). Only then is a paragraph looked at before its fragment is made: reading every
     /// paragraph's attributes here cost about 1 ms on an edit that lays the whole page out again.
@@ -24,7 +24,7 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
         var range: NSRange
         var pressed: Bool
     }
-    nonisolated(unsafe) var activeLink: ActiveLink?
+    nonisolated(unsafe) var activeLink: ActiveLink? { didSet { if activeLink != oldValue { drawStateChanged?() } } }
     /// Revealed markers fading in (absolute ranges) and how far: the inline ones fade through a
     /// rendering attribute, a heading's hanging marker here, at draw time. Set by the engine,
     /// which has their lines drawn again.
@@ -32,11 +32,15 @@ final class BitTextLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
         var ranges: [NSRange]
         var fraction: CGFloat
     }
-    nonisolated(unsafe) var markerFade: MarkerFadeState?
+    nonisolated(unsafe) var markerFade: MarkerFadeState? { didSet { if markerFade != nil || oldValue != nil { drawStateChanged?() } } }
     /// The selection, when it is more than a caret: a block it covers (an image, a formula, a
     /// table, an embed) tints itself, because its own text is 0.01 pt wide and the selection's
     /// highlight has no width on it. Set by the engine, which has those blocks drawn again.
-    nonisolated(unsafe) var selection: NSRange?
+    nonisolated(unsafe) var selection: NSRange? { didSet { if selection != oldValue { drawStateChanged?() } } }
+    /// Called on every change of the draw state above, which fragments read in `draw` and which
+    /// makes no new fragments: the iPhone lets go of the drawings it keeps (`FragmentSurfaces`).
+    /// Set on the main actor; the state is set there too.
+    nonisolated(unsafe) var drawStateChanged: (() -> Void)?
 
     nonisolated func textLayoutManager(_ textLayoutManager: NSTextLayoutManager,
                                        textLayoutFragmentFor location: any NSTextLocation,

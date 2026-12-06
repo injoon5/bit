@@ -31,13 +31,18 @@ import BitKit
 ///   `-BitRenderBefore YES` must be the same.
 /// - `find`: Find in Page on the sample page with `-BitQuery` (default "the"), then a scroll, held
 ///   for a screenshot of the highlights.
+/// - `back[:before]`: "Photos" scrolled to its first gallery, another page pushed over it, dark
+///   switched on while it is hidden, the page popped, then a selection over the gallery. After
+///   each step what is on screen is hashed against the same view with every fragment drawn
+///   afresh: equal, so no fragment kept a stale or lost drawing (C-18). Held at the end (in
+///   dark, the gallery selected) for a screenshot; `:before` holds before the push.
 /// - `reveal[:small|:hold]`: the caret onto the single image's line of "Photos and files" (its
 ///   source shows, the image stays drawn under it) and away again. `:hold` stops with the
 ///   caret on the line, for a screenshot.
 @MainActor
 enum RenderShow {
     static let shows: Set<String> = ["surfaces", "embedswitch", "blockviews", "layoutrepair", "layoutrepair:off", "decode", "decode:scroll",
-                                     "overlaylag", "reveal", "reveal:small", "reveal:hold", "pixels", "find"]
+                                     "overlaylag", "reveal", "reveal:small", "reveal:hold", "pixels", "find", "back", "back:before"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         let before = BitTextView.rendersAsBefore ? " (the rendering before C, D and F)" : ""
@@ -52,6 +57,7 @@ enum RenderShow {
         case "overlaylag": await overlayLag(library)
         case "pixels": await pixels(library)
         case "find": await find(library)
+        case "back", "back:before": await back(library, holdBefore: what == "back:before")
         default: await reveal(library, variant: what.split(separator: ":").dropFirst().first.map(String.init))
         }
     }
@@ -650,6 +656,70 @@ enum RenderShow {
     }
 
     // MARK: - reveal (F)
+
+    private static func back(_ library: LibraryViewController, holdBefore: Bool) async {
+        func log(_ s: String) { Self.log("back", s) }
+        func hash(_ tv: BitTextView) -> String {
+            let size = tv.bounds.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                tv.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+            }
+            return SHA256.hash(data: image.pngData() ?? Data()).prefix(4).map { String(format: "%02x", $0) }.joined()
+        }
+        var failed = false
+        // What is on screen, against the same with every fragment view drawn afresh.
+        func check(_ tv: BitTextView, _ step: String) async {
+            let shown = hash(tv)
+            // (Invalidating the layout lets go of every kept drawing, `BitTextLayoutManager`.)
+            if let tlm = tv.textLayoutManager {
+                tlm.invalidateLayout(for: tlm.documentRange)
+                tlm.textViewportLayoutController.layoutViewport()
+            }
+            for v in fragmentViews(of: tv).views { v.setNeedsDisplay() }
+            await pause(300)
+            let fresh = hash(tv)
+            if shown != fresh { failed = true }
+            log("\(step): shown \(shown), drawn afresh \(fresh) \(shown == fresh ? "ok" : "STALE") "
+                + "[marks dropped \(FragmentSurfaces.dropped), let through \(FragmentSurfaces.passed)]")
+        }
+        guard let photos = App.store.summaries().first(where: { $0.title == Fixture.Titles.photos }),
+              let other = App.store.summaries().first(where: { $0.title == Fixture.Titles.trip }) else { return log("no fixture pages") }
+        let editor = await open(photos.id, in: library, settle: 2500)
+        let tv = editor.textView
+        tv.showsVerticalScrollIndicator = false
+        let text = tv.text as NSString
+        let caption = text.range(of: "*A gallery caption*")
+        guard caption.location != NSNotFound, let y = place("*Caption 1*", in: tv) else { return log("no gallery") }
+        tv.contentOffset = CGPoint(x: 0, y: y - tv.adjustedContentInset.top - 40)
+        // Images decoded, and a scroll's worth of marks dropped.
+        await pause(1500)
+        for d in [24.0, -24.0, 24.0, -24.0] { tv.contentOffset.y += d; tv.layoutIfNeeded(); CATransaction.flush() }
+        await pause(300)
+        await check(tv, "open at the gallery")
+        if holdBefore { return log("holding before the push") }
+        _ = await open(other.id, in: library, settle: 1200)
+        // (The page's text view is out of the window now; the navigation controller's view isn't.)
+        let window = library.navigationController?.view.window
+        log("hidden: the page's text view \(tv.window == nil ? "out of" : "in") the window")
+        window?.overrideUserInterfaceStyle = .dark
+        await pause(1200)
+        library.navigationController?.popViewController(animated: false)
+        await pause(1200)
+        await check(tv, "popped back, in dark")
+        // The selection over the gallery: from the first caption to the gallery's caption.
+        _ = tv.becomeFirstResponder()
+        await pause(800)
+        let start = text.range(of: "*Caption 1*").location
+        tv.selectedRange = NSRange(location: start, length: NSMaxRange(caption) - start)
+        await pause(800)
+        if let y = place("*Caption 1*", in: tv) { tv.contentOffset = CGPoint(x: 0, y: y - tv.adjustedContentInset.top - 60) }
+        await pause(500)
+        await check(tv, "the gallery selected")
+        log(failed ? "FAIL" : "PASS")
+        log("holding, in dark, with the gallery selected")
+    }
 
     private static func reveal(_ library: LibraryViewController, variant: String?) async {
         func log(_ s: String) { Self.log("reveal", s) }

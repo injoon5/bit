@@ -75,16 +75,16 @@ public struct HTTPSyncTransport: SyncTransport {
         return (data, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
     }
 
-    public func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String] {
+    public func putShare(_ slug: String, pageId: String, html: String, blobs: [String], wait: Bool) async throws -> [String] {
         var r = request("api/share/\(slug)")
         r.httpMethod = "PUT"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        struct Body: Encodable { let pageId: String; let html: String; let blobs: [String] }
+        struct Body: Encodable { let pageId: String; let html: String; let blobs: [String]; let wait: Bool }
         struct Reply: Decodable { let missing: [String]? }
-        r.httpBody = try JSONEncoder().encode(Body(pageId: pageId, html: html, blobs: Array(Set(blobs)).sorted()))
+        r.httpBody = try JSONEncoder().encode(Body(pageId: pageId, html: html, blobs: Array(Set(blobs)).sorted(), wait: wait))
         let (data, response) = try await session.data(for: r)
         if (response as? HTTPURLResponse)?.statusCode == 409 { throw SyncError.conflict }
-        try Self.check(response, expect: [200])
+        try Self.check(response, expect: [200, 202])
         return (try? JSONDecoder().decode(Reply.self, from: data))?.missing ?? []
     }
 

@@ -18,8 +18,9 @@ public protocol SyncTransport: Sendable {
     func putBlob(_ sha: String, data: Data, mime: String) async throws
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
     /// Share links: the rendered page and the blobs it shows; returns the
-    /// blobs the server doesn't have yet. Throws `.conflict` if another page holds the slug.
-    func putShare(_ slug: String, pageId: String, html: String, blobs: [String]) async throws -> [String]
+    /// blobs the server doesn't have yet. With `wait`, a page with missing blobs isn't
+    /// written (put it again after uploading them). Throws `.conflict` if another page holds the slug.
+    func putShare(_ slug: String, pageId: String, html: String, blobs: [String], wait: Bool) async throws -> [String]
     func deleteShare(_ slug: String) async throws
 }
 

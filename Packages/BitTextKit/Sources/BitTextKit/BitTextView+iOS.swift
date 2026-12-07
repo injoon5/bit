@@ -207,10 +207,21 @@ public final class BitTextView: UITextView {
         scheduleSpelling(after: 0.6)
     }
 
-    /// Full-height caret on an empty line.
+    /// Full-height caret on an empty line; after the marker on an empty list item.
     override public func caretRect(for position: UITextPosition) -> CGRect {
-        let r = super.caretRect(for: position)
+        var r = super.caretRect(for: position)
         let offset = self.offset(from: beginningOfDocument, to: position)
+        // An empty list item (`- ` and nothing after): the marker's last character is padded
+        // with kern out to the text edge, but TextKit drops kern on a line's last character,
+        // so the caret sat left of the bullet. Only a marker lies left of the head indent, and
+        // the caret never stops inside one, so a caret there belongs at the text edge.
+        let ns = textStorage.string as NSString
+        if offset > 0, offset <= ns.length, ns.character(at: offset - 1) != 0x0A,
+           let style = textStorage.attribute(.paragraphStyle, at: offset - 1, effectiveRange: nil) as? NSParagraphStyle,
+           style.headIndent > style.firstLineHeadIndent {
+            let edge = textContainerInset.left + textContainer.lineFragmentPadding + style.headIndent
+            if r.minX < edge - 1 { r.origin.x = edge }
+        }
         guard let h = engine.emptyLineCaretHeight(at: offset), h > r.height else { return r }
         return CGRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h)
     }

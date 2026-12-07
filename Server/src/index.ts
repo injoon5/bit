@@ -2,7 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import { verifyAccessJWT } from "./access";
 import { PageTable, prepareImport, runTool, TOOLS, ToolError, type AgentContext, type PageRow } from "./agent";
 import { mcp } from "./mcp";
-import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
+import { NOT_FOUND_HTML } from "./notFound";
+import { addressKey, authMode, MISCONFIGURED, newCode, normalizeCode, PAIR_CODE_MS, PROTOCOL, REDEEM_FAILURES, REDEEM_REPLAY_MS,
+  REDEEM_VAULT_FAILURES, REDEEM_VAULT_WINDOW_MS, REDEEM_WINDOW_MS, REQUEST_ID, serverPage, SETUP_CODE_MS, SETUP_CODE_RENEW_MS,
+  type CodeKind } from "./setup";
+import { invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
 
 /**
  * bit sync server.
@@ -14,21 +18,27 @@ import { FEATURES, invalid, MAX_OPS_PER_PUSH, SLUG, type Op } from "./validate";
  * merges bodies; clients do.
  *
  * Routes:
- *   GET    /api/health
+ *   GET    /                         setup-code mode: the setup code until claimed, then "This is a bit server"
+ *   GET    /api/health               {ok, protocol, auth: "access"|"setup", claimed?}
  *   GET    /api/auth/device?name=&redirect=bit://auth   behind Cloudflare Access; mints a device token
+ *   POST   /api/redeem               {code, name, request}: a setup, recovery or pairing code → {device, token, recovery?}
+ *                                    (setup.ts)
+ *   POST   /api/pair                 Add Device: a pairing code for a new device (10 minutes, once)
+ *   POST   /api/recovery             setup-code mode: {recovery}, a new recovery code; the old one stops working
+ *   GET    /api/vault                {size}: the vault database's bytes
  *   GET    /api/sync?since=<seq>     WebSocket (Bearer token)
  *   GET    /api/ops?since=<seq>      catch-up (Bearer token)
  *   GET    /api/snapshot             bootstrap: every entity's latest fields + clocks, and the seq it covers
  *   GET    /api/devices              list
  *   DELETE /api/devices/<id>         revoke (closes its sockets; rotates the peer key)
- *   GET    /api/peer-key             feature `peers`: {key, vault} for nearby devices (TLS-PSK between them)
+ *   GET    /api/peer-key             {key, vault} for nearby devices (TLS-PSK between them)
  *   PUT    /api/blobs/<sha256>       an attachment (image, PDF): stored in R2 under its SHA-256, which is checked
  *   GET    /api/blobs/<sha256>       download it; HEAD: whether it exists
  *   PUT    /api/share/<slug>         a share page: {pageId, html, blobs: [sha]}; images are copied under the share
  *   DELETE /api/share/<slug>         turns it off: the page and its copied images go
  *   GET    /s/<slug>                 public, no Access, noindex: the page; /s/<slug>/b/<sha>: its images
  *
- * Agent API (feature `agents`):
+ * Agent API:
  *   POST   /api/agents               mint an agent token (device token): {name, scope: read|write} → {id, token} (shown once)
  *   GET    /api/agents               list: {agents: [{id, name, scope, createdAt, lastUsed}]}
  *   DELETE /api/agents/<id>          revoke (refused at once)
@@ -53,8 +63,11 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's audience tag. */
   ACCESS_AUD?: string;
+  // Both unset: setup-code mode (setup.ts), what a self-hosted Worker runs.
   /** "1" only in `.dev.vars` for `wrangler dev`: sign-in without Access. Never set in production. */
   DEV_AUTH?: string;
+  /** "1" only in tests under `wrangler dev`: `X-Bit-Now` sets the clock codes are checked against. Never set in production. */
+  DEV_CLOCK?: string;
 }
 
 interface SeqOp extends Op {
@@ -72,6 +85,10 @@ interface Device {
 type ClientMessage = { type: "push"; ops: unknown[] } | { type: "ack"; seq: number };
 
 const PAGE_SIZE = 1000;
+/** The failure counter for every address together (not an address). */
+const VAULT_KEY = "*";
+
+type RedeemReply = { status: number; device?: string; token?: string; recovery?: string; error?: string };
 /** A device unseen this long no longer holds back compaction (it re-bootstraps from the snapshot). */
 const STALE_DEVICE_MS = 90 * 86_400_000;
 
@@ -167,6 +184,23 @@ export class Vault extends DurableObject<Env> {
           page_id     TEXT NOT NULL,
           updated_at  INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS codes (
+          code_hash   TEXT PRIMARY KEY,
+          kind        TEXT NOT NULL,
+          created_by  TEXT,
+          created_at  INTEGER NOT NULL,
+          expires_at  INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS redeem_failures (
+          ip            TEXT PRIMARY KEY,
+          window_start  INTEGER NOT NULL,
+          count         INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS redeem_replies (
+          key         TEXT PRIMARY KEY,
+          reply       TEXT NOT NULL,
+          expires_at  INTEGER NOT NULL
+        );
       `);
     });
     // Keep-alives never wake a hibernating object.
@@ -177,13 +211,18 @@ export class Vault extends DurableObject<Env> {
 
   async mintDevice(name: string, email: string): Promise<{ id: string; token: string }> {
     const token = randomToken();
+    const id = this.insertDevice(name, email, token, await sha256(token), Date.now());
+    return { id, token };
+  }
+
+  /** Synchronous, so a caller can mint inside a check-then-write with no await between. */
+  private insertDevice(name: string, email: string, token: string, tokenHash: string, now: number): string {
     const id = crypto.randomUUID().toLowerCase();
-    const now = Date.now();
     this.sql.exec(
       "INSERT INTO devices (id, name, token_hash, email, created_at, last_seen, acked_seq) VALUES (?, ?, ?, ?, ?, ?, 0)",
-      id, name.slice(0, 80) || "Device", await sha256(token), email, now, now,
+      id, name.slice(0, 80) || "Device", tokenHash, email, now, now,
     );
-    return { id, token };
+    return id;
   }
 
   /** The device id for a token, or null if unknown or revoked. */
@@ -199,6 +238,10 @@ export class Vault extends DurableObject<Env> {
     return rows[0].id;
   }
 
+  private isLiveDevice(id: string): boolean {
+    return this.sql.exec("SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL", id).toArray().length > 0;
+  }
+
   listDevices(): Device[] {
     return this.sql
       .exec<{ id: string; name: string; created_at: number; last_seen: number; acked_seq: number }>(
@@ -207,8 +250,165 @@ export class Vault extends DurableObject<Env> {
       .map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen, ackedSeq: r.acked_seq }));
   }
 
+  // MARK: - Codes (setup.ts; RPC from the Worker)
+  // Each method hashes first and then reads and writes with no await in between: a Durable Object
+  // runs one event at a time only until it awaits, so a check and its write must not straddle one.
+
+  private metaValue(key: string): string | undefined {
+    return this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key).toArray()[0]?.value;
+  }
+
+  private setMetaValue(key: string, value: string) {
+    this.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  /**
+   * The vault has an owner: someone redeemed a setup code, or any device or
+   * op exists (a vault signed in to through Access never had a setup code).
+   */
+  isClaimed(): boolean {
+    if (this.metaValue("claimedAt") !== undefined) return true;
+    return this.sql.exec(`SELECT EXISTS (SELECT 1 FROM devices) OR EXISTS (SELECT 1 FROM ops)
+      OR EXISTS (SELECT 1 FROM entities) AS claimed`).one().claimed === 1;
+  }
+
+  /**
+   * The root page's setup code; null once the server is claimed. Repeat
+   * visits get the same code for its hour (a reload or a crawler doesn't
+   * evict the owner's); with `SETUP_CODE_RENEW_MS` left, the next visit gets
+   * a new one and the old one stays valid until it expires. Its plain text
+   * is kept in `meta` only until the claim.
+   */
+  async setupCode(now = Date.now()): Promise<string | null> {
+    const candidate = newCode(3);
+    const candidateHash = await sha256(normalizeCode(candidate));
+    if (this.isClaimed()) {
+      this.sql.exec("DELETE FROM meta WHERE key IN ('setupCode', 'setupCodeAt')");
+      return null;
+    }
+    this.sql.exec("DELETE FROM codes WHERE kind = 'setup' AND expires_at < ?", now);
+    const current = this.metaValue("setupCode");
+    const at = Number(this.metaValue("setupCodeAt") ?? "0");
+    if (current && now >= at && now < at + SETUP_CODE_MS - SETUP_CODE_RENEW_MS) return current;
+    this.sql.exec("INSERT INTO codes (code_hash, kind, created_at, expires_at) VALUES (?, 'setup', ?, ?)",
+      candidateHash, now, now + SETUP_CODE_MS);
+    this.setMetaValue("setupCode", candidate);
+    this.setMetaValue("setupCodeAt", String(now));
+    return candidate;
+  }
+
+  /** Add Device: a short-lived, single-use pairing code from a signed-in device. */
+  async pairCode(createdBy: string, now = Date.now()): Promise<{ code: string; expiresAt: number }> {
+    const code = newCode(4);
+    const hash = await sha256(normalizeCode(code));
+    this.sql.exec("DELETE FROM codes WHERE kind = 'pair' AND expires_at < ?", now);
+    this.sql.exec("INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at) VALUES (?, 'pair', ?, ?, ?)",
+      hash, createdBy, now, now + PAIR_CODE_MS);
+    return { code, expiresAt: now + PAIR_CODE_MS };
+  }
+
+  /** One recovery code per vault: `code` replaces any other. Synchronous (see above). */
+  private replaceRecovery(hash: string, createdBy: string, now: number) {
+    this.sql.exec("DELETE FROM codes WHERE kind = 'recovery'");
+    this.sql.exec("INSERT INTO codes (code_hash, kind, created_by, created_at) VALUES (?, 'recovery', ?, ?)", hash, createdBy, now);
+  }
+
+  /** `POST /api/recovery`: a new recovery code (setup-code mode); the old one stops working. */
+  async newRecovery(createdBy: string, now = Date.now()): Promise<string> {
+    const recovery = newCode(6);
+    this.replaceRecovery(await sha256(normalizeCode(recovery)), createdBy, now);
+    return recovery;
+  }
+
+  /** Counts one wrong code against `key` and against the whole vault. */
+  private countFailure(key: string, now: number) {
+    const bump = (k: string, window: number) => {
+      const row = this.sql.exec<{ window_start: number }>("SELECT window_start FROM redeem_failures WHERE ip = ?", k).toArray()[0];
+      if (!row || now - row.window_start >= window) {
+        this.sql.exec(`INSERT INTO redeem_failures (ip, window_start, count) VALUES (?, ?, 1)
+          ON CONFLICT(ip) DO UPDATE SET window_start = excluded.window_start, count = 1`, k, now);
+      } else {
+        this.sql.exec("UPDATE redeem_failures SET count = count + 1 WHERE ip = ?", k);
+      }
+    };
+    bump(key, REDEEM_WINDOW_MS);
+    bump(VAULT_KEY, REDEEM_VAULT_WINDOW_MS);
+    this.sql.exec("DELETE FROM redeem_failures WHERE ip != ? AND window_start < ?", VAULT_KEY, now - REDEEM_WINDOW_MS);
+  }
+
+  private limited(key: string, limit: number, window: number, now: number): boolean {
+    const row = this.sql.exec<{ window_start: number; count: number }>(
+      "SELECT window_start, count FROM redeem_failures WHERE ip = ?", key).toArray()[0];
+    return !!row && now - row.window_start < window && row.count >= limit;
+  }
+
+  /**
+   * Redeems a setup, recovery or pairing code for a new device token. A
+   * setup or recovery code also returns the vault's next recovery code
+   * (shown once). `setupMode` false (Access): only pairing codes count.
+   * `request` (a client nonce): the same code and nonce within
+   * `REDEEM_REPLAY_MS` get the same reply again (setup.ts).
+   */
+  async redeem(code: string, name: string, address: string, setupMode: boolean, request: string, now = Date.now()):
+    Promise<RedeemReply> {
+    // Every await first; from here on the check and the writes run as one event.
+    const hash = await sha256(normalizeCode(code));
+    const token = randomToken();
+    const tokenHash = await sha256(token);
+    const recovery = newCode(6);
+    const recoveryHash = await sha256(normalizeCode(recovery));
+    const replayKey = `${hash}:${request}`;
+
+    this.sql.exec("DELETE FROM redeem_replies WHERE expires_at < ?", now);
+    const kept = this.sql.exec<{ reply: string }>("SELECT reply FROM redeem_replies WHERE key = ?", replayKey).toArray()[0];
+    if (kept) return JSON.parse(kept.reply) as RedeemReply;
+    if (this.limited(address, REDEEM_FAILURES, REDEEM_WINDOW_MS, now)
+      || this.limited(VAULT_KEY, REDEEM_VAULT_FAILURES, REDEEM_VAULT_WINDOW_MS, now)) {
+      return { status: 429, error: "Too many wrong codes. Try again in a few minutes." };
+    }
+    const row = this.sql.exec<{ kind: CodeKind; expires_at: number | null }>(
+      "SELECT kind, expires_at FROM codes WHERE code_hash = ?", hash).toArray()[0];
+    const valid = row && (row.expires_at === null || row.expires_at >= now) && (setupMode || row.kind === "pair")
+      && !(row.kind === "setup" && this.isClaimed());
+    if (!valid) {
+      this.countFailure(address, now);
+      return { status: 403, error: "That code isn’t valid. It may have expired or been used already." };
+    }
+    this.sql.exec("DELETE FROM codes WHERE code_hash = ?", hash);
+    if (row.kind === "setup") {
+      this.setMetaValue("claimedAt", String(now));
+      this.sql.exec("DELETE FROM codes WHERE kind = 'setup'");
+      this.sql.exec("DELETE FROM meta WHERE key IN ('setupCode', 'setupCodeAt')");
+    }
+    const device = this.insertDevice(name, row.kind, token, tokenHash, now);
+    let reply: RedeemReply = { status: 200, device, token };
+    if (row.kind !== "pair") {
+      this.replaceRecovery(recoveryHash, device, now);
+      reply = { ...reply, recovery };
+    }
+    this.sql.exec("INSERT INTO redeem_replies (key, reply, expires_at) VALUES (?, ?, ?)", replayKey, JSON.stringify(reply), now + REDEEM_REPLAY_MS);
+    await this.wakeBy(Date.now() + REDEEM_REPLAY_MS);
+    return reply;
+  }
+
+  /** The alarm runs by `at` at the latest (it deletes kept redeem replies, a token among them). */
+  private async wakeBy(at: number) {
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > at) await this.ctx.storage.setAlarm(at);
+  }
+
+  /** The vault's SQLite database, in bytes (the free plan allows 1 GB per object). */
+  vaultSize(): number {
+    return this.ctx.storage.sql.databaseSize;
+  }
+
   revokeDevice(id: string): boolean {
-    const changed = this.sql.exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id).rowsWritten;
+    // Its unused pairing codes go with it, and the agent tokens it made.
+    this.sql.exec("DELETE FROM codes WHERE kind = 'pair' AND created_by = ?", id);
+    const now = Date.now();
+    this.sql.exec("DELETE FROM agent_bases WHERE agent IN (SELECT id FROM agents WHERE created_by = ? AND revoked_at IS NULL)", id);
+    this.sql.exec("UPDATE agents SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL", now, id);
+    const changed = this.sql.exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, id).rowsWritten;
     // A revoked device must not keep talking to the others nearby: a new key; devices fetch it on their next connect.
     if (changed > 0) this.sql.exec("DELETE FROM meta WHERE key = 'peerKey'");
     for (const ws of this.ctx.getWebSockets(id)) {
@@ -473,15 +673,24 @@ export class Vault extends DurableObject<Env> {
     const device = request.headers.get("X-Bit-Device") ?? "";
     const since = Math.max(0, Number(url.searchParams.get("since") ?? "0") || 0);
 
+    // The Worker authenticated the token, but a revoke may have landed since: check again here, where
+    // a revoke also closes the device's sockets, so no socket outlives its device.
+    const live = this.isLiveDevice(device);
     if (request.headers.get("Upgrade") === "websocket") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
+      if (!live) {
+        server.accept();
+        server.close(4001, "revoked");
+        return new Response(null, { status: 101, webSocket: client });
+      }
       // Hibernation API, tagged with the device so a revoke can close it.
       this.ctx.acceptWebSocket(server, [device]);
       this.sendBacklog(server, since);
       return new Response(null, { status: 101, webSocket: client });
     }
 
+    if (!live) return new Response("unauthorized", { status: 401 });
     if (url.pathname === "/api/ops") {
       const floor = this.floor();
       if (since < floor) return Response.json({ reset: true, floor });
@@ -676,6 +885,10 @@ export class Vault extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // Kept redeem replies hold a token: gone after five minutes, whatever else the alarm does.
+    this.sql.exec("DELETE FROM redeem_replies WHERE expires_at < ?", Date.now());
+    const next = this.sql.exec<{ at: number | null }>("SELECT MIN(expires_at) AS at FROM redeem_replies").one().at;
+    if (next !== null) await this.ctx.storage.setAlarm(Math.max(next, Date.now()) + 1000);
     await this.backup();
     this.compact();
     await this.collectBlobs();
@@ -803,6 +1016,53 @@ async function signIn(request: Request, env: Env, url: URL): Promise<Response> {
   return new Response(null, { status: 302, headers: { Location: redirect.toString(), "Cache-Control": "no-store" } });
 }
 
+/**
+ * The clock codes are checked against. `DEV_CLOCK=1` (tests under `wrangler dev` only; never set in
+ * production) lets an `X-Bit-Now` header set it, so expiry is testable without waiting an hour.
+ */
+function clock(request: Request, env: Env): number {
+  const at = env.DEV_CLOCK === "1" ? Number(request.headers.get("X-Bit-Now")) : NaN;
+  return Number.isFinite(at) && at > 0 ? at : Date.now();
+}
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/** `POST /api/redeem {code, name, request}` → `{device, token, recovery?}` (setup.ts). */
+async function redeem(request: Request, env: Env, setup: boolean): Promise<Response> {
+  // Only a JSON body: a cross-site page can send text/plain without a preflight, and must not spend
+  // anyone's failures (OWASP CSRF cheat sheet, "disallowing simple content types").
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!/^application\/json\s*(;|$)/i.test(type)) {
+    return Response.json({ error: "Send the code as application/json." }, { status: 415, headers: NO_STORE });
+  }
+  let body: { code?: unknown; name?: unknown; request?: unknown };
+  try { body = await request.json(); } catch { return Response.json({ error: "The body isn’t JSON." }, { status: 400 }); }
+  if (typeof body !== "object" || body === null) return Response.json({ error: "Enter a code." }, { status: 400 });
+  if (typeof body.code !== "string" || body.code.length > 200 || !normalizeCode(body.code)) {
+    return Response.json({ error: "Enter a code." }, { status: 400 });
+  }
+  const nonce = body.request;
+  if (typeof nonce !== "string" || !REQUEST_ID.test(nonce)) {
+    return Response.json({ error: "`request` is 16 to 64 letters, digits, - or _." }, { status: 400 });
+  }
+  const name = typeof body.name === "string" ? body.name.normalize("NFC").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80) : "";
+  // On Cloudflare the edge sets CF-Connecting-IP; off it (Docker) the client can, so the Vault also
+  // keeps a budget for every address together (https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip).
+  const address = addressKey(request.headers.get("CF-Connecting-IP"));
+  const r = await vault(env).redeem(body.code, name || "Device", address, setup, nonce, clock(request, env));
+  if (r.status === 200 && setup) claimedSeen = true;
+  if (r.error) return Response.json({ error: r.error }, { status: r.status, headers: NO_STORE });
+  return Response.json({ device: r.device, token: r.token, ...(r.recovery ? { recovery: r.recovery } : {}) }, { headers: NO_STORE });
+}
+
+/** Set once this isolate has seen the vault claimed: a claim never goes back, so health and `/` stop asking the Vault. */
+let claimedSeen = false;
+
+async function claimed(env: Env): Promise<boolean> {
+  if (!claimedSeen) claimedSeen = await vault(env).isClaimed();
+  return claimedSeen;
+}
+
 const MAX_BLOB_BYTES = 50 * 1024 * 1024;
 
 /** Attachments: content-addressed, so a PUT of an existing hash is a no-op. */
@@ -857,7 +1117,7 @@ const MAX_SHARE_HTML = 5 * 1024 * 1024;
  * With `wait: true`, a page that names a blob the store doesn't have yet isn't
  * written: the answer (202) lists what's missing, the device uploads it and puts
  * again without `wait`, so a shared page doesn't point at an image that 404s.
- * (Without `wait`, as older apps send it, the page is written at once.)
+ * Without `wait` the page is written at once.
  */
 async function share(request: Request, env: Env, slug: string): Promise<Response> {
   if (!env.BLOBS) return new Response("no blob storage", { status: 501 });
@@ -917,7 +1177,14 @@ async function servePublicShare(request: Request, env: Env, slug: string, sha: s
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("method not allowed", { status: 405 });
   if (!env.BLOBS) return new Response("not found", { status: 404, headers: SHARE_HEADERS });
   const object = await env.BLOBS.get(`share/${slug}/` + (sha ? `b/${sha}` : "index.html"));
-  if (!object) return new Response("This page isn’t shared.", { status: 404, headers: { ...SHARE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+  if (!object) {
+    // A share link with nothing behind it: the page; a missing image or file stays plain.
+    if (sha) return new Response("not found", { status: 404, headers: SHARE_HEADERS });
+    return new Response(request.method === "HEAD" ? null : NOT_FOUND_HTML, { status: 404, headers: {
+      ...SHARE_HEADERS, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=30, must-revalidate",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    } });
+  }
   const headers = new Headers(SHARE_HEADERS);
   object.writeHttpMetadata(headers);
   if (sha) {
@@ -997,8 +1264,33 @@ async function agentAPI(request: Request, env: Env, url: URL): Promise<Response>
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/api/health") return Response.json({ ok: true, features: FEATURES });
+    const mode = authMode(env);
+    const setup = mode === "setup";
+    if (url.pathname === "/api/health") {
+      // `auth`: how a new device signs in. `claimed`: a setup-code server already has its owner.
+      // Half-configured Access: no new sign-ins until it is fixed (setup.ts).
+      if (mode === "misconfigured") {
+        return Response.json({ ok: false, protocol: PROTOCOL, auth: "access", error: MISCONFIGURED }, { status: 503 });
+      }
+      return Response.json({ ok: true, protocol: PROTOCOL, auth: setup ? "setup" : "access",
+        ...(setup ? { claimed: await claimed(env) } : {}) });
+    }
+    const signInRoute = url.pathname === "/api/auth/device" || url.pathname === "/api/redeem";
+    if (mode === "misconfigured" && (signInRoute || url.pathname === "/")) {
+      return Response.json({ error: MISCONFIGURED }, { status: 503, headers: NO_STORE });
+    }
     if (url.pathname === "/api/auth/device" && request.method === "GET") return signIn(request, env, url);
+    // Outside `/api/auth`, which Access covers on a server behind Access: a new device has no Access session.
+    if (url.pathname === "/api/redeem" && request.method === "POST") {
+      return redeem(request, env, setup);
+    }
+    // A self-hosted server's own page: the setup code until it is claimed. Behind Access, `/` stays a 404.
+    if (url.pathname === "/" && setup && (request.method === "GET" || request.method === "HEAD")) {
+      if (request.method === "HEAD" || claimedSeen) return serverPage(url.origin, null);
+      const code = await vault(env).setupCode(clock(request, env));
+      if (code === null) claimedSeen = true;
+      return serverPage(url.origin, code);
+    }
     const shared = url.pathname.match(/^\/s\/([A-Za-z0-9-]{3,64})(?:\/b\/([0-9a-f]{64}))?\/?$/);
     if (shared && SLUG.test(shared[1])) return servePublicShare(request, env, shared[1], shared[2]);
 
@@ -1026,6 +1318,16 @@ export default {
     const revoke = url.pathname.match(/^\/api\/devices\/([0-9a-f-]{36})$/);
     if (revoke && request.method === "DELETE") {
       return (await stub.revokeDevice(revoke[1])) ? new Response(null, { status: 204 }) : new Response("not found", { status: 404 });
+    }
+    if (url.pathname === "/api/pair" && request.method === "POST") {
+      return Response.json(await stub.pairCode(device, clock(request, env)), { status: 201, headers: NO_STORE });
+    }
+    // A new recovery code (setup-code mode; Access servers have none). The old one stops working.
+    if (url.pathname === "/api/recovery" && request.method === "POST" && setup) {
+      return Response.json({ recovery: await stub.newRecovery(device, clock(request, env)) }, { headers: NO_STORE });
+    }
+    if (url.pathname === "/api/vault" && request.method === "GET") {
+      return Response.json({ size: await stub.vaultSize() }, { headers: { "Cache-Control": "no-store" } });
     }
     if (url.pathname === "/api/peer-key" && request.method === "GET") {
       return Response.json(await stub.peerKey(), { headers: { "Cache-Control": "no-store" } });

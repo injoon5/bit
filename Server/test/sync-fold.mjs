@@ -17,7 +17,7 @@
 import WebSocket from "ws";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:8787";
-if (/ij5\.dev/.test(BASE)) throw new Error("Only against wrangler dev");
+if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(BASE)) throw new Error("Only against wrangler dev");
 
 let passed = 0;
 function check(cond, what, detail) {
@@ -42,8 +42,8 @@ async function http(method, path, token, body) {
 
 const health = await http("GET", "/api/health");
 const signIn = await http("GET", "/api/auth/device?name=fold-test&format=json");
-check(health.json?.features?.includes("bodyVV") && signIn.status === 200 && signIn.json?.token,
-  "health lists the bodyVV feature; a scratch device signs in (DEV_AUTH)", { health: health.json, signIn });
+check(health.json?.protocol >= 2 && signIn.status === 200 && signIn.json?.token,
+  "health: protocol 2; a scratch device signs in (DEV_AUTH)", { health: health.json, signIn });
 const device = signIn.json.token;
 const me = signIn.json.device;
 

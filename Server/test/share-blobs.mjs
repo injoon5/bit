@@ -7,14 +7,14 @@
 // - A blob the store lacks is reported missing; once uploaded, the next put copies it under the share.
 // - A blob already in the store (the sync engine uploaded it) is copied on the first put.
 // - `wait: true` keeps the old page while a named blob is missing (no image that 404s); the put
-//   after the upload writes the new page. Without `wait` (older apps) the page is written at once.
+//   after the upload writes the new page. Without `wait` the page is written at once.
 // - A file (not an image) is served as a download; an image is not.
 // - A blob the page no longer names leaves the share.
 // Exits non-zero on the first failure.
 import { createHash, randomBytes } from "node:crypto";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:8787";
-if (/ij5\.dev/.test(BASE)) throw new Error("Only against wrangler dev");
+if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(BASE)) throw new Error("Only against wrangler dev");
 
 let passed = 0;
 function check(cond, what, detail) {

@@ -4,3 +4,9 @@
   Cache-Control: public, max-age=86400
 /apple-touch-icon.png
   Cache-Control: public, max-age=86400
+/badge.svg
+  Cache-Control: public, max-age=86400
+/badge-dark.svg
+  Cache-Control: public, max-age=86400
+/og.png
+  Cache-Control: public, max-age=86400

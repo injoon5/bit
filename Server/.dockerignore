@@ -1,0 +1,8 @@
+node_modules
+.wrangler
+.dev.vars
+dist
+test
+docker/*.md
+wrangler.local.jsonc
+.github

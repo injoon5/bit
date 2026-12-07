@@ -1,26 +1,23 @@
 {
   // bit sync server: one Worker in front of one Durable Object ("Vault").
-  // Local: `npx wrangler dev` with `.dev.vars` = DEV_AUTH=1 (sign-in without Access).
-  // Production: bit.ij5.dev, Cloudflare Access in front of /api/auth/*.
+  // This is the template the Deploy to Cloudflare button reads (README.md): a Worker on
+  // workers.dev, no custom domain, no Cloudflare Access vars, so the server signs devices in
+  // with setup codes. Docker reads it too (docker/serve.mjs).
+  // Local: `npx wrangler dev` with `.dev.vars` = DEV_AUTH=1 (sign-in without a code).
+  // Your own domain or Access: a copy as wrangler.local.jsonc (git-ignored; README.md).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bit-server",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "routes": [{ "pattern": "bit.ij5.dev", "custom_domain": true }],
-  "workers_dev": false,
-  "vars": {
-    // From the Access application "bit sign-in" (bit.ij5.dev/api/auth). Not secrets.
-    "ACCESS_TEAM_DOMAIN": "https://injoon5.cloudflareaccess.com",
-    "ACCESS_AUD": "273fb7471b757768ac2f419b326cfe919ccce76daf52219ae51b37b6551a821d"
-  },
+  "workers_dev": true,
   "durable_objects": {
     "bindings": [{ "name": "VAULT", "class_name": "Vault" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
-  // Attachments: images and PDFs by SHA-256. Create once: `npx wrangler r2 bucket create bit-blobs`.
+  // Attachments, shared pages and backups. The Deploy button creates the bucket.
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "bit-blobs" }],
   // Share pages' brand icons: /favicon.svg, /favicon.ico, /apple-touch-icon.png, served before the Worker.
-  // Every other path has no file here and reaches the Worker as before.
+  // Every other path has no file here and reaches the Worker.
   "assets": { "directory": "./public" },
   "observability": { "enabled": true }
 }

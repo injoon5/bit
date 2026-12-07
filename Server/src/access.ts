@@ -1,8 +1,8 @@
 /**
  * Cloudflare Access in front of the sign-in route.
  *
- * Access sits in front of `bit.ij5.dev/api/auth/*` (and later the web view),
- * with ij5.dev as its OpenID Connect login method. When a request gets
+ * Access sits in front of `<server>/api/auth/*`, with whatever login method
+ * the Access application has. When a request gets
  * through, Access adds `Cf-Access-Jwt-Assertion`: an RS256 JWT signed by the
  * team's keys. The Worker checks it itself (defense in depth: a request that
  * reached the Worker some other way, e.g. a workers.dev URL, has no valid

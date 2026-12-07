@@ -98,6 +98,54 @@ import BitKit
         #expect(e.string == text)
     }
 
+    /// M-16: as in Numbers, Right at the end of a cell's text goes to the start of the next
+    /// cell (wrapping to the next row) and Left at its start to the end of the cell before.
+    /// Inside the text, with a selection, or past the first or last cell, the caret moves as usual.
+    @Test func leftAndRightAtACellsEdgeMoveBetweenCells() async throws {
+        let e = HeadlessEditor("# T\nabove line\n| a | b |\n| --- | --- |\n| 10 | 20 |\n| 30 | 40 |\nbelow line")
+        e.focus()
+        e.text.layoutOverlays()
+        e.select(e.end("above line"))
+        e.layout()
+        e.press(#selector(NSResponder.moveDown(_:)))
+        await settle()
+        let view = try #require(e.text.tableViews.first)
+        #expect(editing(e) == [0, 0])
+        func editor() throws -> NSTextView { try #require(e.window.firstResponder as? NSTextView) }
+        func key(_ s: Selector) async throws -> Bool {
+            let cell = try #require(view.editingCell)
+            let handled = view.control(cell.field, textView: try editor(), doCommandBy: s)
+            await settle()
+            return handled
+        }
+        func caret(_ at: Int) throws { try editor().setSelectedRange(NSRange(location: at, length: 0)) }
+        let right = #selector(NSResponder.moveRight(_:)), left = #selector(NSResponder.moveLeft(_:))
+        try caret(1)                                            // inside "10": the caret's own move
+        #expect(try await key(right) == false)
+        try editor().setSelectedRange(NSRange(location: 0, length: 2))
+        #expect(try await key(right) == false)                  // a selection: collapses as usual
+        try caret(2)
+        #expect(try await key(right))
+        #expect(editing(e) == [0, 1])
+        #expect(try editor().selectedRange() == NSRange(location: 0, length: 0))
+        try caret(2)
+        #expect(try await key(right))                           // wraps to the next row
+        #expect(editing(e) == [1, 0])
+        #expect(try await key(left))                            // at the start: the cell before, at its end
+        #expect(editing(e) == [0, 1])
+        #expect(try editor().selectedRange() == NSRange(location: 2, length: 0))
+        try caret(0)
+        #expect(try await key(left))
+        try caret(0)
+        #expect(try await key(left) == false)                   // the first cell: stays
+        #expect(editing(e) == [0, 0])
+        for _ in 0..<3 { try caret((try editor().string as NSString).length); _ = try await key(right) }
+        #expect(editing(e) == [1, 1])
+        #expect(try await key(right) == false)                  // the last cell: stays, no new row
+        #expect(editing(e) == [1, 1])
+        #expect(view.table.rows.count == 2)
+    }
+
     /// M-06: a right-click on a header, on a cell's text, or in a cell being edited gives the
     /// table's menu (with Sort), not the text's; an edited cell's starts with Cut, Copy, Paste.
     @Test func tableMenuOnHeaderAndCellText() async throws {

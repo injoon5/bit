@@ -274,6 +274,17 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             if next >= 0, next < table.rows.count { edit(row: next, column: c) }
             else if let onLeave { onLeave(down ? .down(x) : .up(x)) }
             else { edit(row: row, column: c) }
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveRight(_:)):
+            // As in Numbers: Left at the start of a cell's text goes to the end of the cell
+            // before, Right at its end to the start of the next (rows wrap; not past the
+            // first or last cell). Elsewhere, or with a selection, the caret moves as usual (M-16).
+            let right = selector == #selector(NSResponder.moveRight(_:))
+            let sel = textView.selectedRange()
+            guard sel.length == 0, sel.location == (right ? (textView.string as NSString).length : 0),
+                  let next = table.cell(after: row, column: c, step: right ? 1 : -1),
+                  next.displayRow != row || next.column != c else { return false }
+            window?.makeFirstResponder(tableView)          // commits the current cell
+            edit(row: next.displayRow, column: next.column, caretAtEnd: !right)
         case #selector(NSResponder.cancelOperation(_:)):
             field.abortEditing()
             field.attributedStringValue = TableCellText.attributed(field.raw, theme: theme, header: false, align: table.align[c])
@@ -320,13 +331,17 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     }
 
     /// Starts editing a cell on the next turn: a cell commit rewrites the
-    /// text, and the table view reloads after that settles.
-    func edit(row: Int, column: Int) {
+    /// text, and the table view reloads after that settles. Its text is selected, or with
+    /// `caretAtEnd` the caret goes to its end (true) or start (false).
+    func edit(row: Int, column: Int, caretAtEnd: Bool? = nil) {
         DispatchQueue.main.async { [weak self] in
             DispatchQueue.main.async {
                 guard let self, row < self.tableView.numberOfRows, column < self.tableView.numberOfColumns else { return }
                 self.tableView.scrollColumnToVisible(column)
                 self.tableView.editColumn(column, row: row, with: nil, select: true)
+                if let caretAtEnd, let editor = self.editingCell?.field.currentEditor() {
+                    editor.selectedRange = NSRange(location: caretAtEnd ? (editor.string as NSString).length : 0, length: 0)
+                }
             }
         }
     }

@@ -8,6 +8,7 @@ node_modules/
 .wrangler/
 target/
 .dev.vars
+Server/wrangler.local.jsonc
 Packages/TypstKit/BitTypstFFI.xcframework
 Config/Local.xcconfig
 
@@ -23,3 +24,13 @@ Config/Local.xcconfig
 
 # SwiftPM state for tools/hotreload
 .swiftpm/
+
+# Server bundle for Docker (Server/docker)
+Server/dist/
+
+# Render history and private design references (kept locally)
+Branding/process/
+Site/web/renders/
+Site/design/renders/
+Site/design/refs/
+Site/design/shots/mac-fullscreen-light.png

@@ -26,9 +26,9 @@ while read -r f; do
     Packages/BitKit/Sources/BitKit/Fixture/*|Packages/BitKit/Sources/BitKit/Samples/*) add FixtureTests RenderGoldenTests;;
     Packages/BitKit/Sources/BitKit/Store/*) add StoreTests CollectionTests ObservationTests SyncTests;;
     Packages/BitKit/*) full=1;;
-    Server/src/*|Server/test/*|Server/wrangler.jsonc) server=1;;
+    Server/src/*|Server/test/*|Server/wrangler*.jsonc) server=1;;
     Packages/BitTextKit/*) textkit=1; mac=1; ios=1;;
-    Packages/TypstKit/*|Apps/Shared/*|project.yml) mac=1; ios=1;;
+    Packages/TypstKit/*|Apps/Shared/*|project.yml|Config/*) mac=1; ios=1;;
     Apps/Mac/*) mac=1;;
     Apps/iOS/*) ios=1;;
   esac

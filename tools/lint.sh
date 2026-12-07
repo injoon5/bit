@@ -9,7 +9,8 @@ lint() { # lint NAME PATTERN [rg args…]
   if [ -n "$hits" ]; then printf '%s\n%s\n' "lint: $name" "$hits" | head -40; fail=1; fi
 }
 SRC=(Apps Packages Server/src Server/test tools project.yml README.md CLAUDE.md
-     -g '!**/Tests/Fixtures/**' -g '!**/Tests/Goldens/**' -g '!*.{otf,ttf,svg}' -g '!*NOTICE*' -g '!*OFL*' -g '!tools/lint.sh')
+     -g '!**/Tests/Fixtures/**' -g '!**/Tests/Goldens/**' -g '!*.{otf,ttf,svg}' -g '!*NOTICE*' -g '!*OFL*' -g '!tools/lint.sh'
+     -g '!Server/src/notFound.ts' -g '!Server/src/serverPage.ts')  # generated pages (inline SVG): Branding/share, Site/web
 # Code is named after features, not after when it was built.
 lint "milestone or pass name" '\bM[0-9]+(-[0-9a-z]+)?\b|\bRendA\b|DesignPass|[Dd]esign[- ]pass|\b[Pp]hase ?[0-9]\b|\b[Rr]ound ?[0-9]+\b|\b[Bb]atch[- ][AB]\b|\buntangle\b|\+Asks\b|\+Parity\b' "${SRC[@]}"
 lint "link to a deleted doc" 'PLAN\.md|PLAN §|research/' "${SRC[@]}"

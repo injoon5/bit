@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><meta name="size" content="1600x1180"><link rel="stylesheet" href="../_shared/brand.css"><link rel="stylesheet" href="../_shared/sheet.css"><script src="../_shared/apple-curves.js"></script><script src="../_shared/marks.js"></script>
+<style>
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 36px; }
+.panel { border: 1px solid var(--line); border-radius: 28px; padding: 26px 28px; height: 330px; position: relative; display: flex; align-items: center; justify-content: center; gap: 60px; }
+.panel > .eyebrow { position: absolute; left: 28px; top: 26px; }
+.cs { position: relative; padding: 46px; outline: 1.5px dashed #C9C6C0; } .cs i { position: absolute; background: rgba(245,59,18,.0); }
+.cs .x { position: absolute; left: 0; top: 0; width: 46px; height: 46px; border-right: 1.5px dashed #C9C6C0; border-bottom: 1.5px dashed #C9C6C0; font: 500 12px/46px var(--pre); text-align: center; color: var(--ink-2); }
+.min { text-align: center; } .min .cap { margin-top: 14px; }
+.donts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; margin-top: 28px; }
+.dn { height: 190px; border-radius: 22px; background: #F8F7F5; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.dn span { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; font: 500 12.5px/1 var(--pre); color: var(--ink-2); }
+.dn bit-mark { height: 62px; margin-top: -22px; }
+.on { display: flex; gap: 16px; } .on div { width: 150px; height: 150px; border-radius: 22px; display: flex; align-items: center; justify-content: center; }
+</style>
+<body class="sheet"><div class="eyebrow">bit · brand sheet · 3 of 3</div><div class="h1" style="margin-top:14px">Room to breathe</div>
+<div class="grid">
+<div class="panel"><div class="eyebrow">Clear space · one caret width × 2 on every side</div>
+  <div class="cs" style="margin-top:20px"><div class="x">2w</div><bit-mark kind="wordmark" style="height:128px"></bit-mark></div>
+  <div class="cs" style="margin-top:20px;padding:58px"><div class="x" style="width:58px;height:58px;line-height:58px">2w</div><bit-mark kind="b" style="height:128px"></bit-mark></div></div>
+<div class="panel"><div class="eyebrow">Smallest sizes</div>
+  <div class="min"><bit-mark kind="wordmark" style="height:14px"></bit-mark><div class="cap">wordmark · 14 px tall</div></div>
+  <div class="min"><bit-mark kind="b" style="height:14px"></bit-mark><div class="cap">glyph · 14 px tall</div></div>
+  <div class="min"><bit-mark kind="icon" flat style="height:16px"></bit-mark><div class="cap">icon · 16 px</div></div></div>
+<div class="panel"><div class="eyebrow">Grounds</div><div class="on" style="margin-top:22px">
+  <div style="background:#fff;box-shadow:inset 0 0 0 1px var(--line)"><bit-mark kind="wordmark" style="height:54px"></bit-mark></div>
+  <div style="background:#F8F7F5"><bit-mark kind="wordmark" style="height:54px"></bit-mark></div>
+  <div class="dark" style="background:#121112"><bit-mark kind="wordmark" style="height:54px"></bit-mark></div>
+  <div style="background:#1B1B1F;color:#fff;--caret:#fff"><bit-mark kind="wordmark" style="height:54px"></bit-mark></div></div></div>
+<div class="panel"><div class="eyebrow">One colour · when juhong can't print</div><div class="on" style="margin-top:22px">
+  <div style="background:#F8F7F5;--caret:#1B1B1F"><bit-mark kind="b" style="height:84px"></bit-mark></div>
+  <div style="background:#1B1B1F;color:#fff;--caret:#fff"><bit-mark kind="b" style="height:84px"></bit-mark></div>
+  <div style="background:#F8F7F5"><img src="../../svg/wordmark-knockout.svg" style="height:84px"></div></div></div>
+</div>
+<div class="eyebrow" style="margin-top:36px">Don't</div>
+<div class="donts">
+<div class="dn" style="--caret:#1B1B1F;color:#F53B12"><bit-mark kind="wordmark"></bit-mark><span>swap the colours</span></div>
+<div class="dn" style="--caret:#2F6BFF"><bit-mark kind="wordmark"></bit-mark><span>recolour the caret</span></div>
+<div class="dn"><bit-mark kind="wordmark" style="transform:scaleX(1.35)"></bit-mark><span>stretch it</span></div>
+<div class="dn"><bit-mark kind="wordmark" style="transform:rotate(-12deg)"></bit-mark><span>tilt it</span></div>
+<div class="dn" style="--caret:transparent"><bit-mark kind="wordmark"></bit-mark><span>drop the caret</span></div>
+<div class="dn" style="background:#F53B12;color:#fff;--caret:#1B1B1F"><bit-mark kind="wordmark"></bit-mark><span style="color:#fff">flood with juhong</span></div>
+</div></body>

@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><meta name="size" content="1600x690"><link rel="stylesheet" href="../_shared/brand.css"><script src="../_shared/apple-curves.js"></script><script src="../_shared/marks.js"></script><link rel="stylesheet" href="../_shared/sheet.css">
+<style>.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 36px; }
+.bar { height: 150px; border-radius: 28px; background: #E9E7E3; padding: 54px 28px 0; display: flex; gap: 6px; }
+.bar.dk { background: #1D1D20; }
+.tab { height: 42px; flex: 1; border-radius: 12px; background: #fff; display: flex; align-items: center; gap: 10px; padding: 0 14px; font: 500 13px/1 var(--pre); color: #1B1B1F; }
+.tab.off { background: transparent; color: #6B6B72; } .dk .tab { background: #38383D; color: #F0F0F2; } .dk .tab.off { background: transparent; color: #9A9AA0; }
+.tab img, .tab bit-mark { height: 16px; width: 16px; } .tab bit-mark svg { margin: 0 auto; }
+.big { height: 250px; border-radius: 28px; background: #F8F7F5; display: flex; align-items: center; justify-content: center; gap: 44px; }
+.big > div { text-align: center; } .big .cap { margin-top: 14px; } .ti { width: 120px; height: 120px; display: block; } .tw { filter: drop-shadow(0 10px 16px rgba(40,30,20,.16)); }</style>
+<body class="sheet"><div class="eyebrow">bit · favicons and touch icons</div><div class="h1" style="margin-top:14px">In a tab, on a Home Screen</div>
+<div class="grid">
+<div class="bar"><div class="tab"><bit-mark kind="b"></bit-mark>Sourdough, week three</div><div class="tab off"><img src="../../svg/favicon-debug.svg">localhost:8787</div><div class="tab off"><bit-mark kind="b"></bit-mark>bit</div></div>
+<div class="bar dk dark"><div class="tab"><bit-mark kind="b" style="color:#F0F0F2"></bit-mark>제주 여행 준비물</div><div class="tab off"><img src="../../svg/favicon-debug.svg">localhost:8787</div><div class="tab off"><bit-mark kind="b" style="color:#F0F0F2"></bit-mark>bit</div></div>
+<div class="big"><div><div class="tw"><img class="ti" src="../../out/favicon/apple-touch-icon.png"></div><div class="cap">apple-touch-icon · 180</div></div><div><div class="tw"><img class="ti" src="../../out/favicon/apple-touch-icon-debug.png"></div><div class="cap">debug · 180</div></div></div>
+<div class="big"><div><img src="../../svg/favicon-debug.svg" style="height:120px;display:block"><div class="cap">favicon-debug.svg</div></div><div><img src="../../svg/favicon-debug.svg" style="height:32px"><img src="../../svg/favicon-debug.svg" style="height:16px;margin-left:18px"><div class="cap">32 · 16</div></div></div>
+</div><script>for (const i of document.querySelectorAll(".ti")) i.style.clipPath = `path("${APPLE["ios-icon-180"]}")`, i.style.width = i.style.height = "180px", i.style.zoom = 120 / 180;</script></body>

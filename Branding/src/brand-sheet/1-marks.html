@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><meta name="size" content="1600x1250"><link rel="stylesheet" href="../_shared/brand.css"><link rel="stylesheet" href="../_shared/sheet.css"><script src="../_shared/apple-curves.js"></script><script src="../_shared/marks.js"></script>
+<style>
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 36px; }
+.panel { border: 1px solid var(--line); border-radius: 28px; padding: 26px 28px; position: relative; }
+.panel svg { display: block; margin: 8px auto 0; }
+.g { stroke: #C9C6C0; stroke-width: 2; fill: none; } .gd { stroke-dasharray: 8 8; }
+.dim { font: 500 25px var(--pre); fill: #6B6B72; font-feature-settings: "tnum"; }
+.wide { grid-column: 1 / 3; }
+</style>
+<body class="sheet"><div class="eyebrow">bit · brand sheet · 1 of 3</div><div class="h1" style="margin-top:14px">A caret and a ring</div>
+<div class="grid">
+<div class="panel"><div class="eyebrow">b · app icon layers, 1024 canvas</div><svg id="cb" width="560" height="430" viewBox="0 60 1024 900"></svg></div>
+<div class="panel"><div class="eyebrow">d · debug, mirrored about x 512</div><svg id="cd" width="560" height="430" viewBox="0 60 1024 900"></svg></div>
+<div class="panel wide"><div class="eyebrow">Wordmark · 872 × 608 units</div><svg id="cw" width="1100" height="330" viewBox="-360 -70 1700 760"></svg></div>
+</div>
+<div class="cap" style="margin-top:24px;max-width:1200px"><b>The idea.</b> The text caret is the stem of a lowercase b; the ring is its bowl. The caret stands in front, is the only coloured part, and runs past the baseline the way a caret runs past its line. Stem width equals ring thickness in the icon (126); the wordmark is lighter (84) so it sits with text.</div>
+<script>
+const con = (id, kind) => { const g = BIT.geo(kind, false), s = document.getElementById(id), base = g.cy + g.R;
+  const t = (x, y, str, a = "start") => `<text class="dim" x="${x}" y="${y}" text-anchor="${a}">${str}</text>`;
+  const lx = kind === "d" ? 60 : 1000, an = kind === "d" ? "start" : "end";
+  s.innerHTML = `<rect x="1" y="61" width="1022" height="898" class="g" rx="0" stroke="#E6E4E0"/>
+  <path class="g gd" d="M0 ${base}H1024M0 ${g.cy - g.R}H1024M0 ${g.sy}H1024M0 ${g.sy + g.sh}H1024M512 60V960"/>
+  <path fill-rule="evenodd" d="${BIT.ringPath(g)}" fill="#1B1B1F"/><rect ${BIT.caretRect(g)} fill="#F53B12"/>
+  <circle cx="${g.cx}" cy="${g.cy}" r="7" fill="#fff"/>
+  ${t(lx, g.sy - 14, "y " + g.sy, an)}${t(lx, g.cy - g.R - 14, "y " + (g.cy - g.R) + " · x-height", an)}${t(lx, base - 14, "y " + base + " · baseline", an)}${t(lx, g.sy + g.sh + 34, "y " + (g.sy + g.sh) + " · caret runs 36 past", an)}
+  ${t(g.cx, g.cy + 150, "ring " + g.cx + ", " + g.cy, "middle").replace('class="dim"', 'class="dim" style="fill:#fff"')}
+  ${t(kind === "d" ? 1000 : 24, 110, "caret x " + g.sx + "–" + (g.sx + g.sw) + " · R " + g.R + " · hole " + g.r, kind === "d" ? "end" : "start")}`; };
+con("cb", "b"); con("cd", "d");
+const t2 = (x, y, str, a = "middle") => `<text class="dim" style="font-size:30px" x="${x}" y="${y}" text-anchor="${a}">${str}</text>`;
+document.getElementById("cw").innerHTML = `<path class="g gd" style="stroke-width:3" d="M-360 576H1340M-360 176H1340M-360 0H1340M-360 608H1340"/>
+  <rect x="0" y="0" width="872" height="608" class="g" style="stroke-width:3"/>${BIT.wordmark({ ink: "#1B1B1F", caret: "#F53B12" })}
+  ${t2(-340, -16, "0 · caret top", "start")}${t2(-340, 160, "176 · x-height", "start")}${t2(-340, 560, "576 · baseline", "start")}${t2(-340, 650, "608 · caret foot", "start")}
+  ${t2(1320, 160, "ring R 200, stroke 84", "end")}${t2(1320, 560, "i x 478–562 · t stem x 672–756", "end")}${t2(1320, 650, "872 wide", "end")}${t2(1320, -16, "tittle r 48 at 520, 56", "end")}`;
+</script></body>

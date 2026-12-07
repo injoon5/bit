@@ -1,0 +1,11 @@
+/* Share-page OG card, 1200 x 630. Margin 88 as in ShareCard.swift. */
+body { background: #F8F7F5; position: relative; }
+.title { position: absolute; left: 88px; top: 82px; width: 1024px; font: 660 68px/80px var(--allo); letter-spacing: -.018em; word-spacing: .04em; font-variation-settings: "ROND" 100;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere; }
+.title:lang(ko) { font-family: var(--allo); font-weight: 700; letter-spacing: -.022em; }
+/* The caret after the last word: the title is still being written. Left out when the title is cut. */
+.caret { display: inline-block; width: 9px; height: 66px; border-radius: 5px; background: var(--juhong); margin-left: 8px; vertical-align: -9px; }
+.rule { position: absolute; left: 88px; right: 88px; bottom: 164px; height: 2px; background: #E7E4DF; }
+bit-mark { position: absolute; left: 88px; bottom: 84px; height: 48px; }
+.url { position: absolute; right: 88px; bottom: 88px; font: 500 22px/1 var(--pre); color: #A9A9AE; letter-spacing: .01em; }
+body.dark { background: #121112; } .dark .rule { background: #2A292B; } .dark .url { color: #6E6E74; } .dark .caret { background: var(--juhong-dark); }

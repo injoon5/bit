@@ -1,0 +1,13 @@
+/* Shared look for preview and brand sheets. */
+body.sheet { padding: 72px 80px; background: var(--white); }
+/* Small text (captions, labels, metadata) is Pretendard, Latin included. Allo is for display. */
+.eyebrow { font: 600 13px/1 var(--pre); letter-spacing: .09em; text-transform: uppercase; color: var(--ink-2); }
+.h1 { font: 640 44px/1.1 var(--allo); letter-spacing: -.012em; font-variation-settings: "ROND" 100; }
+.cap { font: 450 14px/1.5 var(--pre); color: var(--ink-2); }
+.cap b { font-weight: 650; color: var(--ink); }
+.num { font-feature-settings: "tnum"; }
+.row { display: flex; } .col { display: flex; flex-direction: column; }
+.tile { border-radius: 28px; display: flex; align-items: center; justify-content: center; }
+.tile.l { background: #ECEAE6; } .tile.d { background: #2A2A2E; }
+.rule { height: 1px; background: var(--line); }
+.shadow { filter: drop-shadow(0 12px 24px rgba(0,0,0,.14)) drop-shadow(0 1px 2px rgba(0,0,0,.12)); }

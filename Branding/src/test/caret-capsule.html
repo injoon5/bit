@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><meta name="size" content="1500x1420">
+<link rel="stylesheet" href="../_shared/brand.css"><link rel="stylesheet" href="../_shared/sheet.css"><script src="../_shared/apple-curves.js"></script><script src="../_shared/marks.js"></script>
+<body class="sheet"><div class="eyebrow">bit · exploration</div><div class="h1" style="margin-top:14px">Caret ends: circular or continuous</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:36px" id="r"></div>
+<script>
+const ring = BIT.ringPath(BIT.GEO.canon);
+const one = (name, d, vb) => `<div style="flex:1;border:1px solid var(--line);border-radius:28px;padding:26px 28px"><div class="eyebrow">${name}</div><svg viewBox="${vb}" style="display:block;height:480px;margin:10px auto 0"><path fill-rule="evenodd" d="${ring}" fill="#1B1B1F"/><path d="${d}" fill="#F53B12"/></svg></div>`;
+r.innerHTML = one("Circular · today", APPLE["caret-capsule-circular"], "250 160 560 690") + one("Continuous", APPLE["caret-capsule-continuous"], "250 160 560 690")
+ + one("Top end, enlarged · circular", APPLE["caret-capsule-circular"], "300 185 170 210") + one("Top end, enlarged · continuous", APPLE["caret-capsule-continuous"], "300 185 170 210");
+</script></body>

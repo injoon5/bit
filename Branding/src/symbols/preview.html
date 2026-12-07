@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><meta name="size" content="1600x1320"><link rel="stylesheet" href="../_shared/brand.css"><link rel="stylesheet" href="../_shared/sheet.css">
+<!-- The images in img/ are Apple's own renders: SF Symbols by name, and symbols/*.svg compiled by actool (tools/render-symbols.sh). -->
+<style>
+.s { display: block; width: 200px; height: 160px; }
+.grid { display: grid; grid-template-columns: 150px repeat(5, 1fr); gap: 0 12px; margin-top: 26px; align-items: center; }
+.grid .lab { font: 500 13px/1.3 var(--pre); color: var(--ink-2); }
+.cell { background: var(--paper); height: 150px; display: flex; align-items: center; justify-content: center; gap: 0; border-radius: 0; color: var(--ink); }
+.cell .s { width: 150px; height: 120px; }
+.row-top .cell { border-radius: 18px 18px 0 0; } .row-bot .cell { border-radius: 0 0 18px 18px; }
+.sf .cell .s { opacity: .45; }
+.name { text-align: center; font: 600 14px/1 var(--pre); color: var(--ink); padding: 14px 0 4px; } .name small { display: block; font: 450 12px/1.4 var(--pre); color: var(--ink-2); margin-top: 6px; }
+.phones { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 30px; }
+.phone { height: 300px; border-radius: 18px; background: #fff; border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 22px; font-family: -apple-system, "SF Pro Text", var(--pre); }
+.phone.d { background: #000; border-color: #000; }
+.phone .s { width: 105px; height: 84px; opacity: .6; margin-bottom: 6px; filter: brightness(0) invert(.24); } .phone.d .s { filter: invert(.93); }
+.phone b { font: 700 22px/1.25 -apple-system, "SF Pro Display", var(--pre); color: #000; } .phone.d b { color: #fff; }
+.phone span { font: 400 15px/1.33 -apple-system, "SF Pro Text", var(--pre); color: rgba(60,60,67,.6); margin-top: 8px; } .phone.d span { color: rgba(235,235,245,.6); }
+</style>
+<body class="sheet"><div class="eyebrow">bit · empty-state symbols</div><div class="h1" style="margin-top:14px">Ring and caret, at SF's weights</div>
+<div class="grid">
+  <div></div><div class="name">bit.empty<small>the ring is still to be written</small></div><div class="name">bit.search<small>the caret turns 45°; the lens found nothing</small></div><div class="name">bit.trash<small>half a ring, and the caret as a lifted lid</small></div><div class="name">bit.checkmark<small>the mark, checked</small></div><div class="name">bit.same<small>b meets d on one caret</small></div>
+</div>
+<div class="grid row-top" style="margin-top:10px"><div class="lab">Ultralight</div>
+  <div class="cell"><img class="s" src="img/bit.empty-ultralight.png"></div><div class="cell"><img class="s" src="img/bit.search-ultralight.png"></div><div class="cell"><img class="s" src="img/bit.trash-ultralight.png"></div><div class="cell"><img class="s" src="img/bit.checkmark-ultralight.png"></div><div class="cell"><img class="s" src="img/bit.same-ultralight.png"></div></div>
+<div class="grid" style="margin-top:0"><div class="lab">Regular</div>
+  <div class="cell"><img class="s" src="img/bit.empty-regular.png"></div><div class="cell"><img class="s" src="img/bit.search-regular.png"></div><div class="cell"><img class="s" src="img/bit.trash-regular.png"></div><div class="cell"><img class="s" src="img/bit.checkmark-regular.png"></div><div class="cell"><img class="s" src="img/bit.same-regular.png"></div></div>
+<div class="grid sf" style="margin-top:0"><div class="lab">SF Symbols, Regular<br>circle.dashed, magnifyingglass, trash, checkmark.circle, equal.circle</div>
+  <div class="cell"><img class="s" src="img/sf-circle.dashed-regular.png"></div><div class="cell"><img class="s" src="img/sf-magnifyingglass-regular.png"></div><div class="cell"><img class="s" src="img/sf-trash-regular.png"></div><div class="cell"><img class="s" src="img/sf-checkmark.circle-regular.png"></div><div class="cell"><img class="s" src="img/sf-equal.circle-regular.png"></div></div>
+<div class="grid" style="margin-top:0"><div class="lab">Semibold<br>(interpolated by Xcode)</div>
+  <div class="cell"><img class="s" src="img/bit.empty-semibold.png"></div><div class="cell"><img class="s" src="img/bit.search-semibold.png"></div><div class="cell"><img class="s" src="img/bit.trash-semibold.png"></div><div class="cell"><img class="s" src="img/bit.checkmark-semibold.png"></div><div class="cell"><img class="s" src="img/bit.same-semibold.png"></div></div>
+<div class="grid row-bot" style="margin-top:0"><div class="lab">Black</div>
+  <div class="cell"><img class="s" src="img/bit.empty-black.png"></div><div class="cell"><img class="s" src="img/bit.search-black.png"></div><div class="cell"><img class="s" src="img/bit.trash-black.png"></div><div class="cell"><img class="s" src="img/bit.checkmark-black.png"></div><div class="cell"><img class="s" src="img/bit.same-black.png"></div></div>
+<div class="phones">
+  <div class="phone"><img class="s" src="img/bit.empty-regular.png"><b>No Pages</b><span>Each page you add here is a row, with its own properties.</span></div>
+  <div class="phone d"><img class="s" src="img/bit.search-regular.png"><b>No Results for “모과”</b><span>Check the spelling or try a new search.</span></div>
+  <div class="phone"><img class="s" src="img/bit.trash-regular.png"><b>Trash Is Empty</b><span>Pages you move to the Trash stay here for 30 days.</span></div>
+  <div class="phone d"><img class="s" src="img/bit.checkmark-regular.png"><b>No Open Tasks</b><span>Tasks you write in your pages show here.</span></div>
+  <div class="phone"><img class="s" src="img/bit.same-regular.png"><b>No Changes</b><span>This version is the same as the current text.</span></div>
+</div>
+</body>

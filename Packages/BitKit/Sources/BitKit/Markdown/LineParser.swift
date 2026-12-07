@@ -384,7 +384,7 @@ public enum LineParser {
             i = close + 2
         }
 
-        // 2b. Web links: `[text](https://…)`. The text is the link; `[` and `](url)` hide. What
+        // 2b. Web links: `[text](https://…)` (or `file://…`). The text is the link; `[` and `](url)` hide. What
         // is inside the text is parsed as usual (a link's text can be bold).
         i = start
         while i < line.count {
@@ -558,9 +558,10 @@ public enum LineParser {
         return runs
     }
 
-    /// `http://` or `https://` at `i`.
+    /// `http://` or `https://` at `i`, or `file://` (the Mac's markdown viewer links a file's
+    /// neighbours that way; print and share pages show such a link's text).
     static func isWebURL(_ line: [UInt16], at i: Int) -> Bool {
-        for prefix in ["https://", "http://"] {
+        for prefix in ["https://", "http://", "file://"] {
             let units = Array(prefix.utf16)
             if i + units.count < line.count, Array(line[i..<(i + units.count)]) == units { return true }
         }

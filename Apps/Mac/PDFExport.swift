@@ -10,9 +10,11 @@ import BitTextKit
 enum PDFExport {
     enum Action { case export, print }
 
-    static func run(_ action: Action, pageId: String?, markdown: String, font: PageFont, from window: NSWindow?) {
+    /// `fileName`: the PDF's name when the text isn't a page (a markdown file in the viewer).
+    static func run(_ action: Action, pageId: String?, markdown: String, font: PageFont, fileName: String? = nil, from window: NSWindow?) {
         guard let window else { return }
         let sheet = PrintSheetController(action: action, pageId: pageId, markdown: markdown, font: font)
+        sheet.fileName = fileName
         window.contentViewController?.presentAsSheet(sheet)
     }
 }
@@ -47,6 +49,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
         render()
     }
     private var cache: [String: Data] = [:]
+    var fileName: String?
 
     init(action: PDFExport.Action, pageId: String?, markdown: String, font: PageFont) {
         self.action = action
@@ -244,7 +247,7 @@ final class PrintSheetController: NSViewController, NSTableViewDataSource, NSTab
     private func export(_ pdf: Data, from window: NSWindow?) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = PDFRendering.fileName(pageId: pageId)
+        panel.nameFieldStringValue = fileName ?? PDFRendering.fileName(pageId: pageId)
         let write: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
             try? pdf.write(to: url)

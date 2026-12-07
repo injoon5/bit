@@ -800,8 +800,11 @@ extension BitTextView {
         case .tag(let tag): callbacks.openTag?(tag)
         case .web(let link):
             guard let url = URL(string: link) else { return false }
+            if callbacks.openURL?(url) == true { return true }
             #if os(macOS)
-            NSWorkspace.shared.open(url)
+            // A `file://` link in a page (synced, or written by an agent) shows its file in
+            // Finder: opening it could launch an app or run a script.
+            if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) }
             #else
             UIApplication.shared.open(url)
             #endif

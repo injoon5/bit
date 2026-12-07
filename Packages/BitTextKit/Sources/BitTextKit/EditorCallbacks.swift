@@ -33,6 +33,8 @@ public struct BitTextViewCallbacks {
     public var pageLink: ((_ pageId: String, _ heading: String?) -> String?)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
+    /// A web or file link was clicked or tapped: true when the owner opened it (else the system does).
+    public var openURL: ((URL) -> Bool)?
     /// An inline `#tag` was clicked or tapped (the tag, without `#`): its search.
     public var openTag: ((String) -> Void)?
     /// An attachment (image, PDF) was clicked or tapped: its source (`blob:<sha>`).

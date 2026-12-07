@@ -379,12 +379,13 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     /// Brings the text to `newText` (a change made elsewhere: another window,
     /// a rename, a task ticked in the agenda) with one minimal replacement, so
-    /// the caret and scroll position stay put. Undoable like any edit.
+    /// the caret and scroll position stay put. Undoable like any edit; read-only text (the
+    /// markdown viewer's file changing on disk) takes it too, with no undo.
     public func applyExternalText(_ newText: String) {
         guard let (range, replacement) = string.minimalEdit(to: newText) else { return }
         let ns = NSRange(location: range.lowerBound, length: range.count)
         let sel = Self.shiftedSelection(selectedRange(), afterReplacing: ns, withLength: (replacement as NSString).length)
-        guard shouldChangeText(in: ns, replacementString: replacement) else { return }
+        if isEditable, !shouldChangeText(in: ns, replacementString: replacement) { return }
         let anchor = readingAnchor()
         isApplyingExternal = true
         defer { isApplyingExternal = false }
@@ -1425,7 +1426,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         scroll(NSPoint(x: visibleRect.minX, y: max(0, y)))
     }
     var columnWidth: CGFloat { textContainer?.size.width ?? bounds.width }
-    var isEditingText: Bool { window?.firstResponder === self }
+    /// Read-only text (a preview, the markdown viewer) never reveals markers, focused or not.
+    var isEditingText: Bool { isEditable && window?.firstResponder === self }
     var hasComposition: Bool { hasMarkedText() }
     func focusText() { window?.makeFirstResponder(self) }
 

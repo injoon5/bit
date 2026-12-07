@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // First: window restoration builds editors right after this method.
         Self.openStore()
+        if let path = LaunchOptions.current.openFile {
+            DispatchQueue.main.async { MarkdownViewerController.open(URL(fileURLWithPath: path)) }
+        }
         NSApp.mainMenu = MainMenu.build()
         AppSetup.install()
         Nearby.install()
@@ -94,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentServer.start()
             // Started by the `bit` tool for an agent's write: no window until you open one.
             if options.noWindow, windows.isEmpty { return }
+            // Started to open a markdown file (Finder): only its window, as Preview would.
+            if windows.isEmpty, !MarkdownViewerController.all.isEmpty { return }
             let launchPlace = await App.launchPage()
             // Restored windows (state restoration) come back by themselves.
             let wc: MainWindowController
@@ -166,6 +171,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
+
+    // MARK: - Markdown files
+
+    /// Finder's Open (bit is the default app for markdown), Open With, a drop on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where MarkdownFile.opens(url) {
+            MarkdownViewerController.open(url)
+        }
+    }
+
+    /// File ▸ Open File… (⇧⌘O): markdown and text files in the viewer.
+    @objc func openFile(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = MarkdownImport.types
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { MarkdownViewerController.open(url) }
+    }
+
+    /// File ▸ Open Recent: the files the viewer opened, newest first.
+    @objc func openRecentFile(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        MarkdownViewerController.open(url)
+    }
+
+    @objc func clearRecentFiles(_ sender: Any?) {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+    }
+
+    /// No untitled documents: bit's documents are its pages.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     // MARK: - Dock menu
 
@@ -243,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// flight it quits at once: a quit from inside a main-actor task (bench,
     /// export, snapshot) would otherwise wait for a reply that can't run.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MarkdownViewerController.saveAll(finishing: true)
         PageSession.saveAll()
         guard PageSession.isWriting else { return .terminateNow }
         Task { @MainActor in
@@ -264,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillResignActive(_ notification: Notification) {
+        MarkdownViewerController.saveAll()
         PageSession.saveAll()
     }
 }

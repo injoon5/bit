@@ -6,6 +6,8 @@ import BitTextKit
 
 /// The app's side of attachments: what a `blob:<sha>` is, its pixels,
 /// downloads on demand, files with extensions for Quick Look and print.
+/// A `file://` source (an image beside a markdown file in the Mac's viewer)
+/// is that file, read where it is.
 enum AttachmentServices {
 
     /// `delay`: `-BitDelayImages N`, every decode N seconds late (to see the skeletons).
@@ -30,6 +32,7 @@ enum AttachmentServices {
     }
 
     nonisolated static func info(_ src: String) -> Attachments.Info {
+        if let file = localFile(src) { return info(file: file) }
         guard let sha = BlobRef.sha(of: src) else { return Attachments.Info(kind: .file, pixels: nil, name: src) }
         let blob = App.store.blob(sha)
         guard let url = App.store.localBlob(sha) else {
@@ -40,6 +43,28 @@ enum AttachmentServices {
         let name = blob?.name ?? (mime == "application/pdf" ? "Document.pdf" : "Image")
         if mime == "application/pdf" { return Attachments.Info(kind: .pdf, pixels: nil, name: name) }
         guard BlobRef.isImage(mime: mime) else { return Attachments.Info(kind: .file, pixels: nil, name: name) }
+        return Attachments.Info(kind: .image, pixels: pixels(url), name: name)
+    }
+
+    /// A `file://` source's file, or nil for any other source.
+    nonisolated static func localFile(_ src: String) -> URL? {
+        guard src.hasPrefix("file://"), let url = URL(string: src), url.isFileURL else { return nil }
+        return url
+    }
+
+    nonisolated private static func info(file url: URL) -> Attachments.Info {
+        let name = url.lastPathComponent
+        guard FileManager.default.fileExists(atPath: url.path) else { return Attachments.Info(kind: .missing, pixels: nil, name: name) }
+        let mime = mime(for: url)
+        if mime == "application/pdf" { return Attachments.Info(kind: .pdf, pixels: nil, name: name) }
+        guard BlobRef.isImage(mime: mime) || UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else {
+            return Attachments.Info(kind: .file, pixels: nil, name: name)
+        }
+        return Attachments.Info(kind: .image, pixels: pixels(url), name: name)
+    }
+
+    /// An image file's size in pixels, from its header (EXIF rotation applied).
+    nonisolated private static func pixels(_ url: URL) -> CGSize? {
         var pixels: CGSize?
         if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -48,7 +73,7 @@ enum AttachmentServices {
             let o = props[kCGImagePropertyOrientation] as? Int ?? 1
             pixels = o >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
         }
-        return Attachments.Info(kind: .image, pixels: pixels, name: name)
+        return pixels
     }
 
     /// An image another device added: fetch it once, then the editor redraws.
@@ -74,7 +99,8 @@ enum AttachmentServices {
     }
 
     nonisolated static func load(_ src: String, maxPixel: CGFloat) -> CGImage? {
-        guard let sha = BlobRef.sha(of: src), let url = App.store.localBlob(sha), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let url = localFile(src) ?? BlobRef.sha(of: src).flatMap({ App.store.localBlob($0) }),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -119,6 +145,7 @@ enum AttachmentServices {
 
     /// A copy of the file with a real name and extension (Quick Look, sharing).
     nonisolated static func namedFile(_ src: String) -> URL? {
+        if let file = localFile(src) { return FileManager.default.fileExists(atPath: file.path) ? file : nil }
         guard let sha = BlobRef.sha(of: src), let url = App.store.localBlob(sha) else { return nil }
         let blob = App.store.blob(sha)
         let ext = blob.flatMap { UTType(mimeType: $0.mime)?.preferredFilenameExtension } ?? "bin"
@@ -135,7 +162,8 @@ enum AttachmentServices {
     /// reads images by extension), and the paths the renderer should use.
     nonisolated static func printRoot(for markdown: String) -> (root: URL?, path: @Sendable (String) -> String?) {
         let shas = BlobRef.shas(in: markdown)
-        guard !shas.isEmpty else { return (nil, { _ in nil }) }
+        let files = fileSources(in: markdown)
+        guard !shas.isEmpty || !files.isEmpty else { return (nil, { _ in nil }) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bit-print-blobs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var names: [String: String] = [:]
@@ -147,7 +175,26 @@ enum AttachmentServices {
             if !FileManager.default.fileExists(atPath: link.path) { try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: url) }
             names[BlobRef.source(sha)] = name
         }
+        // Files beside a markdown file: linked in under a name from their path.
+        for src in files {
+            guard let url = localFile(src), FileManager.default.fileExists(atPath: url.path) else { continue }
+            let name = "file-\(String(UInt64(bitPattern: Int64(url.path.hashValue)), radix: 36)).\(url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased())"
+            let link = dir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+            names[src] = name
+        }
         let map = names
         return (dir, { src in map[src] })
+    }
+
+    /// The `file://` sources of a text's attachment lines.
+    nonisolated static func fileSources(in markdown: String) -> [String] {
+        guard markdown.contains("](file://") else { return [] }
+        let doc = MarkdownDocument(markdown)
+        return doc.lines.compactMap { line in
+            guard line.style.block == .image, let src = line.style.runs.first?.payload, src.hasPrefix("file://") else { return nil }
+            return src
+        }
     }
 }

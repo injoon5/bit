@@ -43,6 +43,8 @@ nonisolated struct LaunchOptions: Sendable {
     var windowSize: CGSize?
     /// `-BitNoWindow YES` (Mac): no window at launch (the `bit` tool starting the app for a write).
     var noWindow: Bool
+    /// `-BitOpenFile <path>` (Mac): a markdown file in the viewer, as Finder's Open would (tests).
+    var openFile: String?
     /// `-BitCollectionKind table|list|gallery|calendar`: the view every collection shows.
     var collectionKind: CollectionView.Kind?
     /// `-BitCollectionGroup <property>`: the `collection` bench groups the view by this column.
@@ -104,6 +106,7 @@ nonisolated struct LaunchOptions: Sendable {
         appearance = d.string(forKey: "BitAppearance")
         background = d.bool(forKey: "BitBackground")
         noWindow = d.bool(forKey: "BitNoWindow")
+        openFile = d.string(forKey: "BitOpenFile")
         windowSize = d.string(forKey: "BitWindowSize").flatMap { s in
             let parts = s.split(separator: "x").compactMap { Double($0) }
             return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil

@@ -90,6 +90,20 @@ targets:
         NSUserActivityTypes: [dev.ij5.bit.page]
         NSLocalNetworkUsageDescription: bit looks for your iPhone and other Macs on this network, so what you write shows up on them right away, even without internet.
         NSBonjourServices: [_bit-peer._tcp, _bit-peer-test._tcp]
+        # Markdown files open in bit's viewer (MarkdownViewer.swift), which can edit them too.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Markdown Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Default
+            LSItemContentTypes: [net.daringfireball.markdown]
+            CFBundleTypeIconSystemGenerated: 1
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: Markdown Document
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [md, markdown, mdown, mkd, mkdn, mdwn, mdtxt, mdtext]
+              public.mime-type: [text/markdown]
     settings:
       groups: [app, macSigning]
       base:

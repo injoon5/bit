@@ -71,11 +71,18 @@ enum MainMenu {
         file.addItem(.separator())
         // ⌘K is Link to Page (the macOS text convention); quick open is ⌘O.
         file.addItem(withTitle: "Open Quickly…", action: #selector(AppDelegate.openQuickly(_:)), keyEquivalent: "o")
+        // Markdown files, in the viewer (MarkdownViewer.swift).
+        file.addItem(withTitle: "Open File…", action: #selector(AppDelegate.openFile(_:)), keyEquivalent: "O")
+        let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = NSMenu(title: "Open Recent")
+        recent.submenu?.delegate = RecentFilesMenuDelegate.shared
         file.addItem(withTitle: "Open in New Tab", action: #selector(MainWindowController.openInNewTab(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Open in New Window", action: #selector(MainWindowController.openInNewWindow(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Open in Split View", action: #selector(MainWindowController.openInSplitView(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        // ⌘E is Use Selection for Find.
+        file.addItem(withTitle: "Edit File", action: #selector(MarkdownViewerController.toggleEditing(_:)), keyEquivalent: "E")
         file.addItem(.separator())
         file.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renamePage(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Edit Query…", action: #selector(MainWindowController.editSearchQuery(_:)), keyEquivalent: "")
@@ -93,6 +100,7 @@ enum MainMenu {
         file.addItem(withTitle: "Share…", action: #selector(MainWindowController.sharePage(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Copy Page Link", action: #selector(MainWindowController.copyPageLink(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Import Markdown…", action: #selector(MainWindowController.importMarkdown(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Import into bit", action: #selector(MarkdownViewerController.importIntoBit(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as Markdown…", action: #selector(MainWindowController.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export All as Markdown…", action: #selector(AppDelegate.exportAllMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export Collection as CSV…", action: #selector(EditorViewController.exportCSV(_:)), keyEquivalent: "")
@@ -396,5 +404,24 @@ final class RevertMenuDelegate: NSObject, NSMenuDelegate {
             item.representedObject = NSNumber(value: r.id)
             item.target = wc
         }
+    }
+}
+
+/// File ▸ Open Recent: the markdown files the viewer opened (the system's recent documents).
+final class RecentFilesMenuDelegate: NSObject, NSMenuDelegate {
+    static let shared = RecentFilesMenuDelegate()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        for url in urls {
+            let item = menu.addItem(withTitle: FileManager.default.displayName(atPath: url.path), action: #selector(AppDelegate.openRecentFile(_:)), keyEquivalent: "")
+            item.representedObject = url
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+        }
+        if !urls.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: "Clear Menu", action: urls.isEmpty ? nil : #selector(AppDelegate.clearRecentFiles(_:)), keyEquivalent: "")
     }
 }

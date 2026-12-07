@@ -59,5 +59,32 @@ import BitKit
         empty.press(#selector(NSResponder.deleteForward(_:)))
         #expect(empty.string == "# T\n- two")
     }
+
+    /// M-03: the caret after a list or quote marker stands at the text edge (the line's head
+    /// indent), on an empty item (`- ` after Return) and before an item's text. The caret is
+    /// drawn from TextKit's selection segments, as `rect(for:)` reads them.
+    @Test func caretAfterAMarkerStandsAtTheTextEdge() {
+        for (marker, next) in [("- ", "- "), ("- [ ] ", "- [ ] "), ("1. ", "2. "), ("> ", "> "), ("  - ", "  - ")] {
+            for tail in ["", "b"] {
+                let e = AppLikeEditor()
+                e.text.load("# T\n\n\(marker)alpha\n\(next)\(tail)")
+                e.window.makeFirstResponder(e.text)
+                let ns = e.text.string as NSString
+                let caret = ns.length - (tail as NSString).length
+                e.text.setSelectedRange(NSRange(location: caret, length: 0))
+                e.turn()
+                e.text.flushStyles()
+                e.turn()
+                guard let style = e.text.textStorage?.attribute(.paragraphStyle, at: caret - 1, effectiveRange: nil) as? NSParagraphStyle,
+                      let padding = e.text.textContainer?.lineFragmentPadding,
+                      let rect = e.text.rect(for: NSRange(location: caret, length: 0)) else {
+                    Issue.record("no layout for \(marker.debugDescription)")
+                    continue
+                }
+                let edge = e.text.textContainerOrigin.x + padding + style.headIndent
+                #expect(abs(rect.minX - edge) < 1, "\(next.debugDescription)\(tail): caret at \(rect.minX), text edge \(edge)")
+            }
+        }
+    }
 }
 #endif

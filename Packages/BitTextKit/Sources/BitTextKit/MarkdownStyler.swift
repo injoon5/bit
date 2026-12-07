@@ -588,10 +588,14 @@ final class MarkdownStyler {
                     : width(markerText, font: taskMarkerFont(ctx))
                 slot = max(natural, EditorMetrics.listIndent(size: ctx.size))
             }
-            // Pad the marker's last character so the slot is the same whether
-            // the marker is hidden (drawn glyph) or revealed (raw text).
+            // Pad the marker so the slot is the same whether it is hidden (drawn glyph) or
+            // revealed (raw text). The pad goes on the character before the marker's last (its
+            // space), not on the last: TextKit puts a caret in the middle of a kern that follows
+            // the character before it (see `BitLayoutFragment.glyphX`), and drops the kern of a
+            // line's last character, so a caret after the marker stood half the pad short of the
+            // text, and on an empty item (`- `) left of the bullet (M-03).
             if marker.range.count > 0 {
-                slotKern = (line.start + marker.range.upperBound - 1, slot - natural)
+                slotKern = (line.start + marker.range.upperBound - (marker.range.count > 1 ? 2 : 1), slot - natural)
             }
             p.headIndent = indentWidth + slot
 

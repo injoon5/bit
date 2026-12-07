@@ -8,6 +8,15 @@ import BitKit
 /// The header: no fill, no bezels; text drawn by `QuietHeaderCell`, the rules by `RulesView`.
 final class QuietHeaderView: NSTableHeaderView {
     var sort: PipeTable.Sort?
+    /// The context menu for a right-click on a column's header (nil: the stock behaviour).
+    var onMenu: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let c = column(at: convert(event.locationInWindow, from: nil))
+        if let onMenu, c >= 0 { return onMenu(c) }
+        return super.menu(for: event)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let table = tableView else { return }
         for (i, column) in table.tableColumns.enumerated() {

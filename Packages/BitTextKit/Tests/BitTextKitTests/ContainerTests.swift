@@ -98,6 +98,41 @@ import BitKit
         #expect(e.string == text)
     }
 
+    /// M-06: a right-click on a header, on a cell's text, or in a cell being edited gives the
+    /// table's menu (with Sort), not the text's; an edited cell's starts with Cut, Copy, Paste.
+    @Test func tableMenuOnHeaderAndCellText() async throws {
+        let e = HeadlessEditor("# T\nabove line\n\(Self.table)\nbelow line")
+        e.focus()
+        e.text.layoutOverlays()
+        e.layout()
+        let view = try #require(e.text.tableViews.first)
+        view.layoutSubtreeIfNeeded()
+        func titles(_ menu: NSMenu?) -> [String] { (menu?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title) }
+        func rightClick(at p: NSPoint, in v: NSView) -> NSEvent? {
+            NSEvent.mouseEvent(with: .rightMouseDown, location: v.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                               windowNumber: e.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        let header = try #require(view.tableView.headerView)
+        let headerRect = header.headerRect(ofColumn: 1)
+        let onHeader = try #require(rightClick(at: NSPoint(x: headerRect.midX, y: headerRect.midY), in: header))
+        let headerMenu = titles(header.menu(for: onHeader))
+        #expect(headerMenu.contains("Sort") && headerMenu.contains("Rename Column") && !headerMenu.contains("Delete Row"))
+        let cell = try #require(view.tableView.view(atColumn: 0, row: 1, makeIfNecessary: false) as? NSTableCellView)
+        let field = try #require(cell.textField)
+        let onText = try #require(rightClick(at: NSPoint(x: field.bounds.midX, y: field.bounds.midY), in: field))
+        let cellMenu = titles(field.menu(for: onText))
+        #expect(cellMenu.contains("Sort") && cellMenu.contains("Delete Row") && !cellMenu.contains("Cut"))
+        // Edit the cell: its field editor's menu is the table's, with Cut, Copy and Paste first.
+        view.edit(row: 1, column: 0)
+        await settle()
+        let editor = try #require(e.window.firstResponder as? NSTextView)
+        #expect(editor.delegate === field)
+        let editingMenu = titles(editor.menu(for: try #require(rightClick(at: NSPoint(x: 2, y: 2), in: editor))))
+        #expect(Array(editingMenu.prefix(3)) == ["Cut", "Copy", "Paste"])
+        #expect(editingMenu.contains("Sort") && editingMenu.contains("Delete Row"))
+        #expect(!editingMenu.contains { $0.localizedCaseInsensitiveContains("Writing Tools") })
+    }
+
     /// P-06: Backspace at the start of the line after a code block moves the caret to the end
     /// of the code; Delete at the end of the code moves past the fence. Nothing is deleted.
     @Test func backspaceAfterCodeBlockKeepsFence() {

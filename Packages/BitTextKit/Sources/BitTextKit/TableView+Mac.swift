@@ -52,7 +52,10 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.allowsColumnReordering = false
         tableView.allowsColumnResizing = true
-        tableView.headerView = QuietHeaderView()
+        let header = QuietHeaderView()
+        // A right-click on a header gives the table's menu (with Sort), not the text's (M-06).
+        header.onMenu = { [weak self] c in self?.menu(row: -1, column: c, editing: false) }
+        tableView.headerView = header
         tableView.target = self
         tableView.doubleAction = #selector(doubleClicked(_:))
         tableView.menu = NSMenu()
@@ -365,9 +368,34 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     // MARK: - Context menu
 
+    /// A right-click in a cell's padding: the table view's own menu, for the clicked cell.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let row = tableView.clickedRow, c = tableView.clickedColumn
+        addItems(to: menu, row: tableView.clickedRow, column: tableView.clickedColumn)
+    }
+
+    /// The table's menu for a cell (row -1: a header), wherever the right-click lands: its
+    /// text, a header, the padding (M-06). A cell being edited starts it with Cut, Copy and
+    /// Paste, which go to its field editor (the first responder).
+    func menu(row: Int, column: Int, editing: Bool) -> NSMenu {
+        let menu = NSMenu()
+        if editing {
+            menu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+            menu.addItem(.separator())
+        }
+        addItems(to: menu, row: row, column: column)
+        return menu
+    }
+
+    fileprivate func menu(for field: CellField, editing: Bool) -> NSMenu? {
+        let row = tableView.row(for: field)
+        guard row >= 0 else { return nil }
+        return menu(row: row, column: field.tag, editing: editing)
+    }
+
+    private func addItems(to menu: NSMenu, row: Int, column c: Int) {
         func item(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem { MenuClosure.item(title, action) }
         let storageRow = row >= 0 && row < order.count ? order[row] : nil
         func shortcut(_ i: NSMenuItem, _ key: String, _ mods: NSEvent.ModifierFlags) -> NSMenuItem {
@@ -567,6 +595,22 @@ final class CellField: NSTextField {
     override func becomeFirstResponder() -> Bool {
         stringValue = raw
         return super.becomeFirstResponder()
+    }
+
+    private var table: BitTableView? {
+        sequence(first: self as NSView) { $0.superview }.lazy.compactMap { $0 as? BitTableView }.first
+    }
+
+    /// A right-click on the cell's text gives the table's menu (M-06).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        table?.menu(for: self, editing: false) ?? super.menu(for: event)
+    }
+
+    /// While the cell is edited the click lands on its field editor, whose delegate this field
+    /// is (NSTextViewDelegate): the table's menu, with Cut, Copy and Paste.
+    @objc(textView:menu:forEvent:atIndex:)
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        table?.menu(for: self, editing: true) ?? menu
     }
 }
 

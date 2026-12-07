@@ -23,9 +23,6 @@ final class EditMenuCleaner: NSObject, NSMenuDelegate {
 
     private static func isWritingTools(_ item: NSMenuItem) -> Bool {
         if let action = item.action, NSStringFromSelector(action).localizedCaseInsensitiveContains("writingtools") { return true }
-        // The submenu AppKit puts in the Edit menu is filled only when it opens (empty here):
-        // it is known by its identifier (macOS 27.3: `…SubmenuIdentifierWritingTools`).
-        if item.identifier?.rawValue.localizedCaseInsensitiveContains("writingtools") == true { return true }
         guard let sub = item.submenu, !sub.items.isEmpty else { return false }
         return sub.items.contains { $0.action.map { NSStringFromSelector($0).localizedCaseInsensitiveContains("writingtools") } ?? false }
     }

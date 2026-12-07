@@ -1,0 +1,24 @@
+---
+// Table of contents (components.md, Document pages). One vermilion bar slides to the section in view.
+// Without script the bar sits on the first item.
+interface Props { items: string[]; ids: readonly string[] }
+const { items, ids } = Astro.props;
+---
+<ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li>{items.map((x, i) => <li><a href={`#${ids[i]}`} class={i === 0 ? "is-here" : undefined} set:html={x} /></li>)}</ul>
+
+<script>
+  const toc = document.querySelector<HTMLElement>("[data-toc]");
+  if (toc) {
+    const links = [...toc.querySelectorAll("a")];
+    const mark = toc.querySelector<HTMLElement>(".toc-mark");
+    const here = (a: HTMLAnchorElement | undefined) => {
+      if (!a) return;
+      links.forEach((x) => x.classList.toggle("is-here", x === a));
+      mark?.style.setProperty("--y", a.offsetTop + (a.offsetHeight - 15) / 2 + "px");
+    };
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) here(links.find((a) => a.hash === "#" + e.target.id));
+    }, { rootMargin: "-96px 0px -70% 0px" });
+    links.forEach((a) => { const s = document.getElementById(a.hash.slice(1)); if (s) io.observe(s); });
+  }
+</script>

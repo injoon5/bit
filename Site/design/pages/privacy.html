@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>Privacy</title>
+<meta name="description" content="What bit stores, where it’s stored, who can read it, and how to delete it.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/privacy.html" lang="ko">한국어</a>
+      <a class="btn btn-sm" href="download.html">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a href="privacy.html" aria-current="page">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/privacy.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">Privacy</h1><p class="lead">There is no bit service. Your notes stay on your devices and, if you choose, on a server in your own Cloudflare account. I never receive them.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">What’s stored where</a></li><li><a href="#s2">Who can read your notes</a></li><li><a href="#s3">What the apps connect to</a></li><li><a href="#s4">Delete your data</a></li><li><a href="#s5">This website</a></li></ul>
+    <div class="prose"><section id="s1"><h2>What’s stored where</h2>
+     <div class="table" style="margin-top:20px"><table><thead><tr><th>What</th><th>Where</th><th>For how long</th></tr></thead><tbody><tr><td>Notes, properties, attachments</td><td class="muted">On each device</td><td class="muted" style="white-space:nowrap">Until you delete them</td></tr><tr><td>Deleted pages</td><td class="muted">In the Trash on each device</td><td class="muted" style="white-space:nowrap">30 days</td></tr><tr><td>The same notes and attachments</td><td class="muted">With your own server only: the Worker’s database and R2 bucket</td><td class="muted" style="white-space:nowrap">Until you delete the vault</td></tr><tr><td>Backups of the vault</td><td class="muted">With your own server only: the R2 bucket</td><td class="muted" style="white-space:nowrap">30 days each</td></tr><tr><td>Shared pages</td><td class="muted">With your own server only: the R2 bucket, public at their link</td><td class="muted" style="white-space:nowrap">Until you turn sharing off</td></tr><tr><td>Device and agent tokens, setup and recovery codes</td><td class="muted">Your server keeps only a hash of each</td><td class="muted" style="white-space:nowrap">Until you remove them</td></tr></tbody></table></div>
+     <p>In Local only mode, nothing is stored on a server. Devices connect to each other directly, encrypted with a key from the pairing QR code.</p></section>
+<section id="s2"><h2>Who can read your notes</h2><ul><li><b>You</b>, on your devices.</li><li><b>Anyone with access to your Cloudflare account</b>, if you run a server. The server stores notes unencrypted.</li><li><b>Cloudflare</b>, technically, because it runs the machines.</li><li><b>Anyone with the link</b>, for a page you shared.</li><li><b>An agent with a token</b>, within that token’s access.</li></ul><p>End-to-end encryption isn’t built yet. Until it is, use Local only if your notes can’t rest on someone else’s computer.</p></section>
+<section id="s3"><h2>What the apps connect to</h2><ul><li>Your own server, if you set one up.</li><li>Your other devices nearby.</li><li>GitHub, when bit for Mac checks for an update.</li></ul><p>No analytics, no crash reports, no ads.</p></section>
+<section id="s4"><h2>Delete your data</h2><ul><li><b>A page</b> moves to the Trash and is deleted permanently after 30 days, on every device and on the server.</li><li><b>A device.</b> Choose Settings &gt; Sync &gt; Devices, then click Remove. Its token stops working immediately.</li><li><b>A vault.</b> Delete the <code>bit-server</code> Worker and the <code>bit-blobs</code> bucket in the Cloudflare dashboard. Your devices keep their notes.</li><li><b>Everything on a device.</b> Delete the app.</li></ul></section>
+<section id="s5"><h2>This website</h2><p>No cookies, analytics, or third-party scripts. Cloudflare serves the site and keeps standard request logs. Downloads come from GitHub Releases.</p><p class="caption" style="margin-top:28px">Updated December 7, 2026.</p></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/privacy.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

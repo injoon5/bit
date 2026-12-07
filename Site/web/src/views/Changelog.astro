@@ -1,0 +1,31 @@
+---
+// Changelog (/changelog), from the changelog content collection, newest first.
+import { getCollection } from "astro:content";
+import Base from "../layouts/Base.astro";
+import Icon from "../components/Icon.astro";
+import List from "../components/List.astro";
+import { copy, href, longDate, DMG, GH, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const d = copy[lang].changelog;
+const releases = (await getCollection("changelog", (e) => e.id.startsWith(lang + "/")))
+  .map((e) => e.data)
+  .sort((a, b) => b.date.localeCompare(a.date) || b.version.localeCompare(a.version, "en", { numeric: true }));
+---
+<Base lang={lang} page="changelog" title={d.title} description={d.description} og="changelog">
+<div class="wrap">
+  <header class="doc-head"><h1 class="display" set:html={d.h1} /></header>
+  <div class="log">
+    {releases.map((r, i) => <article class="release" id={`v${r.version}`}>
+      <div class="when"><h2 class="ver">{r.version}</h2><time class="caption nums" datetime={r.date}>{longDate(lang, r.date)}</time></div>
+      <div>
+        {r.needs && <div class="note small" style="margin-bottom:20px"><p><Fragment set:html={r.needs} /> <a class="link" href={href(lang, "selfhost", "updating")}>{d.howUpdate}</a></p></div>}
+        {r.groups.map((g) => <><h3>{d.groups[g.kind]}</h3><List items={g.items} /></>)}
+        {i === 0
+          ? <div class="btn-row"><a class="btn btn-sm" href={DMG} data-s-event="Download Mac" data-s-event-props="place=changelog"><Icon name="down" />{d.get}</a><a class="link small ext" href={`${GH}/releases/tag/v${r.version}`} data-s-event="GitHub" data-s-event-props="place=release-notes" style="margin-left:8px">{d.notes}</a></div>
+          : <p class="small" style="margin-top:20px"><a class="link ext muted" href={`${GH}/releases/tag/v${r.version}`}>{d.notes}</a></p>}
+      </div>
+    </article>)}
+  </div>
+</div>
+</Base>

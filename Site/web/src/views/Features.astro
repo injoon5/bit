@@ -1,0 +1,91 @@
+---
+// Features (/features and /ko/features). Section ids are the targets of the home page's "More in bit" index.
+import Base from "../layouts/Base.astro";
+import Capture from "../components/Capture.astro";
+import MergeFigure from "../components/MergeFigure.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import GetRows from "../components/GetRows.astro";
+import Reveal from "../components/Reveal.astro";
+import { copy, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang];
+const f = t.features;
+---
+<Base lang={lang} page="features" title={f.title} description={f.description} og="features">
+<div class="wrap">
+  <header class="doc-head"><h1 class="display" set:html={f.h1} /></header>
+</div>
+
+<section class="section first" id="editor">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 class="title" set:html={f.editor.h} />
+      <p class="lead" set:html={f.editor.p} />
+    </div>
+    <figure class="window shot" data-reveal><Capture name="mac-tables" alt={f.editor.alt} kind="window" /></figure>
+  </div>
+</section>
+
+<section class="section" id="collections">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 class="title" set:html={f.collections.h} />
+      <p class="lead" set:html={f.collections.p} />
+    </div>
+    <figure class="window shot" data-reveal><Capture name="mac-winter" alt={f.collections.alt} kind="window" /></figure>
+  </div>
+</section>
+
+<section class="section" id="merge">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title" set:html={f.merge.h} />
+        <p class="lead" set:html={f.merge.p} />
+      </div>
+      <figure class="b wide">
+        <MergeFigure lang={lang} />
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap pair even">
+    <div class="block" id="share">
+      <h2 class="title" set:html={f.share.h} />
+      <p class="lead" set:html={f.share.p} />
+      <figure class="media" data-reveal>
+        <div class="stage stage-sheet"><div class="browser"><div class="browser-bar" aria-hidden="true"><i></i><i></i><i></i><span>{t.shots.shareUrl}</span></div><Capture name={t.shots.share} alt={f.share.alt} kind="sheet" /></div></div>
+        <figcaption class="caption" set:html={f.share.caption} />
+      </figure>
+    </div>
+    <div class="block" id="print">
+      <h2 class="title" set:html={f.print.h} />
+      <p class="lead" set:html={f.print.p} />
+      <figure class="media" data-reveal>
+        <div class="stage stage-sheet paper"><Capture name={`print/${t.shots.sheet}`} alt={f.print.alt} kind="paper" single /></div>
+        <figcaption class="caption" set:html={f.print.caption} />
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="agents">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title" set:html={f.agents.h} />
+        <p class="lead" set:html={f.agents.p} />
+        <p class="muted" style="margin-top:16px" set:html={f.agents.importP} />
+      </div>
+      <div class="b">
+        <CodeBlock lang={lang} lines={f.agents.term} copy={false} />
+      </div>
+    </div>
+  </div>
+</section>
+<GetRows lang={lang} />
+<Reveal />
+</Base>

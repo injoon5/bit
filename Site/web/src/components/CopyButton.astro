@@ -1,0 +1,27 @@
+---
+// Copy button (components.md, Code and terminal): copies its text; the label blurs out, reads "Copied", and comes back after 1.6s.
+import { copy, type Lang } from "../i18n";
+interface Props { lang: Lang; text: string; event?: string }
+// `event`: an onedollarstats event name sent on click (data-s-event).
+const { lang, text, event } = Astro.props;
+const t = copy[lang];
+---
+<button class="copy" type="button" data-s-event={event} data-copy={text} data-done={t.copy.copied}><span>{t.copy.copy}</span></button>
+
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
+    const label = b.querySelector("span")!;
+    const idle = label.textContent ?? "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const swap = (text: string) => {
+      b.classList.add("is-swapping");
+      setTimeout(() => { label.textContent = text; b.classList.remove("is-swapping"); }, 110);
+    };
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy ?? ""); } catch {}
+      clearTimeout(timer);
+      swap(b.dataset.done ?? "");
+      timer = setTimeout(() => swap(idle), 1600);
+    });
+  }
+</script>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>bit 다운로드</title>
+<meta name="description" content="Mac용 bit을 다운로드하거나, SideStore 또는 Xcode로 iPhone에 설치하거나, 소스에서 직접 빌드하는 방법.">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">기능</a><a href="download.html" aria-current="page">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="../download.html" lang="en">English</a>
+      
+      <details class="menu">
+        <summary aria-label="메뉴"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">기능</a><a href="download.html" aria-current="page">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a href="privacy.html">개인정보 보호</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="../download.html" lang="en">English</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">bit 다운로드</h1><p class="lead">무료입니다. 공증을 받지 않았고 App Store에도 없어서 설치에 몇 단계가 더 필요합니다.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">Mac</a></li><li><a href="#s2">iPhone</a></li><li><a href="#s3">소스에서 빌드하기</a></li></ul>
+    <div class="prose"><section id="s1"><h2>Mac</h2>
+     <div class="btn-row" ><a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Mac용 bit 1.0 다운로드</a></div>
+     <p class="caption meta nums">bit-1.0.dmg, 18MB. macOS 27 이상 필요.</p>
+     <p style="margin-top:28px">bit을 처음 열면 macOS가 차단합니다. 한 번만 허용하면 됩니다.</p>
+     <ol class="steps"><li><b>bit을 설치합니다.</b> 디스크 이미지에서 bit을 응용 프로그램 폴더로 드래그합니다.</li><li><b>bit을 엽니다.</b> 앱을 확인할 수 없다는 메시지가 나타납니다. <b>완료</b>를 클릭합니다.</li><li><b>bit을 허용합니다.</b> Apple 메뉴 &gt; 시스템 설정을 선택하고 ‘개인정보 보호 및 보안’을 클릭한 다음, bit 옆의 <b>그래도 열기</b>를 클릭합니다.</li><li><b>bit을 다시 엽니다.</b></li></ol>
+     <h3>경고가 표시되는 이유</h3><p>공증을 받으려면 연 99달러인 Apple Developer Program에 가입해야 합니다. 대신 모든 릴리스를 같은 인증서로 서명하므로, macOS는 업데이트를 같은 앱으로 인식합니다.</p>
+     <h3>업데이트</h3><p>업데이트는 Sparkle이 설치하며, 설치 전에 다운로드한 파일의 서명을 확인합니다.</p></section>
+<section id="s2"><h2>iPhone</h2>
+     <div class="note"><p><b>직접 서명한 앱은 7일 동안 실행됩니다.</b> 그 후에는 다시 서명해야 합니다. 메모는 iPhone에 그대로 남습니다.</p></div>
+     <h3>SideStore로 설치하기</h3><p>SideStore가 내 Apple 계정으로 bit에 서명하고 백그라운드에서 갱신합니다.</p>
+     <ol class="steps"><li><b>SideStore를 설치합니다.</b> <a class="link ext" href="https://sidestore.io">sidestore.io</a>의 안내를 따릅니다. 처음 한 번은 컴퓨터가 필요합니다.</li><li><b>bit 소스를 추가합니다.</b> Sources에서 +를 탭한 다음 이 주소를 붙여넣습니다.<div class="field"><span>https://bit.injoon5.com/sidestore.json</span><button class="copy" type="button" data-copy="https://bit.injoon5.com/sidestore.json" data-done="복사됨"><span>복사</span></button></div></li><li><b>bit을 설치합니다.</b> Browse에서 bit을 찾은 다음 <b>Free</b>를 탭합니다.</li></ol>
+     <p class="muted small">무료 Apple 계정으로는 직접 서명한 앱을 기기당 3개까지 설치할 수 있으며, SideStore도 여기에 포함됩니다.</p>
+     <p class="muted small" style="margin-top:8px">다른 서명 도구를 위해 릴리스마다 서명되지 않은 <a class="link" href="https://github.com/injoon5/bit/releases/latest">bit.ipa</a>도 제공합니다.</p>
+     <h3>Xcode로 설치하기</h3><p>소스에서 빌드해 iPhone에서 실행합니다. 7일마다 Xcode에서 다시 실행해야 합니다.</p></section>
+<section id="s3"><h2>소스에서 빌드하기</h2>
+     <p>Xcode 27, <a class="link ext" href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>, 그리고 Typst를 빌드할 Rust 툴체인이 필요합니다.</p>
+     <div class="code has-copy"><pre><code>git clone https://github.com/injoon5/bit.git
+cd bit
+tools/bootstrap.sh<span class="c">   # Typst를 빌드하고 bit.xcodeproj를 생성</span>
+open bit.xcodeproj</code></pre><button class="copy" type="button" data-copy="git clone https://github.com/injoon5/bit.git
+cd bit
+tools/bootstrap.sh   # Typst를 빌드하고 bit.xcodeproj를 생성
+open bit.xcodeproj" data-done="복사됨"><span>복사</span></button></div>
+     <p>기기에서 실행하려면 <code>Config/Local.xcconfig</code>에 팀과 번들 ID 접두사를 설정합니다.</p>
+     <div class="code"><pre><code>DEVELOPMENT_TEAM = ABCDE12345
+BUNDLE_ID_PREFIX = com.example</code></pre></div></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">기능</a></li><li><a href="download.html">다운로드</a></li><li><a href="self-host.html">서버</a></li><li><a href="changelog.html">변경 내역</a></li><li><a href="privacy.html">개인정보 보호</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">GitHub에서 소스 보기</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="../download.html" lang="en">English</a>
+      <a href="#" lang="ko" aria-current="true">한국어</a>
+    </div>
+    <p class="foot-meta caption">AGPL-3.0 라이선스에 따라 공개된 자유 소프트웨어입니다. 한 사람이 만드는 프로젝트로 보증은 제공하지 않습니다. 문제는 GitHub Issues로 받습니다. Mac, iPhone, App Store는 Apple Inc.의 상표입니다.</p>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+---
+// The merge figure (components.md): two offline versions of a page, then one merged page.
+// Without script all three stand in the grid, the merged one under them.
+import { copy, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const m = copy[lang].features.merge.fig;
+---
+<div class="merge stage" data-merge>
+  <div class="merge-doc" data-side="mac"><span class="caption who">{m.mac}</span><p class="doc-title">{m.title}</p><p class="doc-field"><span class="k">{m.field}</span><span class="v new">{m.s1}</span><span class="t">{m.t1}</span></p><p class="new"><span>{m.l2b}</span></p><p>{m.l3}</p></div>
+  <div class="merge-doc" data-side="phone"><span class="caption who">{m.phone}</span><p class="doc-title">{m.title}</p><p class="doc-field"><span class="k">{m.field}</span><span class="v new">{m.s2}</span><span class="t">{m.t2}</span></p><p>{m.l2}</p><p class="new"><span>{m.l3b}</span></p></div>
+  <div class="merge-doc merged"><span class="caption who">{m.after}</span><p class="doc-title">{m.title}</p><p class="doc-field"><span class="k">{m.field}</span><span class="v new from-phone">{m.s2}</span><span class="t">{m.t2}</span></p><p class="new"><span>{m.l2b}</span></p><p class="new"><span class="from-phone">{m.l3b}</span></p></div>
+</div>
+<button class="replay" type="button" hidden>{m.replay}</button>
+
+<script>
+  // Each version's edits light up (0, 180ms), the cards travel to the centre and become one page of the same
+  // width (1250ms), settled by about 1.9s; Replay shows at 2.2s. It plays once when 60% in view; Replay runs it again. Reduced motion cross-fades (in CSS).
+  if ("IntersectionObserver" in window) for (const fig of document.querySelectorAll<HTMLElement>("[data-merge]")) {
+    const [mac, phone] = fig.children;
+    const again = fig.parentElement?.querySelector<HTMLButtonElement>(".replay");
+    if (!again) continue;
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const at = (ms: number, fn: () => void) => timers.push(setTimeout(fn, ms));
+    const run = (wait: number) => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      fig.classList.remove("is-merged"); mac.classList.remove("is-lit"); phone.classList.remove("is-lit");
+      again.classList.remove("is-on"); again.disabled = true;
+      at(wait, () => mac.classList.add("is-lit"));
+      at(wait + 180, () => phone.classList.add("is-lit"));
+      at(wait + 1250, () => fig.classList.add("is-merged"));
+      at(wait + 2200, () => { again.disabled = false; again.classList.add("is-on"); });
+    };
+    fig.classList.add("is-live");
+    again.hidden = false;
+    again.disabled = true;
+    again.addEventListener("click", () => run(560));
+    const play = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { play.disconnect(); run(0); }
+    }, { threshold: 0.6 });
+    play.observe(fig);
+  }
+</script>

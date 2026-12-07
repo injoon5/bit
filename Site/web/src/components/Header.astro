@@ -1,0 +1,39 @@
+---
+// Header (components.md): sticky, hairline once scrolled 8px, current-page bar, and a <details> menu at phone width.
+import Wordmark from "./Wordmark.astro";
+import Icon from "./Icon.astro";
+import { copy, href, other, GH, type Lang, type PageKey } from "../i18n";
+interface Props { lang: Lang; page: PageKey }
+const { lang, page } = Astro.props;
+const t = copy[lang];
+const o = other(lang);
+const otherHref = href(o, page);
+const nav = ["features", "download", "selfhost", "changelog"] as const;
+const menu = ["features", "download", "selfhost", "changelog", "privacy"] as const;
+---
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href={href(lang, "home")} aria-label={t.nav.home}><Wordmark label="bit" /></a>
+    <nav class="nav" aria-label="Site">{nav.map(k => <a href={href(lang, k)} aria-current={k === page ? "page" : undefined}>{t.nav[k]}</a>)}<a class="ext" href={GH} data-s-event="GitHub" data-s-event-props="place=header">{t.nav.github}</a></nav>
+    <div class="header-end">
+      <a class="lang" href={otherHref} lang={o}>{t.other.label}</a>
+      {page !== "download" && <a class="btn btn-sm" href={href(lang, "download")}>{t.nav.download}</a>}
+      <details class="menu">
+        <summary aria-label={t.nav.menu}><Icon name="menu" /></summary>
+        <div class="menu-panel">
+          {menu.map(k => <a href={href(lang, k)} aria-current={k === page ? "page" : undefined}>{t.nav[k]}</a>)}
+          <a href={GH} data-s-event="GitHub" data-s-event-props="place=menu">{t.nav.github}</a><hr>
+          <a href={otherHref} lang={o}>{t.other.label}</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<script>
+  // The header gets its hairline once the page has scrolled 8px.
+  const header = document.querySelector("[data-header]");
+  const stuck = () => header?.classList.toggle("is-stuck", scrollY > 8);
+  addEventListener("scroll", stuck, { passive: true });
+  stuck();
+</script>

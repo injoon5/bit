@@ -1,0 +1,8 @@
+---
+// Buttons (components.md, Buttons): primary (ink), quiet (sunk), small. Links styled as buttons; the site has no disabled state.
+import Icon from "./Icon.astro";
+interface Props { href: string; variant?: "primary" | "quiet"; size?: "md" | "sm"; download?: boolean }
+const { href, variant = "primary", size = "md", download = false } = Astro.props;
+const cls = ["btn", variant === "quiet" && "btn-quiet", size === "sm" && "btn-sm"].filter(Boolean).join(" ");
+---
+<a class={cls} href={href}>{download && <Icon name="down" />}<slot /></a>

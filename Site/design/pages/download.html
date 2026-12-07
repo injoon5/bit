@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>Download bit</title>
+<meta name="description" content="Download bit for Mac, install it on iPhone with SideStore or Xcode, or build it from source.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">Features</a><a href="download.html" aria-current="page">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/download.html" lang="ko">한국어</a>
+      
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">Features</a><a href="download.html" aria-current="page">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/download.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">Download bit</h1><p class="lead">Free. bit isn’t notarized or on the App Store, so installing takes a few extra steps.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">Mac</a></li><li><a href="#s2">iPhone</a></li><li><a href="#s3">Build from source</a></li></ul>
+    <div class="prose"><section id="s1"><h2>Mac</h2>
+     <div class="btn-row" ><a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Download bit 1.0 for Mac</a></div>
+     <p class="caption meta nums">bit-1.0.dmg, 18MB. Requires macOS 27 or later.</p>
+     <p style="margin-top:28px">The first time you open bit, macOS blocks it. Allow it once:</p>
+     <ol class="steps"><li><b>Install bit.</b> Drag bit from the disk image to the Applications folder.</li><li><b>Open bit.</b> macOS says it can’t verify the app. Click <b>Done</b>.</li><li><b>Allow bit.</b> Choose Apple menu &gt; System Settings, click Privacy &amp; Security, then click <b>Open Anyway</b> next to bit.</li><li><b>Open bit again.</b></li></ol>
+     <h3>Why macOS shows a warning</h3><p>Notarization requires the Apple Developer Program, which costs $99 per year. Every release is signed with the same certificate instead, so macOS treats each update as the same app.</p>
+     <h3>Updates</h3><p>Updates install through Sparkle, which verifies each download’s signature first.</p></section>
+<section id="s2"><h2>iPhone</h2>
+     <div class="note"><p><b>A self-signed app runs for 7 days</b>, then needs to be signed again. Your notes stay on iPhone.</p></div>
+     <h3>Install with SideStore</h3><p>SideStore signs bit with your Apple Account and renews it in the background.</p>
+     <ol class="steps"><li><b>Install SideStore.</b> Follow the steps at <a class="link ext" href="https://sidestore.io">sidestore.io</a>. You need a computer the first time.</li><li><b>Add the bit source.</b> In Sources, tap +, then paste this address:<div class="field"><span>https://bit.injoon5.com/sidestore.json</span><button class="copy" type="button" data-copy="https://bit.injoon5.com/sidestore.json" data-done="Copied"><span>Copy</span></button></div></li><li><b>Install bit.</b> In Browse, find bit, then tap <b>Free</b>.</li></ol>
+     <p class="muted small">A free Apple Account allows 3 self-signed apps per device, including SideStore.</p>
+     <p class="muted small" style="margin-top:8px">Each release also includes an unsigned <a class="link" href="https://github.com/injoon5/bit/releases/latest">bit.ipa</a> for other signing tools.</p>
+     <h3>Install with Xcode</h3><p>Build bit from source and run it on your iPhone. Run it again from Xcode every 7 days.</p></section>
+<section id="s3"><h2>Build from source</h2>
+     <p>You need Xcode 27, <a class="link ext" href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>, and a Rust toolchain to build Typst.</p>
+     <div class="code has-copy"><pre><code>git clone https://github.com/injoon5/bit.git
+cd bit
+tools/bootstrap.sh<span class="c">   # builds Typst, generates bit.xcodeproj</span>
+open bit.xcodeproj</code></pre><button class="copy" type="button" data-copy="git clone https://github.com/injoon5/bit.git
+cd bit
+tools/bootstrap.sh   # builds Typst, generates bit.xcodeproj
+open bit.xcodeproj" data-done="Copied"><span>Copy</span></button></div>
+     <p>To run on a device, set your team and bundle ID prefix in <code>Config/Local.xcconfig</code>:</p>
+     <div class="code"><pre><code>DEVELOPMENT_TEAM = ABCDE12345
+BUNDLE_ID_PREFIX = com.example</code></pre></div></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/download.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

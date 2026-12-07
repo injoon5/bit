@@ -1,0 +1,128 @@
+/* bit.injoon5.com design tokens, as a Tailwind CSS v4 theme.
+   Paste after `@import "tailwindcss";`. Font files: copy Branding/fonts/*.woff2 to /fonts/.
+   The static mockups read the same values through pages/tokens.plain.css,
+   which build.mjs writes from this file (`@theme` becomes `:root`). */
+
+@font-face { font-family: "Allo"; src: url("/fonts/AlloVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Pretendard"; src: url("/fonts/PretendardVariable.woff2") format("woff2"); font-weight: 45 920; font-display: swap; }
+
+/* `dark:` follows the system; there is no theme switch on the site. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme {
+  /* Color. Light values here; the dark values are set on :root below, so
+     every `bg-paper`, `text-ink` … flips without a `dark:` class. */
+  --color-paper: #F8F7F5;      /* page */
+  --color-surface: #FFFFFF;    /* raised: demo, code, tables */
+  --color-sunk: #EFEDE9;       /* recessed: secondary button, media stage, kbd */
+  --color-sunk-hover: #E7E4DF;
+  --color-ink: #1B1B1F;        /* text, primary button */
+  --color-ink-hover: #34343A;  /* primary button, hovered */
+  --color-ink-2: #6B6B72;      /* secondary text (4.9:1 on paper) */
+  --color-ink-3: #A9A9AE;      /* marks only: the hanging #, list markers, disabled. Never body text */
+  --color-line: #E6E4E0;       /* hairlines */
+  --color-caret: #F53B12;      /* the one accent: caret, focus ring, current-page mark */
+  --color-caret-wash: #F53B1224; /* text selection */
+  --color-on-ink: #F8F7F5;     /* text on the primary button */
+  --color-mark: #FFE58A;       /* ==highlight== in the demo; the app's own yellows */
+  --color-mark-ink: #1B1B1F;
+  --color-added: #E3F1E4;      /* merge figure: a kept paragraph */
+  --color-added-ink: #1F6B33;
+
+  /* Type. Allo has no Hangul, so in this stack Latin is Allo and Korean is
+     Pretendard. Korean pages and all text under 14px use --font-small. */
+  --font-sans: "Allo", "Pretendard", system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+  --font-small: "Pretendard", system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* size / line-height / tracking / weight. Display sizes are fluid. */
+  --text-display: clamp(2.5rem, 1.55rem + 4.2vw, 4.5rem);   /* 40 → 72 */
+  --text-display--line-height: 1.04;
+  --text-display--letter-spacing: -0.032em;
+  --text-display--font-weight: 640;
+  --text-title: clamp(1.75rem, 1.4rem + 1.5vw, 2.5rem);     /* 28 → 40, section headings */
+  --text-title--line-height: 1.12;
+  --text-title--letter-spacing: -0.024em;
+  --text-title--font-weight: 620;
+  --text-heading: 1.3125rem;                                 /* 21, h3 */
+  --text-heading--line-height: 1.3;
+  --text-heading--letter-spacing: -0.014em;
+  --text-heading--font-weight: 600;
+  --text-lead: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem); /* 18 → 21 */
+  --text-lead--line-height: 1.45;
+  --text-lead--letter-spacing: -0.01em;
+  --text-lead--font-weight: 440;
+  --text-body: 1.0625rem;                                    /* 17 */
+  --text-body--line-height: 1.55;
+  --text-body--letter-spacing: -0.004em;
+  --text-body--font-weight: 440;
+  --text-ui: 0.9375rem;                                      /* 15, nav and buttons */
+  --text-ui--line-height: 1.3;
+  --text-ui--letter-spacing: -0.006em;
+  --text-ui--font-weight: 520;
+  --text-small: 0.875rem;                                    /* 14, Pretendard */
+  --text-small--line-height: 1.5;
+  --text-small--letter-spacing: 0;
+  --text-small--font-weight: 450;
+  --text-caption: 0.8125rem;                                 /* 13, Pretendard */
+  --text-caption--line-height: 1.45;
+  --text-caption--letter-spacing: 0.002em;
+  --text-caption--font-weight: 450;
+  --text-code: 0.84375rem;                                   /* 13.5, mono */
+  --text-code--line-height: 1.65;
+
+  /* Spacing: Tailwind's 4px base. Section rhythm uses 24 (96px) and 40 (160px). */
+  --spacing: 0.25rem;
+  --container-page: 75rem;     /* 1200 */
+  --container-prose: 39rem;    /* 624, about 68 characters of body text */
+
+  /* Radius. Fully round where the brand's strokes are (buttons, caret). */
+  --radius-chip: 0.375rem;     /* 6: kbd, inline code */
+  --radius-field: 0.625rem;    /* 10: code blocks, copy button */
+  --radius-card: 0.875rem;     /* 14: demo, tables, figures */
+  --radius-stage: 1.5rem;      /* 24: media stages, the hero photo */
+  --radius-pill: 999px;
+
+  /* Shadow: only under real screenshots, as drop-shadow filters so they follow the window's own corners. */
+  --drop-shadow-window: 0 1px 1px rgb(27 27 31 / 0.05), 0 12px 24px rgb(27 27 31 / 0.08), 0 28px 48px rgb(27 27 31 / 0.07);
+  --drop-shadow-paper: 0 1px 2px rgb(27 27 31 / 0.10), 0 10px 28px rgb(27 27 31 / 0.10);
+
+  /* Motion. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);       /* enters, press release */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);   /* things that move on screen */
+  --duration-press: 140ms;   /* button scale */
+  --duration-hover: 160ms;   /* colour changes */
+  --duration-swap: 200ms;    /* copy button label, menu */
+  --duration-enter: 600ms;   /* the hero's one entrance */
+  --animate-caret: caret-blink 1.1s steps(1) 3 0.9s;   /* three blinks, then it stays lit */
+  --animate-caret-live: caret-blink 1.1s steps(1) infinite; /* only inside the focused demo */
+  --animate-rise: rise var(--duration-enter) var(--ease-out) both;
+
+  @keyframes caret-blink { 50% { opacity: 0; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(var(--rise, 10px)); } }
+}
+
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-paper: #121112;
+      --color-surface: #1C1B1C;
+      --color-sunk: #1F1E20;
+      --color-sunk-hover: #2A292B;
+      --color-ink: #F0F0F2;
+      --color-ink-hover: #FFFFFF;
+      --color-ink-2: #9A9AA0;
+      --color-ink-3: #5E5E64;
+      --color-line: #2C2B2D;
+      --color-caret: #FF5A2B;
+      --color-caret-wash: #FF5A2B33;
+      --color-on-ink: #121112;
+      --color-mark: #5A4A12;
+      --color-mark-ink: #F3E7B0;
+      --color-added: #1D2E20;
+      --color-added-ink: #8FD19E;
+      --drop-shadow-window: 0 0 0.5px rgb(255 255 255 / 0.5), 0 0 1px rgb(255 255 255 / 0.22), 0 24px 48px rgb(0 0 0 / 0.5);
+      --drop-shadow-paper: 0 0 1px rgb(255 255 255 / 0.2), 0 10px 28px rgb(0 0 0 / 0.5);
+    }
+  }
+}

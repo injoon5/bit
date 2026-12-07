@@ -1,0 +1,28 @@
+---
+// Self-host guide (/self-host; "Server" in the nav). #updating and #protocol are linked from the changelog.
+import Doc from "../layouts/Doc.astro";
+import Steps from "../components/Steps.astro";
+import List from "../components/List.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import { copy, sectionIds, DEPLOY, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const d = copy[lang].selfhost;
+const ids = sectionIds.selfhost;
+---
+<Doc lang={lang} page="selfhost" og="selfhost" d={d} ids={ids}>
+<section id={ids[0]}><h2 set:html={d.deploy.h} />
+  <p set:html={d.deploy.p} />
+  <div class="btn-row" style="margin-top:22px"><a class="deploy" href={DEPLOY} data-s-event="Deploy server" data-s-event-props="method=cloudflare"><img src="/deploy-button.svg" alt={d.deploy.alt} width="184" height="39"></a></div>
+  <p style="margin-top:22px" set:html={d.deploy.p2} /><List items={d.deploy.li} /></section>
+<section id={ids[1]}><h2 set:html={d.connect.h} /><Steps steps={d.connect.steps} /><p set:html={d.connect.p} /></section>
+<section id={ids[2]}><h2 set:html={d.pair.h} /><p set:html={d.pair.p} /></section>
+<section id={ids[3]}><h2 set:html={d.limits.h} /><p set:html={d.limits.p} />
+  <div class="table"><table><thead><tr>{d.limits.head.map((x, i) => <th class={i === 1 ? "n" : undefined} set:html={x} />)}</tr></thead><tbody>{d.limits.rows.map((r) => <tr><td set:html={r[0]} /><td class="n" set:html={r[1]} /><td class="muted" set:html={r[2]} /></tr>)}</tbody></table></div>
+  <p set:html={d.limits.p2} />
+  <h3 set:html={d.limits.backH} /><p set:html={d.limits.back} /></section>
+<section id={ids[4]}><h2 set:html={d.update.h} /><p set:html={d.update.p} /><Steps steps={d.update.steps} />
+  <h3 id="protocol" set:html={d.update.verH} /><p set:html={d.update.ver} />
+  <h3 set:html={d.update.domH} /><p set:html={d.update.dom} /></section>
+<section id={ids[5]}><h2 set:html={d.standalone.h} /><p set:html={d.standalone.p} /><CodeBlock lang={lang} lines={d.standalone.code} event="Copy Docker command" /><List items={d.standalone.li} /></section>
+</Doc>

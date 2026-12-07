@@ -1,0 +1,15 @@
+---
+// 404: the b mark (its stem blinks three times, like the caret), the headline, and two buttons.
+import Base from "../layouts/Base.astro";
+import { copy, href, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const d = copy[lang].lost;
+---
+<Base lang={lang} page="lost" title={d.title + " · bit"} og="home">
+<div class="wrap lost">
+  <svg viewBox="0 0 400 608" aria-hidden="true"><circle class="ring" cx="200" cy="376" r="144"/><rect class="stem" width="112" height="608" rx="56"/></svg>
+  <h1 class="display" set:html={d.h1} />
+  <div class="btn-row"><a class="btn" href={href(lang, "home")}>{d.home}</a><a class="btn btn-quiet" href={href(lang, "download")}>{d.download}</a></div>
+</div>
+</Base>

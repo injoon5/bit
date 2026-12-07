@@ -1,0 +1,16 @@
+// bit.injoon5.com: a Worker that serves only static assets (the Astro build in dist/).
+// Deploy: `npm run build && npx wrangler deploy` (the build also trims Pretendard to the characters used).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bit-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // /features serves features.html; /features.html and /features/ redirect to /features.
+    "html_handling": "drop-trailing-slash",
+    // An unknown path gets the nearest 404.html: /ko/… gets the Korean one.
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "bit.injoon5.com", "custom_domain": true }],
+  "observability": { "enabled": false }
+}

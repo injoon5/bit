@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>개인정보 보호</title>
+<meta name="description" content="bit이 무엇을 어디에 저장하는지, 누가 읽을 수 있는지, 어떻게 삭제하는지 설명합니다.">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="../privacy.html" lang="en">English</a>
+      <a class="btn btn-sm" href="download.html">다운로드</a>
+      <details class="menu">
+        <summary aria-label="메뉴"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a href="privacy.html" aria-current="page">개인정보 보호</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="../privacy.html" lang="en">English</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">개인정보 보호</h1><p class="lead">bit이 운영하는 서비스는 없습니다. 메모는 내 기기에 저장되며, 원하는 경우 내 Cloudflare 계정의 서버에도 저장됩니다. 저는 메모를 받지 않습니다.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">저장 항목 및 위치</a></li><li><a href="#s2">메모를 읽을 수 있는 사람</a></li><li><a href="#s3">앱이 연결하는 곳</a></li><li><a href="#s4">데이터 삭제하기</a></li><li><a href="#s5">이 웹사이트</a></li></ul>
+    <div class="prose"><section id="s1"><h2>저장 항목 및 위치</h2>
+     <div class="table" style="margin-top:20px"><table><thead><tr><th>항목</th><th>위치</th><th>보관 기간</th></tr></thead><tbody><tr><td>메모, 속성, 첨부 파일</td><td class="muted">각 기기</td><td class="muted" style="white-space:nowrap">삭제할 때까지</td></tr><tr><td>삭제한 페이지</td><td class="muted">각 기기의 휴지통</td><td class="muted" style="white-space:nowrap">30일</td></tr><tr><td>같은 메모 및 첨부 파일</td><td class="muted">서버를 운영하는 경우에만. Worker의 데이터베이스 및 R2 버킷</td><td class="muted" style="white-space:nowrap">보관함을 삭제할 때까지</td></tr><tr><td>보관함 백업</td><td class="muted">서버를 운영하는 경우에만. R2 버킷</td><td class="muted" style="white-space:nowrap">각각 30일</td></tr><tr><td>공유한 페이지</td><td class="muted">서버를 운영하는 경우에만. R2 버킷에 저장되며 링크로 공개됨</td><td class="muted" style="white-space:nowrap">공유를 끌 때까지</td></tr><tr><td>기기 및 에이전트 토큰, 설정 코드, 복구 코드</td><td class="muted">서버에는 해시만 저장됨</td><td class="muted" style="white-space:nowrap">제거할 때까지</td></tr></tbody></table></div>
+     <p>‘Local only’ 모드에서는 서버에 아무것도 저장되지 않습니다. 기기끼리 직접 연결되며, 연결할 때 사용한 QR 코드의 키로 암호화됩니다.</p></section>
+<section id="s2"><h2>메모를 읽을 수 있는 사람</h2><ul><li><b>본인.</b> 내 기기에서 읽을 수 있습니다.</li><li><b>내 Cloudflare 계정에 접근할 수 있는 사람.</b> 서버를 운영하는 경우에 해당합니다. 서버에는 메모가 암호화되지 않은 채 저장됩니다.</li><li><b>Cloudflare.</b> 서버 장비를 운영하는 회사이므로 기술적으로 가능합니다.</li><li><b>링크를 가진 사람.</b> 공유한 페이지만 볼 수 있습니다.</li><li><b>토큰을 발급받은 에이전트.</b> 해당 토큰의 권한 안에서만 접근합니다.</li></ul><p>종단간 암호화는 아직 지원하지 않습니다. 메모를 다른 사람의 컴퓨터에 저장하고 싶지 않다면 ‘Local only’ 모드를 사용하면 됩니다.</p></section>
+<section id="s3"><h2>앱이 연결하는 곳</h2><ul><li>직접 운영하는 서버. 설정한 경우에만 연결합니다.</li><li>가까이 있는 내 다른 기기.</li><li>GitHub. Mac용 bit이 업데이트를 확인할 때 연결합니다.</li></ul><p>분석 도구, 오류 보고, 광고는 없습니다.</p></section>
+<section id="s4"><h2>데이터 삭제하기</h2><ul><li><b>페이지.</b> 휴지통으로 이동하며 30일 후 모든 기기와 서버에서 완전히 삭제됩니다.</li><li><b>기기.</b> Settings &gt; Sync &gt; Devices를 선택한 다음 Remove를 클릭합니다. 해당 토큰은 즉시 사용할 수 없게 됩니다.</li><li><b>보관함.</b> Cloudflare 대시보드에서 <code>bit-server</code> Worker와 <code>bit-blobs</code> 버킷을 삭제합니다. 기기에 있는 메모는 그대로 남습니다.</li><li><b>기기의 모든 데이터.</b> 앱을 삭제합니다.</li></ul></section>
+<section id="s5"><h2>이 웹사이트</h2><p>쿠키, 분석 도구, 타사 스크립트는 없습니다. Cloudflare가 사이트를 제공하며 일반적인 요청 기록을 보관합니다. 다운로드 파일은 GitHub Releases에서 제공됩니다.</p><p class="caption" style="margin-top:28px">2026년 12월 7일 업데이트.</p></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">기능</a></li><li><a href="download.html">다운로드</a></li><li><a href="self-host.html">서버</a></li><li><a href="changelog.html">변경 내역</a></li><li><a href="privacy.html">개인정보 보호</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">GitHub에서 소스 보기</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="../privacy.html" lang="en">English</a>
+      <a href="#" lang="ko" aria-current="true">한국어</a>
+    </div>
+    <p class="foot-meta caption">AGPL-3.0 라이선스에 따라 공개된 자유 소프트웨어입니다. 한 사람이 만드는 프로젝트로 보증은 제공하지 않습니다. 문제는 GitHub Issues로 받습니다. Mac, iPhone, App Store는 Apple Inc.의 상표입니다.</p>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

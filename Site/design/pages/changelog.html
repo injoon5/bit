@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>Changelog</title>
+<meta name="description" content="What changed in each release of bit.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html" aria-current="page">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/changelog.html" lang="ko">한국어</a>
+      <a class="btn btn-sm" href="download.html">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html" aria-current="page">Changelog</a><a href="privacy.html">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/changelog.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">Changelog</h1></header>
+  <div class="log">
+    <article class="release" id="v1.0.2">
+      <div class="when"><h2 class="ver">1.0.2</h2><time class="caption nums" datetime="2026-12-07">December 7, 2026</time></div>
+      <div>
+        
+        <h3>New</h3><ul><li>Open Markdown files from Finder and edit them in place.</li><li><code>bit export</code> writes one page, or every page, as a zip of Markdown files.</li></ul><h3>Fixed</h3><ul><li>Left Arrow and Right Arrow at the edge of a table cell move to the next cell.</li><li>Right-clicking anywhere in a table opens the table’s menu.</li><li>Korean spell checking no longer marks <span lang="ko">할수록</span> as a spacing error.</li></ul>
+        <div class="btn-row"><a class="btn btn-sm" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Download bit 1.0.2 for Mac</a><a class="link small ext" href="https://github.com/injoon5/bit/releases/tag/v1.0.2" style="margin-left:8px">View release on GitHub</a></div>
+      </div>
+    </article>
+<article class="release" id="v1.0.1">
+      <div class="when"><h2 class="ver">1.0.1</h2><time class="caption nums" datetime="2026-11-24">November 24, 2026</time></div>
+      <div>
+        <div class="note small" style="margin-bottom:20px"><p>Requires server protocol 2. If you run a server, sync your fork. <a class="link" href="self-host.html#s5">How to update</a></p></div>
+        <h3>Changed</h3><ul><li>Settings &gt; Sync shows the vault’s size and warns before the 1GB limit.</li></ul><h3>Fixed</h3><ul><li>Local only: devices paired on one Wi&#8209;Fi network find each other on another.</li><li>The keyboard on iPhone no longer covers the last row of a long table.</li></ul><h3>Server</h3><ul><li>Protocol version 2. Older apps are asked to update.</li></ul>
+        <p class="small" style="margin-top:20px"><a class="link ext muted" href="https://github.com/injoon5/bit/releases/tag/v1.0.1">View release on GitHub</a></p>
+      </div>
+    </article>
+<article class="release" id="v1.0">
+      <div class="when"><h2 class="ver">1.0</h2><time class="caption nums" datetime="2026-11-10">November 10, 2026</time></div>
+      <div>
+        
+        <h3>New</h3><ul><li>The first public release: bit for Mac, bit for iPhone through SideStore, and a server you run yourself.</li></ul>
+        <p class="small" style="margin-top:20px"><a class="link ext muted" href="https://github.com/injoon5/bit/releases/tag/v1.0">View release on GitHub</a></p>
+      </div>
+    </article>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/changelog.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

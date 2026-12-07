@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>bit. Mac과 iPhone을 위한 Markdown 메모</title>
+<meta name="description" content="모든 메모를 Markdown 그대로 저장하는 Mac 및 iPhone용 메모 앱입니다. 가까이 있는 기기끼리는 인터넷 없이 직접 동기화하고, 내 서버를 두면 어디서나 동기화할 수 있습니다. 계정은 필요 없습니다.">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="../index.html" lang="en">English</a>
+      <a class="btn btn-sm" href="download.html">다운로드</a>
+      <details class="menu">
+        <summary aria-label="메뉴"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html">서버</a><a href="changelog.html">변경 내역</a><a href="privacy.html">개인정보 보호</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="../index.html" lang="en">English</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <h1 class="display"><span class="hash" aria-hidden="true">#</span>Mac과 iPhone을 위한 Markdown 메모.<span class="caret" aria-hidden="true"></span></h1>
+      <p class="lead">모든 메모는 Markdown 그대로 저장됩니다. 가까이 있는 기기끼리는 인터넷 없이 직접 동기화하고, 내 서버를 두면 어디서나 동기화할 수 있습니다.</p>
+      <div class="btn-row">
+        <a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Mac용 다운로드</a>
+        <a class="btn btn-quiet" href="download.html#s2">iPhone에 설치하기</a>
+      </div>
+      <p class="hero-note caption">무료 오픈 소스. macOS 27 또는 iOS 27 이상 필요.</p>
+    </div>
+    <figure class="hero-media stage stage-hero">
+      <div class="window"><picture><source srcset="../../shots/mac-olympics-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/mac-olympics-light.png" alt="Mac에서 실행 중인 bit. 왼쪽에 페이지 목록이, 오른쪽에 표와 수식이 있는 한국어 페이지 ‘올림픽이 남긴 것’이 표시됨." width="2240" height="1520" decoding="async"></picture></div>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="writing">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">Markdown 기호는 편집 중인 줄에만.</h2>
+        <p class="lead">다른 줄로 옮기면 기호가 접힙니다.</p>
+      </div>
+      <figure class="b">
+        <div class="demo" data-demo role="group" aria-label="편집할 수 있는 메모">
+          <div class="demo-lines"><div class="demo-line" tabindex="0" spellcheck="false" data-src="# 토요일"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="**7시 40분**에 출발. 기차는 *8시 12분*, ==3번 승강장==."></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- [x] 기차표"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- [ ] `충전기`와 어댑터"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- 도착하면 민아에게 전화"></div></div>
+          <div class="demo-foot"><p class="caption">라이브 데모. 줄을 클릭하면 편집할 수 있습니다.</p><button class="demo-reset" type="button" data-demo-reset>재설정</button></div>
+        </div>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="native">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">Mac과 iPhone의 네이티브 앱.</h2>
+        <p class="lead">bit은 Mac에서는 AppKit으로, iPhone에서는 UIKit으로 만들었습니다. 웹 뷰도 Electron도 없어 빠르게 열리고, 시스템의 다른 앱처럼 동작합니다.</p>
+        <ul class="facts"><li><b>TextKit 2</b><span>편집기는 시스템의 텍스트 엔진을 사용합니다.</span></li><li><b>표준 컨트롤</b><span>도구 막대, 메뉴, 목록, 시트는 시스템이 제공하는 그대로입니다.</span></li><li><b>Human Interface Guidelines</b><span>키보드 단축키, 제스처, 다크 모드가 다른 앱과 같은 방식으로 동작합니다.</span></li></ul>
+      </div>
+      <figure class="b stage stage-phone stage-native" data-reveal><div class="phone"><picture><source srcset="../../shots/iphone-library-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/iphone-library-light.png" alt="iPhone용 bit의 Library 화면. Today, Tasks, Journal과 최근 페이지, 페이지 목록이 있고 아래쪽에 검색 필드가 있음." width="1206" height="2622" loading="lazy" decoding="async"></picture></div></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="sync">
+  <div class="wrap">
+    <h2 class="title">가까이에서도, 어디서나 동기화.</h2>
+    <figure class="duo-stage" data-reveal>
+      <div class="duo">
+        <div class="window"><picture><source srcset="../../shots/mac-reading-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/mac-reading-light.png" alt="Mac에서 표로 표시한 ‘Reading log’ 컬렉션. 책 여섯 권이 있음." width="2240" height="1520" loading="lazy" decoding="async"></picture></div>
+        <div class="phone"><picture><source srcset="../../shots/iphone-reading-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/iphone-reading-light.png" alt="iPhone에 표시된 같은 컬렉션." width="1206" height="2622" loading="lazy" decoding="async"></picture></div>
+      </div>
+    </figure>
+    <div class="modes">
+      <div class="mode">
+        <h3 class="heading">가까이에서, 인터넷 없이</h3>
+        <p>가까이 있는 기기끼리 암호화된 연결로 직접 동기화합니다. 같은 Wi&#8209;Fi 네트워크가 아니어도 됩니다. QR 코드로 한 번만 연결하면 됩니다.</p>
+      </div>
+      <div class="mode">
+        <h3 class="heading">어디서나, 내 서버로</h3>
+        <p>무료 Cloudflare Worker를 클릭 한 번으로 설치할 수 있습니다. <a class="link" href="self-host.html">서버 운영 안내서 읽기</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap pair">
+    <div class="block" id="today">
+      <h2 class="title">오늘 할 일은 오늘의 메모에.</h2>
+      <p class="lead">오늘이 기한인 할 일과 기한이 지난 할 일을 모든 페이지에서 모아 보여줍니다.</p>
+      <figure class="media stage stage-phone" data-reveal><div class="phone"><picture><source srcset="../../shots/iphone-today-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/iphone-today-light.png" alt="iPhone에 표시된 오늘의 메모. 글 한 줄 아래에 다른 페이지의 할 일 여섯 개가 있고, 그중 세 개는 기한이 지남." width="1206" height="2622" loading="lazy" decoding="async"></picture></div></figure>
+    </div>
+    <div class="block" id="korean">
+      <h2 class="title">한국어도 제대로.</h2>
+      <p class="lead">ㅎㄱ만 입력해도 ‘한국어’를 찾습니다. 검색은 띄어쓰기를 무시하고, 맞춤법 검사는 ‘몇일’ 같은 표현에 밑줄을 표시합니다.</p>
+      <figure class="media crop crop-find" data-reveal><picture><source srcset="../../shots/crops/find-dark.png" media="(prefers-color-scheme: dark)"><img src="../../shots/crops/find-light.png" alt="Mac용 bit의 빠른 열기. ㅎㄱ을 입력하자 ‘한국어로 쓰기’ 페이지가 검색되고, 뒤에 있는 페이지에서는 틀린 말에 빨간 점선 밑줄이 표시됨." width="1550" height="1010" loading="lazy" decoding="async"></picture></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="more">
+  <div class="wrap">
+    <div class="more-head"><h2 class="title">bit의 더 많은 기능.</h2><a class="link" href="features.html">모든 기능 보기</a></div>
+    <ul class="index"><li><a href="features.html#editor"><span>표와 수식</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#collections"><span>컬렉션</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#merge"><span>오프라인 병합</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#share"><span>페이지 공유</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#print"><span>Typst로 프린트</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#agents"><span>명령줄 및 MCP</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li></ul>
+  </div>
+</section>
+
+<section class="section" id="not">
+  <div class="wrap">
+    <h2 class="title">bit에 없는 것.</h2>
+    <ul class="nots"><li><b>AI 없음</b><span>대신 쓰거나 요약하지 않습니다.</span></li><li><b>계정 없음</b><span>bit 서비스도, 추적도 없습니다.</span></li><li><b>공동 작업 없음</b><span>보관함은 한 사람만 사용합니다. 공유한 페이지는 읽기 전용입니다.</span></li><li><b>위젯 및 단축어 없음</b><span>푸시 알림과 Spotlight도 지원하지 않습니다.</span></li><li><b>Mac 및 iPhone 전용</b><span>iPad, Windows, Android, 웹은 지원하지 않습니다.</span></li><li><b>종단간 암호화는 아직</b><span>내 서버에는 메모가 암호화되지 않은 채 저장됩니다.</span></li></ul>
+  </div>
+</section>
+
+<section class="section" id="get">
+  <div class="wrap">
+    <h2 class="title">bit 다운로드.</h2>
+    <div class="get">
+      <div class="get-row"><h3 class="heading">Mac</h3><p>.dmg 파일. 처음 한 번만 macOS에서 허용하면 됩니다.</p><a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Mac용 다운로드</a></div>
+      <div class="get-row"><h3 class="heading">iPhone</h3><p>App Store에는 없습니다. SideStore 또는 Xcode로 설치합니다.</p><a class="btn btn-quiet" href="download.html#s2">iPhone에 설치하기</a></div>
+      <div class="get-row"><h3 class="heading">서버</h3><p>선택 사항. Cloudflare 무료 요금제로 운영할 수 있습니다.</p><a class="btn btn-quiet" href="self-host.html">서버 설정하기</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">기능</a></li><li><a href="download.html">다운로드</a></li><li><a href="self-host.html">서버</a></li><li><a href="changelog.html">변경 내역</a></li><li><a href="privacy.html">개인정보 보호</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">GitHub에서 소스 보기</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="../index.html" lang="en">English</a>
+      <a href="#" lang="ko" aria-current="true">한국어</a>
+    </div>
+    <p class="foot-meta caption">AGPL-3.0 라이선스에 따라 공개된 자유 소프트웨어입니다. 한 사람이 만드는 프로젝트로 보증은 제공하지 않습니다. 문제는 GitHub Issues로 받습니다. Mac, iPhone, App Store는 Apple Inc.의 상표입니다.</p>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

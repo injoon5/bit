@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "date": "2026-12-08",
+  "groups": [
+    {
+      "kind": "new",
+      "items": [
+        "첫 공개 릴리스. Mac용 bit, SideStore로 설치하는 iPhone용 bit, 직접 운영하는 서버."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+/* bit.injoon5.com styles.
+   Tailwind v4 with the design's tokens (tokens.css) as its @theme, and without Preflight: the design's own
+   reset in site.css is the base. site.css is Site/design/pages/site.css, the reference for every value in
+   components.md; it sits in the components layer, so a utility added to markup still wins over it. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./tokens.css";
+@import "./site.css" layer(components);
+
+/* The design's component classes .block (pair columns), .table (table frame) and .ring (404 mark) share names
+   with Tailwind utilities, which would override them. Never generate those three. */
+@source not inline("{block,table,ring}");

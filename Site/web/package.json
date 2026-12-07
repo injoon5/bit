@@ -1,0 +1,26 @@
+{
+  "name": "bit-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && node tools/subset-fonts.mjs",
+    "preview": "astro preview",
+    "typecheck": "astro check",
+    "check": "node tools/check.mjs",
+    "render": "node tools/render.mjs",
+    "record": "node tools/record.mjs renders/merge.webm"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.7",
+    "@tailwindcss/vite": "^4.3.5",
+    "astro": "^7.4.14",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "subset-font": "2.9.0",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.171.1"
+  }
+}

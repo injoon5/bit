@@ -1,0 +1,112 @@
+---
+// Home (/ and /ko). Short on purpose; the Features page carries the rest.
+import Base from "../layouts/Base.astro";
+import Icon from "../components/Icon.astro";
+import Capture from "../components/Capture.astro";
+import Demo from "../components/Demo.astro";
+import GetRows from "../components/GetRows.astro";
+import Reveal from "../components/Reveal.astro";
+import { copy, href, DMG, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang];
+const h = t.home;
+---
+<Base lang={lang} page="home" title={h.title} description={h.description} og="home">
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <h1 class="display"><span class="hash" aria-hidden="true">#</span><Fragment set:html={h.h1} /><span class="caret" aria-hidden="true"></span></h1>
+      <p class="lead" set:html={h.lead} />
+      <div class="btn-row">
+        <a class="btn" href={DMG} data-s-event="Download Mac" data-s-event-props="place=hero"><Icon name="down" />{h.ctaMac}</a>
+        <a class="btn btn-quiet" href={href(lang, "download", "iphone")}>{h.ctaPhone}</a>
+      </div>
+      <p class="hero-note caption" set:html={h.note} />
+    </div>
+    <figure class="hero-media stage stage-hero">
+      <div class="window"><Capture name={t.shots.hero} alt={h.heroAlt} kind="window" eager /></div>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="writing">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title" set:html={h.write.h} />
+        <p class="lead" set:html={h.write.p} />
+      </div>
+      <figure class="b">
+        <Demo lang={lang} />
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="native">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title" set:html={h.native.h} />
+        <p class="lead" set:html={h.native.p} />
+        <ul class="facts">{h.native.facts.map(([a, b]) => <li><b set:html={a} /><span set:html={b} /></li>)}</ul>
+      </div>
+      <figure class="b stage stage-phone stage-native" data-reveal><div class="phone"><Capture name="iphone-library" alt={h.native.alt} kind="phone" /></div></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="sync">
+  <div class="wrap">
+    <h2 class="title" set:html={h.sync.h} />
+    <figure class="duo-stage" data-reveal>
+      <div class="duo">
+        <div class="window"><Capture name="mac-reading" alt={h.sync.macAlt} kind="window" /></div>
+        <div class="phone"><Capture name="iphone-reading" alt={h.sync.phoneAlt} kind="phone" /></div>
+      </div>
+    </figure>
+    <div class="modes">
+      <div class="mode">
+        <h3 class="heading" set:html={h.sync.local.h} />
+        <p set:html={h.sync.local.p} />
+      </div>
+      <div class="mode">
+        <h3 class="heading" set:html={h.sync.hosted.h} />
+        <p><Fragment set:html={h.sync.hosted.p} /> <a class="link" href={href(lang, "selfhost")}>{h.sync.hosted.link}</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap pair">
+    <div class="block" id="today">
+      <h2 class="title" set:html={h.today.h} />
+      <p class="lead" set:html={h.today.p} />
+      <figure class="media stage stage-phone" data-reveal><div class="phone"><Capture name="iphone-today" alt={h.today.alt} kind="phone" /></div></figure>
+    </div>
+    <div class="block" id="korean">
+      <h2 class="title" set:html={h.korean.h} />
+      <p class="lead" set:html={h.korean.p} />
+      <figure class="media crop crop-find" data-reveal><Capture name="crops/find" alt={h.korean.alt} kind="crop" /></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="more">
+  <div class="wrap">
+    <div class="more-head"><h2 class="title" set:html={h.more.h} /><a class="link" href={href(lang, "features")}>{h.more.link}</a></div>
+    <ul class="index">{h.more.items.map(([label, id]) => <li><a href={href(lang, "features", id)}><span>{label}</span><Icon name="arrow" /></a></li>)}</ul>
+  </div>
+</section>
+
+<section class="section" id="not">
+  <div class="wrap">
+    <h2 class="title" set:html={h.nots.h} />
+    <ul class="nots">{h.nots.items.map(([a, b]) => <li><b set:html={a} /><span set:html={b} /></li>)}</ul>
+  </div>
+</section>
+<GetRows lang={lang} />
+<Reveal />
+</Base>

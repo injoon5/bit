@@ -1,0 +1,14 @@
+---
+// Code and terminal block. A line is a string (a "# comment" at its end is dimmed),
+// ["$", command] (a prompt that is not selected or copied), or ["c", comment].
+import CopyButton from "./CopyButton.astro";
+import type { Lang } from "../i18n";
+type Line = string | string[];
+interface Props { lang: Lang; lines: Line[]; copy?: boolean; event?: string }
+const { lang, lines, copy = true, event } = Astro.props;
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const text = lines.map((l) => (Array.isArray(l) ? (l[0] === "$" ? l[1] : "") : l)).filter(Boolean).join("\n");
+const html = lines.map((l) => !Array.isArray(l) ? esc(l).replace(/(\s+#.*)$/, '<span class="c">$1</span>')
+  : l[0] === "c" ? `<span class="c">${esc(l[1])}</span>` : `<span class="p">$ </span>${esc(l[1])}`).join("\n");
+---
+<div class:list={["code", { "has-copy": copy }]}><pre><code set:html={html} /></pre>{copy && <CopyButton lang={lang} text={text} event={event} />}</div>

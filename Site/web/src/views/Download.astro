@@ -1,0 +1,34 @@
+---
+// Download (/download): Mac, iPhone (#iphone), and building from source.
+import Doc from "../layouts/Doc.astro";
+import Icon from "../components/Icon.astro";
+import Steps from "../components/Steps.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import CopyButton from "../components/CopyButton.astro";
+import { copy, sectionIds, DMG, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const d = copy[lang].download;
+const ids = sectionIds.download;
+---
+<Doc lang={lang} page="download" og="download" d={d} ids={ids}>
+<section id={ids[0]}><h2 set:html={d.mac.h} />
+  <div class="btn-row"><a class="btn" href={DMG} data-s-event="Download Mac" data-s-event-props="place=download"><Icon name="down" />{d.mac.button}</a></div>
+  <p class="caption meta nums" set:html={d.mac.meta} />
+  <p style="margin-top:28px" set:html={d.mac.p} />
+  <Steps steps={d.mac.steps} />
+  <h3 set:html={d.mac.whyH} /><p set:html={d.mac.why} />
+  <h3 set:html={d.mac.updH} /><p set:html={d.mac.upd} /></section>
+<section id={ids[1]}><h2 set:html={d.phone.h} />
+  <div class="note"><p set:html={d.phone.note} /></div>
+  <h3 set:html={d.phone.sideH} /><p set:html={d.phone.sideP} />
+  <Steps steps={d.phone.sideSteps}><div class="field" slot="after-1"><span>{d.phone.source}</span><CopyButton lang={lang} text={d.phone.source} event="Copy SideStore source" /></div></Steps>
+  <p class="muted small" set:html={d.phone.sideLimit} />
+  <p class="muted small" style="margin-top:8px" set:html={d.phone.ipa} />
+  <h3 set:html={d.phone.xcodeH} /><p set:html={d.phone.xcodeP} /></section>
+<section id={ids[2]}><h2 set:html={d.source.h} />
+  <p set:html={d.source.p} />
+  <CodeBlock lang={lang} lines={d.source.code} event="Copy build commands" />
+  <p set:html={d.source.p2} />
+  <CodeBlock lang={lang} lines={d.source.code2} copy={false} /></section>
+</Doc>

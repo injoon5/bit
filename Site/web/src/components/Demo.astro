@@ -1,0 +1,73 @@
+---
+// The live Markdown demo (components.md). Lines render their Markdown; the line you're on shows its source.
+// Without script the lines show their source text.
+import { copy, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const w = copy[lang].home.write;
+---
+<div class="demo" data-demo role="group" aria-label={w.demoLabel}>
+  <div class="demo-lines">{w.demoLines.map((l) => <div class="demo-line" tabindex="0" spellcheck="false" data-src={l}></div>)}</div>
+  <div class="demo-foot"><p class="caption">{w.demoCaption}</p><button class="demo-reset" type="button" data-demo-reset>{w.demoReset}</button></div>
+</div>
+
+<script>
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = (s: string) => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\*([^*]+)\*/g, "<i>$1</i>")
+    .replace(/==([^=]+)==/g, "<mark>$1</mark>");
+
+  function render(el: HTMLElement) {
+    const src = el.dataset.src ?? "";
+    let m: RegExpMatchArray | null;
+    el.className = "demo-line";
+    if ((m = src.match(/^# (.*)/))) { el.classList.add("h"); el.innerHTML = inline(m[1]); }
+    else if ((m = src.match(/^- \[( |x)\] (.*)/i))) {
+      const on = m[1] !== " ";
+      if (on) el.classList.add("done");
+      el.innerHTML = `<span class="box${on ? " on" : ""}" contenteditable="false"></span><span class="txt">${inline(m[2])}</span>`;
+    }
+    else if ((m = src.match(/^- (.*)/))) el.innerHTML = `<span class="dot">•</span>${inline(m[1])}`;
+    else el.innerHTML = inline(src) || "<br>";
+  }
+
+  for (const demo of document.querySelectorAll<HTMLElement>("[data-demo]")) {
+    const lines = [...demo.querySelectorAll<HTMLElement>(".demo-line")];
+    const first = lines.map((l) => l.dataset.src ?? "");
+    lines.forEach((el, i) => {
+      render(el);
+      // The checkbox ticks on a click, as in the app, without opening the line.
+      el.addEventListener("pointerdown", (e) => {
+        if (!(e.target as Element).classList?.contains("box") || el.isContentEditable) return;
+        e.preventDefault();
+        el.dataset.src = (el.dataset.src ?? "").replace(/^- \[( |x)\]/i, (_, c) => (c === " " ? "- [x]" : "- [ ]"));
+        render(el);
+        el.querySelector(".box")?.classList.add("is-fresh");
+      });
+      el.addEventListener("focus", () => {
+        if (el.isContentEditable) return;
+        el.classList.add("is-editing");
+        el.textContent = el.dataset.src ?? "";
+        el.contentEditable = "plaintext-only";
+        if (!el.isContentEditable) el.contentEditable = "true";
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        r.collapse(false);
+        const sel = getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+      });
+      el.addEventListener("blur", () => { el.dataset.src = (el.textContent ?? "").replace(/\n/g, " "); el.contentEditable = "false"; render(el); });
+      el.addEventListener("keydown", (e) => {
+        if (e.isComposing) return; // never interrupt Korean composition
+        const go = (d: number) => { e.preventDefault(); (lines[i + d] ?? el).focus(); if (!lines[i + d]) el.blur(); };
+        if (e.key === "Enter" || e.key === "ArrowDown") go(1);
+        else if (e.key === "ArrowUp") go(-1);
+        else if (e.key === "Escape") el.blur();
+      });
+    });
+    demo.querySelector("[data-demo-reset]")?.addEventListener("click", () => lines.forEach((el, i) => { el.dataset.src = first[i]; render(el); }));
+  }
+</script>

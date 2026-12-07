@@ -1,0 +1,23 @@
+---
+// Footer (components.md): wordmark, links, language switch; licence and trademark lines under the links.
+import Wordmark from "./Wordmark.astro";
+import { copy, href, GH, type Lang, type PageKey } from "../i18n";
+interface Props { lang: Lang; page: PageKey }
+const { lang, page } = Astro.props;
+const t = copy[lang];
+const links = ["features", "download", "selfhost", "changelog", "privacy"] as const;
+---
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href={href(lang, "home")} aria-label={t.nav.home}><Wordmark label="bit" /></a>
+    <ul class="foot-links">
+      {links.map(k => <li><a href={href(lang, k)}>{t.nav[k]}</a></li>)}
+      <li><a class="ext" href={GH} data-s-event="GitHub" data-s-event-props="place=footer">{t.footer.source}</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href={href("en", page)} lang="en" aria-current={lang === "en" ? "true" : undefined}>{t.footer.english}</a>
+      <a href={href("ko", page)} lang="ko" aria-current={lang === "ko" ? "true" : undefined}>{t.footer.korean}</a>
+    </div>
+    <p class="foot-meta caption">{t.footer.license} {t.footer.marks}</p>
+  </div>
+</footer>

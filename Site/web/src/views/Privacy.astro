@@ -1,0 +1,19 @@
+---
+// Privacy (/privacy). The site sets no cookies and loads no third-party anything; keep the last section true.
+import Doc from "../layouts/Doc.astro";
+import List from "../components/List.astro";
+import { copy, sectionIds, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const d = copy[lang].privacy;
+const ids = sectionIds.privacy;
+---
+<Doc lang={lang} page="privacy" og="privacy" d={d} ids={ids}>
+<section id={ids[0]}><h2 set:html={d.stored.h} />
+  <div class="table" style="margin-top:20px"><table><thead><tr>{d.stored.head.map((x) => <th set:html={x} />)}</tr></thead><tbody>{d.stored.rows.map((r) => <tr><td set:html={r[0]} /><td class="muted" set:html={r[1]} /><td class="muted" style="white-space:nowrap" set:html={r[2]} /></tr>)}</tbody></table></div>
+  <p set:html={d.stored.p} /></section>
+<section id={ids[1]}><h2 set:html={d.read.h} /><List items={d.read.li} /><p set:html={d.read.p} /></section>
+<section id={ids[2]}><h2 set:html={d.contact.h} /><List items={d.contact.li} /><p set:html={d.contact.p} /></section>
+<section id={ids[3]}><h2 set:html={d.del.h} /><List items={d.del.li} /></section>
+<section id={ids[4]}><h2 set:html={d.web.h} /><p set:html={d.web.p} /><p class="caption" style="margin-top:28px" set:html={d.updated} /></section>
+</Doc>

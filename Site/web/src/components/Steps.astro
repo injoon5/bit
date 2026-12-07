@@ -1,0 +1,8 @@
+---
+// Numbered steps (components.md, Document pages): a bold title, then text; a step may be a title alone.
+// Copy is inline HTML. Extra content for step i goes in the slot "after-i" (the SideStore address field).
+interface Props { steps: string[][] }
+const { steps } = Astro.props;
+const extras = await Promise.all(steps.map((_, i) => (Astro.slots.has(`after-${i}`) ? Astro.slots.render(`after-${i}`) : "")));
+---
+<ol class="steps">{steps.map(([b, p], i) => <li><b set:html={b} />{p ? <Fragment set:html={" " + p} /> : null}<Fragment set:html={extras[i]} /></li>)}</ol>

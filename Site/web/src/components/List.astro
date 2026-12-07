@@ -1,0 +1,6 @@
+---
+// A plain list whose items are inline HTML from the copy.
+interface Props { items: string[] }
+const { items } = Astro.props;
+---
+<ul>{items.map((x) => <li set:html={x} />)}</ul>

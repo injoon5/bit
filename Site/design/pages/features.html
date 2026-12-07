@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>bit features</title>
+<meta name="description" content="Tables and math, collections, paragraph merge, shared pages, printing with Typst, a command line, and an MCP server.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html" aria-current="page">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/features.html" lang="ko">한국어</a>
+      <a class="btn btn-sm" href="download.html">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html" aria-current="page">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/features.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">Features</h1></header>
+</div>
+
+<section class="section first" id="editor">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 class="title">Tables, math, and links are Markdown too.</h2>
+      <p class="lead">Type <kbd>/</kbd> at the start of a line to insert a table, an equation, or an image. Type <code>[[</code> to link another page.</p>
+    </div>
+    <figure class="window shot" data-reveal><picture><source srcset="../shots/mac-tables-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/mac-tables-light.png" alt="The page “Tables and math” in bit on Mac, with a table and typeset equations." width="2240" height="1520" loading="lazy" decoding="async"></picture></figure>
+  </div>
+</section>
+
+<section class="section" id="collections">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 class="title">A table where every row is a page.</h2>
+      <p class="lead">Add a status, a date, or tags to pages. View them as a table, list, gallery, or calendar.</p>
+    </div>
+    <figure class="window shot" data-reveal><picture><source srcset="../shots/mac-winter-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/mac-winter-light.png" alt="The page “Winter reading” in bit on Mac, with the Reading log collection embedded as a gallery." width="2240" height="1520" loading="lazy" decoding="async"></picture></figure>
+  </div>
+</section>
+
+<section class="section" id="merge">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">Edit the same note on two devices, offline.</h2>
+        <p class="lead">Changes merge paragraph by paragraph, and each field keeps its latest value. When both devices change the same paragraph, the newer edit wins and the other is kept as a revision.</p>
+      </div>
+      <figure class="b wide">
+        <div class="merge stage" data-merge>
+          <div class="merge-doc" data-side="mac"><span class="caption who">Mac, offline</span><p class="doc-title">Kyoto</p><p class="doc-field"><span class="k">Status</span><span class="v new">Planned</span><span class="t">9:41</span></p><p class="new"><span>Rail pass: in the blue folder</span></p><p>Day 1: Philosopher’s Path</p></div>
+          <div class="merge-doc" data-side="phone"><span class="caption who">iPhone, offline</span><p class="doc-title">Kyoto</p><p class="doc-field"><span class="k">Status</span><span class="v new">Booked</span><span class="t">9:47</span></p><p>Rail pass: buy at the airport</p><p class="new"><span>Day 1: Philosopher’s Path at 9</span></p></div>
+          <div class="merge-doc merged"><span class="caption who">After sync</span><p class="doc-title">Kyoto</p><p class="doc-field"><span class="k">Status</span><span class="v new from-phone">Booked</span><span class="t">9:47</span></p><p class="new"><span>Rail pass: in the blue folder</span></p><p class="new"><span class="from-phone">Day 1: Philosopher’s Path at 9</span></p></div>
+        </div>
+        <button class="replay" type="button" hidden>Replay</button>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap pair even">
+    <div class="block" id="share">
+      <h2 class="title">Share a page with a link.</h2>
+      <p class="lead">Snapshot keeps the page as it is. Live follows your edits. Turn sharing off and the link stops working.</p>
+      <figure class="media" data-reveal>
+        <div class="stage stage-sheet"><div class="browser"><div class="browser-bar" aria-hidden="true"><i></i><i></i><i></i><span>notes.example.com/s/writing-in-bit</span></div><picture><source srcset="../shots/share-writing-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/share-writing-light.png" alt="The page “Writing in bit” as a shared page in a browser window: a title, a paragraph, lists, and tasks on a white page." width="1200" height="1520" loading="lazy" decoding="async"></picture></div></div>
+        <figcaption class="caption">Requires your own server.</figcaption>
+      </figure>
+    </div>
+    <div class="block" id="print">
+      <h2 class="title">Print with Typst.</h2>
+      <p class="lead"><kbd>⌘P</kbd> typesets the page with Typst, which is built in.</p>
+      <figure class="media" data-reveal>
+        <div class="stage stage-sheet paper"><img src="../shots/print/simple-serif-en.png" alt="The top of a printed essay in the Simple template." width="1414" height="2000" loading="lazy" decoding="async"></div>
+        <figcaption class="caption">Simple template. Also Report, Speech, Letter, and Handout.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="agents">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">A command line and an MCP server.</h2>
+        <p class="lead">Scripts and coding agents get 11 tools to search, read, and write your notes. Each agent has its own token, with read-only or read-and-write access.</p>
+        <p class="muted" style="margin-top:16px"><code>bit import</code> reads an Obsidian vault or a Notion export. <code>bit export</code> writes Markdown files.</p>
+      </div>
+      <div class="b">
+        <div class="code"><pre><code><span class="p">$ </span>bit search &quot;garden #plants&quot; --text
+<span class="p">$ </span>bit append_daily &quot;- [ ] Call Mina&quot;
+<span class="p">$ </span>bit import ~/Vault --dry-run
+<span class="p">$ </span>bit mcp</code></pre></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="get">
+  <div class="wrap">
+    <h2 class="title">Get bit.</h2>
+    <div class="get">
+      <div class="get-row"><h3 class="heading">Mac</h3><p>A .dmg file. macOS asks you to allow it once.</p><a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Download for Mac</a></div>
+      <div class="get-row"><h3 class="heading">iPhone</h3><p>Not on the App Store. Install with SideStore or Xcode.</p><a class="btn btn-quiet" href="download.html#s2">Install on iPhone</a></div>
+      <div class="get-row"><h3 class="heading">Server</h3><p>Optional. Runs on the Cloudflare free plan.</p><a class="btn btn-quiet" href="self-host.html">Set up a server</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/features.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

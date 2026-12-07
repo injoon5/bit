@@ -1,0 +1,18 @@
+---
+// "Get bit" rows (components.md): close the home page and the Features page.
+import Icon from "./Icon.astro";
+import { copy, href, DMG, type Lang } from "../i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const g = copy[lang].home.get;
+---
+<section class="section" id="get">
+  <div class="wrap">
+    <h2 class="title">{g.h}</h2>
+    <div class="get">
+      <div class="get-row"><h3 class="heading">{g.mac[0]}</h3><p>{g.mac[1]}</p><a class="btn" href={DMG} data-s-event="Download Mac" data-s-event-props="place=get-row"><Icon name="down" />{g.mac[2]}</a></div>
+      <div class="get-row"><h3 class="heading">{g.phone[0]}</h3><p>{g.phone[1]}</p><a class="btn btn-quiet" href={href(lang, "download", "iphone")}>{g.phone[2]}</a></div>
+      <div class="get-row"><h3 class="heading">{g.server[0]}</h3><p>{g.server[1]}</p><a class="btn btn-quiet" href={href(lang, "selfhost")}>{g.server[2]}</a></div>
+    </div>
+  </div>
+</section>

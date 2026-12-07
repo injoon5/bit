@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>Run your own bit server</title>
+<meta name="description" content="Deploy the bit sync server to your own Cloudflare account, connect your devices with a setup code, and keep it updated.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html" aria-current="page">Server</a><a href="changelog.html">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/self-host.html" lang="ko">한국어</a>
+      <a class="btn btn-sm" href="download.html">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html" aria-current="page">Server</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/self-host.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">Run your own bit server</h1><p class="lead">A small Cloudflare Worker that syncs your devices from anywhere, serves shared pages, and answers agents. It fits the free plan.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">Deploy</a></li><li><a href="#s2">Connect your first device</a></li><li><a href="#s3">Add more devices</a></li><li><a href="#s4">Free plan limits</a></li><li><a href="#s5">Update the server</a></li><li><a href="#s6">Run without Cloudflare</a></li></ul>
+    <div class="prose"><section id="s1"><h2>Deploy</h2>
+     <p>You need a Cloudflare account and a GitHub account. Both are free. Cloudflare asks for a payment card before it turns on R2, and charges nothing within the free allowance.</p>
+     <div class="btn-row" style="margin-top:22px"><a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https://github.com/injoon5/bit/tree/main/Server"><img src="deploy-button.svg" alt="Deploy to Cloudflare" width="184" height="39"></a></div>
+     <p style="margin-top:22px">The button copies the <code>Server</code> folder to your GitHub account and creates:</p><ul><li>A Worker named <code>bit-server</code>, at an address like <code>bit-server.you.workers.dev</code></li><li>A Durable Object with a SQLite database, which is your vault</li><li>An R2 bucket named <code>bit-blobs</code>, for files, shared pages, and backups</li></ul></section>
+<section id="s2"><h2>Connect your first device</h2><ol class="steps"><li><b>Open your server’s address in a browser.</b> It shows a <b>setup code</b> once. Copy it.</li><li><b>In bit, choose Settings &gt; Sync, then choose Self-hosted.</b> Enter the address and the code. The code works once.</li><li><b>Save the recovery code.</b> bit shows it once. It’s the only way back in if you lose every device.</li></ol><p>Notes already on that device upload to the new vault.</p></section>
+<section id="s3"><h2>Add more devices</h2><p>On a connected device, choose Settings &gt; Sync &gt; Add Device, then scan the QR code with the new device. Each device gets its own token, which you can remove at any time.</p></section>
+<section id="s4"><h2>Free plan limits</h2><p>Limits reset every day at 00:00 UTC. Over a limit, requests fail until the reset, and sync catches up afterward.</p>
+     <div class="table"><table><thead><tr><th></th><th class="n">Free plan</th><th>Used by</th></tr></thead><tbody><tr><td>Worker requests</td><td class="n">100,000 per day</td><td class="muted">Sync, shared page views, agent calls</td></tr><tr><td>Durable Object requests</td><td class="n">100,000 per day</td><td class="muted">Sync and agent calls</td></tr><tr><td>Rows written</td><td class="n">100,000 per day</td><td class="muted">A few for each edit</td></tr><tr><td>Vault database</td><td class="n">1GB</td><td class="muted">Notes and their history</td></tr><tr><td>R2 storage</td><td class="n">10GB</td><td class="muted">Files, shared pages, backups</td></tr></tbody></table></div>
+     <p>One person’s notes stay far below these limits. Watch the 1GB database. Settings &gt; Sync shows its size.</p>
+     <h3>Backups</h3><p>Once a day, the server saves a compressed copy of the vault to R2 and keeps the last 30.</p></section>
+<section id="s5"><h2>Update the server</h2><p>Update it from GitHub:</p><ol class="steps"><li><b>Open your copy of the repository on GitHub.</b> The Deploy button created it.</li><li><b>Click <b>Sync fork</b>, then click <b>Update branch</b>.</b> Cloudflare redeploys automatically.</li></ol>
+     <h3 id="protocol">Protocol version</h3><p>If the server is too old for the app, bit stops syncing and says so in Settings &gt; Sync. Edits wait on each device until you update.</p>
+     <h3>Use your own domain</h3><p>Add a custom domain to the Worker in the Cloudflare dashboard, then change the address in Settings &gt; Sync on each device.</p></section>
+<section id="s6"><h2>Run without Cloudflare</h2><p>The same server runs as a Docker image on a VPS, a NAS, or a Mac at home.</p><div class="code has-copy"><pre><code>docker run -d --name bit -p 8787:8787 \
+  -v bit-data:/data ghcr.io/injoon5/bit-server</code></pre><button class="copy" type="button" data-copy="docker run -d --name bit -p 8787:8787 \
+  -v bit-data:/data ghcr.io/injoon5/bit-server" data-done="Copied"><span>Copy</span></button></div><ul><li>iPhone needs HTTPS to reach the server from outside your network. Put Caddy in front, or use <code>tailscale serve</code>.</li><li>Shared pages are reachable only where the server is.</li><li>Back up the data folder. It holds the database and the files.</li></ul></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/self-host.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

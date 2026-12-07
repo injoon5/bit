@@ -1,0 +1,71 @@
+---
+// The page shell: head (title, description, canonical, hreflang, Open Graph, fonts), header, main, footer.
+import "../styles/global.css";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import { copy, href, other, SITE, type Lang, type PageKey } from "../i18n";
+
+interface Props {
+  lang: Lang;
+  page: PageKey;
+  title: string;
+  description?: string;
+  /** og/<name>-<lang>.png in public/; the 404 uses the home image. */
+  og?: string;
+}
+const { lang, page, title, description, og = "home" } = Astro.props;
+const t = copy[lang];
+const o = other(lang);
+const lost = page === "lost";
+const url = (l: Lang) => new URL(href(l, page), SITE).href;
+// Every title names bit: "Privacy" becomes "Privacy · bit".
+const fullTitle = /\bbit\b/.test(title) ? title : `${title} · bit`;
+// Bump OG_VERSION when the images change: link previews cache by URL.
+const OG_VERSION = 2;
+const ogImage = new URL(`/og/${og}-${lang}.png?v=${OG_VERSION}`, SITE).href;
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>{fullTitle}</title>
+{description && <meta name="description" content={description}>}
+<link rel="preload" href="/fonts/AlloVariable.woff2" as="font" type="font/woff2" crossorigin>
+{lang === "ko" && <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>}
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+{lost ? <meta name="robots" content="noindex"> : <>
+<link rel="canonical" href={url(lang)}>
+<link rel="alternate" hreflang="en" href={url("en")}>
+<link rel="alternate" hreflang="ko" href={url("ko")}>
+<link rel="alternate" hreflang="x-default" href={url("en")}>
+</>}
+<link rel="sitemap" href="/sitemap-index.xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="bit">
+<meta property="og:title" content={fullTitle}>
+{description && <meta property="og:description" content={description}>}
+{!lost && <meta property="og:url" content={url(lang)}>}
+<meta property="og:locale" content={t.locale}>
+<meta property="og:locale:alternate" content={copy[o].locale}>
+<meta property="og:image" content={ogImage}>
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta name="twitter:card" content="summary_large_image">
+<!-- Page views: onedollarstats (no cookies). is:inline so Astro leaves the tag as written. -->
+<script is:inline defer src="https://assets.onedollarstats.com/stonks.js" data-hostname="bit.injoon5.com" data-devmode></script>
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<Header lang={lang} page={page} />
+<main id="main">
+<slot />
+</main>
+<Footer lang={lang} page={page} />
+</body>
+</html>

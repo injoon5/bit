@@ -1,0 +1,18 @@
+---
+// Document pages (Download, Self-host, Privacy): head, a sticky table of contents, and the prose column.
+// Each section is a direct child of the default slot: <section id=…>.
+import Base from "./Base.astro";
+import Toc from "../components/Toc.astro";
+import type { Lang, PageKey } from "../i18n";
+interface Props { lang: Lang; page: PageKey; og: string; d: { title: string; description: string; h1: string; lead?: string; toc: string[] }; ids: readonly string[] }
+const { lang, page, og, d, ids } = Astro.props;
+---
+<Base lang={lang} page={page} title={d.title} description={d.description} og={og}>
+<div class="wrap">
+  <header class="doc-head"><h1 class="display" set:html={d.h1} />{d.lead && <p class="lead" set:html={d.lead} />}</header>
+  <div class="doc">
+    <Toc items={d.toc} ids={ids} />
+    <div class="prose"><slot /></div>
+  </div>
+</div>
+</Base>

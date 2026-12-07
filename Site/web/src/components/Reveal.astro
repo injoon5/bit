@@ -1,0 +1,15 @@
+---
+// Scroll reveal for every [data-reveal] on the page (components.md, Captures, Motion). Renders nothing.
+---
+<script>
+  // Captures rise in once as they enter. Only ones that start below the fold are hidden first, and only when
+  // motion is allowed; the observer's box reaches far above the viewport, so anything a jump skips past shows at once.
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches && "IntersectionObserver" in window) {
+    const seen = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) { e.target.classList.add("is-in"); seen.unobserve(e.target); }
+    }, { rootMargin: "100000px 0px -12% 0px" });
+    for (const el of document.querySelectorAll("[data-reveal]")) {
+      if (el.getBoundingClientRect().top > innerHeight) { el.classList.add("reveal"); seen.observe(el); }
+    }
+  }
+</script>

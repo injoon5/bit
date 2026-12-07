@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>bit: Markdown notes for Mac and iPhone</title>
+<meta name="description" content="A notes app for Mac and iPhone that stores every note as plain Markdown. Nearby devices sync directly with no internet, or from anywhere through your own server. No account.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="ko/index.html" lang="ko">한국어</a>
+      <a class="btn btn-sm" href="download.html">Download</a>
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">Features</a><a href="download.html">Download</a><a href="self-host.html">Server</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="ko/index.html" lang="ko">한국어</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <h1 class="display"><span class="hash" aria-hidden="true">#</span>Markdown notes for Mac and iPhone.<span class="caret" aria-hidden="true"></span></h1>
+      <p class="lead">Every note is plain Markdown. Nearby devices sync directly with no internet, or from anywhere through your own server.</p>
+      <div class="btn-row">
+        <a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Download for Mac</a>
+        <a class="btn btn-quiet" href="download.html#s2">Install on iPhone</a>
+      </div>
+      <p class="hero-note caption">Free and open source. Requires macOS 27 or iOS 27 or later.</p>
+    </div>
+    <figure class="hero-media stage stage-hero">
+      <div class="window"><picture><source srcset="../shots/mac-writing-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/mac-writing-light.png" alt="bit on Mac, showing the page “Writing in bit” with the list of pages on the left." width="2240" height="1520" decoding="async"></picture></div>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="writing">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">Markdown shows on the line you’re editing.</h2>
+        <p class="lead">Move to another line and it folds out of sight.</p>
+      </div>
+      <figure class="b">
+        <div class="demo" data-demo role="group" aria-label="A note you can edit">
+          <div class="demo-lines"><div class="demo-line" tabindex="0" spellcheck="false" data-src="# Saturday"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="Leave by **7:40**. The train is at *8:12* from ==platform 3==."></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- [x] Tickets"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- [ ] `charger` and the adapter"></div><div class="demo-line" tabindex="0" spellcheck="false" data-src="- Call Mina when we land"></div></div>
+          <div class="demo-foot"><p class="caption">Live demo. Click a line to edit it.</p><button class="demo-reset" type="button" data-demo-reset>Reset</button></div>
+        </div>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="native">
+  <div class="wrap">
+    <div class="split">
+      <div class="a section-head">
+        <h2 class="title">Native on Mac and iPhone.</h2>
+        <p class="lead">bit is built with AppKit on Mac and UIKit on iPhone. There’s no web view and no Electron, so it opens fast and works like the rest of your system.</p>
+        <ul class="facts"><li><b>TextKit 2</b><span>The editor uses the system’s text engine.</span></li><li><b>Standard controls</b><span>Toolbars, menus, lists, and sheets come from the system.</span></li><li><b>Human Interface Guidelines</b><span>Keyboard shortcuts, gestures, and Dark Mode work as they do in other apps.</span></li></ul>
+      </div>
+      <figure class="b stage stage-phone stage-native" data-reveal><div class="phone"><picture><source srcset="../shots/iphone-library-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/iphone-library-light.png" alt="The Library in bit on iPhone: Today, Tasks, and Journal, recent pages, and a list of pages, with a search field at the bottom." width="1206" height="2622" loading="lazy" decoding="async"></picture></div></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="sync">
+  <div class="wrap">
+    <h2 class="title">Sync nearby, or from anywhere.</h2>
+    <figure class="duo-stage" data-reveal>
+      <div class="duo">
+        <div class="window"><picture><source srcset="../shots/mac-reading-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/mac-reading-light.png" alt="A collection called Reading log on Mac, with six books in a table." width="2240" height="1520" loading="lazy" decoding="async"></picture></div>
+        <div class="phone"><picture><source srcset="../shots/iphone-reading-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/iphone-reading-light.png" alt="The same Reading log on iPhone." width="1206" height="2622" loading="lazy" decoding="async"></picture></div>
+      </div>
+    </figure>
+    <div class="modes">
+      <div class="mode">
+        <h3 class="heading">Nearby, with no internet</h3>
+        <p>Nearby devices sync directly over an encrypted connection, even without a shared Wi&#8209;Fi network. Pair them once with a QR code.</p>
+      </div>
+      <div class="mode">
+        <h3 class="heading">From anywhere, through your own server</h3>
+        <p>A free Cloudflare Worker that you set up in one click. <a class="link" href="self-host.html">Read the self-hosting guide</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap pair">
+    <div class="block" id="today">
+      <h2 class="title">Today’s note collects what’s due.</h2>
+      <p class="lead">Tasks due today and overdue tasks, from every page.</p>
+      <figure class="media stage stage-phone" data-reveal><div class="phone"><picture><source srcset="../shots/iphone-today-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/iphone-today-light.png" alt="Today’s note on iPhone. Under one line of text, six tasks from other pages are due, three of them overdue." width="1206" height="2622" loading="lazy" decoding="async"></picture></div></figure>
+    </div>
+    <div class="block" id="korean">
+      <h2 class="title">Korean works properly.</h2>
+      <p class="lead">Type <span lang="ko">ㅎㄱ</span> to find <span lang="ko">한국어</span>. Search ignores spacing, and spell checking underlines mistakes like <span lang="ko">몇일</span>.</p>
+      <figure class="media crop crop-find" data-reveal><picture><source srcset="../shots/crops/find-dark.png" media="(prefers-color-scheme: dark)"><img src="../shots/crops/find-light.png" alt="Open Quickly in bit on Mac. The two typed consonants ㅎㄱ find the page 한국어로 쓰기, and a misspelled word in the page behind has a red dotted underline." width="1550" height="1010" loading="lazy" decoding="async"></picture></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="more">
+  <div class="wrap">
+    <div class="more-head"><h2 class="title">More in bit.</h2><a class="link" href="features.html">See all features</a></div>
+    <ul class="index"><li><a href="features.html#editor"><span>Tables and math</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#collections"><span>Collections</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#merge"><span>Offline merge</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#share"><span>Shared pages</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#print"><span>Print with Typst</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li><li><a href="features.html#agents"><span>Command line and MCP</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M8.8 4.2 12.6 8l-3.8 3.8"/></svg></a></li></ul>
+  </div>
+</section>
+
+<section class="section" id="not">
+  <div class="wrap">
+    <h2 class="title">What bit leaves out.</h2>
+    <ul class="nots"><li><b>No AI</b><span>Nothing writes or summarizes for you.</span></li><li><b>No account</b><span>No bit service and no tracking.</span></li><li><b>No collaboration</b><span>One person per vault. Shared pages are read-only.</span></li><li><b>No widgets or Shortcuts</b><span>No push notifications or Spotlight either.</span></li><li><b>Mac and iPhone only</b><span>No iPad, Windows, Android, or web.</span></li><li><b>No end-to-end encryption yet</b><span>Your server stores notes unencrypted.</span></li></ul>
+  </div>
+</section>
+
+<section class="section" id="get">
+  <div class="wrap">
+    <h2 class="title">Get bit.</h2>
+    <div class="get">
+      <div class="get-row"><h3 class="heading">Mac</h3><p>A .dmg file. macOS asks you to allow it once.</p><a class="btn" href="https://github.com/injoon5/bit/releases/latest/download/bit.dmg"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.2M4.4 7.4 8 11l3.6-3.6M3 13.5h10"/></svg>Download for Mac</a></div>
+      <div class="get-row"><h3 class="heading">iPhone</h3><p>Not on the App Store. Install with SideStore or Xcode.</p><a class="btn btn-quiet" href="download.html#s2">Install on iPhone</a></div>
+      <div class="get-row"><h3 class="heading">Server</h3><p>Optional. Runs on the Cloudflare free plan.</p><a class="btn btn-quiet" href="self-host.html">Set up a server</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit home"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">Features</a></li><li><a href="download.html">Download</a></li><li><a href="self-host.html">Server</a></li><li><a href="changelog.html">Changelog</a></li><li><a href="privacy.html">Privacy</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">Source on GitHub</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="#" lang="en" aria-current="true">English</a>
+      <a href="ko/index.html" lang="ko">한국어</a>
+    </div>
+    <p class="foot-meta caption">Free software under the AGPL-3.0 license. A one-person project with no warranty. Report problems in GitHub Issues. Mac, iPhone, and App Store are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

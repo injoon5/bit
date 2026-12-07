@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "date": "2026-12-08",
+  "groups": [
+    {
+      "kind": "new",
+      "items": [
+        "The first public release: bit for Mac, bit for iPhone through SideStore, and a server you run yourself."
+      ]
+    }
+  ]
+}

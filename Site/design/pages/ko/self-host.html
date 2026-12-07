@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121112" media="(prefers-color-scheme: dark)">
+<title>bit 서버 직접 운영하기</title>
+<meta name="description" content="bit 동기화 서버를 내 Cloudflare 계정에 배포하고, 설정 코드로 기기를 연결하고, 업데이트하는 방법.">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="site-header" data-header>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <nav class="nav" aria-label="Site"><a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html" aria-current="page">서버</a><a href="changelog.html">변경 내역</a><a class="ext" href="https://github.com/injoon5/bit">GitHub</a></nav>
+    <div class="header-end">
+      <a class="lang" href="../self-host.html" lang="en">English</a>
+      <a class="btn btn-sm" href="download.html">다운로드</a>
+      <details class="menu">
+        <summary aria-label="메뉴"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 7h13M3.5 13h13"/></svg></summary>
+        <div class="menu-panel">
+          <a href="features.html">기능</a><a href="download.html">다운로드</a><a href="self-host.html" aria-current="page">서버</a><a href="changelog.html">변경 내역</a><a href="privacy.html">개인정보 보호</a>
+          <a href="https://github.com/injoon5/bit">GitHub</a><hr>
+          <a href="../self-host.html" lang="en">English</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap">
+  <header class="doc-head"><h1 class="display">bit 서버 직접 운영하기</h1><p class="lead">작은 Cloudflare Worker입니다. 어디서나 기기를 동기화하고, 공유한 페이지를 제공하고, 에이전트의 요청을 처리합니다. 무료 요금제로 충분합니다.</p></header>
+  <div class="doc">
+    <ul class="toc" data-toc><li class="toc-mark" aria-hidden="true"></li><li><a href="#s1" class="is-here">배포하기</a></li><li><a href="#s2">첫 기기 연결하기</a></li><li><a href="#s3">기기 추가하기</a></li><li><a href="#s4">무료 요금제 한도</a></li><li><a href="#s5">서버 업데이트하기</a></li><li><a href="#s6">Cloudflare 없이 운영하기</a></li></ul>
+    <div class="prose"><section id="s1"><h2>배포하기</h2>
+     <p>Cloudflare 계정과 GitHub 계정이 필요합니다. 둘 다 무료입니다. Cloudflare는 R2를 켜기 전에 결제 카드를 요구하지만, 무료 한도 안에서는 요금을 청구하지 않습니다.</p>
+     <div class="btn-row" style="margin-top:22px"><a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https://github.com/injoon5/bit/tree/main/Server"><img src="../deploy-button.svg" alt="Cloudflare에 배포" width="184" height="39"></a></div>
+     <p style="margin-top:22px">버튼을 클릭하면 <code>Server</code> 폴더가 내 GitHub 계정으로 복사되고 다음 항목이 생성됩니다.</p><ul><li><code>bit-server</code>라는 이름의 Worker. 주소는 <code>bit-server.you.workers.dev</code>와 같은 형식입니다.</li><li>SQLite 데이터베이스가 포함된 Durable Object. 내 보관함입니다.</li><li><code>bit-blobs</code>라는 이름의 R2 버킷. 파일, 공유한 페이지, 백업을 저장합니다.</li></ul></section>
+<section id="s2"><h2>첫 기기 연결하기</h2><ol class="steps"><li><b>브라우저에서 서버 주소를 엽니다.</b> <b>설정 코드</b>가 한 번만 표시됩니다. 복사해 둡니다.</li><li><b>bit에서 Settings &gt; Sync를 선택한 다음 ‘Self-hosted’를 선택합니다.</b> 주소와 코드를 입력합니다. 코드는 한 번만 사용할 수 있습니다.</li><li><b>복구 코드를 보관합니다.</b> bit이 한 번만 표시합니다. 모든 기기를 잃어버렸을 때 다시 접속할 수 있는 유일한 방법입니다.</li></ol><p>해당 기기에 있던 메모는 새 보관함에 업로드됩니다.</p></section>
+<section id="s3"><h2>기기 추가하기</h2><p>연결된 기기에서 Settings &gt; Sync &gt; Add Device를 선택한 다음, 표시된 QR 코드를 새 기기로 스캔합니다. 기기마다 토큰이 따로 발급되며 언제든지 제거할 수 있습니다.</p></section>
+<section id="s4"><h2>무료 요금제 한도</h2><p>한도는 매일 00:00 UTC(한국 시간 오전 9시)에 초기화됩니다. 한도를 넘으면 초기화될 때까지 요청이 실패하며, 이후 동기화가 이어집니다.</p>
+     <div class="table"><table><thead><tr><th></th><th class="n">무료 요금제</th><th>용도</th></tr></thead><tbody><tr><td>Worker 요청</td><td class="n">하루 100,000회</td><td class="muted">동기화, 공유한 페이지 조회, 에이전트 호출</td></tr><tr><td>Durable Object 요청</td><td class="n">하루 100,000회</td><td class="muted">동기화 및 에이전트 호출</td></tr><tr><td>기록되는 행</td><td class="n">하루 100,000행</td><td class="muted">편집할 때마다 몇 행</td></tr><tr><td>보관함 데이터베이스</td><td class="n">1GB</td><td class="muted">메모 및 변경 기록</td></tr><tr><td>R2 저장 공간</td><td class="n">10GB</td><td class="muted">파일, 공유한 페이지, 백업</td></tr></tbody></table></div>
+     <p>한 사람의 메모는 이 한도에 한참 못 미칩니다. 1GB 데이터베이스만 확인하면 되며, 크기는 Settings &gt; Sync에 표시됩니다.</p>
+     <h3>백업</h3><p>서버가 하루에 한 번 보관함을 압축해 R2에 저장하고, 최근 30개를 보관합니다.</p></section>
+<section id="s5"><h2>서버 업데이트하기</h2><p>GitHub에서 업데이트합니다.</p><ol class="steps"><li><b>GitHub에서 내 저장소를 엽니다.</b> 배포 버튼이 생성한 저장소입니다.</li><li><b><b>Sync fork</b>를 클릭한 다음 <b>Update branch</b>를 클릭합니다.</b> Cloudflare가 자동으로 다시 배포합니다.</li></ol>
+     <h3 id="protocol">프로토콜 버전</h3><p>서버가 앱보다 너무 오래되면 bit이 동기화를 중단하고 Settings &gt; Sync에 알립니다. 편집한 내용은 업데이트할 때까지 각 기기에 보관됩니다.</p>
+     <h3>내 도메인 사용하기</h3><p>Cloudflare 대시보드에서 Worker에 사용자 설정 도메인을 추가한 다음, 각 기기의 Settings &gt; Sync에서 주소를 변경합니다.</p></section>
+<section id="s6"><h2>Cloudflare 없이 운영하기</h2><p>같은 서버를 Docker 이미지로 VPS, NAS 또는 집에 있는 Mac에서 실행할 수 있습니다.</p><div class="code has-copy"><pre><code>docker run -d --name bit -p 8787:8787 \
+  -v bit-data:/data ghcr.io/injoon5/bit-server</code></pre><button class="copy" type="button" data-copy="docker run -d --name bit -p 8787:8787 \
+  -v bit-data:/data ghcr.io/injoon5/bit-server" data-done="복사됨"><span>복사</span></button></div><ul><li>iPhone이 네트워크 밖에서 서버에 연결하려면 HTTPS가 필요합니다. 서버 앞에 Caddy를 두거나 <code>tailscale serve</code>를 사용합니다.</li><li>공유한 페이지는 서버에 연결할 수 있는 곳에서만 볼 수 있습니다.</li><li>데이터 폴더를 백업합니다. 데이터베이스와 파일이 모두 들어 있습니다.</li></ul></section></div>
+  </div>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="bit 홈"><svg viewBox="0 0 872 608" role="img" aria-label="bit"><path fill-rule="evenodd" fill="currentColor" d="M42 253.379A200 200 0 1 1 42 498.621ZM84 376A116 116 0 1 0 316 376A116 116 0 1 0 84 376Z"/><rect x="478" y="176" width="84" height="400" rx="42" fill="currentColor"/><circle cx="520" cy="56" r="48" fill="currentColor"/><path d="M714 114V438A96 96 0 0 0 810 534H830" fill="none" stroke="currentColor" stroke-width="84" stroke-linecap="round"/><path d="M664 212H796" fill="none" stroke="currentColor" stroke-width="72" stroke-linecap="round"/><rect width="84" height="608" rx="42" fill="var(--color-caret)"/></svg></a>
+    <ul class="foot-links">
+      <li><a href="features.html">기능</a></li><li><a href="download.html">다운로드</a></li><li><a href="self-host.html">서버</a></li><li><a href="changelog.html">변경 내역</a></li><li><a href="privacy.html">개인정보 보호</a></li>
+      <li><a class="ext" href="https://github.com/injoon5/bit">GitHub에서 소스 보기</a></li>
+    </ul>
+    <div class="foot-lang" role="group" aria-label="Language">
+      <a href="../self-host.html" lang="en">English</a>
+      <a href="#" lang="ko" aria-current="true">한국어</a>
+    </div>
+    <p class="foot-meta caption">AGPL-3.0 라이선스에 따라 공개된 자유 소프트웨어입니다. 한 사람이 만드는 프로젝트로 보증은 제공하지 않습니다. 문제는 GitHub Issues로 받습니다. Mac, iPhone, App Store는 Apple Inc.의 상표입니다.</p>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

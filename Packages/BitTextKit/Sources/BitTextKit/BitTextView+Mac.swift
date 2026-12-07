@@ -17,6 +17,36 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     public var callbacks = BitTextViewCallbacks()
     var ownUndo: UndoManager?
     override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
+
+    /// Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z) send `undo:` and `redo:` up the responder chain, and the
+    /// first that answers is NSWindow, which works its own manager (`NSWindow.undoManager`), not
+    /// the first responder's. A view with an undo of its own must answer them itself (M-01).
+    /// Only while it is the first responder: a table cell's field editor below it keeps the window's.
+    override nonisolated public func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(undo(_:)) || aSelector == #selector(redo(_:)) {
+            // AppKit asks on the main thread (menu validation, `sendAction`).
+            return MainActor.assumeIsolated { ownUndo != nil && window?.firstResponder === self }
+        }
+        return super.responds(to: aSelector)
+    }
+
+    @objc public func undo(_ sender: Any?) { if let ownUndo, ownUndo.canUndo { ownUndo.undo() } }
+    @objc public func redo(_ sender: Any?) { if let ownUndo, ownUndo.canRedo { ownUndo.redo() } }
+
+    /// Validates Undo and Redo from the own manager, titles included ("Undo Typing").
+    func validateOwnUndo(_ item: NSMenuItem) -> Bool? {
+        guard let ownUndo else { return nil }
+        switch item.action {
+        case #selector(undo(_:)):
+            item.title = ownUndo.undoMenuItemTitle
+            return ownUndo.canUndo
+        case #selector(redo(_:)):
+            item.title = ownUndo.redoMenuItemTitle
+            return ownUndo.canRedo
+        default:
+            return nil
+        }
+    }
     public weak var completionDelegate: BitTextViewCompletionDelegate?
     /// Lay out the whole document after load in idle chunks. Benchmarks
     /// turn it off, and so do views that lay out their text themselves.

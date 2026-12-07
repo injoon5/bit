@@ -83,6 +83,7 @@ extension BitTextView {
     }
 
     public override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let undo = validateOwnUndo(item) { return undo }
         let editable = isEditable
         switch item.action {
         case #selector(formatBold(_:)):

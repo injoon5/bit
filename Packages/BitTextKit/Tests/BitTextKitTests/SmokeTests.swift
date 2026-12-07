@@ -53,6 +53,57 @@ import BitKit
         #expect(a.string == "# A\n\nfirst" && b.string == "# C\n\nthird")
     }
 
+    /// Edit ▸ Undo and ⌘Z: `undo:` goes up the responder chain from the focused editor, and with
+    /// an undo of its own (split view) it must land there, not on the window's empty manager.
+    /// The menu items validate from the focused editor's steps; the other pane's stay (M-01).
+    @Test func menuUndoReachesTheFocusedEditorsOwnUndo() throws {
+        let e = AppLikeEditor()
+        let b = BitTextView(theme: .mac)
+        b.frame = CGRect(x: 0, y: 400, width: 800, height: 100)
+        e.container.addSubview(b)
+        e.text.ownsUndo = true
+        b.ownsUndo = true
+        e.text.load("# A\n\nfirst")
+        b.load("# B\n\nsecond")
+        let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let menu = NSMenu()
+        menu.addItem(undo)
+        menu.addItem(redo)
+        // A test process can't make its window key, so `sendAction(_:to: nil, …)` and menu
+        // validation would find no key window: resolve the target as AppKit does for the key
+        // window (the first responder, then up `nextResponder`, the window last, the first that
+        // responds), then send and validate through NSApp and NSMenu with that target.
+        func target(_ action: Selector) -> AnyObject? {
+            var r: NSResponder? = e.window.firstResponder
+            while let next = r, !next.responds(to: action) { r = next.nextResponder }
+            return r
+        }
+        func send(_ item: NSMenuItem) -> Bool { NSApp.sendAction(item.action!, to: target(item.action!), from: item) }
+        func validate() { for i in [undo, redo] { i.target = target(i.action!) }; menu.update() }
+        func type(_ s: String, in view: BitTextView) {
+            e.window.makeFirstResponder(view)
+            view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+            view.insertText(s, replacementRange: view.selectedRange())
+            e.turn()
+        }
+        type("!", in: b)
+        type("?", in: e.text)
+        #expect(target(undo.action!) === e.text)
+        validate()
+        #expect(undo.isEnabled && !redo.isEnabled)
+        #expect(undo.title == "Undo Typing")
+        #expect(send(undo))
+        #expect(e.text.string == "# A\n\nfirst" && b.string == "# B\n\nsecond!")
+        validate()
+        #expect(!undo.isEnabled && redo.isEnabled)
+        #expect(send(redo))
+        #expect(e.text.string == "# A\n\nfirst?")
+        e.window.makeFirstResponder(b)                  // the other pane undoes its own step
+        #expect(send(undo))
+        #expect(e.text.string == "# A\n\nfirst?" && b.string == "# B\n\nsecond")
+    }
+
     /// An attachment that finishes storing after another page was loaded into the same text
     /// view (the Mac reuses one per window) isn't inserted into that page (A1-01).
     @Test func attachmentStoredAfterAPageSwitchStaysOut() async {

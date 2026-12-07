@@ -28,6 +28,7 @@ const ko: Copy = {
       demoLabel: "편집할 수 있는 메모",
       demoLines: ["# 토요일", "**7시 40분**에 출발. 기차는 *8시 12분*, ==3번 승강장==.", "- [x] 기차표", "- [ ] `충전기`와 어댑터", "- 도착하면 민아에게 전화"],
     },
+    band: { photo: "korean-macro", alt: "MacBook 화면에 표시된 bit의 한국어 글을 가까이에서 본 모습. 틀린 말 두 곳에 빨간 점선 밑줄이 있음." },
     native: {
       h: "Mac과 iPhone의 네이티브 앱.",
       p: "bit은 Mac에서는 AppKit으로, iPhone에서는 UIKit으로 만들었습니다. 웹 뷰도 Electron도 없어 빠르게 열리고, 시스템의 다른 앱처럼 동작합니다.",
@@ -82,6 +83,7 @@ const ko: Copy = {
       h: "표, 수식, 링크도 Markdown으로.",
       p: "줄 맨 앞에 <kbd>/</kbd>를 입력하면 표, 수식, 이미지를 넣을 수 있습니다. <code>[[</code>를 입력하면 다른 페이지로 링크할 수 있습니다.",
       alt: "Mac용 bit에 열린 ‘Tables and math’ 페이지. 표와 조판된 수식이 표시됨.",
+      photoAlt: "다크 모드의 bit에서 표 아래에 조판된 수식을 가까이에서 본 모습.",
     },
     collections: {
       h: "모든 행이 페이지인 표.",

@@ -28,6 +28,7 @@ const en = {
       demoLabel: "A note you can edit",
       demoLines: ["# Saturday", "Leave by **7:40**. The train is at *8:12* from ==platform 3==.", "- [x] Tickets", "- [ ] `charger` and the adapter", "- Call Mina when we land"],
     },
+    band: { photo: "hero-close", alt: "A close view of a MacBook screen showing the page “Writing in bit” in bit, with the title and first paragraph in focus." },
     native: {
       h: "Native on Mac and iPhone.",
       p: "bit is built with AppKit on Mac and UIKit on iPhone. There’s no web view and no Electron, so it opens fast and works like the rest of your system.",
@@ -82,6 +83,7 @@ const en = {
       h: "Tables, math, and links are Markdown too.",
       p: "Type <kbd>/</kbd> at the start of a line to insert a table, an equation, or an image. Type <code>[[</code> to link another page.",
       alt: "The page “Tables and math” in bit on Mac, with a table and typeset equations.",
+      photoAlt: "A close view of a typeset equation under a table in bit, in dark mode.",
     },
     collections: {
       h: "A table where every row is a page.",

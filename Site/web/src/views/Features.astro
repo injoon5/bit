@@ -2,6 +2,7 @@
 // Features (/features and /ko/features). Section ids are the targets of the home page's "More in bit" index.
 import Base from "../layouts/Base.astro";
 import Capture from "../components/Capture.astro";
+import Photo from "../components/Photo.astro";
 import MergeFigure from "../components/MergeFigure.astro";
 import CodeBlock from "../components/CodeBlock.astro";
 import GetRows from "../components/GetRows.astro";
@@ -24,6 +25,7 @@ const f = t.features;
       <p class="lead" set:html={f.editor.p} />
     </div>
     <figure class="window shot" data-reveal><Capture name="mac-tables" alt={f.editor.alt} kind="window" /></figure>
+    <figure class="photo shot" data-reveal><Photo name="math-macro-dark" alt={f.editor.photoAlt} sizes="(max-width: 1248px) 90vw, 1080px" /></figure>
   </div>
 </section>
 

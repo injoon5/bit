@@ -3,6 +3,7 @@
 import Base from "../layouts/Base.astro";
 import Icon from "../components/Icon.astro";
 import Capture from "../components/Capture.astro";
+import Photo from "../components/Photo.astro";
 import Demo from "../components/Demo.astro";
 import GetRows from "../components/GetRows.astro";
 import Reveal from "../components/Reveal.astro";
@@ -43,6 +44,8 @@ const h = t.home;
     </div>
   </div>
 </section>
+
+<figure class={`band band-${lang}`} data-reveal><Photo name={h.band.photo} alt={h.band.alt} sizes="100vw" /></figure>
 
 <section class="section" id="native">
   <div class="wrap">

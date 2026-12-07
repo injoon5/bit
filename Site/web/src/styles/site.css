@@ -167,6 +167,15 @@ figcaption { margin-top: 12px; }
 @media (max-width: 900px) { .pair, .pair.even { grid-template-columns: minmax(0, 1fr); } .pair .block { display: block; } .pair .block + .block { margin-top: clamp(72px, 12vw, 112px); } }
 .shot { margin-top: 48px; }
 
+/* Photographed shots (Photo.astro): no frame, no caption. The home band runs full width, 21:9 on wide screens. */
+.band { margin-top: clamp(88px, 12vw, 168px); }
+.band img, .photo img { display: block; width: 100%; height: auto; }
+.photo img { border-radius: 12px; }
+@media (min-width: 900px) {
+  .band img { aspect-ratio: 21 / 9; object-fit: cover; object-position: 50% 41%; }
+  .band-ko img { object-position: 50% 46%; }
+}
+
 /* ---------- Live markdown demo ---------- */
 .demo { --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.4' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-card); padding: 22px 26px 24px; }
 .demo-lines { display: grid; gap: 2px; }

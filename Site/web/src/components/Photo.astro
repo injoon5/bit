@@ -1,0 +1,23 @@
+---
+// A photographed shot of bit (Site/design/shots, rendered from a real full-screen capture) as a <picture>:
+// AVIF and WebP at several widths. One file for both appearances: each photo has its own room light.
+import { getImage } from "astro:assets";
+import type { ImageMetadata } from "astro";
+
+const files = import.meta.glob<{ default: ImageMetadata }>("../assets/photos/*.jpg", { eager: true });
+
+interface Props {
+  /** File name in src/assets/photos without .jpg. */
+  name: string;
+  alt: string;
+  sizes: string;
+}
+const { name, alt, sizes } = Astro.props;
+const src = files[`../assets/photos/${name}.jpg`]?.default;
+if (!src) throw new Error(`No photo src/assets/photos/${name}.jpg`);
+const widths = [800, 1200, 1600, 2400, 3000].filter((w) => w <= src.width);
+const set = async (format: "avif" | "webp") =>
+  (await getImage({ src, widths, format, quality: format === "avif" ? 60 : 80 })).srcSet.attribute;
+const fallback = await getImage({ src, width: 1600, format: "webp", quality: 80 });
+---
+<picture><source srcset={await set("avif")} sizes={sizes} type="image/avif" /><source srcset={await set("webp")} sizes={sizes} type="image/webp" /><img src={fallback.src} alt={alt} width={src.width} height={src.height} loading="lazy" decoding="async" /></picture>

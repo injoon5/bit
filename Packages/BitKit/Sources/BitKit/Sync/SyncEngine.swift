@@ -28,20 +28,23 @@ public actor SyncEngine {
     private var resendInFlight = true
     private var awaiting: [String: ContinuousClock.Instant] = [:]
     private var caughtUp = false
-    /// What the server accepts beyond the base protocol, asked before every connect; without
-    /// an answer the engine doesn't connect (it tries again later), so a
-    /// transient failure never strips fields from what it sends.
-    private var serverFeatures: Set<String> = []
     private var uploadingBlobs = false
     private var lastAckedToServer = 0
     private var onUnauthorized: (@Sendable () -> Void)?
+    /// Each change of whether the server is too old (`SyncProtocol`): its protocol, or nil once it's fine.
+    private var onServerTooOld: (@Sendable (Int?) -> Void)?
+    private var serverTooOld: Int?
+    /// The oldest server protocol this engine syncs with.
+    let minimumProtocol: Int
     /// How long local writes settle before they are sent.
     let sendDelay: Duration
 
     /// Seconds before the first retry (doubles up to 60× this).
     let initialBackoff: Double
 
-    public init(store: Store, transport: any SyncTransport, sendDelay: Duration = .milliseconds(800), initialBackoff: Double = 1) {
+    public init(store: Store, transport: any SyncTransport, sendDelay: Duration = .milliseconds(800), initialBackoff: Double = 1,
+                minimumProtocol: Int = SyncProtocol.minimum) {
+        self.minimumProtocol = minimumProtocol
         self.store = store
         self.transport = transport
         self.sendDelay = sendDelay
@@ -50,6 +53,18 @@ public actor SyncEngine {
 
     public func setOnUnauthorized(_ handler: @escaping @Sendable () -> Void) {
         onUnauthorized = handler
+    }
+
+    /// The server is older than this build needs (its protocol), or fine again (nil). Syncing
+    /// waits meanwhile: the engine asks again on its backoff, so an updated server resumes it.
+    public func setOnServerTooOld(_ handler: @escaping @Sendable (Int?) -> Void) {
+        onServerTooOld = handler
+    }
+
+    private func noteServer(tooOld: Int?) {
+        guard tooOld != serverTooOld else { return }
+        serverTooOld = tooOld
+        onServerTooOld?(tooOld)
     }
 
     /// Optional trace for testing (`-BitSyncLog YES`); never shown in the UI.
@@ -101,7 +116,7 @@ public actor SyncEngine {
     public func waitUntilIdle(timeout: Duration) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if connection != nil, caughtUp, awaiting.isEmpty, store.unheldOutboxCount == 0 { return true }
+            if connection != nil, caughtUp, awaiting.isEmpty, store.outboxCount == 0 { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return false
@@ -130,6 +145,14 @@ public actor SyncEngine {
         while current() {
             var conn: (any SyncConnection)?
             do {
+                // Before anything else, even the snapshot: a server too old for this build gets nothing.
+                let info = try await transport.serverInfo()
+                guard current() else { return }
+                if info.protocol < minimumProtocol {
+                    noteServer(tooOld: info.protocol)
+                    throw SyncError.server(426)
+                }
+                noteServer(tooOld: nil)
                 if store.lastSeq == 0 {
                     let snap = try await transport.snapshot()
                     guard current() else { return }
@@ -142,7 +165,6 @@ public actor SyncEngine {
                 caughtUp = false
                 awaiting = [:]
                 resendInFlight = true
-                serverFeatures = try await transport.features()
                 let c = try await transport.connect(since: state.lastSeq)
                 conn = c
                 guard current() else { await c.close(); return }
@@ -247,7 +269,7 @@ public actor SyncEngine {
     /// for good (too large, a hash mismatch) is marked and skipped, so it never holds back the
     /// ones after it; any other failure (offline, a 5xx) stops the pass until the next send.
     func uploadBlobs() async {
-        guard serverFeatures.contains("blobs"), !uploadingBlobs else { return }
+        guard !uploadingBlobs else { return }
         uploadingBlobs = true
         defer { uploadingBlobs = false }
         for info in store.pendingBlobUploads() {
@@ -279,44 +301,20 @@ public actor SyncEngine {
     private func send() async {
         defer { Task { await uploadBlobs() } }
         guard let connection, caughtUp else { return }
-        // Pages and values the server would reject wait in the outbox until it lists their feature.
-        let heldPages = store.pageIds(ofKinds: SyncFeatures.heldKinds(supported: serverFeatures))
-        var held = Set<String>()
-        defer { store.setHeldCount(held.count) }
         while true {
-            let rows = store.pendingOps(includeInFlight: resendInFlight, limit: 200 + held.count)
-                .filter { awaiting[$0.opId] == nil && !held.contains($0.opId) }
+            let rows = store.pendingOps(includeInFlight: resendInFlight, limit: 200)
+                .filter { awaiting[$0.opId] == nil }
             resendInFlight = false
             guard !rows.isEmpty else { return }
             var chunk: [SyncOp] = []
             var bytes = 0
-            var unsupported: [String] = []
-            var heldNow = 0
-            for var row in rows {
-                if row.sentAt == nil {
-                    let keys = SyncFeatures.heldFields(row.op, heldPages: heldPages, supported: serverFeatures)
-                    if keys.count == row.fields.count {
-                        held.insert(row.opId)
-                        heldNow += 1
-                        continue
-                    }
-                    // Some fields wait (a page-link value next to a body edit): they move to a row of their own.
-                    if !keys.isEmpty {
-                        guard let rest = try? await store.holdBack(row.opId, keys: keys) else { held.insert(row.opId); heldNow += 1; continue }
-                        row = rest
-                    }
-                }
-                // Fields and entities the server doesn't know yet stay home (SyncFeatures).
-                guard let op = SyncFeatures.filter(row.op, supported: serverFeatures) else { unsupported.append(row.opId); continue }
+            for row in rows {
+                let op = row.op
                 let size = (try? JSONEncoder().encode(op).count) ?? 0
                 if !chunk.isEmpty && bytes + size > 700_000 { break }
                 chunk.append(op)
                 bytes += size
             }
-            if !unsupported.isEmpty {
-                try? await store.acknowledge(unsupported.map { SyncAck(opId: $0, seq: nil, error: "unsupported by the server") })
-            }
-            if chunk.isEmpty { if !unsupported.isEmpty || heldNow > 0 { continue } else { return } }
             do {
                 try await store.markSent(chunk.map(\.opId))
                 let now = ContinuousClock.now
@@ -327,7 +325,7 @@ public actor SyncEngine {
                 // The socket is going away; these rows stay in flight and go again on reconnect.
                 return
             }
-            if chunk.count + unsupported.count + heldNow == rows.count { return }
+            if chunk.count == rows.count { return }
         }
     }
 }

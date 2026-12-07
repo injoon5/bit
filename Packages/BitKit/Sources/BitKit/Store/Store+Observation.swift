@@ -164,13 +164,11 @@ extension Store {
         }, onChange: onChange)
     }
 
-    /// Rows waiting in the outbox (the Mac holds off App Nap while any are
-    /// unsent), not counting those held for a server feature.
+    /// Rows waiting in the outbox (the Mac holds off App Nap while any are unsent).
     @MainActor
     public func observeOutboxCount(_ onChange: @escaping @MainActor (Int) -> Void) -> StoreObservation {
-        observe(reading: [.meta, .outbox], { db in
-            let held = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [Self.heldKey]).flatMap(Int.init) ?? 0
-            return max(0, (try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0) - held)
+        observe(reading: [.outbox], { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") ?? 0
         }, onChange: onChange)
     }
 

@@ -17,43 +17,83 @@ import UIKit
 /// The Mac shows one pane at a time in its Settings window
 /// (`SettingsPaneView`); the iPhone shows every section in one form (`SettingsView`).
 /// Agents: tokens for the agent API, only when signed in to a server
-/// that lists the feature (a Mac pane; on the iPhone a row that opens the list).
+/// (a Mac pane; on the iPhone a row that opens the list).
 @MainActor @Observable
 final class SettingsModel {
     var signedIn = SyncController.shared.isSignedIn
+    /// Local only, paired with another device.
+    var paired = SyncController.shared.localVault != nil
+    /// The server's protocol while it is too old for this build.
+    var serverTooOld = SyncController.shared.serverTooOld
+    /// Signed in: how the server signs devices in (a setup-code server has a recovery code).
+    var serverAuth: ServerInfo.Auth?
+    /// Signed out: how the server at the typed address signs devices in, once it answered.
+    var addressAuth: ServerInfo.Auth?
+    /// The vault database's bytes.
+    var vaultSize: Int?
+    /// A recovery code to show once (after a setup or recovery code).
+    var recovery: String?
+    /// Nearby devices connected now (Local only).
+    var nearby: [String] = []
     var devices: [HTTPSyncTransport.Device] = []
     var current: String?
     var busy = false
     var error: String?
-    /// Signed in, and the server has the agent API (`agents`).
-    var agentsAvailable = false
     var agents: [HTTPSyncTransport.AgentToken] = []
     var agentsError: String?
 
-    @ObservationIgnored private var accountObserver: NSObjectProtocol?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     init() {
-        accountObserver = NotificationCenter.default.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: SyncController.accountChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.signedIn = SyncController.shared.isSignedIn
+                self.paired = SyncController.shared.localVault != nil
                 Task { await self.load() }
             }
-        }
+        })
+        observers.append(center.addObserver(forName: SyncController.statusChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.serverTooOld = SyncController.shared.serverTooOld }
+        })
+        observers.append(center.addObserver(forName: PeerController.peersChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.loadNearby() }
+        })
+        loadNearby()
     }
 
     isolated deinit {
-        if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
+        for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 
-    var server: String { SyncController.serverURL.host() ?? SyncController.serverURL.absoluteString }
+    var server: String {
+        guard let url = SyncController.serverURL else { return "" }
+        return (url.host() ?? url.absoluteString) + (url.port.map { ":\($0)" } ?? "")
+    }
+
+    /// The address field's starting text: a test server from `-BitServer`, else the server this
+    /// device last signed in to, else empty.
+    var suggestedAddress: String {
+        (LaunchOptions.current.server ?? App.store.meta(SyncController.serverKey).flatMap(URL.init(string:)))?.absoluteString ?? ""
+    }
+
+    private func loadNearby() {
+        nearby = PeerController.shared.peers.map { PeerController.shared.name(of: $0) }
+    }
 
     func load() async {
+        serverTooOld = SyncController.shared.serverTooOld
         guard let transport = SyncController.shared.transport() else {
             devices = []
             agents = []
-            agentsAvailable = false
+            serverAuth = nil
+            vaultSize = nil
             return
+        }
+        if let info = try? await transport.serverInfo() {
+            serverAuth = info.auth
+            vaultSize = try? await transport.vaultSize()
         }
         do {
             let list = try await transport.devices()
@@ -68,8 +108,6 @@ final class SettingsModel {
 
     func loadAgents() async {
         guard let transport = SyncController.shared.transport() else { return }
-        if let features = try? await transport.features() { agentsAvailable = features.contains(HTTPSyncTransport.agentsFeature) }
-        guard agentsAvailable else { return }
         do {
             agents = try await transport.agentTokens()
             agentsError = nil
@@ -103,19 +141,117 @@ final class SettingsModel {
     }
 
     /// The remote MCP endpoint for this server.
-    var mcpURL: String { SyncController.serverURL.appendingPathComponent("mcp").absoluteString }
+    var mcpURL: String { SyncController.serverURL?.appendingPathComponent("mcp").absoluteString ?? "" }
 
-    func signIn() async {
+    /// Self-hosted: the address and a setup or recovery code (or nothing, behind Access).
+    func connect(address: String, code: String) async {
+        guard let server = SyncController.serverAddress(address) else {
+            error = SetupError.notAnAddress.errorDescription
+            return
+        }
         busy = true
         defer { busy = false }
         do {
-            try await SyncController.shared.signIn()
+            recovery = try await SyncController.shared.connect(server: server, code: code)
             error = nil
         } catch ASWebAuthenticationSessionError.canceledLogin {
             // Closed the sign-in sheet.
         } catch {
-            self.error = "Couldn't sign in."
+            show(error, server: server)
         }
+    }
+
+    /// The typed address's sign-in (Access: a Sign In button, no code), once it answers.
+    func probe(_ address: String) async {
+        addressAuth = nil
+        guard let server = SyncController.serverAddress(address) else { return }
+        addressAuth = try? await HTTPSyncTransport.serverInfo(base: server).auth
+    }
+
+    /// A pairing link from another device (scanned or pasted). Returns whether it worked.
+    func join(_ link: PairingLink) async -> Bool {
+        busy = true
+        defer { busy = false }
+        do {
+            recovery = try await SyncController.shared.join(link)
+            error = nil
+            return true
+        } catch {
+            if case .server(let server, _) = link { show(error, server: server) } else { show(error, server: nil) }
+        }
+        return false
+    }
+
+    /// An error in words that say what went wrong; a recovery code a failed join got is still shown.
+    private func show(_ error: any Error, server: URL?) {
+        switch error {
+        case let e as VaultMove.JoinFailed:
+            recovery = e.recovery
+            self.error = e.errorDescription
+        case let e as SetupError:
+            self.error = e.errorDescription
+        case let e as SetupServerError:
+            self.error = e.errorDescription
+        case let e as HTTPSyncTransport.RedeemError:
+            self.error = e.message
+        case SyncError.server(let status):
+            self.error = "The server answered \(status). Try again later."
+        default:
+            self.error = "Couldn’t reach \(server?.host() ?? "the server"). Check the address and your connection."
+        }
+    }
+
+    /// Add Device: a pairing link for the QR code (a server's pairing code, or the local vault's secret).
+    func pairingLink() async throws -> (link: PairingLink, expires: Date?) {
+        if signedIn {
+            guard let transport = SyncController.shared.transport() else { throw SyncError.unauthorized }
+            let pair = try await transport.pairCode()
+            return (.server(transport.base, code: pair.code), Date(timeIntervalSince1970: pair.expiresAt / 1000))
+        }
+        return (SyncController.shared.localPairingLink(), nil)
+    }
+
+    /// Add Device closed.
+    func endPairing() {
+        SyncController.shared.endLocalOffer()
+    }
+
+    /// A new recovery code (setup-code servers); the old one stops working.
+    func newRecoveryCode() async {
+        guard let transport = SyncController.shared.transport() else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            recovery = try await transport.newRecoveryCode()
+            error = nil
+        } catch {
+            show(error, server: SyncController.serverURL)
+        }
+    }
+
+    /// The same server at another address. Returns whether it worked.
+    func changeAddress(_ address: String) async -> Bool {
+        guard let server = SyncController.serverAddress(address) else {
+            error = SetupError.notAnAddress.errorDescription
+            return false
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            try await SyncController.shared.changeAddress(to: server)
+            error = nil
+            return true
+        } catch {
+            show(error, server: server)
+            return false
+        }
+    }
+
+    /// Signing out of the last device on a setup-code server: only the recovery code gets back in.
+    var signOutIsLast: Bool { serverAuth == .setup && devices.count <= 1 }
+
+    func leaveLocal() {
+        SyncController.shared.leaveLocalVault()
     }
 
     func signOut() async {
@@ -172,7 +308,7 @@ struct SettingsView: View {
             PageDefaultsSection()
             JournalSettingsSection(onEditTemplate: onEditTemplate)
             SyncSettingsSections(model: model)
-            if model.signedIn && model.agentsAvailable {
+            if model.signedIn {
                 Section {
                     NavigationLink("Agents") {
                         Form { AgentsSettingsSection(model: model) }
@@ -286,24 +422,46 @@ struct CommandLineSection: View {
 }
 #endif
 
-/// Sync: sign in or out, then this account's devices.
+/// Sync: Local only or Self-hosted, then this vault's devices.
+///
+/// - **Local only**: Add Device shows a QR code whose secret pairs the two
+///   devices over Nearby; Scan Pairing Code (iPhone) or Paste Pairing Link
+///   (Mac) joins one.
+/// - **Self-hosted**: the server's address and its setup or recovery code (a
+///   server behind Cloudflare Access: no code, its web sign-in). Signed in:
+///   the server, its vault size, Add Device, Sign Out, then Devices.
 struct SyncSettingsSections: View {
     let model: SettingsModel
     @State private var confirmRevoke: HTTPSyncTransport.Device?
+    /// The mode the picker shows; it becomes real once connected or signed out.
+    @State private var picked: SyncMode?
+    @State private var address = ""
+    @State private var code = ""
+    @State private var addingDevice = false
+    @State private var joining = false
+    @State private var confirmLeave = false
+    @State private var confirmSignOut = false
+    @State private var confirmRecovery = false
+    @State private var changingAddress = false
+
+    private var mode: SyncMode { picked ?? (model.signedIn ? .selfHosted : .localOnly) }
+
+    /// The vault database's size; near the free plan's 1 GB per Durable Object, a note.
+    private static let freePlanLimit = 1_000_000_000
 
     var body: some View {
         Section {
-            if model.signedIn {
-                LabeledContent("Server", value: model.server)
-                LabeledContent("Account") {
-                    Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
-                        .disabled(model.busy)
-                }
-            } else {
-                LabeledContent("Not signed in") {
-                    Button("Sign In…") { Task { await model.signIn() } }
-                        .disabled(model.busy)
-                }
+            Picker("Mode", selection: Binding(get: { mode }, set: { picked = $0; model.error = nil })) {
+                Text("Local only").tag(SyncMode.localOnly)
+                Text("Self-hosted").tag(SyncMode.selfHosted)
+            }
+            // On this one row: on the Section, a Form copies the sheet onto every row (iOS then dismissed Settings).
+            .sheet(isPresented: Binding(get: { model.recovery != nil }, set: { if !$0 { model.recovery = nil } })) {
+                RecoveryCodeSheet(code: model.recovery ?? "", server: model.server)
+            }
+            switch mode {
+            case .localOnly: localRows
+            case .selfHosted: serverRows
             }
             if let error = model.error {
                 Text(error).foregroundStyle(.red)
@@ -311,36 +469,191 @@ struct SyncSettingsSections: View {
         } header: {
             Text("Sync")
         } footer: {
-            if !model.signedIn { Text("Sign in to keep your notes the same on all your devices.") }
+            footer
         }
+        .onChange(of: model.signedIn) { picked = nil }
+        .onChange(of: model.paired) { if model.paired { picked = nil } }
+        .onAppear { if address.isEmpty { address = model.suggestedAddress } }
+        if mode == .selfHosted && model.signedIn {
+            devicesSection
+        }
+    }
+
+    // MARK: Local only
+
+    @ViewBuilder private var localRows: some View {
         if model.signedIn {
-            Section {
-                ForEach(model.devices) { device in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.name)
-                            Text(device.id == model.current ? "This device"
-                                 : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+            LabeledContent("Server", value: model.server)
+            LabeledContent("Switch to Local only") { signOutButton }
+        } else {
+            if model.paired {
+                LabeledContent("Nearby", value: model.nearby.isEmpty ? "No device nearby" : model.nearby.formatted(.list(type: .and)))
+            }
+            addDeviceRow
+            joinRow
+            if model.paired {
+                LabeledContent("") {
+                    Button("Stop Syncing Nearby…", role: .destructive) { confirmLeave = true }
+                        .confirmationDialog("Stop syncing nearby on this device?", isPresented: $confirmLeave, titleVisibility: .visible) {
+                            Button("Stop Syncing", role: .destructive) { model.leaveLocal() }
+                        } message: {
+                            Text("Your notes stay on this device. To sync again, pair it with Add Device.")
                         }
-                        Spacer()
-                        if device.id != model.current {
-                            Button("Remove", role: .destructive) { confirmRevoke = device }
-                                .buttonStyle(.borderless)
-                                // On its own button: on the Section, a Form copied the dialog onto every row.
-                                .confirmationDialog("Remove “\(device.name)”?", isPresented: Binding(
-                                    get: { confirmRevoke?.id == device.id }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
-                                    Button("Remove", role: .destructive) { Task { await model.revoke(device) } }
-                                }
-                        }
+                }
+            }
+        }
+    }
+
+    // MARK: Self-hosted
+
+    @ViewBuilder private var serverRows: some View {
+        if model.signedIn {
+            LabeledContent("Server", value: model.server)
+            if let old = model.serverTooOld {
+                Text("This server is too old for this version of bit (protocol \(old)). Syncing is paused, and your edits wait on this device until you update the server.")
+                    .foregroundStyle(.red)
+            }
+            if let size = model.vaultSize {
+                LabeledContent("Vault size", value: size.formatted(.byteCount(style: .file)))
+            }
+            addDeviceRow
+            changeAddressRow
+            if model.serverAuth == .setup { recoveryRow }
+            LabeledContent("") { signOutButton }
+        } else {
+            TextField("Address", text: $address, prompt: Text("bit-server.you.workers.dev"))
+                .textContentType(.URL)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
+                .task(id: address) {
+                    // Once typing pauses: a server behind Access signs in with its page, no code.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard !Task.isCancelled else { return }
+                    await model.probe(address)
+                }
+            if model.addressAuth != .access {
+                TextField("Code", text: $code, prompt: Text("Setup or recovery code"))
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.characters)
+                    #endif
+            }
+            LabeledContent("") {
+                Button(model.addressAuth == .access ? "Sign In…" : "Connect") {
+                    Task {
+                        await model.connect(address: address, code: model.addressAuth == .access ? "" : code)
+                        if model.signedIn { code = "" }
                     }
                 }
-            } header: {
-                Text("Devices")
-            } footer: {
-                Text("A removed device stops syncing right away. Its notes stay on it.")
+                .disabled(model.busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            joinRow
+        }
+    }
+
+    /// Sign Out, after a confirmation (on its own button: on the Section, a Form copies the dialog onto every row).
+    private var signOutButton: some View {
+        Button("Sign Out…", role: .destructive) { confirmSignOut = true }
+            .disabled(model.busy)
+            .confirmationDialog("Sign out of \(model.server)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
+            } message: {
+                Text(model.signOutIsLast
+                     ? "Your notes stay on this device. This is the only device signed in to this server: to sign in again, you’ll need your recovery code."
+                     : "Your notes stay on this device. To sync again, sign in again or add it from another device.")
+            }
+    }
+
+    private var changeAddressRow: some View {
+        LabeledContent("") {
+            Button("Change Address…") { changingAddress = true }
+                .disabled(model.busy)
+        }
+        .sheet(isPresented: $changingAddress) { ChangeAddressSheet(model: model) }
+    }
+
+    private var recoveryRow: some View {
+        LabeledContent("") {
+            Button("New Recovery Code…") { confirmRecovery = true }
+                .disabled(model.busy)
+                .confirmationDialog("Make a new recovery code?", isPresented: $confirmRecovery, titleVisibility: .visible) {
+                    Button("New Recovery Code") { Task { await model.newRecoveryCode() } }
+                } message: {
+                    Text("The recovery code you have now stops working.")
+                }
+        }
+    }
+
+    // MARK: Rows with sheets (each on its own row: on a Section, a Form copies it onto every row)
+
+    private var addDeviceRow: some View {
+        LabeledContent(model.signedIn || model.paired ? "" : "Pair") {
+            Button("Add Device…") { addingDevice = true }
+        }
+        .sheet(isPresented: $addingDevice, onDismiss: { model.endPairing() }) { AddDeviceSheet(model: model) }
+    }
+
+    private var joinRow: some View {
+        LabeledContent("") {
+            #if os(iOS)
+            Button("Scan Pairing Code…") { joining = true }
+            #else
+            Button("Paste Pairing Link…") { joining = true }
+            #endif
+        }
+        .sheet(isPresented: $joining) { JoinSheet(model: model) }
+    }
+
+    @ViewBuilder private var footer: some View {
+        switch mode {
+        case .localOnly:
+            if model.signedIn {
+                Text("Signing out keeps your notes on this device. Pair other devices again to sync them nearby.")
+            } else if model.paired {
+                Text("Paired devices sync directly when they’re near each other, with no server. Anyone with the pairing code can sync with your notes.")
+            } else {
+                Text("Your notes stay on this device. Pair another device with a QR code to sync with it nearby, with no server.")
+            }
+        case .selfHosted:
+            if !model.signedIn {
+                Text("Open your server’s address in a browser to see its setup code. Lost every device? Use your recovery code. A server behind Cloudflare Access signs in with its own page: leave the code empty."
+                     + (model.paired ? " Connecting uploads every note on this device and ends Local only pairing." : ""))
+            } else if let size = model.vaultSize, size > Self.freePlanLimit * 8 / 10 {
+                Text("The vault is close to the 1 GB a vault database can hold on Cloudflare’s free plan. Writes fail past it.")
+            }
+        }
+    }
+
+    private var devicesSection: some View {
+        Section {
+            ForEach(model.devices) { device in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.name)
+                        Text(device.id == model.current ? "This device"
+                             : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if device.id != model.current {
+                        Button("Remove", role: .destructive) { confirmRevoke = device }
+                            .buttonStyle(.borderless)
+                            // On its own button: on the Section, a Form copied the dialog onto every row.
+                            .confirmationDialog("Remove “\(device.name)”?", isPresented: Binding(
+                                get: { confirmRevoke?.id == device.id }, set: { if !$0 { confirmRevoke = nil } }), titleVisibility: .visible) {
+                                Button("Remove", role: .destructive) { Task { await model.revoke(device) } }
+                            }
+                    }
+                }
+            }
+        } header: {
+            Text("Devices")
+        } footer: {
+            Text("A removed device stops syncing right away. Its notes stay on it.")
         }
     }
 }
@@ -419,7 +732,7 @@ struct NewAgentTokenSheet: View {
                             .font(.body.monospaced())
                             .textSelection(.enabled)
                         Button(copied ? "Copied" : "Copy Token") {
-                            copy(minted.token)
+                            Pasteboard.copy(minted.token, secret: true)
                             copied = true
                         }
                     } header: {
@@ -476,15 +789,6 @@ struct NewAgentTokenSheet: View {
         #if os(macOS)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
-        #endif
-    }
-
-    private func copy(_ s: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
-        #else
-        UIPasteboard.general.string = s
         #endif
     }
 }

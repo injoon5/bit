@@ -16,6 +16,8 @@ nonisolated struct LaunchOptions: Sendable {
     var server: URL?
     /// `-BitDevSignIn YES`: sign in without a browser (wrangler dev only).
     var devSignIn: Bool
+    /// `-BitMinProtocol N`: act as a build that needs server protocol N (the too-old message).
+    var minProtocol: Int?
     /// `-BitSyncLog YES`: sync's log on stderr, and next to a scratch store (`.synclog`).
     var syncLog: Bool
     /// `-BitSharePage "<title>[:snapshot|live|off]"`: share a page on a scratch vault without clicks.
@@ -93,6 +95,7 @@ nonisolated struct LaunchOptions: Sendable {
         }
         server = d.string(forKey: "BitServer").flatMap(URL.init(string:))
         devSignIn = d.bool(forKey: "BitDevSignIn")
+        minProtocol = d.object(forKey: "BitMinProtocol") != nil ? d.integer(forKey: "BitMinProtocol") : nil
         syncLog = d.bool(forKey: "BitSyncLog")
         sharePage = d.string(forKey: "BitSharePage")
         let size = Fixture.Options(rows: d.integer(forKey: "BitFixtureRows"), days: d.integer(forKey: "BitFixtureDays"),

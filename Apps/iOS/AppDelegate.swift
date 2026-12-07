@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import BackgroundTasks
 import BitKit
 
@@ -117,6 +118,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         default: break
         }
         self.window = window
+        LaunchAnimation.play(over: window)
         guard App.isOpen else {
             // Nothing that reads notes is built until the store opens.
             let blank = UIViewController()
@@ -166,7 +168,60 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 if let today = try? await App.store.dailyPage(DailyNotes.today()) { library.open(today.id, animated: false) }
             }
             await LaunchHooks.afterLaunch(library: library, window: window)
+            // Launched by a pairing QR code scanned with the Camera app.
+            if let url = connectionOptions.urlContexts.first?.url { self.openPairing(url) }
         }
+    }
+
+    // MARK: - Pairing links (a QR code from Add Device, scanned with the Camera app)
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        guard App.isOpen, let url = contexts.first?.url else { return }
+        openPairing(url)
+    }
+
+    /// Asks before joining: a link can come from any web page or app, so the alert says it came
+    /// from a link, shows the server's full address, and never the name the link claims.
+    private func openPairing(_ url: URL) {
+        guard let link = PairingLink(url.absoluteString), var top = window?.rootViewController else { return }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        let sc = SyncController.shared
+        let title: String, message: String
+        switch link {
+        case .server(let server, _):
+            title = "Join a Server From a Link?"
+            message = "A pairing link asks this iPhone to sync with \(server.absoluteString). Join only if it came from your own device."
+                + (sc.isSignedIn ? " This iPhone signs out of its current server once it joins. Notes on it upload to the new one."
+                                 : " Notes on this iPhone upload to the server.")
+        case .local:
+            title = "Sync Nearby From a Link?"
+            message = "A pairing link asks this iPhone to sync directly with the device that showed it. Join only if it came from your own device."
+                + (sc.isSignedIn ? " This iPhone signs out of its server. Your notes stay."
+                   : sc.replacesLocalVault(link) ? " It stops syncing with the devices it’s paired with now. Your notes stay." : "")
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Join", style: .default) { _ in
+            Task { @MainActor in
+                do {
+                    // Redeemed before anything changes: a bad code leaves this iPhone signed in where it was.
+                    if let recovery = try await sc.join(link) { self.showRecovery(recovery) }
+                } catch {
+                    if let failed = error as? VaultMove.JoinFailed, let recovery = failed.recovery { self.showRecovery(recovery) }
+                    AppAlert.show("Couldn’t Join", (error as? LocalizedError)?.errorDescription ?? "Check your connection, then scan the code again.")
+                }
+            }
+        })
+        top.present(alert, animated: true)
+    }
+
+    /// The vault's new recovery code (a pasted setup or recovery code), shown once.
+    private func showRecovery(_ code: String) {
+        guard var top = window?.rootViewController else { return }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        let sheet = UIHostingController(rootView: RecoveryCodeSheet(code: code, server: SyncController.serverURL?.host() ?? ""))
+        sheet.isModalInPresentation = true
+        top.present(sheet, animated: true)
     }
 
     // MARK: - Home Screen quick actions (best-in-class p1337)

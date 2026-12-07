@@ -34,7 +34,7 @@ public actor PeerSession {
         self.store = store
         self.peer = peer
         self.send = send
-        peerLastSeq = peer.lastSeq ?? 0
+        peerLastSeq = peer.lastSeq
     }
 
     /// An `open` signal from the device: the page id and the caret's line.
@@ -95,10 +95,8 @@ public actor PeerSession {
             if !r.merged.isEmpty || !r.recovered.isEmpty || !r.rehomed.isEmpty { await push() }
         case .ack(let upTo, let seq):
             inFlight = false
-            if let seq {
-                peerLastSeq = max(peerLastSeq, seq)
-                if seq > store.lastSeq { onServerAhead?() }
-            }
+            peerLastSeq = max(peerLastSeq, seq)
+            if seq > store.lastSeq { onServerAhead?() }
             if upTo > store.peerWatermark(peer.device) { try await store.setPeerWatermark(peer.device, upTo) }
             await push()
         case .blobGet(let sha):

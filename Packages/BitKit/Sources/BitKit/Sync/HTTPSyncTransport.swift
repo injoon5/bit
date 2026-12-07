@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Worker at `base` (e.g. `https://bit.ij5.dev` or `http://127.0.0.1:8787`),
+/// The Worker at `base` (e.g. `https://bit-server.you.workers.dev` or `http://127.0.0.1:8787`),
 /// authenticated with a device token.
 public struct HTTPSyncTransport: SyncTransport {
     public let base: URL
@@ -53,12 +53,6 @@ public struct HTTPSyncTransport: SyncTransport {
 
     public func checkToken() async throws {
         _ = try await devices()
-    }
-
-    /// An answer without a feature list is an old server's: nothing beyond the base protocol.
-    public func features() async throws -> Set<String> {
-        struct Health: Decodable { var features: [String]? }
-        return Set(try await get("api/health", as: Health.self).features ?? [])
     }
 
     public func putBlob(_ sha: String, data: Data, mime: String) async throws {

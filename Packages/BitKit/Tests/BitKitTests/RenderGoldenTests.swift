@@ -98,14 +98,14 @@ struct RenderGoldenTests {
                 serif: serif,
                 properties: [("Status", .select("Draft")), ("Tags", .multi(["a & b", "c"])), ("Due", .date("2026-12-03")),
                              ("Budget", .number(1_800_000)), ("Packed", .checkbox(false)), ("Done", .checkbox(true)),
-                             ("Site", .url("https://bit.ij5.dev")), ("Note", .text("<plain> \"text\""))],
+                             ("Site", .url("https://bit.example.com")), ("Note", .text("<plain> \"text\""))],
                 math: { latex, display in "<svg data-latex=\"\(display ? "D" : "I")\">\(latex.count)</svg>" },
                 image: { $0.hasPrefix("blob:") ? "/s/slug/b/\($0.dropFirst(5).prefix(8))" : nil },
                 collection: { $0 == "c1" ? snap : nil },
                 footer: "Updated 2026-11-29")
-            options.pageURL = { $0 == "shared1" ? "https://bit.ij5.dev/s/other" : nil }
-            options.ogImage = "https://bit.ij5.dev/s/slug/b/og"
-            options.url = "https://bit.ij5.dev/s/slug"
+            options.pageURL = { $0 == "shared1" ? "https://bit.example.com/s/other" : nil }
+            options.ogImage = "https://bit.example.com/s/slug/b/og"
+            options.url = "https://bit.example.com/s/slug"
             options.pageId = "fig1"
             options.icons = true
         }
@@ -269,7 +269,7 @@ enum Fixtures {
         # Kitchen sink & <escapes> "quoted" 'single' #notatag
         Plain text with **bold**, *italic*, ***both***, `code with $ and *`, and _under_.
         Links: [[Some page|p:abc123]], [[Shared page|p:shared1]], an embed ![[Embedded|p:emb1]], and [[No target]].
-        External: [the site](https://example.com/a?b=c&d=e), [mail me](mailto:a@b.co), bare https://bit.ij5.dev/path, and (https://example.com/x).
+        External: [the site](https://example.com/a?b=c&d=e), [mail me](mailto:a@b.co), bare https://bit.example.com/path, and (https://example.com/x).
         Dates @2026-11-29 and tags #tag/sub #한글태그, ==highlighted== text, a note[^a] and again[^a], a second[^b], and a missing one[^zz].
         Math inline $x^2 + y_1$ and $\frac{1}{2}$, escaped \$5 and \*stars\*.
         Typst specials: # * _ ` $ < > @ [ ] = - + / ~ \ and HTML: < > & " '

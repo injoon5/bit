@@ -28,11 +28,12 @@ final class ShareService {
     nonisolated private static func path(_ slug: String) -> String { "s/\(slug)" }
     nonisolated private static func blobPath(_ slug: String, sha: String) -> String { "s/\(slug)/b/\(sha)" }
 
-    nonisolated static func url(_ slug: String) -> URL { SyncController.serverURL.appendingPathComponent(path(slug)) }
+    /// nil: no server.
+    nonisolated static func url(_ slug: String) -> URL? { SyncController.serverURL?.appendingPathComponent(path(slug)) }
 
     /// A slug's link as the share controls show it: host, port and path, no scheme.
     static func displayLink(_ slug: String) -> String {
-        let url = url(slug)
+        guard let url = url(slug) else { return "" }
         return (url.host() ?? "") + (url.port.map { ":\($0)" } ?? "") + url.path(percentEncoded: false)
     }
 
@@ -57,10 +58,10 @@ final class ShareService {
 
     /// The uploader for the signed-in server (BitKit's `ShareSync`).
     private var sync: ShareSync? {
-        guard let token = SyncController.shared.credentials?.token else { return nil }
+        guard let token = SyncController.shared.credentials?.token, let server = SyncController.serverURL else { return nil }
         if let cached, cached.token == token { return cached.sync }
-        let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: SyncController.serverURL, token: token),
-                          render: { page, slug, server in ShareService.render(page, slug: slug, server: server) },
+        let s = ShareSync(store: App.store, transport: HTTPSyncTransport(base: server, token: token),
+                          render: { page, slug in ShareService.render(page, slug: slug) },
                           file: { ShareMedia.file($0) })
         cached = (token, s)
         return s
@@ -117,7 +118,7 @@ final class ShareService {
 
     // MARK: - Rendering
 
-    nonisolated static func render(_ page: Page, slug: String, server: Set<String> = []) -> (html: String, blobs: [String]) {
+    nonisolated static func render(_ page: Page, slug: String) -> (html: String, blobs: [String]) {
         let schema = App.store.schema(forRow: page.id)
         let properties = page.propertyRows(schema: schema).compactMap { row -> (name: String, value: PropValue)? in
             guard let v = row.value, !v.isEmpty || v.type == .checkbox else { return nil }
@@ -154,18 +155,20 @@ final class ShareService {
         options.attachment = attachment
         // Links to pages that are shared too go to their share.
         options.pageURL = { id in
-            App.store.page(id).flatMap { ShareSetting($0.share) }.map { url($0.slug).absoluteString }
+            App.store.page(id).flatMap { ShareSetting($0.share) }.flatMap { url($0.slug)?.absoluteString }
         }
-        options.url = url(slug).absoluteString
+        options.url = url(slug)?.absoluteString
         options.pageId = page.id
-        // The brand icons, where the server serves them (an older server doesn't).
-        options.icons = server.contains("icons")
+        // The brand icons, and the "Shared with bit" badge; the footer then keeps only the date.
+        options.icons = true
+        options.badge = true
+        options.footer = DailyNotes.isoDate(page.updatedAt)
         // Link previews: the page's first image (it is copied into the share), else a card
         // with its title, made for shares only (`ShareMedia`) and copied the same way.
         let firstImage = PageText.attachments(page.body).lazy.compactMap { attachment($0.source) }.first { $0.isImage }?.sha
-        let card = firstImage == nil ? ShareMedia.card(title: PageText.title(fromBody: page.body)) : nil
+        let card = firstImage == nil ? ShareMedia.card(title: PageText.title(fromBody: page.body), host: SyncController.serverURL?.host() ?? "bit") : nil
         options.ogImage = (firstImage ?? card)
-            .map { SyncController.serverURL.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }
+            .flatMap { SyncController.serverURL?.appendingPathComponent(blobPath(slug, sha: $0)).absoluteString }
         var out = HTMLRenderer.render(body, options: options)
         if let card { out.blobs.append(card) }
         return out
@@ -199,7 +202,7 @@ final class ShareService {
         return setting
     }
 
-    /// A link you choose (`bit.ij5.dev/s/<slug>`): claimed on the server first.
+    /// A link you choose (`<server>/s/<slug>`): claimed on the server first.
     func setSlug(_ slug: String, for id: String) async throws {
         guard let sync else { throw SyncError.unauthorized }
         try await sync.claim(slug, for: id)

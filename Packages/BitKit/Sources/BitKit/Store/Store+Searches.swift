@@ -59,16 +59,6 @@ extension Store {
         observe(reading: [.page, .link, .pageSearch], { db in try Self.search(query, limit: limit, db: db) }, onChange: onChange)
     }
 
-    /// Ids of live pages of these kinds (sync holds a saved search's ops
-    /// until the server takes them).
-    nonisolated func pageIds(ofKinds kinds: [String]) -> Set<String> {
-        guard !kinds.isEmpty else { return [] }
-        return Set((try? pool.read { db in
-            try String.fetchAll(db, sql: "SELECT id FROM page WHERE kind IN (\(kinds.map { _ in "?" }.joined(separator: ", ")))",
-                                arguments: StatementArguments(kinds))
-        }) ?? [])
-    }
-
     // MARK: - Tags
 
     /// Every tag with how many pages have it (inline or in a Tags property),

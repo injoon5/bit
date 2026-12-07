@@ -311,7 +311,7 @@ final class CollectionViewController: UICollectionViewController {
         guard let snap, rows.isEmpty else { contentUnavailableConfiguration = nil; return }
         if snap.rows.isEmpty {
             var c = UIContentUnavailableConfiguration.empty()
-            c.image = UIImage(systemName: "square.grid.2x2")
+            c.image = UIImage(named: "bit.empty")
             c.text = "No Pages"
             c.secondaryText = "Each page you add here is a row, with its own properties."
             var b = UIButton.Configuration.borderedProminent()
@@ -321,6 +321,7 @@ final class CollectionViewController: UICollectionViewController {
             contentUnavailableConfiguration = c
         } else {
             var c = UIContentUnavailableConfiguration.search()
+            c.image = UIImage(named: "bit.search")
             c.text = "No Matches"
             c.secondaryText = "No pages pass \(current.filters.count == 1 ? "the filter" : "these filters")."
             var b = UIButton.Configuration.bordered()

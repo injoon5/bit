@@ -10,6 +10,8 @@ import BitKit
 /// - Peers run only by `PeerPolicy`: signed in, the server lists `peers`, the
 ///   vault key is here, and the vault has another device. So a one-device
 ///   vault never meets the local network permission prompt.
+/// - Local only (no server): paired by QR code, the key and vault id come
+///   from the shared secret (`LocalVault`), not `/api/peer-key`.
 /// - The key (`GET /api/peer-key`) and the device count (`GET /api/devices`)
 ///   are cached (the Keychain, or a scratch store's `meta`) and refreshed at
 ///   launch, on wake, when the network comes back and on sign-in; a revoked
@@ -39,7 +41,6 @@ final class PeerController {
     /// What a refresh learned, kept across launches.
     struct Cached: Codable, Equatable {
         var key: HTTPSyncTransport.PeerKey?
-        var serverHasPeers = false
         /// Other devices of the vault, by server device id → name (Settings ▸ Devices).
         var devices: [String: String] = [:]
     }
@@ -62,18 +63,15 @@ final class PeerController {
     /// Fetches the key and the device list again (cheap), then starts or stops peers.
     func refresh() {
         apply()
-        guard !refreshing, let transport = SyncController.shared.transport() else { return }
+        guard !refreshing, SyncController.shared.activeLocalVault == nil, let transport = SyncController.shared.transport() else { return }
         refreshing = true
         Task {
             defer { self.refreshing = false }
             var next = self.state
-            if let features = try? await transport.features() {
-                next.serverHasPeers = features.contains("peers")
-            }
             if let list = try? await transport.devices() {
                 next.devices = Dictionary(list.devices.filter { $0.id != list.current }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             }
-            if next.serverHasPeers, let key = try? await transport.peerKey(), key.keyData != nil { next.key = key }
+            if let key = try? await transport.peerKey(), key.keyData != nil { next.key = key }
             if next != self.state {
                 self.state = next
                 PeerStore.save(next)
@@ -93,6 +91,15 @@ final class PeerController {
     /// Starts, updates or stops `PeerSync` by the policy.
     private func apply() {
         let sc = SyncController.shared
+        if let local = sc.activeLocalVault {
+            lonelyTimer?.invalidate()
+            lonelyTimer = nil
+            guard PeerPolicy.shouldRunLocal(paired: true, active: active) else { stopPeers(); return }
+            run(PeerSync.Config(serviceType: PeerPolicy.serviceType(scratch: LaunchOptions.current.isScratch),
+                                vault: local.vault, key: local.key,
+                                hello: PeerHello(device: App.store.deviceId, serverDevice: nil, name: SyncController.deviceName)))
+            return
+        }
         let lonely = sc.isSignedIn && state.devices.isEmpty && active
         if lonely, lonelyTimer == nil {
             lonelyTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
@@ -102,18 +109,24 @@ final class PeerController {
             lonelyTimer?.invalidate()
             lonelyTimer = nil
         }
-        let run = PeerPolicy.shouldRun(signedIn: sc.isSignedIn, serverHasPeers: state.serverHasPeers,
-                                       hasKey: state.key?.keyData != nil, otherDevices: state.devices.count, active: active)
+        let run = PeerPolicy.shouldRun(signedIn: sc.isSignedIn, hasKey: state.key?.keyData != nil, otherDevices: state.devices.count, active: active)
         guard run, let key = state.key, let keyData = key.keyData, let credentials = sc.credentials else {
-            if let sync {
-                Task { await sync.stop() }
-                setPeers([])
-            }
+            stopPeers()
             return
         }
-        let config = PeerSync.Config(serviceType: PeerPolicy.serviceType(scratch: LaunchOptions.current.isScratch),
-                                     vault: key.vault, key: keyData,
-                                     hello: PeerHello(device: App.store.deviceId, serverDevice: credentials.device, name: SyncController.deviceName))
+        self.run(PeerSync.Config(serviceType: PeerPolicy.serviceType(scratch: LaunchOptions.current.isScratch),
+                                 vault: key.vault, key: keyData,
+                                 hello: PeerHello(device: App.store.deviceId, serverDevice: credentials.device, name: SyncController.deviceName)))
+    }
+
+    private func stopPeers() {
+        if let sync {
+            Task { await sync.stop() }
+            setPeers([])
+        }
+    }
+
+    private func run(_ config: PeerSync.Config) {
         if let sync {
             Task { await sync.update(config); await sync.start() }
             return
@@ -134,6 +147,8 @@ final class PeerController {
     private func setPeers(_ p: [PeerSync.Peer]) {
         guard p != peers else { return }
         peers = p
+        // Add Device's offered local-only vault becomes this device's once a device joins it.
+        if !p.isEmpty { SyncController.shared.localPeerConnected() }
         NotificationCenter.default.post(name: Self.peersChanged, object: nil)
     }
 
@@ -169,7 +184,7 @@ final class PeerController {
 @MainActor
 private enum PeerStore {
     private static let service = "dev.ij5.bit.peer"
-    private static var account: String { SyncController.serverURL.host() ?? "" }
+    private static var account: String { SyncController.serverURL?.host() ?? "" }
     private static var metaKey: String { "peerState:\(account)" }
 
     static func load() -> PeerController.Cached? {

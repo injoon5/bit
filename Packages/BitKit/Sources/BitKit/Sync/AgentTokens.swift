@@ -2,11 +2,8 @@ import Foundation
 
 /// Agent tokens (Settings ▸ Agents): bearer tokens for the Worker's
 /// agent API and remote MCP endpoint, minted by a signed-in device, shown
-/// once, stored hashed by the Vault, revocable. Only when the server lists
-/// the feature `agents`.
+/// once, stored hashed by the Vault, revocable.
 extension HTTPSyncTransport {
-
-    public static let agentsFeature = "agents"
 
     public struct AgentToken: Codable, Sendable, Hashable, Identifiable {
         public enum Scope: String, Codable, Sendable, CaseIterable {

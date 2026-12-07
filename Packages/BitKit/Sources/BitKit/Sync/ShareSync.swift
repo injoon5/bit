@@ -17,8 +17,7 @@ import Foundation
 /// What this device last uploaded is kept in `meta` (`share.uploaded.<id>` =
 /// `slug|updatedAt|mode`). Rendering is the app's (`HTMLRenderer` + math SVG).
 public actor ShareSync {
-    /// `server`: the server's features (`icons`: it serves the brand icons).
-    public typealias Renderer = @Sendable (_ page: Page, _ slug: String, _ server: Set<String>) -> (html: String, blobs: [String])
+    public typealias Renderer = @Sendable (_ page: Page, _ slug: String) -> (html: String, blobs: [String])
 
     /// A blob's bytes and type for upload: the store's attachments, and anything the app
     /// renders only for shares (a photo's JPEG copy, a link-preview card).
@@ -41,15 +40,6 @@ public actor ShareSync {
 
     /// Blobs the server refused for a share (too large): left out from then on.
     private var refused: Set<String> = []
-
-    /// The server's features, asked once (a failed ask is asked again next time).
-    private var features: Set<String>?
-    private func serverFeatures() async -> Set<String> {
-        if let features { return features }
-        guard let f = try? await transport.features() else { return [] }
-        features = f
-        return f
-    }
 
     static let metaPrefix = "share.uploaded."
     static func metaKey(_ id: String) -> String { metaPrefix + id }
@@ -109,7 +99,7 @@ public actor ShareSync {
     @discardableResult
     func publish(_ page: Page) async throws -> Bool {
         guard let setting = ShareSetting(page.share) else { return true }
-        let (html, all) = render(page, setting.slug, await serverFeatures())
+        let (html, all) = render(page, setting.slug)
         let skip = refused.union(store.refusedBlobs())
         let blobs = all.filter { !skip.contains($0) }
         var missing = try await transport.putShare(setting.slug, pageId: page.id, html: html, blobs: blobs, wait: true)
@@ -141,7 +131,7 @@ public actor ShareSync {
     /// if another page holds it), then written to the page.
     public func claim(_ slug: String, for id: String) async throws {
         guard ShareSetting.isValid(slug), let page = store.page(id), let current = ShareSetting(page.share) else { return }
-        let (html, blobs) = render(page, slug, await serverFeatures())
+        let (html, blobs) = render(page, slug)
         _ = try await transport.putShare(slug, pageId: id, html: html, blobs: blobs, wait: false)
         try await store.setShare(id, ShareSetting(mode: current.mode, slug: slug))
     }

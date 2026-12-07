@@ -95,6 +95,7 @@ final class SavedSearchViewController: UICollectionViewController {
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
         guard results.isEmpty, dataSource != nil else { contentUnavailableConfiguration = nil; return }
         var c = UIContentUnavailableConfiguration.search()
+        c.image = UIImage(named: "bit.search")
         c.text = query.isEmpty ? "No Query" : "No Results for “\(query)”"
         c.secondaryText = query.isEmpty ? "Edit the query to search your pages." : "Pages that match will show here."
         contentUnavailableConfiguration = c

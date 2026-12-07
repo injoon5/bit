@@ -24,6 +24,17 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.ij5.bit.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bit</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSAppTransportSecurity</key>
@@ -36,6 +47,8 @@
 		<string>_bit-peer._tcp</string>
 		<string>_bit-peer-test._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>bit scans the pairing code another device shows, to sync your notes with it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>bit syncs your notes directly with your Mac when they're near each other.</string>
 	<key>NSUserActivityTypes</key>
@@ -52,7 +65,10 @@
 		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIImageName</key>
+		<string>LaunchMark</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

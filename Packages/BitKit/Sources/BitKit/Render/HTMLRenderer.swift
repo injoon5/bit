@@ -50,8 +50,11 @@ public enum HTMLRenderer {
         public var attachment: (@Sendable (_ source: String) -> Attachment?)? = nil
 
         /// Link the server's brand icons (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`):
-        /// only when the server serves them (its `icons` feature).
+        /// share pages (the server serves them), not exports.
         public var icons = false
+        /// Show the server's "Shared with bit" badge (`/badge.svg`, `/badge-dark.svg`) in the
+        /// footer, linking to the server's home: share pages only.
+        public var badge = false
 
         public init(serif: Bool = false, properties: [(name: String, value: PropValue)] = [],
                     math: @escaping @Sendable (String, Bool) -> String? = { _, _ in nil },
@@ -94,7 +97,10 @@ public enum HTMLRenderer {
             }
             body += "</ol></section>\n"
         }
-        if let footer = o.footer { body += "<footer>\(esc(footer))</footer>\n" }
+        if o.badge || o.footer != nil {
+            let badge = o.badge ? badgeLink + (o.footer == nil ? "" : " ") : ""
+            body += "<footer>\(badge)\(o.footer.map(esc) ?? "")</footer>\n"
+        }
         let lang = korean ? "ko" : "en"
         // Link previews (Messages, KakaoTalk): the start of the text. The image and a
         // favicon come with bit's branding.
@@ -436,6 +442,10 @@ public enum HTMLRenderer {
         }
         return out
     }
+
+    /// The "Shared with bit" badge the Worker serves, light and dark (inline styles: the
+    /// stylesheet stays the print templates').
+    static let badgeLink = #"<a href="/" style="display:inline-block;vertical-align:middle;margin-right:.5em"><picture><source srcset="/badge-dark.svg" media="(prefers-color-scheme: dark)"><img src="/badge.svg" alt="Shared with bit" width="162" height="36" style="display:block"></picture></a>"#
 
     /// The brand icons the Worker serves.
     static let iconLinks = """

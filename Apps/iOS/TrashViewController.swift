@@ -28,7 +28,7 @@ final class TrashViewController: UITableViewController {
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
         guard items.isEmpty else { return contentUnavailableConfiguration = nil }
         var empty = UIContentUnavailableConfiguration.empty()
-        empty.image = UIImage(systemName: "trash")
+        empty.image = UIImage(named: "bit.trash")
         empty.text = "Trash Is Empty"
         empty.secondaryText = "Pages you move to the Trash stay here for \(Trash.retentionDays) days."
         contentUnavailableConfiguration = empty

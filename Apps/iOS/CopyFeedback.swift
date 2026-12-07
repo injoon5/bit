@@ -14,7 +14,7 @@ import Symbols
 /// the button, ahead of the tap recognizers around it, and a button sends
 /// `.primaryActionTriggered` for it; a bare control is sure of neither.
 final class LinkCapsule: UIButton {
-    /// What the capsule shows (`bit.ij5.dev/s/kyoto`).
+    /// What the capsule shows (`bit-server.you.workers.dev/s/kyoto`).
     var link = "" { didSet { label.text = link } }
     /// Puts the link on the pasteboard.
     var onCopy: (() -> Void)?

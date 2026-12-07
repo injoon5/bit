@@ -45,7 +45,7 @@ struct AgentRemoteTests {
 
     /// A device signed in to the local Worker, its clock `ahead` ms past the wall clock at the start.
     private func device(_ name: String, id: String, ahead: UInt64 = 0) async throws -> Device {
-        precondition(!base.absoluteString.contains("ij5.dev"), "only against wrangler dev")
+        precondition(["127.0.0.1", "localhost"].contains(base.host() ?? ""), "only against wrangler dev")
         var c = URLComponents(url: base.appendingPathComponent("api/auth/device"), resolvingAgainstBaseURL: false)!
         c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "format", value: "json")]
         let (data, _) = try await URLSession.shared.data(from: c.url!)

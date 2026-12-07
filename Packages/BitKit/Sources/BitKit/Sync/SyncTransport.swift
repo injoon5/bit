@@ -10,10 +10,9 @@ public protocol SyncTransport: Sendable {
     /// Throws `SyncError.unauthorized` if the device token is no longer valid
     /// (a WebSocket can't report the HTTP status, so the engine asks after a drop).
     func checkToken() async throws
-    /// What the server accepts beyond the base protocol (`GET /api/health`).
-    /// Throws when it can't tell (offline, an error page): that is no answer,
-    /// not an old server.
-    func features() async throws -> Set<String>
+    /// The server's protocol and how it signs devices in (`GET /api/health`).
+    /// Throws when it can't tell (offline, an error page).
+    func serverInfo() async throws -> ServerInfo
     /// Attachments: upload once by SHA-256; download on demand.
     func putBlob(_ sha: String, data: Data, mime: String) async throws
     func getBlob(_ sha: String) async throws -> (data: Data, mime: String)
@@ -58,59 +57,5 @@ public enum SyncError: Error, Sendable, Equatable, LocalizedError {
     public var isRefusal: Bool {
         guard case .server(let status) = self else { return false }
         return (400..<500).contains(status) && ![401, 408, 429].contains(status)
-    }
-}
-
-/// Fields and entities newer than the base protocol. The engine sends them
-/// only when the server lists the feature, so a client that's ahead of the
-/// deployed Worker never gets its ops rejected (the base server rejects a whole
-/// op for one unknown field).
-enum SyncFeatures {
-    static let gatedFields: [String: String] = Dictionary(uniqueKeysWithValues: Page.syncedFields.compactMap { f in f.feature.map { (f.name, $0) } })
-        .merging([Page.bodyBaseField: "bodyBase", BodyLineage.field: "bodyVV"]) { a, _ in a }
-    /// Field prefixes (`props.<key>`, one field per property).
-    static let gatedPrefixes: [String: String] = [Page.propsPrefix: Page.propsFeature]
-    static let gatedEntities: [String: String] = ["revision": "revisions"]
-    /// What an older server rejects outright: a page of a new kind, a
-    /// property of a new type. A rejected op is dropped, with whatever was
-    /// coalesced into it, so these are *held* in the outbox, not stripped,
-    /// until the server lists the feature (`heldFields`).
-    static let heldKinds: [String: String] = [PageKind.search.rawValue: "searches"]
-    static let heldPropTypes: [String: String] = [PropType.page.rawValue: "pageLinks"]
-    static let all: Set<String> = Set(gatedFields.values).union(gatedEntities.values).union(gatedPrefixes.values)
-        .union(heldKinds.values).union(heldPropTypes.values)
-
-    /// The kinds whose pages wait for the server (it lacks their feature).
-    static func heldKinds(supported: Set<String>) -> [String] {
-        heldKinds.filter { !supported.contains($0.value) }.map(\.key)
-    }
-
-    /// The fields of `op` that must wait: all of them for a page of a held
-    /// kind (`heldPages`, or the op creates one), else the properties whose
-    /// value has a held type. Empty: send it.
-    static func heldFields(_ op: SyncOp, heldPages: Set<String>, supported: Set<String>) -> Set<String> {
-        guard op.entity == "page" else { return [] }
-        let kinds = Set(heldKinds(supported: supported))
-        if heldPages.contains(op.id) || op.fields["kind"].map({ if case .string(let k) = $0 { kinds.contains(k) } else { false } }) == true {
-            // A tombstone for a page the server never had is harmless; anything else waits.
-            return op.fields["deleted"] == .bool(true) ? [] : Set(op.fields.keys)
-        }
-        let types = Set(heldPropTypes.filter { !supported.contains($0.value) }.map(\.key))
-        guard !types.isEmpty else { return [] }
-        return Set(op.fields.compactMap { key, value -> String? in
-            guard key.hasPrefix(Page.propsPrefix), case .object(let o) = value, case .string(let t)? = o["type"], types.contains(t) else { return nil }
-            return key
-        })
-    }
-
-    /// The op as the server may see it, or nil if nothing of it is supported yet.
-    static func filter(_ op: SyncOp, supported: Set<String>) -> SyncOp? {
-        if let f = gatedEntities[op.entity], !supported.contains(f) { return nil }
-        var op = op
-        for (field, feature) in gatedFields where !supported.contains(feature) { op.fields.removeValue(forKey: field) }
-        for (prefix, feature) in gatedPrefixes where !supported.contains(feature) {
-            for key in op.fields.keys where key.hasPrefix(prefix) { op.fields.removeValue(forKey: key) }
-        }
-        return op.fields.isEmpty ? nil : op
     }
 }

@@ -1,19 +1,17 @@
 import Foundation
 
-/// One synced page field: its name in ops, its op value, how a remote value
-/// lands, and the server feature it needs (nil = the base protocol).
+/// One synced page field: its name in ops, its op value, and how a remote value
+/// lands.
 /// A new field also needs a column (`Schema`) and the server's whitelist
 /// (Server/src/validate.ts).
 struct PageField: Sendable {
     let name: String
-    let feature: String?
     let value: @Sendable (Page) -> JSONValue
     let set: @Sendable (inout Page, JSONValue) -> Void
 
-    init(_ name: String, feature: String? = nil, _ value: @escaping @Sendable (Page) -> JSONValue,
+    init(_ name: String, _ value: @escaping @Sendable (Page) -> JSONValue,
          _ set: @escaping @Sendable (inout Page, JSONValue) -> Void) {
         self.name = name
-        self.feature = feature
         self.value = value
         self.set = set
     }
@@ -31,28 +29,27 @@ extension Page {
         PageField("iconColor", { .orNull($0.iconColor) }, { $0.iconColor = $1.stringValue }),
         PageField("font", { .orNull($0.font) }, { $0.font = $1.stringValue }),
         PageField("width", { .orNull($0.width) }, { $0.width = $1.stringValue }),
-        PageField("printTemplate", feature: "printTemplate", { .orNull($0.printTemplate) }, { $0.printTemplate = $1.stringValue }),
+        PageField("printTemplate", { .orNull($0.printTemplate) }, { $0.printTemplate = $1.stringValue }),
         PageField("pinned", { .bool($0.pinned) }, { if case .bool(let b) = $1 { $0.pinned = b } }),
         PageField("createdAt", { .time($0.createdAt) }, { $0.createdAt = $1.dateValue ?? $0.createdAt }),
         PageField("trashedAt", { .time($0.trashedAt) }, { $0.trashedAt = $1.dateValue }),
         PageField("dailyDate", { .orNull($0.dailyDate) }, { $0.dailyDate = $1.stringValue }),
-        PageField("schema", feature: "collections", { .encoding($0.schema) }, { $0.schema = $1.decodedOrNil() }),
-        PageField("views", feature: "collections", { .encoding($0.views) }, { $0.views = $1.decodedOrNil() }),
-        PageField("share", feature: "shares", { .orNull($0.share) }, { $0.share = $1.stringValue }),
-        PageField("propOrder", feature: "propOrder", { .encoding($0.propOrder) }, { $0.propOrder = $1.decodedOrNil() }),
-        PageField("query", feature: "searches", { .orNull($0.query) }, { $0.query = $1.stringValue }),
+        PageField("schema", { .encoding($0.schema) }, { $0.schema = $1.decodedOrNil() }),
+        PageField("views", { .encoding($0.views) }, { $0.views = $1.decodedOrNil() }),
+        PageField("share", { .orNull($0.share) }, { $0.share = $1.stringValue }),
+        PageField("propOrder", { .encoding($0.propOrder) }, { $0.propOrder = $1.decodedOrNil() }),
+        PageField("query", { .orNull($0.query) }, { $0.query = $1.stringValue }),
     ]
 
     private static let syncedFieldsByName = Dictionary(uniqueKeysWithValues: syncedFields.map { ($0.name, $0) })
 
     /// Not a page field: a body op's base, the clock of the body the edit
-    /// started from (feature `bodyBase`). The receiver merges from that
+    /// started from. The receiver merges from that
     /// body when it has it.
     static let bodyBaseField = "bodyBase"
 
     /// Properties travel one field per key, `props.<key>`, each with its own clock.
     static let propsPrefix = "props."
-    static let propsFeature = "props"
 
     /// The synced fields as op values.
     func syncFields() -> [String: JSONValue] {

@@ -57,8 +57,8 @@ enum HandoffShow {
         delegate.scene(scene, continue: incoming)
         try? await Task.sleep(for: .milliseconds(600))
         log("same page: line on top \(editor?.textView.currentLine ?? -1) depth \(nav.viewControllers.count)")
-        // Journal as the Mac sends it (`Place.id`), and as an old restoration activity has it.
-        for place in [":journal", "tasks"] {
+        // Journal and Tasks as the Mac sends them (`Place.id`).
+        for place in [":journal", ":tasks"] {
             incoming.userInfo = ["place": place]
             delegate.scene(scene, continue: incoming)
             try? await Task.sleep(for: .milliseconds(600))

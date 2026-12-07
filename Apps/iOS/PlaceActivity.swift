@@ -112,10 +112,9 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     /// names: a place that still exists here, and the line in it.
     static func target(_ activity: NSUserActivity?) -> (place: Place, line: Int?)? {
         guard let activity, activity.activityType == type, let info = activity.userInfo else { return nil }
-        // `place` is `Place.id` (`:journal`, `:tasks`), as the Mac writes it; a
-        // older restoration activity has it without the colon.
+        // `place` is `Place.id` (`:journal`, `:tasks`).
         if let p = info["place"] as? String {
-            return Place(id: p.hasPrefix(":") ? p : ":" + p).map { ($0, nil) }
+            return Place(id: p).map { ($0, nil) }
         }
         guard let id = info["page"] as? String, let place = target(page: id) else { return nil }
         return (place, (info["line"] as? NSNumber)?.intValue)

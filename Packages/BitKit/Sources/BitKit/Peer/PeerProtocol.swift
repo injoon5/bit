@@ -13,7 +13,7 @@ public enum PeerFrame: Sendable, Equatable {
     case hello(PeerHello)
     case ops([SyncOp], upTo: Int64)
     /// `seq`: the sender's server `lastSeq`, so values it already has from the server aren't offered to it.
-    case ack(upTo: Int64, seq: Int? = nil)
+    case ack(upTo: Int64, seq: Int)
     case blobGet(sha: String)
     case blob(sha: String, mime: String, data: Data?)
     case open(page: String, line: Int?)
@@ -32,8 +32,8 @@ public struct PeerHello: Codable, Sendable, Equatable {
     public var device: String
     public var serverDevice: String?
     public var name: String
-    /// How far the device has applied the server's log when it connected (nil from older builds).
-    public var lastSeq: Int?
+    /// How far the device has applied the server's log when it connected.
+    public var lastSeq = 0
 
     public init(device: String, serverDevice: String?, name: String) {
         self.v = 1
@@ -51,7 +51,7 @@ extension PeerFrame: Codable {
         switch try c.decode(String.self, forKey: .type) {
         case "hello": self = .hello(try c.decode(PeerHello.self, forKey: .hello))
         case "ops": self = .ops(SyncOp.reading(try c.decode([Readable<SyncOp>].self, forKey: .ops)), upTo: try c.decode(Int64.self, forKey: .upTo))
-        case "ack": self = .ack(upTo: try c.decode(Int64.self, forKey: .upTo), seq: try c.decodeIfPresent(Int.self, forKey: .seq))
+        case "ack": self = .ack(upTo: try c.decode(Int64.self, forKey: .upTo), seq: try c.decode(Int.self, forKey: .seq))
         case "blobGet": self = .blobGet(sha: try c.decode(String.self, forKey: .sha))
         case "blob": self = .blob(sha: try c.decode(String.self, forKey: .sha), mime: try c.decode(String.self, forKey: .mime),
                                   data: try c.decodeIfPresent(Data.self, forKey: .data))
@@ -65,7 +65,7 @@ extension PeerFrame: Codable {
         switch self {
         case .hello(let h): try c.encode("hello", forKey: .type); try c.encode(h, forKey: .hello)
         case .ops(let ops, let upTo): try c.encode("ops", forKey: .type); try c.encode(ops, forKey: .ops); try c.encode(upTo, forKey: .upTo)
-        case .ack(let upTo, let seq): try c.encode("ack", forKey: .type); try c.encode(upTo, forKey: .upTo); try c.encodeIfPresent(seq, forKey: .seq)
+        case .ack(let upTo, let seq): try c.encode("ack", forKey: .type); try c.encode(upTo, forKey: .upTo); try c.encode(seq, forKey: .seq)
         case .blobGet(let sha): try c.encode("blobGet", forKey: .type); try c.encode(sha, forKey: .sha)
         case .blob(let sha, let mime, let data):
             try c.encode("blob", forKey: .type); try c.encode(sha, forKey: .sha); try c.encode(mime, forKey: .mime)

@@ -23,7 +23,7 @@ import Foundation
 enum BodyLineage {
     typealias VV = [String: String]
 
-    /// The op field (feature `bodyVV`): the lineage of the op's body.
+    /// The op field: the lineage of the op's body.
     static let field = "bodyVV"
 
     /// At most this many nodes travel; the oldest go first (leaving one out is safe).

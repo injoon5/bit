@@ -73,7 +73,7 @@ extension Fixture {
         - [ ] Find a closing quote @2026-11-29
         - [ ] Read it out loud
         ---
-        More at https://bit.ij5.dev and in ==the plan==. #essay
+        More at https://bit.example.com and in ==the plan==. #essay
         [^1]: Craft is lovely. The whimsy is the cost.
         """#
 

@@ -41,6 +41,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let app = NSMenu(title: "bit")
         app.addItem(withTitle: "About bit", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+        app.addItem(Updates.menuItem())
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         app.addItem(.separator())

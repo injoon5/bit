@@ -169,8 +169,9 @@ final class SearchResultsViewController: UICollectionViewController, UISearchRes
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
         guard results.isEmpty, tags.isEmpty, !shownQuery.isEmpty, shownComplete else { contentUnavailableConfiguration = nil; return }
         var c = UIContentUnavailableConfiguration.search()
+        c.image = UIImage(named: "bit.search")
         c.text = shownQuery == "#" ? "No Tags" : "No Results for “\(shownQuery)”"
-        c.secondaryText = shownQuery == "#" ? "Tags you write with # in your pages show here." : "Check the spelling or try a new search."
+        c.secondaryText = shownQuery == "#" ? "Tags you write with # show here." : "Check the spelling or try a new search."
         contentUnavailableConfiguration = c
     }
 

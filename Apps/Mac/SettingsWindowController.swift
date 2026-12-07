@@ -20,7 +20,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     init(onEditTemplate: @escaping () -> Void) {
         self.onEditTemplate = onEditTemplate
         let last = UserDefaults.standard.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init(rawValue:)) ?? .general
-        // Agents waits for the server's answer (`refreshAgents`); Sync meanwhile.
+        // Agents only while signed in (`refreshAgents`); Sync meanwhile.
         pane = last == .agents ? .sync : last
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
@@ -49,24 +49,19 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 
-    /// Adds or removes the Agents pane: signed in, and the server lists `agents`.
+    /// Adds or removes the Agents pane: there while signed in.
     private func refreshAgents(reopen: Bool = false) {
-        Task { [weak self] in
-            var available = false
-            if let transport = SyncController.shared.transport(), let features = try? await transport.features() {
-                available = features.contains(HTTPSyncTransport.agentsFeature)
-            }
-            guard let self, let toolbar = self.window?.toolbar else { return }
-            let id = NSToolbarItem.Identifier(SettingsPane.agents.rawValue)
-            let index = toolbar.items.firstIndex { $0.itemIdentifier == id }
-            self.agentsAvailable = available
-            if available, index == nil {
-                toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
-                if reopen { self.show(.agents, animate: false) }
-            } else if !available, let index {
-                if self.pane == .agents { self.show(.sync) }
-                toolbar.removeItem(at: index)
-            }
+        guard let toolbar = window?.toolbar else { return }
+        let available = SyncController.shared.isSignedIn
+        let id = NSToolbarItem.Identifier(SettingsPane.agents.rawValue)
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == id }
+        agentsAvailable = available
+        if available, index == nil {
+            toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+            if reopen { show(.agents, animate: false) }
+        } else if !available, let index {
+            if pane == .agents { show(.sync) }
+            toolbar.removeItem(at: index)
         }
     }
 

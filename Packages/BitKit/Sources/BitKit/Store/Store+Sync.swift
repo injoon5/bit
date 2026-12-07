@@ -52,34 +52,6 @@ extension Store {
         (try? pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox") }) ?? 0
     }
 
-    /// Moves `keys` of an unsent row into a new unsent row of their own
-    /// (same entity and clock) and returns what is left to send: fields the
-    /// server would reject wait there, the rest goes now.
-    func holdBack(_ opId: String, keys: Set<String>) async throws -> OutboxRow? {
-        try await pool.write { db -> OutboxRow? in
-            guard var row = try OutboxRow.fetchOne(db, sql: "SELECT * FROM outbox WHERE opId = ?", arguments: [opId]), row.sentAt == nil else { return nil }
-            var held: [String: JSONValue] = [:]
-            for k in keys { held[k] = row.fields.removeValue(forKey: k) }
-            guard !held.isEmpty, !row.fields.isEmpty else { return nil }
-            try row.update(db)
-            try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: row.entity, entityId: row.entityId, fields: held,
-                          hlc: row.hlc, device: row.device, createdAt: row.createdAt, sentAt: nil).insert(db)
-            return row
-        }
-    }
-
-    /// How many outbox rows wait for a server feature (the Mac's App Nap
-    /// hold doesn't count them: they may wait until the Worker is deployed).
-    static let heldKey = "heldOps"
-
-    /// Outbox rows not held for a server feature: what "idle" waits for.
-    nonisolated var unheldOutboxCount: Int { max(0, outboxCount - (meta(Self.heldKey).flatMap(Int.init) ?? 0)) }
-
-    nonisolated func setHeldCount(_ n: Int) {
-        guard meta(Self.heldKey) != (n == 0 ? nil : String(n)) else { return }
-        setMeta(Self.heldKey, n == 0 ? nil : String(n))
-    }
-
     /// Marks rows as in flight; they are never coalesced into again.
     func markSent(_ opIds: [String]) async throws {
         guard !opIds.isEmpty else { return }

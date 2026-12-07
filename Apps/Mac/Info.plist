@@ -46,6 +46,14 @@
 	<array>
 		<string>dev.ij5.bit.page</string>
 	</array>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/injoon5/bit/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>SZgG/BB8zhZv4ucfKCzy5Mr5yQ2AFimXubrX0QDfoms=</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

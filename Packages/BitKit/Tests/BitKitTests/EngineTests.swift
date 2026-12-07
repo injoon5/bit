@@ -28,21 +28,14 @@ actor FakeVault: SyncTransport {
     nonisolated func snapshot() async throws -> SyncSnapshot { await makeSnapshot() }
     nonisolated func checkToken() async throws {}
     /// `GET /api/health` fails this many more times (offline, an error page).
-    private var featureFailures = 0
-    func setFeatureFailures(_ n: Int) { featureFailures = n }
-    /// What the server lists; nil = everything this build knows.
-    private var featureList: Set<String>?
-    func setFeatures(_ f: Set<String>?) { featureList = f }
-    func features() async throws -> Set<String> {
-        if featureFailures > 0 { featureFailures -= 1; throw URLError(.notConnectedToInternet) }
-        return featureList ?? SyncFeatures.all.union(["blobs"])
-    }
-    /// What an older Worker rejects: an op with an unknown kind or property type (the client drops it).
-    private func rejected(_ op: SyncOp) -> Bool {
-        guard let features = featureList else { return false }
-        if !features.contains("searches"), op.fields["kind"] == .string("search") { return true }
-        if !features.contains("pageLinks"), op.fields.contains(where: { $0.key.hasPrefix("props.") && PropValue(json: $0.value)?.type == .page }) { return true }
-        return false
+    private var healthFailures = 0
+    func setHealthFailures(_ n: Int) { healthFailures = n }
+    /// What `GET /api/health` reports as `protocol`.
+    private var protocolVersion = SyncProtocol.minimum
+    func setProtocol(_ v: Int) { protocolVersion = v }
+    func serverInfo() async throws -> ServerInfo {
+        if healthFailures > 0 { healthFailures -= 1; throw URLError(.notConnectedToInternet) }
+        return ServerInfo(protocol: protocolVersion)
     }
     private var blobs: [String: (Data, String)] = [:]
     /// Blobs this vault turns down for good (413, as the Worker does over `MAX_BLOB_BYTES`).
@@ -80,10 +73,6 @@ actor FakeVault: SyncTransport {
         var acks: [SyncAck] = []
         var fresh: [SyncOp] = []
         for var op in ops {
-            if rejected(op) {
-                acks.append(SyncAck(opId: op.opId, seq: nil, error: "bad value"))
-                continue
-            }
             if let seq = seqByOpId[op.opId] {
                 acks.append(SyncAck(opId: op.opId, seq: seq))
                 continue
@@ -459,55 +448,22 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
         #expect(a.store.pendingBlobUploads().isEmpty)
     }
 
-    /// No answer from `GET /api/health` (offline, an error page) is not an old server: the
-    /// engine tries again, and properties and the other gated fields go out once it knows,
-    /// instead of being stripped for good. A saved search and a page-link value never reach a
-    /// server without their features (an older Worker rejects them, and a rejected op is
-    /// dropped with the body edit coalesced into it): the body edit goes now, the rest waits in
-    /// the outbox and goes once the feature appears.
-    @Test func gatedFieldsWaitForTheServer() async throws {
-        do {
-            let vault = FakeVault()
-            let a = try device(vault), b = try device(vault)
-            let page = try await a.store.createPage(title: "Essay")
-            try await a.store.addProp(page.id, name: "Status", .select("Draft"))
-            try await a.store.setPrintTemplate(page.id, "simple:serif")
-            await vault.setFeatureFailures(1)
-            await settle([a])
-            await settle([a, b])
-            for d in [a, b] {
-                let p = try #require(d.store.page(page.id))
-                #expect(p.props == ["Status": .select("Draft")] && p.propOrder == ["Status"])
-                #expect(p.printTemplate == "simple:serif")
-                #expect(d.store.outboxCount == 0)
-            }
-        }
-        do {
-            let vault = FakeVault()
-            await vault.setFeatures(SyncFeatures.all.subtracting(["searches", "pageLinks"]).union(["blobs"]))
-            let a = try device(vault), b = try device(vault)
-            let target = try await a.store.createPage(title: "Target")
-            let page = try await a.store.createPage(title: "Notes")
-            await settle([a, b])
-
-            await offline([a])
-            let search = try await a.store.createSearch(name: "Travel", query: "#travel")
-            try await a.store.setProp(page.id, key: "Related", .pages([PageRef(id: target.id, title: "Target")]))
-            try await a.store.updateBody(page.id, body: "# Notes\nTyped while offline")       // coalesced with the property
-            await settle([a, b])
-            #expect(b.store.page(page.id)?.body == "# Notes\nTyped while offline")
-            #expect(b.store.page(page.id)?.props.isEmpty == true)
-            #expect(b.store.page(search.id) == nil)
-            #expect(a.store.outboxCount == 2)                                                  // held, not dropped
-
-            // The Worker is deployed: on the next connect they go up.
-            await vault.setFeatures(nil)
-            await offline([a])
-            await settle([a, b])
-            #expect(b.store.page(page.id)?.props["Related"]?.pageRefs.map(\.id) == [target.id])
-            #expect(b.store.page(search.id)?.kind == .search && b.store.page(search.id)?.query == "#travel")
-            #expect(a.store.outboxCount == 0)
-            #expect(b.store.backlinks(target.id).map(\.source.id) == [page.id])
+    /// No answer from `GET /api/health` (offline, an error page): the engine tries again,
+    /// and properties and the other fields go out once it gets one.
+    @Test func noHealthAnswerIsRetried() async throws {
+        let vault = FakeVault()
+        let a = try device(vault), b = try device(vault)
+        let page = try await a.store.createPage(title: "Essay")
+        try await a.store.addProp(page.id, name: "Status", .select("Draft"))
+        try await a.store.setPrintTemplate(page.id, "simple:serif")
+        await vault.setHealthFailures(1)
+        await settle([a])
+        await settle([a, b])
+        for d in [a, b] {
+            let p = try #require(d.store.page(page.id))
+            #expect(p.props == ["Status": .select("Draft")] && p.propOrder == ["Status"])
+            #expect(p.printTemplate == "simple:serif")
+            #expect(d.store.outboxCount == 0)
         }
     }
 
@@ -556,7 +512,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     @Test func shareLifecycle() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
-        let render: ShareSync.Renderer = { page, slug, _ in
+        let render: ShareSync.Renderer = { page, slug in
             HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
         }
         let shareA = ShareSync(store: a.store, transport: vault, render: render)
@@ -619,7 +575,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     @Test func shareUploadsPastARefusedBlob() async throws {
         let vault = FakeVault()
         let a = try device(vault)
-        let render: ShareSync.Renderer = { page, slug, _ in
+        let render: ShareSync.Renderer = { page, slug in
             HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
         }
         let share = ShareSync(store: a.store, transport: vault, render: render)
@@ -644,7 +600,7 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     @Test func shareStaysPendingUntilTheBlobArrives() async throws {
         let vault = FakeVault()
         let a = try device(vault), b = try device(vault)
-        let render: ShareSync.Renderer = { page, slug, _ in
+        let render: ShareSync.Renderer = { page, slug in
             HTMLRenderer.render(page.body, options: .init(image: { src in src.hasPrefix("blob:") ? "/s/\(slug)/b/\(src.dropFirst(5))" : nil }))
         }
         let shareB = ShareSync(store: b.store, transport: vault, render: render)
@@ -669,10 +625,10 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
     @Test func nudgeStartsTheBackoffOver() async throws {
         let vault = FakeVault()
         let a = try device(vault)
-        await vault.setFeatureFailures(1_000)
+        await vault.setHealthFailures(1_000)
         await a.engine.start()
         try await Task.sleep(for: .milliseconds(1_700))     // 0.05 + 0.1 + 0.2 + 0.4 + 0.8 s of retries, then 1.6 s
-        await vault.setFeatureFailures(1)
+        await vault.setHealthFailures(1)
         let page = try await a.store.createPage(body: "# Back\n")
         await a.engine.reconnectNow()                         // fails once more, then the server is back
         let start = ContinuousClock.now

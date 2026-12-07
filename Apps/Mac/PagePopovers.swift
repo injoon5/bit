@@ -249,9 +249,9 @@ final class PageSettingsViewController: FittingPopoverViewController {
     }
 
     private func copyLink() {
-        guard let slug = ShareSetting(page?.share)?.slug else { return }
+        guard let slug = ShareSetting(page?.share)?.slug, let url = ShareService.url(slug) else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ShareService.url(slug).absoluteString, forType: .string)
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
     @objc private func updateSnapshot() {

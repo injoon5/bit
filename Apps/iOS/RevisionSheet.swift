@@ -61,7 +61,7 @@ final class RevisionSheet: UITableViewController {
 
         guard diff.hasChanges else {
             var empty = UIContentUnavailableConfiguration.empty()
-            empty.image = UIImage(systemName: "equal.circle")
+            empty.image = UIImage(named: "bit.same")
             empty.text = "No Changes"
             empty.secondaryText = "This version is the same as the current text."
             contentUnavailableConfiguration = empty

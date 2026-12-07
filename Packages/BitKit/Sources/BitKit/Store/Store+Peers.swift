@@ -62,7 +62,7 @@ extension Store {
 
     /// One entity's state as ops: a page's fields grouped by clock (oldest
     /// first, so its create comes first), its tombstone, or a synced revision.
-    private static func peerOps(entity: String, id: String, known: [String: String], device: String, peer: String, db: Database) throws -> [SyncOp] {
+    static func peerOps(entity: String, id: String, known: [String: String], device: String, peer: String, db: Database) throws -> [SyncOp] {
         func op(_ fields: [String: JSONValue], _ clock: String, _ entity: String = "page") -> SyncOp? {
             guard let hlc = HLC(clock), entity == "revision" || hlc.node != peer else { return nil }
             return SyncOp(opId: "peer-\(device)-\(id)-\(clock)", entity: entity, id: id, fields: fields, hlc: hlc, device: device)

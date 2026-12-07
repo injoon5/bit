@@ -110,7 +110,7 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
         }
         let emptyCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
             var c = UIContentUnavailableConfiguration.empty()
-            c.image = UIImage(systemName: "checklist")
+            c.image = UIImage(named: "bit.checkmark")
             c.text = "No Open Tasks"
             c.secondaryText = TaskWording.emptyDetail
             c.directionalLayoutMargins = .init(top: 72, leading: 32, bottom: 24, trailing: 32)

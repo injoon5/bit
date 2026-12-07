@@ -42,5 +42,5 @@ let quiet = notes.filter { $0.isQuiet }
 
 #bit-rule()
 
-More at #link("https://bit.ij5.dev")[https:\/\/bit.ij5.dev] and in #bit-highlight[the plan]. #bit-tag[\#essay]
+More at #link("https://bit.example.com")[https:\/\/bit.example.com] and in #bit-highlight[the plan]. #bit-tag[\#essay]
 

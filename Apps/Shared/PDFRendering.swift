@@ -127,7 +127,8 @@ nonisolated enum MathTypst {
     enum Target {
         /// White on black with a hairline margin, cut at the ink (the editor draws it as a mask).
         case mask
-        /// No margin, the line's full height (the share page's inline SVG).
+        /// No margin, the line's full height, no page fill (the share page's inline SVG:
+        /// a white page drew a white box behind the formula in dark mode).
         case svg
     }
 
@@ -138,7 +139,7 @@ nonisolated enum MathTypst {
             page = "margin: (x: 1pt, y: \(display ? 3 : 1)pt), fill: black"
             text = #"fill: white, font: "New Computer Modern", top-edge: "bounds", bottom-edge: "bounds""#
         case .svg:
-            page = "margin: 0pt"
+            page = "margin: 0pt, fill: none"
             text = #"font: "New Computer Modern", top-edge: "ascender", bottom-edge: "descender""#
         }
         let math = MathConvert.typst(latex)

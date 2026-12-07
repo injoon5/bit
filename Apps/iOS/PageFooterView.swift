@@ -208,11 +208,27 @@ final class FooterColumn: UIView {
         var y = topInset
         for (i, view) in arrangedSubviews.enumerated() {
             if i > 0 { y += spacingAfter[ObjectIdentifier(arrangedSubviews[i - 1])] ?? spacing }
-            let height = view.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
-                                                      verticalFittingPriority: .fittingSizeLevel).height
+            let height = Self.height(of: view, width: width)
             view.frame = CGRect(x: 0, y: y, width: width, height: height)
             y += height
         }
         return y
+    }
+
+    /// A configuration button's Auto Layout fitting height leaves out a
+    /// subtitle under a wrapped title (the next row drew over it), so a
+    /// button, alone or before a row's trailing glyph, is measured by
+    /// `sizeThatFits` at the width it gets.
+    private static func height(of view: UIView, width: CGFloat) -> CGFloat {
+        if view is UIButton { return view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height }
+        if let row = view as? UIStackView, row.axis == .horizontal, let button = row.arrangedSubviews.first as? UIButton {
+            let rest = row.arrangedSubviews.dropFirst()
+            let sizes = rest.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+            let trailing = sizes.reduce(0) { $0 + $1.width + row.spacing }
+            let heights = sizes.map(\.height) + [height(of: button, width: width - trailing)]
+            return heights.max() ?? 0
+        }
+        return view.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
+                                            verticalFittingPriority: .fittingSizeLevel).height
     }
 }

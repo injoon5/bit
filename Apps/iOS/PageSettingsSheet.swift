@@ -110,8 +110,8 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
 
         // The link is the control: tap it to copy (`LinkCapsule`).
         capsule.onCopy = { [weak self] in
-            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
-            UIPasteboard.general.url = ShareService.url(slug)
+            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug, let url = ShareService.url(slug) else { return }
+            UIPasteboard.general.url = url
         }
         let linkLine = row([capsule])
         linkLine.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 8, trailing: 12)
@@ -126,8 +126,8 @@ final class PageSettingsSheet: UIViewController, FittingSheet {
             return UIButton(configuration: c, primaryAction: UIAction { _ in run() })
         }
         let send = action("Share", "square.and.arrow.up") { [weak self] in
-            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug else { return }
-            let vc = UIActivityViewController(activityItems: [ShareService.url(slug)], applicationActivities: nil)
+            guard let self, let slug = ShareSetting(App.store.page(self.pageId)?.share)?.slug, let url = ShareService.url(slug) else { return }
+            let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             vc.popoverPresentationController?.sourceView = self.linkSection
             self.present(vc, animated: true)
         }

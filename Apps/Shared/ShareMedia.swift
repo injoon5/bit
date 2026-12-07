@@ -25,7 +25,7 @@ enum ShareMedia {
 
     nonisolated private static let lock = NSLock()
     nonisolated(unsafe) private static var copies: [String: String] = [:]      // original sha → JPEG sha
-    nonisolated(unsafe) private static var cards: [String: String] = [:]       // title → card sha
+    nonisolated(unsafe) private static var cards: [String: String] = [:]       // title + host → card sha
 
     /// The sha of `sha`'s JPEG copy, made on first use (nil when the original isn't here or isn't an image).
     nonisolated static func webCopy(of sha: String) -> String? {
@@ -44,11 +44,12 @@ enum ShareMedia {
         return out
     }
 
-    /// The title card's sha, made once per title.
-    nonisolated static func card(title: String) -> String? {
-        if let hit = lock.withLock({ cards[title] }), cached(hit) != nil { return hit }
-        guard let png = ShareCard.png(title: title), let sha = save(png) else { return nil }
-        lock.withLock { cards[title] = sha }
+    /// The title card's sha, made once per title and server host.
+    nonisolated static func card(title: String, host: String) -> String? {
+        let key = title + "\u{0}" + host
+        if let hit = lock.withLock({ cards[key] }), cached(hit) != nil { return hit }
+        guard let png = ShareCard.png(title: title, host: host), let sha = save(png) else { return nil }
+        lock.withLock { cards[key] = sha }
         return sha
     }
 

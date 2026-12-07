@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quit.setEventHandler { NSApp.terminate(nil) }
         quit.resume()
         terminateSignal = quit
+        Updates.install()
         let options = LaunchOptions.current
         Task { @MainActor in
             await App.prepare()
@@ -164,12 +165,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     var settingsWindowController: SettingsWindowController? { settingsWindow }
 
-    /// bit ▸ About bit: the standard panel with a line of credits.
+    /// bit ▸ About bit: the standard panel; the credits are the wordmark over a line of text.
     @objc func showAbout(_ sender: Any?) {
-        let credits = NSAttributedString(string: "A personal notes app. Your notes are Markdown, on your devices.",
-                                         attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                                                      .foregroundColor: NSColor.secondaryLabelColor])
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let credits = NSMutableAttributedString()
+        let mark = NSTextAttachment()
+        mark.image = Self.wordmark(height: 22)
+        credits.append(NSAttributedString(attachment: mark))
+        credits.append(NSAttributedString(string: "\n\nA personal notes app. Your notes are Markdown, on your devices.",
+                                          attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                                                       .foregroundColor: NSColor.secondaryLabelColor]))
+        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+
+    /// The wordmark (ShareCard's geometry) in the label colour, its caret vermilion;
+    /// drawn when shown, so it follows light and dark.
+    private static func wordmark(height: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: height * 872 / 608, height: height), flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let caret = dark ? CGColor(srgbRed: 1, green: 0x5A / 255, blue: 0x2B / 255, alpha: 1) : ShareCard.juhong
+            ShareCard.drawWordmark(height: height, origin: .zero, ctx: ctx, ink: NSColor.labelColor.cgColor, caret: caret)
+            return true
+        }
     }
 
     // MARK: - Markdown files

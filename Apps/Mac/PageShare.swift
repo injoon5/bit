@@ -9,7 +9,7 @@ enum PageShare {
     static func items(_ id: String) -> [Any] {
         var items: [Any] = []
         if let file = Export.markdownFile(id) { items.append(file) }
-        if let slug = ShareSetting(App.store.page(id)?.share)?.slug { items.append(ShareService.url(slug)) }
+        if let slug = ShareSetting(App.store.page(id)?.share)?.slug, let url = ShareService.url(slug) { items.append(url) }
         return items
     }
 

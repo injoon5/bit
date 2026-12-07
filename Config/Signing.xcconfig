@@ -1,6 +1,10 @@
-// Signing for device builds. Put your team in Config/Local.xcconfig (not committed):
+// Signing and bundle IDs. Put yours in Config/Local.xcconfig (not committed):
 //
 //   DEVELOPMENT_TEAM = ABCDE12345
+//   BUNDLE_ID_PREFIX = com.example
 //
-// Without it, the Mac app is ad-hoc signed and the iOS app only builds for the Simulator.
+// The apps are then $(BUNDLE_ID_PREFIX).bit. App IDs are unique across all teams, so a device
+// build on your own team needs your own prefix. Without a team, the Mac app is ad-hoc signed and
+// the iOS app only builds for the Simulator.
+BUNDLE_ID_PREFIX = dev.ij5
 #include? "Local.xcconfig"

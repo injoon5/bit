@@ -6,7 +6,7 @@ Plain text with #strong[bold], #emph[italic], #strong[#emph[both]], #raw("code w
 
 Links: #bit-link[Some page], #bit-link[Shared page], an embed #bit-link[Embedded], and #bit-link[No target].
 
-External: #link("https://example.com/a?b=c&d=e")[the site], \[mail me\](mailto:a\@b.co), bare #link("https://bit.ij5.dev/path")[https:\/\/bit.ij5.dev\/path], and (#link("https://example.com/x")[https:\/\/example.com\/x]).
+External: #link("https://example.com/a?b=c&d=e")[the site], \[mail me\](mailto:a\@b.co), bare #link("https://bit.example.com/path")[https:\/\/bit.example.com\/path], and (#link("https://example.com/x")[https:\/\/example.com\/x]).
 
 Dates #bit-date("2026-11-29") and tags #bit-tag[\#tag\/sub] #bit-tag[\#한글태그], #bit-highlight[highlighted] text, a note#footnote[Footnote #strong[a] with a #link("https://example.com")[link] and $y$ and #bit-link[x].] and again#footnote[Footnote #strong[a] with a #link("https://example.com")[link] and $y$ and #bit-link[x].], a second#footnote[Footnote b, #bit-highlight[marked].], and a missing one\[^zz\].
 

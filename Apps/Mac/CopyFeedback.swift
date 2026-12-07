@@ -9,7 +9,7 @@ import Symbols
 /// The link is what you came to this row for, so it is the control (before,
 /// it was small gray text beside a Copy button that showed nothing).
 final class LinkCapsule: NSControl {
-    /// What the capsule shows (`bit.ij5.dev/s/kyoto`).
+    /// What the capsule shows (`bit-server.you.workers.dev/s/kyoto`).
     var link = "" {
         didSet {
             label.stringValue = link

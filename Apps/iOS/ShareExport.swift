@@ -32,7 +32,7 @@ enum ShareExport {
                     try Data(file.contents.utf8).write(to: url, options: .atomic)
                     items.append(url)
                 }
-                if let slug = ShareSetting(App.store.page(s.id)?.share)?.slug { items.append(ShareService.url(slug)) }
+                if let slug = ShareSetting(App.store.page(s.id)?.share)?.slug, let url = ShareService.url(slug) { items.append(url) }
                 guard !items.isEmpty else { return failed(from: vc) }
                 present(items, from: vc, sourceView: sourceView, sourceItem: sourceItem)
             } catch {

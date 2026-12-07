@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "BitKit", targets: ["BitKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.0"),
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
     ],
     targets: [
         .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")],

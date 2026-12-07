@@ -10,9 +10,14 @@ BASE=$(git merge-base "${1:-main}" HEAD)
 files=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
 [ -z "$files" ] && { echo "nothing changed since ${1:-main}"; exit 0; }
 
-filters=(); full=0; server=0; mac=0; ios=0; lint=0; textkit=0; fuzz=0
+filters=(); full=0; server=0; mac=0; ios=0; lint=0; textkit=0; fuzz=0; notices=0
 add() { filters+=("$@"); }
 while read -r f; do
+  # Anything that feeds Apps/Shared/ThirdPartyNotices.txt: it must be regenerated and committed with it.
+  case $f in
+    Packages/TypstKit/rust/Cargo.lock|Packages/*/Package.resolved|project.yml|tools/notices.sh|tools/licenses/*|\
+    Packages/BitTextKit/Sources/BitTextKit/Resources/Fonts/*|Apps/Shared/Fonts/*|Apps/Shared/ThirdPartyNotices.txt) notices=1;;
+  esac
   case $f in
     # PeerFuzz runs alone (CLAUDE.md), after everything else, and only when its own file changed.
     Packages/BitKit/Tests/BitKitTests/PeerFuzzTests.swift) fuzz=1;;
@@ -38,6 +43,7 @@ done <<< "$files"
 run() { echo "+ $*"; [ $DRY = 1 ] || "$@"; }
 fail=0
 [ $lint = 1 ] && { run tools/lint.sh || fail=1; }
+[ $notices = 1 ] && { run tools/notices.sh --check || fail=1; }
 if [ $full = 1 ] || [ ${#filters[@]} -gt 0 ]; then
   wait_for_build_slot
   if [ $full = 1 ]; then cmd=(swift test --skip PeerFuzzTests); else

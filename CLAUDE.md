@@ -12,7 +12,7 @@
 - AppKit/UIKit subclasses: `override`s keep the base's access; `init(coder:)` stays `@MainActor`.
 
 ## Rulings
-- Personal, one user. No AI, Writing Tools, widgets, Spotlight, Shortcuts or push. No callouts: `> [!tip]` is a plain quote.
+- One owner's project, used by others on their own devices and servers. No AI, Writing Tools, widgets, Spotlight, Shortcuts or push. No callouts: `> [!tip]` is a plain quote.
 - A losing edit becomes a revision. Fields: last-write-wins by hybrid clock; bodies merge per paragraph; a delete is a floor in any order. The server never parses markdown.
 - Storage is the markdown; line one is the title. Editor: TextKit 2 only (no `layoutManager`, `NSTextTable`); never restyle during marked (Korean IME) text.
 - No Catalyst. Stock controls and sizes; no a11y or Dynamic Type work. Vermilion only in icon, wordmark, share pages, stickers; Debug builds use the blue d icon.

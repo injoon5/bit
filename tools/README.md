@@ -6,9 +6,10 @@ Each tool prints its details with `--help` (Swift scripts: `swift tools/<name>.s
 |---|---|
 | `bootstrap.sh [--force]` | First build from a clone: Typst (BitTypstFFI.xcframework) and bit.xcodeproj |
 | `release.sh <version> [--out DIR]` | A release: Mac .dmg (Apple Development-signed, Sparkle EdDSA-signed), unsigned .ipa, appcast.xml, sidestore.json; prints the `gh release create --draft` command |
+| `notices.sh [--check]` | Regenerates `Apps/Shared/ThirdPartyNotices.txt` (Acknowledgements in both apps) from Cargo.lock, the Package.resolved pins, Sparkle's version and the bundled fonts; `--check` only compares |
 | `stats.sh` | Download counts per release (bit.dmg, bit.ipa) and appcast.xml fetches, about one per Mac per day; no telemetry |
 | `check.sh [--no-build] [--no-server]` | All checks: lints, BitKit and BitTextKit tests, Server tests, Mac and iPhone builds |
-| `test-changed.sh [-n] [base]` | Only the checks for files changed since main |
+| `test-changed.sh [-n] [base]` | Only the checks for files changed since main; `notices.sh --check` when Cargo.lock, a Package.resolved, project.yml or a font changed |
 | `lint.sh` | The repo lints (milestone names, deleted docs, old flags, banned frameworks) |
 | `server-test.sh [test/x.mjs]` | Worker typecheck plus `Server/test/*.mjs` against a throwaway `wrangler dev` |
 | `regen-goldens.sh` | Regenerates the render goldens after an intended renderer change |
@@ -46,9 +47,20 @@ Always on a scratch store: `-BitDatabase /tmp/x.sqlite`.
 - Nearby: scratch stores use `_bit-peer-test._tcp`; two scratch instances with `-BitServer http://127.0.0.1:<port> -BitDevSignIn YES -BitSyncLog YES` find each other.
 - Convergence fuzz: `swift test --filter PeerFuzzTests`; `BIT_FUZZ_SEEDS=1-40` for the full sweep. Run it alone.
 
+## Third-party notices
+
+`Apps/Shared/ThirdPartyNotices.txt` is generated: never edit it by hand. After changing `Packages/TypstKit/rust/Cargo.lock`,
+a `Package.resolved`, Sparkle's version in project.yml or a bundled font, run `tools/notices.sh` and commit the file with
+the change; `test-changed.sh` fails until you do. It lists each component (name, version, SPDX license) and then each
+distinct license text once. Rust counts only crates linked into the apps: normal dependencies for the Apple targets, no
+build-, dev- or proc-macro crates. A crate that ships no license file gets the standard text from `tools/licenses/`.
+Swift packages' license files are fetched once per pinned revision into `build/notices/`. The apps show the file as
+Acknowledgements: bit ▸ Acknowledgements on the Mac, the last row of Settings on the iPhone.
+
 ## Releases
 
-`tools/release.sh 1.2.3` builds both apps in Release (`build/release/DerivedData`), versioned 1.2.3, build 10203
+`tools/release.sh 1.2.3` first runs `tools/notices.sh` and stops if `Apps/Shared/ThirdPartyNotices.txt` changed or isn't
+committed. Then it builds both apps in Release (`build/release/DerivedData`), versioned 1.2.3, build 10203
 (Sparkle compares the build). Outputs go to `build/release/1.2.3/`; `sidestore.json` also goes to
 `Site/web/public/`, served at bit.injoon5.com/sidestore.json once the site deploys. Publish in this order: the GitHub
 release (the printed command makes a draft; publishing it makes it latest), then the site.

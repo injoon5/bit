@@ -33,6 +33,12 @@ mkdir -p "$OUT"
 step() { printf '\n== %s\n' "$1"; }
 
 [ -d Packages/TypstKit/BitTypstFFI.xcframework ] || { echo "Run tools/bootstrap.sh first."; exit 1; }
+# The apps show Apps/Shared/ThirdPartyNotices.txt (Acknowledgements); it must match the locked dependencies and be committed.
+tools/notices.sh >/dev/null
+if [ -n "$(git status --porcelain -- Apps/Shared/ThirdPartyNotices.txt)" ]; then
+  echo "Apps/Shared/ThirdPartyNotices.txt changed or isn't committed: review it (git diff), commit it, then run this again."
+  exit 1
+fi
 [ -n "$(git status --porcelain)" ] && echo "note: the working tree has uncommitted changes; they go into this build."
 xcodegen -q
 

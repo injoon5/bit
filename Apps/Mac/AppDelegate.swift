@@ -180,6 +180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
+    /// bit ▸ Acknowledgements: third-party licenses (Apps/Shared/Acknowledgements.swift).
+    @objc func showAcknowledgements(_ sender: Any?) {
+        AcknowledgementsWindowController.shared.showWindow(nil)
+    }
+
     /// The wordmark (ShareCard's geometry) in the label colour, its caret vermilion;
     /// drawn when shown, so it follows light and dark.
     private static func wordmark(height: CGFloat) -> NSImage {

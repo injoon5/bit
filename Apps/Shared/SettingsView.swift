@@ -320,6 +320,16 @@ struct SettingsView: View {
                     Text("Tokens that let agents like Claude Code read and change your notes.")
                 }
             }
+            #if os(iOS)
+            Section {
+                NavigationLink(Acknowledgements.title) {
+                    AcknowledgementsView()
+                        .ignoresSafeArea(edges: .bottom)
+                        .navigationTitle(Acknowledgements.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+            }
+            #endif
         }
         .formStyle(.grouped)
         .task { await model.load() }

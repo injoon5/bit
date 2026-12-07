@@ -299,6 +299,7 @@ nonisolated final class FilterRowTemplate: NSPredicateEditorRowTemplate, @unchec
             out.append(d)
         case .page:
             let c = NSComboBox()
+            c.allowsWritingTools = false
             c.completes = true
             c.numberOfVisibleItems = 12
             let titles = (CollectionSupport.store?.summaries() ?? []).filter { $0.kind == .note || $0.kind == .collection }.map(\.displayTitle)
@@ -308,6 +309,7 @@ nonisolated final class FilterRowTemplate: NSPredicateEditorRowTemplate, @unchec
             out.append(c)
         case .text, .number:
             let f = NSTextField()
+            f.allowsWritingTools = false
             f.frame.size = NSSize(width: value == .number ? 90 : 160, height: 22)
             f.placeholderString = value == .number ? "Number" : "Text"
             if value == .number { f.alignment = .right }

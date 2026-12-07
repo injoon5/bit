@@ -15,6 +15,7 @@ final class SidebarCell: NSTableCellView {
         super.init(frame: .zero)
         let text = FadingLabel(labelWithString: "")
         text.isEditable = false
+        text.allowsWritingTools = false         // a rename edits it (no AI)
         text.focusRingType = .none
         // The title gives way first, so the pin after it stays visible.
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

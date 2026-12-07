@@ -272,6 +272,7 @@ final class PageSettingsViewController: FittingPopoverViewController {
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: current.slug)
+        field.allowsWritingTools = false
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field

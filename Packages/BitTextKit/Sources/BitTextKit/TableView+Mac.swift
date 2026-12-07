@@ -341,6 +341,7 @@ final class BitTableView: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let field = NSTextField(string: table.header[c])
         field.font = BitFonts.font(theme.font, size: theme.tableFontSize - 1, weight: .semibold)
         field.isBordered = false
+        field.allowsWritingTools = false
         field.drawsBackground = true
         field.backgroundColor = .textBackgroundColor
         field.focusRingType = .default
@@ -580,6 +581,7 @@ private final class CellView: NSTableCellView {
         field.drawsBackground = false
         field.isEditable = true
         field.isSelectable = true
+        field.allowsWritingTools = false        // no AI: its field editor offers none (M-07)
         field.focusRingType = .none
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true

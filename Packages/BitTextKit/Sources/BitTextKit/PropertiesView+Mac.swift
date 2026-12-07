@@ -253,6 +253,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         let name = NSComboBox()
+        name.allowsWritingTools = false
         name.completes = true
         name.numberOfVisibleItems = 8
         name.addItems(withObjectValues: registryForAsk.map(\.name))

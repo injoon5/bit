@@ -71,6 +71,7 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
         // clear button, and Esc clears a query before it closes the panel. The magnifier is
         // our own, larger one, so the cell's is left out.
         field.placeholderString = "Open a page"
+        field.allowsWritingTools = false
         field.font = .systemFont(ofSize: 22)
         field.isBordered = false
         field.drawsBackground = false

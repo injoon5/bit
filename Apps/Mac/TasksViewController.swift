@@ -660,6 +660,7 @@ final class TaskAddCell: NSTableCellView {
         field.focusRingType = .none
         field.font = .systemFont(ofSize: NSFont.systemFontSize)
         field.placeholderString = "New Task"
+        field.allowsWritingTools = false
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true

@@ -273,6 +273,7 @@ public enum CollectionSupport {
         alert.addButton(withTitle: "Cancel")
         let multiline = prompt.field == .lines
         let field = NSTextField(string: prompt.value)
+        field.allowsWritingTools = false
         field.frame = NSRect(x: 0, y: 0, width: 260, height: multiline ? 96 : 24)
         if multiline { field.usesSingleLineMode = false; field.cell?.wraps = true; field.lineBreakMode = .byWordWrapping }
         alert.accessoryView = field

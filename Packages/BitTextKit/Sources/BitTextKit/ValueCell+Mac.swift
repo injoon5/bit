@@ -136,6 +136,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             return b
         case .multiSelect, .page:
             let f = PillTokenField()
+            f.allowsWritingTools = false
             f.isHidden = true
             f.onEnd = { [weak self] in self?.endTokenEditing() }
             f.isBordered = false
@@ -155,6 +156,7 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
             f.isBordered = false
             f.drawsBackground = false
             f.isEditable = true
+            f.allowsWritingTools = false
             f.focusRingType = .none
             f.lineBreakMode = .byTruncatingTail
             f.cell?.usesSingleLineMode = true

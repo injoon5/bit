@@ -160,7 +160,7 @@ final class CollectionViewController: UICollectionViewController {
         }
         PageHost.wire(textView, in: self, pageId: { [collectionId] in collectionId }, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
             Task { @MainActor in
-                guard let page = try? await App.store.dailyPage(iso) else { return }
+                guard let page = await TodayNote.page(for: iso) else { return }
                 self?.open(page.id)
             }
         })

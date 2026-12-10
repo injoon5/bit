@@ -30,9 +30,12 @@ public struct JournalStream: Sendable, Equatable {
 
     public private(set) var items: [Item]
 
-    /// `days` newest first, as `Store.observeJournal` gives them.
+    /// `days` newest first, as `Store.observeJournal` gives them. A day opened
+    /// with no page yet shows too (an unsaved day, `Store.dailyDraft`).
     public init(days: [JournalDay], today: String, opened: Set<String>) {
-        let shown = days.filter { Self.isShown($0, today: today, opened: opened) }.map(\.iso)
+        var shown = days.filter { Self.isShown($0, today: today, opened: opened) }.map(\.iso)
+        let unsaved = opened.subtracting(days.map(\.iso))
+        if !unsaved.isEmpty { shown = (shown + unsaved).sorted(by: >) }
         var items: [Item] = []
         for (i, iso) in shown.enumerated() {
             if i > 0, DailyNotes.adding(days: -1, to: shown[i - 1]) != iso {

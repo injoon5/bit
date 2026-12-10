@@ -289,7 +289,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func open(_ place: Place, history: HistoryMode) {
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
-        if let id = place.pageId, App.store.page(id) == nil { return }
+        if let id = place.pageId, App.store.pageOrUnsavedDay(id) == nil { return }
         guard place != location else { return }
         keepSpot()
         // A day still on its way never lands over this move.
@@ -370,7 +370,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         pendingDay = iso
         let asked = navigations
         Task { @MainActor in
-            let page = try? await App.store.dailyPage(iso)
+            let page = await TodayNote.page(for: iso)
             // A later step, or a move elsewhere meanwhile, wins.
             guard pendingDay == iso, navigations == asked else { return }
             guard let page else { pendingDay = nil; return }
@@ -499,8 +499,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func goToday(_ sender: Any?) { stepDay(to: DailyNotes.today()) }
 
-    /// The open day note's date (nil on any other place).
-    private var currentDay: String? { pageId.flatMap { App.store.summary($0)?.dailyDate } }
+    /// The open day note's date, saved or not (nil on any other place).
+    var currentDay: String? { pageId.flatMap { App.store.pageOrUnsavedDay($0)?.dailyDate } }
 
     @objc func previousDay(_ sender: Any?) { step(days: -1) }
     @objc func nextDay(_ sender: Any?) { step(days: 1) }

@@ -240,7 +240,9 @@ final class EditorViewController: UIViewController {
         aa.accessibilityLabel = "Page settings"
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
-                guard let self, let s = App.store.summary(page.id) else { return completion([]) }
+                // An unsaved day's menu too (what needs the page makes it first).
+                guard let self, let s = App.store.summary(page.id) ?? App.store.unsavedDay(page.id).map(PageSummary.init)
+                else { return completion([]) }
                 // Its sections inline (as a submenu it showed as an empty first row with a chevron):
                 // the page, then what's in it, then sharing, then Move to Trash.
                 completion(PageActions.menu(for: s, from: self, sourceView: nil,
@@ -350,7 +352,7 @@ final class EditorViewController: UIViewController {
 
     private func openDay(_ iso: String, replace: Bool = false) {
         Task { @MainActor in
-            guard let page = try? await App.store.dailyPage(iso), let nav = navigationController else { return }
+            guard let page = await TodayNote.page(for: iso), let nav = navigationController else { return }
             let editor = EditorViewController(pageId: page.id)
             if replace {
                 var stack = nav.viewControllers

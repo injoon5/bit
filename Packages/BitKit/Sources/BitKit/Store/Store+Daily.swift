@@ -10,21 +10,61 @@ extension Store {
     public func dailyPage(_ iso: String) async throws -> Page {
         let id = PageID.daily(iso)
         if let p = page(id), p.trashedAt == nil { return p }
-        return try await write { tx in
-            if let existing = try Page.fetchOne(tx.db, key: id) {
-                guard existing.trashedAt != nil else { return existing }
-                var page = existing
-                page.trashedAt = nil
-                try Self.commit(&page, old: existing, tx: tx)
-                return page
-            }
-            // Opened again after being deleted for good: a newer full create brings the id back.
-            var page = Page(id: id, sortKey: iso, kind: .daily, body: try Self.dailyBody(iso, db: tx.db),
-                            createdAt: tx.now, dailyDate: iso)
-            try Self.reviving(&page, db: tx.db)
-            try Self.commit(&page, old: nil, tx: tx)
+        return try await write { tx in try Self.makeDaily(iso, tx: tx) }
+    }
+
+    /// The day's page, brought back from the Trash or made from the template.
+    static func makeDaily(_ iso: String, tx: Tx) throws -> Page {
+        let id = PageID.daily(iso)
+        if let existing = try Page.fetchOne(tx.db, key: id) {
+            guard existing.trashedAt != nil else { return existing }
+            var page = existing
+            page.trashedAt = nil
+            try commit(&page, old: existing, tx: tx)
             return page
         }
+        // Opened again after being deleted for good: a newer full create brings the id back.
+        var page = Page(id: id, sortKey: iso, kind: .daily, body: try dailyBody(iso, db: tx.db),
+                        createdAt: tx.now, dailyDate: iso)
+        try reviving(&page, db: tx.db)
+        try commit(&page, old: nil, tx: tx)
+        return page
+    }
+
+    /// A day to show without making its page (stepping through days, a date link): its page,
+    /// or with none yet (or only one in the Trash) the page it would be, unsaved, with its id
+    /// and the template's text. The first write to that id makes it, with that write
+    /// (`modify`): visiting days writes nothing, and nothing typed is lost.
+    public nonisolated func dailyDraft(_ iso: String) -> Page {
+        let id = PageID.daily(iso)
+        if let p = page(id), p.trashedAt == nil { return p }
+        unsavedDays.withLock { $0[id] = iso }
+        return Self.draft(iso, body: (try? pool.read { db in try Self.dailyBody(iso, db: db) }) ?? DailyNotes.body(for: iso, template: nil))
+    }
+
+    /// The unsaved day `id` names: opened with `dailyDraft`, not made yet (nil once it is).
+    public nonisolated func unsavedDay(_ id: String) -> Page? {
+        guard let iso = unsavedDays.withLock({ $0[id] }) else { return nil }
+        return try? pool.read { db in
+            if let p = try Page.fetchOne(db, key: id), p.trashedAt == nil { return nil }
+            return Self.draft(iso, body: try Self.dailyBody(iso, db: db))
+        }
+    }
+
+    /// The page `id` names, or the unsaved day it names (what an editor shows).
+    public nonisolated func pageOrUnsavedDay(_ id: String) -> Page? {
+        unsavedDay(id) ?? page(id)
+    }
+
+    /// Makes the unsaved day `id` names (a page action that needs the page: share, export).
+    public func makeUnsavedDay(_ id: String) async throws {
+        guard let iso = unsavedDays.withLock({ $0[id] }) else { return }
+        try await dailyPage(iso)
+        unsavedDays.withLock { $0[id] = nil }
+    }
+
+    private static func draft(_ iso: String, body: String) -> Page {
+        Page(id: PageID.daily(iso), sortKey: iso, kind: .daily, body: body, createdAt: Date(), dailyDate: iso)
     }
 
     /// The daily template page, created on first use.

@@ -41,8 +41,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     private weak var active: BitTextView?
     private let cells = NSHashTable<JournalDayCell>.weakObjects()
     private var scrolledToToday = false
-    /// The day to scroll to (and unfold) once it is in the stream.
-    private var pendingScroll: String?
 
     /// The journal benchmark's one hook: when the stream first laid out its
     /// days, with the scroll view it sweeps.
@@ -157,10 +155,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         days = new
         byIso = Dictionary(new.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
         reloadItems(changedFrom: old)
-        if let iso = pendingScroll, byIso[iso]?.pageId != nil {
-            pendingScroll = nil
-            reveal(iso, focus: true)
-        }
     }
 
     private func reloadItems(changedFrom old: [String: JournalDay]) {
@@ -201,17 +195,13 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         if focus, let cell = collectionView.cellForItem(at: ip) as? JournalDayCell { cell.focusAtEnd() }
     }
 
-    /// A day picked from a gap, the date picker or a date link: its note is
-    /// made if needed, shows in place, scrolls into view with the caret in it.
+    /// A day picked from a gap, the date picker or a date link: it shows in
+    /// place, scrolls into view with the caret in it. A day with no note yet
+    /// shows unsaved; typing in it makes it (`Store.dailyDraft`).
     func goTo(_ iso: String) {
         opened.insert(iso)
-        if byIso[iso]?.pageId != nil {
-            reloadItems(changedFrom: byIso)
-            reveal(iso, focus: true)
-            return
-        }
-        pendingScroll = iso
-        Task { try? await App.store.dailyPage(iso) }
+        reloadItems(changedFrom: byIso)
+        reveal(iso, focus: true)
     }
 
     // MARK: - Selection
@@ -228,7 +218,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     @objc private func goToDate() { showDatePicker(from: nil, to: nil) }
 
     func openPage(_ id: String) {
-        guard App.store.page(id) != nil else { return }
+        guard App.store.pageOrUnsavedDay(id) != nil else { return }
         saveAll()
         navigationController?.pushViewController(PageRouter.controller(for: id), animated: true)
     }
@@ -391,14 +381,8 @@ final class JournalDayCell: UICollectionViewCell {
     func configure(_ day: JournalDay) {
         iso = day.iso
         defer { updatePrompt() }
-        guard let id = day.pageId else {
-            session?.close()
-            session = nil
-            textView.load(DailyNotes.body(for: day.iso, template: nil))
-            textView.isEditable = false
-            return
-        }
-        textView.isEditable = true
+        // A day with no note yet is unsaved until it's typed in (it keeps its session when made).
+        let id = day.pageId ?? App.store.dailyDraft(day.iso).id
         guard session?.pageId != id else { return }
         session?.close()
         let s = PageSession(pageId: id, textView: textView, touchRecent: false)

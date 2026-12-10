@@ -113,7 +113,7 @@ extension MainWindowController {
     /// (`validateToolbarItem`, `validateSegments`).
     func applyToolbarState(to item: NSToolbarItem) {
         let page = pageId.flatMap { App.store.summary($0) }
-        let isDay = page?.kind == .daily
+        let isDay = page?.kind == .daily || currentDay != nil
         switch item.itemIdentifier {
         case Self.dayItemID: item.isHidden = !isDay
         case Self.dateItemID: item.isHidden = !isDay && location != .journal

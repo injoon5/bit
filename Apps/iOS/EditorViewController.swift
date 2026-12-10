@@ -63,6 +63,7 @@ final class EditorViewController: UIViewController {
         footer.onOpenPage = { [weak self] id in self?.openPage(id) }
         footer.onOpenTasks = { [weak self] in self?.navigationController?.pushViewController(TasksViewController(), animated: true) }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
+        footer.onToggleMentions = { [weak self] in self?.footerModel?.toggleMentions() }
         textView.addSubview(subpages)
         subpages.host = self
         subpages.onOpen = { [weak self] id in self?.openPage(id) }

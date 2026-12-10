@@ -12,11 +12,12 @@ final class PageFooterModel {
         var agenda: [TaskItem]?
         var backlinks: [Backlink] = []
         var mentions: [Mention] = []
+        /// The mentions row is open (it starts collapsed: pull, not push).
+        var mentionsExpanded = false
 
         var isEmpty: Bool { backlinks.isEmpty && (agenda?.isEmpty ?? true) && mentions.isEmpty }
 
         static let agendaTitle = "Due today"
-        static let mentionsTitle = "Unlinked mentions"
         /// Backlinks listed; the header counts the pages.
         static let backlinkRows = 30
         /// Mentions listed; the header counts them all.
@@ -42,6 +43,12 @@ final class PageFooterModel {
         /// "2 of 5": the agenda's tasks done.
         var agendaProgress: String {
             "\(agenda?.filter(\.checked).count ?? 0) of \(agenda?.count ?? 0)"
+        }
+
+        /// "Mentioned in 3 pages": pages, not mentions.
+        var mentionsTitle: String {
+            let pages = Set(mentions.map(\.source.id)).count
+            return pages == 1 ? "Mentioned in 1 page" : "Mentioned in \(pages) pages"
         }
 
         /// "Linked from 3 pages": pages, not links.
@@ -78,6 +85,8 @@ final class PageFooterModel {
     init(page: Page, onChange: @escaping (Content) -> Void) {
         pageId = page.id
         self.onChange = onChange
+        // The spell checker's vault words follow edits made since the last page opened.
+        VaultWordsService.refresh()
         content = Content(agenda: page.kind == .daily ? [] : nil)
         observations.append(App.store.observeBacklinks(page.id, date: page.dailyDate) { [weak self] links in
             self?.content.backlinks = links
@@ -110,6 +119,12 @@ final class PageFooterModel {
         publish()
         let id = pageId
         Task { try? await App.store.linkMention(mention, to: id) }
+    }
+
+    /// Opens or closes the mentions row.
+    func toggleMentions() {
+        content.mentionsExpanded.toggle()
+        publish()
     }
 
     private func publish() { onChange(content) }

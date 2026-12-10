@@ -21,12 +21,13 @@ extension Store {
     /// Where this page's title or aliases appear in other pages as plain text
     /// (4-1): not inside a link, code, math or a date; not on a title line.
     /// Latin names match whole words; Korean names may take a particle after
-    /// them (도쿄에서 mentions 도쿄).
+    /// them (도쿄에서 mentions 도쿄). A one-word name of 3 letters or fewer ("Art", "Go")
+    /// is too common to count (3.17); a Korean one of 2 or 3 syllables (도쿄) still does.
     public nonisolated func unlinkedMentions(of id: String, limit: Int = 50) -> [Mention] {
         guard let page = page(id), page.trashedAt == nil, page.kind != .daily, page.kind != .template else { return [] }
         var names = [page.title.trimmingCharacters(in: .whitespaces)]
         names += Self.aliases(in: page.props)
-        names = names.filter { $0.count >= 2 }
+        names = names.filter(Self.isMentionable)
         guard !names.isEmpty else { return [] }
         // Longest first, so "Tokyo trip" wins over "Tokyo" where both match.
         names.sort { $0.utf16.count > $1.utf16.count }
@@ -44,6 +45,14 @@ extension Store {
             if out.count >= limit { break }
         }
         return Array(out.prefix(limit))
+    }
+
+    /// Whether a title or alias is distinctive enough to look for as plain text.
+    static func isMentionable(_ name: String) -> Bool {
+        guard name.count >= 2 else { return false }
+        let oneWord = !name.contains(where: \.isWhitespace)
+        let hangul = name.unicodeScalars.contains(where: SpellingFilter.isHangul)
+        return !(oneWord && name.count <= 3 && !hangul)
     }
 
     static func mentions(of names: [String], in body: String, source: PageSummary) -> [Mention] {

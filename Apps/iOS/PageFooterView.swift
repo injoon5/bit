@@ -2,11 +2,12 @@ import UIKit
 import BitKit
 
 /// Under the text: "Due today" (daily notes), "Linked from N pages" and
-/// "Unlinked Mentions", each with its own rows.
+/// "Mentioned in N pages" (3.17: collapsed until tapped), each with its own rows.
 final class PageFooterView: UIView {
     var onOpenPage: ((String) -> Void)?
     var onOpenTasks: (() -> Void)?
     var onLinkMention: ((Mention) -> Void)?
+    var onToggleMentions: (() -> Void)?
     private let stack = FooterColumn()
     private(set) var isEmpty = true
 
@@ -55,7 +56,8 @@ final class PageFooterView: UIView {
         }
         if !content.mentions.isEmpty {
             if stack.arrangedSubviews.count > 1 { stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!) }
-            stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(content.mentions.count)"))
+            stack.addArrangedSubview(mentionsHeader(content.mentionsTitle, expanded: content.mentionsExpanded))
+            guard content.mentionsExpanded else { return }
             for m in content.mentions.prefix(PageFooterModel.Content.mentionRows) { stack.addArrangedSubview(mentionRow(m)) }
         }
     }
@@ -160,6 +162,23 @@ final class PageFooterView: UIView {
         row.alignment = .center
         row.spacing = 4
         return row
+    }
+
+    /// "Mentioned in 3 pages" in the header's look with a chevron after it; a tap opens or
+    /// closes the list.
+    private func mentionsHeader(_ text: String, expanded: Bool) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        let font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
+        config.attributedTitle = AttributedString(text.uppercased(), attributes: AttributeContainer([.font: font]))
+        config.image = UIImage(systemName: expanded ? "chevron.down" : "chevron.right",
+                               withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small))
+        config.imagePlacement = .trailing
+        config.imagePadding = 4
+        config.baseForegroundColor = .secondaryLabel
+        config.contentInsets = .init(top: 6, leading: 0, bottom: 6, trailing: 0)
+        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onToggleMentions?() })
+        b.contentHorizontalAlignment = .leading
+        return b
     }
 
     private func header(_ text: String, detail: String?) -> UIView {

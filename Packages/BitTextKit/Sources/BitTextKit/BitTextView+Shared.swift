@@ -448,6 +448,8 @@ extension BitTextView {
         if automaticFullLayout, !isLoading, engine.storage.length > 0, fullLayout.isComplete {
             fullLayout.start(textLayoutManager)
         }
+        // The `=` result moves with its line (or no longer fits).
+        if mathGhost.shown != nil { updateMathGhost() }
     }
 
     /// The text column is `width` wide now: the engine sizes attachment blocks
@@ -700,6 +702,8 @@ extension BitTextView {
     // MARK: - Completion
 
     func updateCompletion(textChanged: Bool) {
+        // The `=` result follows every change too (it shows only while completion doesn't).
+        defer { updateMathGhost() }
         guard let delegate = completionDelegate, !isLoading else { return }
         let sel = textSelection
         let trigger = sel.length == 0 && isEditingText ? engine.completionTrigger(caret: sel.location) : nil
@@ -890,6 +894,7 @@ extension BitTextView {
         guard force || !hasComposition else { return }
         composing = false
         flushStyles()
+        updateMathGhost()
     }
 
     // MARK: - Korean spelling

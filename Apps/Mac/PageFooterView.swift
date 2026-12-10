@@ -2,12 +2,14 @@ import AppKit
 import BitKit
 
 /// Under the text: "Due today" (daily notes), "Linked from N pages" (Q-G:
-/// always open) and unlinked mentions, as `PageFooterModel` has them. Stock
-/// controls only: checkbox buttons and link-style buttons.
+/// always open) and "Mentioned in N pages" (3.17: a collapsed row that opens to the
+/// unlinked mentions), as `PageFooterModel` has them. Stock controls only: checkbox,
+/// disclosure and link-style buttons.
 final class PageFooterView: NSView {
     var onOpenPage: ((String) -> Void)?
     var onOpenTasks: (() -> Void)?
     var onLinkMention: ((Mention) -> Void)?
+    var onToggleMentions: (() -> Void)?
     private var agenda: [TaskItem] = []
     private var mentions: [Mention] = []
     private let stack = FooterColumn()
@@ -113,8 +115,10 @@ final class PageFooterView: NSView {
         }
         if !mentions.isEmpty {
             if let last = stack.arrangedSubviews.last, !(last is NSBox) { stack.setCustomSpacing(18, after: last) }
-            stack.addArrangedSubview(header(PageFooterModel.Content.mentionsTitle, detail: "\(mentions.count)"))
-            for (i, m) in mentions.prefix(PageFooterModel.Content.mentionRows).enumerated() {
+            let toggle = mentionsHeader(content.mentionsTitle, expanded: content.mentionsExpanded)
+            stack.addArrangedSubview(toggle)
+            if content.mentionsExpanded { stack.setCustomSpacing(10, after: toggle) }
+            for (i, m) in mentions.prefix(PageFooterModel.Content.mentionRows).enumerated() where content.mentionsExpanded {
                 let title = linkButton(m.source.displayTitle, id: m.source.id, small: false)
                 title.image = NSImage(systemSymbolName: m.source.symbol, accessibilityDescription: nil)
                 title.imagePosition = .imageLeading
@@ -150,6 +154,26 @@ final class PageFooterView: NSView {
         d.textColor = .tertiaryLabelColor
         return NSStackView(views: [label, d])
     }
+
+    /// "Mentioned in 3 pages" with a disclosure triangle: the header's look, and a click on
+    /// either opens or closes the list.
+    private func mentionsHeader(_ text: String, expanded: Bool) -> NSView {
+        let disclosure = NSButton(title: "", target: self, action: #selector(toggleMentions(_:)))
+        disclosure.bezelStyle = .disclosure
+        disclosure.setButtonType(.pushOnPushOff)
+        disclosure.state = expanded ? .on : .off
+        let label = NSButton(title: "", target: self, action: #selector(toggleMentions(_:)))
+        label.isBordered = false
+        label.attributedTitle = NSAttributedString(string: text.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        let row = NSStackView(views: [disclosure, label])
+        row.spacing = 2
+        return row
+    }
+
+    @objc private func toggleMentions(_ sender: NSButton) { onToggleMentions?() }
 
     private func linkButton(_ title: String, id: String, small: Bool) -> NSButton {
         let b = NSButton(title: title, target: self, action: #selector(openPage(_:)))

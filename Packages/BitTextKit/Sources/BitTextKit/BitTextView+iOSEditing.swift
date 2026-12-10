@@ -10,20 +10,16 @@ extension BitTextView {
     /// Words ignored with Ignore (for as long as the app runs).
     private static var ignored = Set<String>()
 
-    /// The language Latin words are checked in: the first preferred one UITextChecker has,
-    /// other than Korean (Korean is KoreanCheck's), else English.
-    private static let latinLanguage: String = {
-        let available = Set(UITextChecker.availableLanguages)
-        let preferred = Locale.preferredLanguages.map { $0.replacingOccurrences(of: "-", with: "_") }
-        return preferred.first { !$0.hasPrefix("ko") && available.contains($0) }
-            ?? preferred.lazy.map { String($0.prefix(2)) }.first { $0 != "ko" && available.contains($0) }
-            ?? "en_US"
-    }()
+    /// One checker for every line: its ignore set holds the vault's words (3.13).
+    private static let checker = UITextChecker()
 
-    /// Misspelled Latin words in `line`, with UITextChecker's guesses.
+    /// Misspelled Latin words in `line`, with UITextChecker's guesses, in the paragraph's own
+    /// language when it has one (3.14), else the first preferred one UITextChecker has other
+    /// than Korean (Korean is KoreanCheck's).
     /// https://developer.apple.com/documentation/uikit/uitextchecker
     static func latinIssues(in line: String) -> [KoreanCheck.Issue] {
-        let checker = UITextChecker()
+        let languages = ParagraphLanguages.shared
+        let latinLanguage = languages.language(for: line) ?? languages.defaultLanguage
         let ns = line as NSString
         var out: [KoreanCheck.Issue] = []
         var start = 0
@@ -39,8 +35,13 @@ extension BitTextView {
     }
 
     func installSpelling() {
-        spelling.accepted = { word in BitTextView.ignored.contains(word) || UITextChecker.hasLearnedWord(word) }
+        spelling.accepted = { word in
+            BitTextView.ignored.contains(word) || UITextChecker.hasLearnedWord(word) || BitTextView.isVaultWord(word)
+        }
         spelling.latinIssues = { line in BitTextView.latinIssues(in: line) }
+        Self.checker.ignoredWords = Array(Self.vaultWords)
+        NotificationCenter.default.addObserver(self, selector: #selector(vaultWordsChanged), name: VaultSpelling.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(paragraphLanguagesDetected(_:)), name: ParagraphLanguages.detected, object: nil)
         engine.styler.spelling = spelling
         spellingMenuDelegate.owner = self
         addInteraction(spellingMenu)
@@ -98,6 +99,25 @@ extension BitTextView {
         guard engine.layoutDelegate.showsSpelling != on else { return }
         engine.layoutDelegate.showsSpelling = on
         redrawOnScreenFragments()
+    }
+
+    /// The vault's words changed: every line is checked again (cached lines without marks cost
+    /// nothing; the checker skips its ignore set).
+    @objc private func vaultWordsChanged() {
+        Self.checker.ignoredWords = Array(Self.vaultWords)
+        spelling.invalidate()
+        spelling.markAllDirty(length: engine.storage.length)
+        scheduleSpelling(after: 0.3)
+    }
+
+    /// Paragraphs whose language just became known are checked again, in it.
+    @objc private func paragraphLanguagesDetected(_ note: Notification) {
+        guard let texts = note.userInfo?["texts"] as? [String] else { return }
+        let lines = lineIndices(withText: Set(texts))
+        guard !lines.isEmpty else { return }
+        for text in texts { spelling.invalidate(text) }
+        spelling.markAllDirty(length: engine.storage.length)
+        scheduleSpelling(after: 0.05)
     }
 
     private func refreshSpelling(_ word: String) {
@@ -332,6 +352,7 @@ extension BitTextView {
 
     @objc private func keyTab() {
         if completionActive, completionDelegate?.textView(self, completionCommand: .accept) == true { return }
+        if acceptMathGhost() { return }
         indent(outdent: false)
     }
     @objc private func keyBacktab() { indent(outdent: true) }

@@ -145,7 +145,7 @@ enum Examples {
             ## Backlinks
             Open \(link(redesign)) and look at the end of the page: this page is listed under Backlinks, because it links there. Every page knows what links to it.
             ## Unlinked mentions
-            The Packing list is named on this line in plain text, without brackets. Open the Packing list and this line shows under Unlinked mentions, ready to become a link.
+            The Packing list is named on this line in plain text, without brackets. Open the Packing list and "Mentioned in 1 page" at its end opens to this line, ready to become a link.
             """)
 
         // MARK: Photos

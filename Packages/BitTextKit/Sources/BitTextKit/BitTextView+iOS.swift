@@ -44,6 +44,8 @@ public final class BitTextView: UITextView {
 
     var composing = false
     var completionActive = false
+    /// The `=` result after the caret (`MathGhost`).
+    let mathGhost = MathGhost()
     /// The rows `setQuickType` put in the QuickType bar, and what a tap on one calls (its index).
     var quickTypeTitles: [String] = []
     public var onQuickTypePick: ((Int) -> Void)?
@@ -212,6 +214,7 @@ public final class BitTextView: UITextView {
         engine.foldKey = foldKey
         overlaysSettled = false
         closeCompletion()
+        mathGhost.forget()
         embedHeights = [:]
         engine.load(text)
         selectedRange = NSRange(location: 0, length: 0)
@@ -619,6 +622,7 @@ public final class BitTextView: UITextView {
         }
         func textViewDidEndEditing(_ textView: UITextView) {
             owner?.closeCompletion()
+            owner?.updateMathGhost()
             owner?.flushStyles()
             owner?.updateFoldMarks()
             owner?.setSpellingVisible(false)

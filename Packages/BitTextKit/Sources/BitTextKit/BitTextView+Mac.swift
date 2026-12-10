@@ -54,6 +54,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     var composing = false
     var completionActive = false
+    /// The `=` result after the caret (`MathGhost`).
+    let mathGhost = MathGhost()
     var isLoading = false
     /// A key's text is being inserted: its selection settles after the edit (`settleSelectionAfterEdit`).
     var isTyping = false
@@ -90,6 +92,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     private var hoverArea: NSTrackingArea?
     private var fallbackObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
+    /// The vault words last put in this view's ignore list (`applyVaultWords`).
+    var appliedVaultWords = Set<String>()
 
     /// Number of TextKit 1 fallbacks seen (must stay 0).
     @_spi(Checks) public private(set) static var fallbackCount = 0
@@ -106,6 +110,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         delegate = self
         installAttachmentClicks()
         installImageDrag()
+        installSpellingHelpers()
     }
 
     @available(*, unavailable)
@@ -346,6 +351,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         isLoading = true
         engine.foldKey = foldKey
         closeCompletion()
+        mathGhost.forget()
         clearWebLinkHover()
         embedHeights = [:]
         pendingRedraws.removeAllObjects()
@@ -792,12 +798,17 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         let ok = super.resignFirstResponder()
         if ok {
             closeCompletion()
+            updateMathGhost()
             flushStylesNextTurn()
         }
         return ok
     }
 
     override public func doCommand(by selector: Selector) {
+        // Tab, or → at the line's end (where it shows), puts the `=` result in.
+        if mathGhost.shown != nil, !hasMarkedText(),
+           selector == #selector(insertTab(_:)) || selector == #selector(moveRight(_:)) || selector == #selector(moveForward(_:)),
+           acceptMathGhost() { return }
         if completionActive, !hasMarkedText(), let delegate = completionDelegate {
             let command: CompletionCommand? = switch selector {
             case #selector(moveUp(_:)): .up
@@ -1206,7 +1217,8 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             guard engine.isProse(result.range) else { return false }
             guard result.resultType == .spelling, NSMaxRange(result.range) <= text.length else { return true }
             let line = text.paragraphRange(for: result.range)
-            return SpellingFilter.keepsSystemMark(text.substring(with: result.range), inLine: text.substring(with: line))
+            let word = text.substring(with: result.range)
+            return !Self.isVaultWord(word) && SpellingFilter.keepsSystemMark(word, inLine: text.substring(with: line))
         }
         if checkingTypes & NSTextCheckingResult.CheckingType.spelling.rawValue != 0, NSMaxRange(range) <= doc.utf16Count {
             let t0 = CACurrentMediaTime()
@@ -1263,16 +1275,80 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         checkingTypes.pointee &= ~(NSTextCheckingResult.CheckingType.quote.rawValue | NSTextCheckingResult.CheckingType.dash.rawValue)
         let text = string as NSString
         guard NSMaxRange(range) <= text.length, !engine.document.lines.isEmpty else { return options }
+        var options = options
+        // Paragraphs in another language than the usual one are checked in theirs (3.14).
+        if let language = spellingLanguage(in: range) {
+            options[.orthography] = NSOrthography.defaultOrthography(forLanguage: language)
+            checkingTypes.pointee &= ~NSTextCheckingResult.CheckingType.orthography.rawValue
+        }
         // The word the check ends on (spaces after it aside) is the one just typed.
         func isSpace(_ i: Int) -> Bool { CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
         var start = NSMaxRange(range)
         while start > range.location, isSpace(start - 1) { start -= 1 }
         while start > range.location, !isSpace(start - 1) { start -= 1 }
         guard TypingRules.keepsCase(text: text, document: engine.document, at: start) else { return options }
-        var options = options
         // `NSTextCheckingAutomaticCapitalizationEnabledKey`, whose name Swift doesn't import.
         options[NSSpellChecker.OptionKey(rawValue: "AutomaticCapitalizationEnabled")] = false
         return options
+    }
+
+    /// The language every paragraph `range` touches is in, when it is one other than the usual
+    /// (`ParagraphLanguages`); nil when they differ or any is unknown yet.
+    func spellingLanguage(in range: NSRange) -> String? {
+        let doc = engine.document
+        let text = string as NSString
+        let lines = doc.lineIndices(touching: range.location..<NSMaxRange(range))
+        guard !lines.isEmpty, lines.count <= 400 else { return nil }
+        var found: String?
+        var any = false
+        for i in lines {
+            let line = doc.lines[i]
+            guard line.length > 0 else { continue }
+            let language = ParagraphLanguages.shared.language(for: text.substring(with: NSRange(location: line.start, length: line.length)))
+            guard let language, found == nil || found == language else { return nil }
+            found = language
+            any = true
+        }
+        return any ? found : nil
+    }
+
+    func installSpellingHelpers() {
+        NotificationCenter.default.addObserver(self, selector: #selector(vaultWordsChanged), name: VaultSpelling.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(paragraphLanguagesDetected(_:)), name: ParagraphLanguages.detected, object: nil)
+        applyVaultWords()
+    }
+
+    @objc private func vaultWordsChanged() {
+        applyVaultWords()
+        // Marks on words that are the vault's now go; the system checks the text again.
+        if isContinuousSpellCheckingEnabled, (string as NSString).length > 0 {
+            checkText(in: NSRange(location: 0, length: (string as NSString).length), types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: [:])
+        }
+    }
+
+    /// The vault's words in this view's ignore list (`setIgnoredWords`), next to what the person
+    /// ignored with Ignore Spelling. Never `learnWord`: that is the user's own dictionary.
+    func applyVaultWords() {
+        let checker = NSSpellChecker.shared
+        let tag = spellCheckerDocumentTag
+        var words = Set(checker.ignoredWords(inSpellDocumentWithTag: tag) ?? [])
+        words.subtract(appliedVaultWords)
+        words.formUnion(Self.vaultWords)
+        checker.setIgnoredWords(Array(words), inSpellDocumentWithTag: tag)
+        appliedVaultWords = Self.vaultWords
+    }
+
+    /// Paragraphs whose language just became known are checked again, in it.
+    @objc private func paragraphLanguagesDetected(_ note: Notification) {
+        guard isContinuousSpellCheckingEnabled, !hasMarkedText(), let texts = note.userInfo?["texts"] as? [String] else { return }
+        let doc = engine.document
+        for i in lineIndices(withText: Set(texts)) {
+            let line = doc.lines[i]
+            let range = NSRange(location: line.start, length: line.length)
+            guard let language = spellingLanguage(in: range) else { continue }
+            checkText(in: range, types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+                      options: [.orthography: NSOrthography.defaultOrthography(forLanguage: language)])
+        }
     }
 
     /// bit's Korean issues in the lines touching `range` (in the text), minus learned and ignored ones.

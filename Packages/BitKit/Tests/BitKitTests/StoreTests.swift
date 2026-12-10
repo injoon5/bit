@@ -264,6 +264,19 @@ import Testing
         #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
     }
 
+    /// 3.17: a one-word name of 3 letters or fewer is too common to look for; Korean ones and
+    /// names of more words still count.
+    @Test func shortNamesAreNotMentioned() async throws {
+        let store = try makeStore()
+        let art = try await store.createPage(title: "Art")
+        let history = try await store.createPage(title: "Art history")
+        _ = try await store.createPage(body: "# Notes\nArt is long. Art history too.")
+        #expect(store.unlinkedMentions(of: art.id).isEmpty)
+        #expect(store.unlinkedMentions(of: history.id).map(\.text) == ["Art history"])
+        #expect(Store.isMentionable("도쿄") && Store.isMentionable("Kyoto") && Store.isMentionable("AI lab"))
+        #expect(!Store.isMentionable("Go") && !Store.isMentionable("Art") && !Store.isMentionable("X"))
+    }
+
     /// Q-09: a Recent card's preview reads as text: no table pipes, rules, fences or marks.
     @Test func previewSkipsTablesAndRules() {
         let body = "# Page\nIntro **line**\n---\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```swift\nlet x = 1\n```\n- item\ntail line"

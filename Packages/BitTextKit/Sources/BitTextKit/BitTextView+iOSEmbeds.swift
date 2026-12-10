@@ -144,6 +144,11 @@ extension BitTextView {
            inner.canScrollSideways, SidewaysScrollView.isSideways(panGestureRecognizer.velocity(in: self)) {
             return false
         }
+        // A tap on the `=` result is its own (it puts the result in); the text's taps there
+        // would show the caret's menu instead.
+        if g.view === self, !(g is UIPanGestureRecognizer), isOnMathGhost(g.location(in: self)) {
+            return false
+        }
         if g.view === self, !(g is UIPanGestureRecognizer),
            tableGrids.contains(where: { !$0.isHidden && $0.frame.contains(g.location(in: self)) })
             || embedViews.contains(where: { $0.frame.contains(g.location(in: self)) }) {

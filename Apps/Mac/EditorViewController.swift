@@ -119,6 +119,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         footer.onOpenPage = { [weak self] id in self?.onOpenPage?(id) }
         footer.onOpenTasks = { [weak self] in self?.onOpenTasks?() }
         footer.onLinkMention = { [weak self] m in self?.footerModel?.link(m) }
+        footer.onToggleMentions = { [weak self] in self?.footerModel?.toggleMentions() }
         subpages.onOpen = { [weak self] id in self?.onOpenPage?(id) }
         subpages.onNewPage = { [weak self] id in self?.onNewSubpage?(id) }
         subpages.pageMenu = { [weak self] id in self?.pageMenu?(id) }

@@ -62,6 +62,8 @@ extension BitTextView {
 
     @objc(insertTextSuggestion:)
     func bitInsertTextSuggestion(_ suggestion: AnyObject) {
+        // The `=` result's row.
+        if markedTextRange == nil, let text = QuickType.text(of: suggestion), text == mathGhost.shown?.result, acceptMathGhost() { return }
         if markedTextRange == nil, let text = QuickType.text(of: suggestion), let i = quickTypeTitles.firstIndex(of: text),
            let pick = onQuickTypePick {
             pick(i)

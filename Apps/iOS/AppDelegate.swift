@@ -288,7 +288,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             nav.dismiss(animated: false)
         }
         if placeActivity?.place == place {
-            if let line, let editor = nav.topViewController as? EditorViewController { editor.textView.revealLine(line) }
+            if let line, let editor = nav.topViewController?.pageEditor { editor.textView.revealLine(line) }
             return
         }
         library.open(place, animated: true, line: line)

@@ -23,7 +23,7 @@ enum PageHost {
                 if !textView.revealHeading(heading) { textView.scrollToTop() }
             } else if App.store.page(id) != nil {
                 let vc = PageRouter.controller(for: id)
-                (vc as? EditorViewController)?.startHeading = heading
+                vc.pageEditor?.startHeading = heading
                 screen.navigationController?.pushViewController(vc, animated: true)
             }
         }
@@ -406,6 +406,15 @@ final class FormattingBar: UIView {
     var onPick: ((CompletionItem) -> Void)?
     /// The attach button: true = photos, false = a file.
     var onAttach: ((Bool) -> Void)?
+    /// The buttons' glass is drawn together (iOS 26 glass container): they
+    /// sample the page as one surface and morph as the tools and the
+    /// suggestions swap, instead of seven glass views each on its own.
+    private let glass: UIVisualEffectView = {
+        let container = UIGlassContainerEffect()
+        // Below the 8 pt between the buttons: at rest they stay separate circles.
+        container.spacing = 4
+        return UIVisualEffectView(effect: container)
+    }()
     private let tools = UIStackView()
     private let strip = UIScrollView()
     private let stack = UIStackView()
@@ -480,7 +489,11 @@ final class FormattingBar: UIView {
         tools.spacing = 8
         tools.alignment = .center
         tools.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(tools)
+        glass.frame = bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(glass)
+        let content = glass.contentView
+        content.addSubview(tools)
 
         stack.axis = .horizontal
         stack.spacing = 8
@@ -492,7 +505,7 @@ final class FormattingBar: UIView {
         strip.clipsToBounds = true
         strip.translatesAutoresizingMaskIntoConstraints = false
         strip.addSubview(stack)
-        addSubview(strip)
+        content.addSubview(strip)
 
         create.configuration?.image = UIImage(systemName: "plus")
         create.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
@@ -504,7 +517,7 @@ final class FormattingBar: UIView {
         }, for: .primaryActionTriggered)
         create.translatesAutoresizingMaskIntoConstraints = false
         create.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(create)
+        content.addSubview(create)
 
         NSLayoutConstraint.activate([
             tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),

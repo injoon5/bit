@@ -32,7 +32,7 @@ enum AuditBench {
         let now = Date().timeIntervalSince1970
         let ms = (now - processStart()) * 1000
         var screen = top.map { String(describing: type(of: $0)) } ?? "none"
-        if let editor = top as? EditorViewController { screen += " (\((editor.textView.text as NSString).length) chars)" }
+        if let editor = top?.pageEditor { screen += " (\((editor.textView.text as NSString).length) chars)" }
         report.set("launch", ["screen": screen, "processStartToFirstFrameMs": oneDecimal(ms), "footprintMB": oneDecimal(footprintMB())])
         benchLog("launch: \(screen) first frame \(oneDecimal(ms)) ms after process start")
         report.emit()

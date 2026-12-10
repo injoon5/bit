@@ -173,8 +173,20 @@ enum CopyToast {
         window.addSubview(toast)
         let size = toast.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         let width = min(size.width, window.bounds.width - 40)
-        toast.frame = CGRect(x: ((window.bounds.width - width) / 2).rounded(), y: window.safeAreaInsets.top + 6, width: width, height: ToastView.height)
+        toast.frame = CGRect(x: ((window.bounds.width - width) / 2).rounded(), y: top(in: window), width: width, height: ToastView.height)
         toast.present()
+    }
+
+    /// Just under the navigation bar on top (a sheet's, when one shows), so the
+    /// pill never sits on the bar's own glass; under the status bar without one.
+    private static func top(in window: UIWindow) -> CGFloat {
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
+        let nav = top as? UINavigationController ?? top?.navigationController
+        guard let bar = nav?.navigationBar, nav?.isNavigationBarHidden == false, bar.window === window else {
+            return window.safeAreaInsets.top + 6
+        }
+        return bar.convert(bar.bounds, to: window).maxY + 8
     }
 }
 

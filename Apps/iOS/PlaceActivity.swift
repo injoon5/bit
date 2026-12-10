@@ -12,6 +12,8 @@ import BitKit
 @MainActor
 final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     static let type = "dev.ij5.bit.page"
+    /// The top screen now shows another place without a push or pop (the day pager paged).
+    static let placeMoved = Notification.Name("bit.placeMoved")
 
     private weak var scene: UIScene?
     private weak var nav: UINavigationController?
@@ -26,6 +28,11 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         self.nav = nav
         super.init()
         nav.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(placeMoved), name: Self.placeMoved, object: nil)
+    }
+
+    @objc private func placeMoved(_ note: Notification) {
+        if (note.object as AnyObject?) === nav?.topViewController { update() }
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
@@ -75,7 +82,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     private func info() -> [String: Any] {
         guard let place else { return [:] }
         var info: [String: Any] = place.pageId.map { ["page": $0] } ?? ["place": place.id]
-        if let editor = nav?.topViewController as? EditorViewController, editor.isViewLoaded {
+        if let editor = nav?.topViewController?.pageEditor, editor.isViewLoaded {
             info["line"] = editor.textView.currentLine
         }
         return info
@@ -94,6 +101,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     static func place(of vc: UIViewController?) -> Place? {
         switch vc {
         case let editor as EditorViewController: .page(editor.pageId)
+        case let pager as DayPagerViewController: .page(pager.current.pageId)
         case let collection as CollectionViewController: .page(collection.collectionId)
         case let search as SavedSearchViewController: .page(search.searchId)
         case is JournalViewController: .journal

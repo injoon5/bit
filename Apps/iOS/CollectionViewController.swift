@@ -30,6 +30,8 @@ final class CollectionViewController: UICollectionViewController {
     var isGrouped: Bool { sections.first?.group != nil }
     var current = CollectionView(kind: .table)
     var columns: [PropDef] = []
+    /// The bars' items, made once (`makeBars`).
+    var bars: CollectionBarItems?
     private var observation: StoreObservation?
     private var thumbnailObserver: NSObjectProtocol?
     private let tableLayout = TableGridLayout()
@@ -42,7 +44,11 @@ final class CollectionViewController: UICollectionViewController {
     var tabIds: [String] = []
     /// More than three views: the tabs size to their titles and scroll sideways.
     let tabScroll = UIScrollView()
-    let tabBar = UIView()
+    let tabBar = LayoutReportingView()
+    /// The tabs live in the navigation bar's bottom palette (`NavigationPalette`),
+    /// pinned under the title with the bar's glass; without it they sit under
+    /// the text in the content and stick under the bar by hand.
+    private(set) var tabsInPalette = false
     /// The soft scroll edge reaches under the switcher only while it sticks.
     private let tabEdge = UIScrollEdgeElementContainerInteraction()
     static let tabBarHeight: CGFloat = 48
@@ -68,7 +74,7 @@ final class CollectionViewController: UICollectionViewController {
     /// The row count under the switcher.
     private static let countHeight: CGFloat = 26
     /// Section 0: the text, the switcher's place and the count; the rows follow.
-    var headerHeight: CGFloat { textHeight + Self.tabBarHeight + Self.countHeight }
+    var headerHeight: CGFloat { textHeight + (tabsInPalette ? 0 : Self.tabBarHeight) + Self.countHeight }
 
     init(collectionId: String) {
         self.collectionId = collectionId
@@ -76,6 +82,8 @@ final class CollectionViewController: UICollectionViewController {
         // The page's own title line is the title (as in the editor).
         navigationItem.largeTitleDisplayMode = .never
         hidesBottomBarWhenPushed = false
+        // Writing happens here too: the bar stays put while the caret scrolls the content.
+        navigationItem.navigationBarMinimization = .never
     }
 
     @available(*, unavailable)
@@ -109,11 +117,17 @@ final class CollectionViewController: UICollectionViewController {
         tabScroll.addSubview(tabs)
         tabBar.addSubview(tabScroll)
         tabBar.preservesSuperviewLayoutMargins = true
-        tabBar.layer.zPosition = 20
-        tabEdge.scrollView = collectionView
-        tabEdge.edge = .top
-        collectionView.addSubview(tabBar)
+        tabsInPalette = NavigationPalette.install(tabBar, height: Self.tabBarHeight, in: navigationItem)
+        if tabsInPalette {
+            tabBar.onLayout = { [weak self] in self?.layoutTabs() }
+        } else {
+            tabBar.layer.zPosition = 20
+            tabEdge.scrollView = collectionView
+            tabEdge.edge = .top
+            collectionView.addSubview(tabBar)
+        }
         configureText()
+        bars = makeBars()
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
@@ -127,13 +141,14 @@ final class CollectionViewController: UICollectionViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(false, animated: animated)
+        showToolbar(true, animated: animated)
     }
 
+    /// The next screen says whether it has a toolbar (hiding it here too
+    /// toggled it twice on a push to a day, and on a cancelled back swipe).
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         session?.save()
-        navigationController?.setToolbarHidden(true, animated: animated)
     }
 
     deinit {
@@ -159,10 +174,7 @@ final class CollectionViewController: UICollectionViewController {
             self?.textHeightMayHaveChanged()
         }
         PageHost.wire(textView, in: self, pageId: { [collectionId] in collectionId }, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
-            Task { @MainActor in
-                guard let page = await TodayNote.page(for: iso) else { return }
-                self?.open(page.id)
-            }
+            self?.navigationController?.showDay(iso)
         })
         let session = PageSession(pageId: collectionId, textView: textView)
         session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
@@ -271,7 +283,7 @@ final class CollectionViewController: UICollectionViewController {
         byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
         navigationItem.backButtonTitle = new.page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
-        configureBars()
+        updateBars()
         // A list is inset-grouped: the whole screen takes its background.
         collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
         if layoutKind != current.kind {
@@ -485,10 +497,12 @@ final class CollectionViewController: UICollectionViewController {
         textView.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: textHeight)
         let top = cv.contentOffset.y + cv.safeAreaInsets.top
         let pinned = top > textHeight
-        let barFrame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
-        if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
-        if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
-        if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
+        if !tabsInPalette {
+            let barFrame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
+            if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
+            if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
+            if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
+        }
         // Past the text, the bar shows the title the text scrolled away with.
         let title = pinned ? snap?.page.displayTitle : nil
         if navigationItem.title != title { navigationItem.title = title }

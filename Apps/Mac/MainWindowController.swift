@@ -35,19 +35,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         set { panes[active].forward = newValue }
     }
     private var focusMode = false
-    weak var dayItem: NSToolbarItem?
-    weak var dateItem: NSToolbarItem?
-    weak var historyItem: NSToolbarItemGroup?
-    weak var settingsItem: NSToolbarItem?
-    weak var shareItem: NSSharingServicePickerToolbarItem?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        // Like Finder: the page runs under the toolbar, which matches it until you
-        // scroll (then the system scroll edge effect takes over).
-        window.titlebarAppearsTransparent = true
+        // Like Finder: the page runs under the toolbar, which matches it until you scroll,
+        // then the system's soft scroll edge takes over (a transparent title bar, the
+        // pre-glass way, only weakened that edge).
         window.toolbarStyle = .unified
         // The person's "Prefer tabs" setting decides (Finder, Notes); File ▸ Open in New Tab always tabs.
         window.tabbingMode = .automatic
@@ -93,10 +88,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.setFrameAutosaveName(AppDelegate.shared.windows.isEmpty ? "BitMainWindow" : "")
         }
 
-        let toolbar = NSToolbar(identifier: "BitMainToolbar")
+        let toolbar = MainToolbar(identifier: "BitMainToolbar")
+        toolbar.validateSegments = { [weak self] toolbar in self?.validateSegments(in: toolbar) }
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
-        // View ▸ Customize Toolbar…: the palette has New Page, Share, Open Quickly and spaces.
+        // View ▸ Customize Toolbar…: the default items and spaces (search lives in the sidebar).
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
@@ -130,6 +126,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             self.window?.subtitle = query.isEmpty ? "Saved Search" : "Saved Search: \(query)"
         }
         content.journal.onOpenInNewWindow = { id in AppDelegate.shared.newWindow(.page(id)) }
+        // A swipe acts on the pane under the fingers.
+        content.canSwipe = { [weak self, weak pane] direction in
+            guard let self, let pane, let i = self.panes.firstIndex(where: { $0 === pane }) else { return false }
+            self.setActive(i)
+            return self.canSwipe(direction)
+        }
+        content.onSwipe = { [weak self] direction in self?.swipe(direction) }
         pane.editor.onOpenPage = { [weak self] id in self?.openFromClick(.page(id)) }
         pane.editor.onOpenHeading = { [weak self] id, heading in self?.openFromClick(.page(id), heading: heading) }
         pane.editor.onOpenDate = { [weak self] iso in self?.openDay(iso) }
@@ -276,11 +279,23 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func open(_ place: Place, recordHistory: Bool = true) {
+        open(place, history: recordHistory ? .push : .none)
+    }
+
+    /// How a move enters Back/Forward: `push` the place left (a new trail, Forward cleared),
+    /// `none` (Back/Forward themselves), or `replace` (a day step: the day stands in for the
+    /// one left, so stepping through days never piles up Back entries).
+    enum HistoryMode { case push, none, replace }
+
+    func open(_ place: Place, history: HistoryMode) {
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
         if let id = place.pageId, App.store.page(id) == nil { return }
         guard place != location else { return }
         keepSpot()
-        if recordHistory, let current = location {
+        // A day still on its way never lands over this move.
+        navigations += 1
+        pendingDay = nil
+        if history == .push, let current = location {
             back.append(current)
             forward.removeAll()
         }
@@ -302,14 +317,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func showJournal(_ sender: Any?) { open(.journal) }
 
-    /// Go ▸ Go to Date…: a stock calendar; the day opens in the journal stream.
+    /// Go ▸ Go to Date…: a stock calendar from the toolbar's calendar button. On a day
+    /// it moves to the picked day (a step, like ‹ ›); in the journal stream it scrolls there.
     @objc func goToDate(_ sender: Any?) {
+        datePopover?.close()
         let picker = NSDatePicker()
         picker.datePickerStyle = .clockAndCalendar
         picker.datePickerElements = .yearMonthDay
         picker.isBezeled = false
         picker.drawsBackground = false
-        picker.dateValue = Date()
+        picker.dateValue = (pendingDay ?? currentDay).flatMap { DailyNotes.date(fromISO: $0) } ?? Date()
         picker.calendar = JournalSettings.calendar
         picker.target = self
         picker.action = #selector(datePicked(_:))
@@ -323,32 +340,63 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         popover.behavior = .transient
         popover.contentViewController = vc
         datePopover = popover
-        if let button = dateItemButton() {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        if window?.toolbar?.isVisible == true, let item = toolbarItem(Self.dateItemID), !item.isHidden {
+            popover.show(relativeTo: item)
         } else if let view = window?.contentView {
             popover.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1), of: view, preferredEdge: .minY)
         }
     }
     private var datePopover: NSPopover?
 
-    private func dateItemButton() -> NSView? {
-        guard location == .journal, let item = dateItem, !item.isHidden else { return nil }
-        return item.view
-    }
-
     @objc private func datePicked(_ sender: NSDatePicker) {
         datePopover?.close()
         let iso = DailyNotes.isoDate(sender.dateValue)
-        open(.journal)
-        content.journal.reveal(iso)
+        if location == .journal {
+            content.journal.reveal(iso)
+        } else if currentDay != nil {
+            stepDay(to: iso)
+        } else {
+            open(.journal)
+            content.journal.reveal(iso)
+        }
     }
     @objc func showTasks(_ sender: Any?) { open(.tasks) }
 
-    func openDay(_ iso: String) {
+    func openDay(_ iso: String) { openDay(iso, history: .push) }
+
+    /// A day opens after a hop to the store, so quick steps (a held ⌥⌘[) aim from
+    /// `pendingDay`, the day already on its way, and only the last one asked for opens.
+    private func openDay(_ iso: String, history: HistoryMode, slide: Int = 0) {
+        pendingDay = iso
+        let asked = navigations
         Task { @MainActor in
-            guard let page = try? await App.store.dailyPage(iso) else { return }
-            open(page.id)
+            let page = try? await App.store.dailyPage(iso)
+            // A later step, or a move elsewhere meanwhile, wins.
+            guard pendingDay == iso, navigations == asked else { return }
+            guard let page else { pendingDay = nil; return }
+            open(.page(page.id), history: history)
+            if slide != 0 { content.slideIn(from: slide) }
         }
+    }
+
+    /// The day a step heads to: a day already on its way, else the open one.
+    private(set) var pendingDay: String? {
+        get { panes[active].pendingDay }
+        set { panes[active].pendingDay = newValue }
+    }
+    /// Counts moves, so a day arriving late never lands over a later move.
+    private var navigations: Int {
+        get { panes[active].navigations }
+        set { panes[active].navigations = newValue }
+    }
+
+    /// ‹ Today › and Go to Date on a day: the day replaces the open one in Back/Forward
+    /// (from another kind of page it is a move like any other).
+    func stepDay(to iso: String) {
+        let from = pendingDay ?? currentDay
+        guard iso != from else { return }
+        let slide = from.map { iso < $0 ? -1 : 1 } ?? 0
+        openDay(iso, history: currentDay != nil ? .replace : .push, slide: slide)
     }
 
     private func pageChanged(_ page: Page?) {
@@ -359,23 +407,27 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return
         }
         window.title = page.id == PageID.dailyTemplate ? "Daily Template" : page.kind == .template ? "Row Template" : page.displayTitle
-        window.subtitle = PageTree.locationLabel(kind: page.kind, ancestors: App.store.ancestors(of: page.id))
+        // A day says which day it is in words ("Wednesday, December 10"), in the system's language.
+        if page.kind == .daily, let iso = page.dailyDate {
+            window.subtitle = DailyNotes.title(for: iso)
+        } else {
+            window.subtitle = PageTree.locationLabel(kind: page.kind, ancestors: App.store.ancestors(of: page.id))
+        }
         if page.trashedAt != nil { window.subtitle = "In the Trash" }
         updateToolbar()
     }
 
+    /// Which toolbar items the place shows; enabled states follow validation.
     func updateToolbar() {
-        let page = pageId.flatMap { App.store.summary($0) }
-        dayItem?.isHidden = page?.kind != .daily
-        dateItem?.isHidden = location != .journal
-        settingsItem?.isHidden = location == .journal || location == .tasks || page?.kind == .search
-        shareItem?.isEnabled = page != nil && page?.kind != .template && page?.kind != .search
-        historyItem?.subitems.first?.isEnabled = !back.isEmpty
-        historyItem?.subitems.last?.isEnabled = !forward.isEmpty
-        // Only there when there's somewhere to go.
-        historyItem?.isHidden = back.isEmpty && forward.isEmpty
+        for item in window?.toolbar?.items ?? [] { applyToolbarState(to: item) }
+        window?.toolbar?.validateVisibleItems()
         updateHandoff()
     }
+
+    var canGoBack: Bool { !back.isEmpty }
+    var canGoForward: Bool { !forward.isEmpty }
+    /// Today's note is open (and no other day is on its way).
+    var isOnToday: Bool { (pendingDay ?? currentDay) == DailyNotes.today() }
 
     // MARK: - Handoff
 
@@ -445,12 +497,46 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sender.selectedIndex == 0 ? goBack(sender) : goForward(sender)
     }
 
-    @objc func goToday(_ sender: Any?) { openDay(DailyNotes.today()) }
+    @objc func goToday(_ sender: Any?) { stepDay(to: DailyNotes.today()) }
 
+    /// The open day note's date (nil on any other place).
     private var currentDay: String? { pageId.flatMap { App.store.summary($0)?.dailyDate } }
 
-    @objc func previousDay(_ sender: Any?) { openDay(DailyNotes.adding(days: -1, to: currentDay ?? DailyNotes.today())) }
-    @objc func nextDay(_ sender: Any?) { openDay(DailyNotes.adding(days: 1, to: currentDay ?? DailyNotes.today())) }
+    @objc func previousDay(_ sender: Any?) { step(days: -1) }
+    @objc func nextDay(_ sender: Any?) { step(days: 1) }
+
+    /// From the day on its way, else the open day, else today.
+    private func step(days: Int) {
+        stepDay(to: DailyNotes.adding(days: days, to: pendingDay ?? currentDay ?? DailyNotes.today()))
+    }
+
+    /// The toolbar's ‹ Today ›.
+    @objc func dayStep(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: previousDay(sender)
+        case 1: goToday(sender)
+        default: nextDay(sender)
+        }
+    }
+
+    /// A two-finger swipe over the page: on a day, the day before (`direction` -1) or after;
+    /// elsewhere, Back or Forward.
+    func swipe(_ direction: Int) {
+        if currentDay != nil {
+            step(days: direction)
+        } else if direction < 0, canGoBack {
+            goBack(nil)
+            content.slideIn(from: -1)
+        } else if direction > 0, canGoForward {
+            goForward(nil)
+            content.slideIn(from: 1)
+        }
+    }
+
+    /// Whether a swipe that way leads anywhere (the swipe then tracks).
+    func canSwipe(_ direction: Int) -> Bool {
+        currentDay != nil || (direction < 0 ? canGoBack : canGoForward)
+    }
 
     // MARK: - Page actions
 
@@ -699,7 +785,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func showPageSettings(_ sender: Any?) {
         guard let pageId else { return }
-        editor.showSettings(pageId: pageId, from: window?.toolbar?.isVisible == true ? settingsItem : nil, window: self)
+        editor.showSettings(pageId: pageId, from: window?.toolbar?.isVisible == true ? toolbarItem(Self.settingsItemID) : nil, window: self)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -714,6 +800,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return true
         case #selector(openInSplitView(_:)): return isPage
         case #selector(previousDay(_:)), #selector(nextDay(_:)): return true
+        case #selector(goToday(_:)): return !isOnToday
         case #selector(trashPage(_:)):
             // Stays enabled while text has the focus, so ⌘⌫ reaches `trashPage` and goes back to the text.
             return isPage || NSApp.keyWindow?.firstResponder is NSTextView
@@ -739,6 +826,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
         case Self.settingsItemID: return pageId != nil
+        case Self.dateItemID: return location == .journal || currentDay != nil
         default: return true
         }
     }

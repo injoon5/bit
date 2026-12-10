@@ -88,6 +88,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.onDelete = { [weak self] in self?.trashSelected() }
         outline.draggingDestinationFeedbackStyle = .sourceList
         outline.target = self
+        outline.action = #selector(clicked(_:))
         outline.doubleAction = #selector(doubleClicked(_:))
         let menu = NSMenu()
         menu.delegate = self
@@ -501,6 +502,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         default:
             break
         }
+    }
+
+    /// A click on the row that is already selected: selection doesn't change, so nothing
+    /// else hears it. The Journal row, highlighted for another day's note, opens the Journal.
+    @objc private func clicked(_ sender: Any?) {
+        guard outline.clickedRow >= 0, outline.clickedRow == outline.selectedRow,
+              let i = outline.item(atRow: outline.clickedRow) as? Item, i.kind == .journal, selected != .journal else { return }
+        selected = .journal
+        onOpen?(.journal)
     }
 
     @objc private func doubleClicked(_ sender: Any?) {

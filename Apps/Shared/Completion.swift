@@ -47,10 +47,10 @@ enum Completion {
     enum FollowUp { case pickImage, pickCollection }
 
     /// The "new page" row for a link: pinned in its own button at the end of
-    /// the iPhone's strip (always, "New Page" with nothing typed), or listed
-    /// last on the Mac (only for a title no page has).
+    /// the iPhone's strip (always, "+ New" with nothing typed: the plus says it's
+    /// a page), or listed last on the Mac (only for a title no page has).
     private static func createItem(_ query: String, pinned: Bool, similar: String? = nil) -> CompletionItem {
-        let title = pinned ? (query.isEmpty ? "New Page" : "Create “\(query)”") : "Create page “\(query)”"
+        let title = pinned ? (query.isEmpty ? "New" : "Create “\(query)”") : "Create page “\(query)”"
         // A page with nearly this title exists (it's pinned first): said quietly under Create.
         return CompletionItem(title: title, subtitle: similar.map { "Similar: \($0)" } ?? "New page", symbol: "plus", action: .create(title: query))
     }

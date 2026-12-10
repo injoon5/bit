@@ -21,6 +21,16 @@ final class SavedSearchViewController: UICollectionViewController {
         config.headerMode = .supplementary
         super.init(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
         navigationItem.largeTitleDisplayMode = .always
+        // Made once; the page menu is read when it opens.
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let s = App.store.summary(self.searchId) else { return completion([]) }
+                completion(PageActions.menu(for: s, from: self, sourceView: nil, onDeleted: {}).children)
+            },
+        ]))
+        more.accessibilityLabel = "More"
+        more.identifier = BarItemID.more
+        navigationItem.rightBarButtonItem = more
     }
 
     @available(*, unavailable)
@@ -56,7 +66,7 @@ final class SavedSearchViewController: UICollectionViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
+        showToolbar(false, animated: animated)
     }
 
     private func pageChanged(_ page: Page?) {
@@ -64,12 +74,10 @@ final class SavedSearchViewController: UICollectionViewController {
             navigationController?.popViewController(animated: true)
             return
         }
-        title = page.title.isEmpty ? PageText.untitled : page.title
-        navigationItem.backButtonTitle = title
-        if let s = App.store.summary(searchId) {
-            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: PageActions.menu(for: s, from: self, sourceView: nil, onDeleted: {}))
-            more.accessibilityLabel = "More"
-            navigationItem.rightBarButtonItem = more
+        let title = page.title.isEmpty ? PageText.untitled : page.title
+        if self.title != title {
+            self.title = title
+            navigationItem.backButtonTitle = title
         }
         let q = page.query ?? ""
         guard q != query || resultsObservation == nil else { return }

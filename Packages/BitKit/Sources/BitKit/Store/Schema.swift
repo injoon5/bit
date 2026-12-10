@@ -323,10 +323,13 @@ public struct Revision: Sendable, Hashable, Identifiable {
         public static let restore = Reason(rawValue: "restore")
         /// Before an agent changed the body.
         public static let agent = Reason(rawValue: "agent")
+        /// A day's body from the Trash, before the day started over from the template.
+        public static let trash = Reason(rawValue: "trash")
 
         /// A conflict's loser also goes to the other devices, and the body
-        /// before an agent's edit, so every device can undo it.
-        var syncs: Bool { self == .conflict || self == .sync || self == .agent }
+        /// before an agent's edit, so every device can undo it, and a trashed
+        /// day's body that a new start replaced.
+        var syncs: Bool { self == .conflict || self == .sync || self == .agent || self == .trash }
     }
 }
 

@@ -78,16 +78,14 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
         (scrollView, table.numberOfRows, rows.filter { if case .day = $0 { true } else { false } }.count)
     }
 
-    /// Opens a day in the stream (Go to Date, a gap marker): its note is made,
-    /// it shows in place, scrolls into view and takes the caret.
+    /// Opens a day in the stream (Go to Date, a gap marker): it shows in place,
+    /// scrolls into view and takes the caret. A day with no note yet shows
+    /// unsaved; typing in it makes it (`Store.dailyDraft`).
     func reveal(_ iso: String) {
         start()
         opened.insert(iso)
         pendingFocus = iso
-        Task { @MainActor in
-            _ = try? await App.store.dailyPage(iso)
-            self.rebuild()
-        }
+        rebuild()
     }
 
     private func update(_ all: [JournalDay]) {
@@ -117,7 +115,7 @@ final class JournalViewController: NSViewController, NSTableViewDataSource, NSTa
             scroll(toKey: today, offset: 0)
             focus(today)
         }
-        if let iso = pendingFocus, rows.contains(.day(iso)), byIso[iso]?.pageId != nil {
+        if let iso = pendingFocus, rows.contains(.day(iso)) {
             pendingFocus = nil
             scroll(toKey: iso, offset: -24)
             focus(iso)
@@ -390,12 +388,14 @@ final class JournalDayCell: NSTableCellView {
 
     func bind(_ day: JournalDay) {
         guard day != self.day || session == nil else { return }
-        unbind()
-        self.day = day
-        guard let id = day.pageId else {
-            text.load(DailyNotes.body(for: day.iso, template: nil))
+        // A day with no note yet is unsaved until it's typed in: made, it keeps its session (and caret).
+        let id = day.pageId ?? App.store.dailyDraft(day.iso).id
+        if session?.pageId == id, self.day?.iso == day.iso {
+            self.day = day
             return
         }
+        unbind()
+        self.day = day
         session = PageSession(pageId: id, textView: text, touchRecent: false)
         needsLayout = true
     }

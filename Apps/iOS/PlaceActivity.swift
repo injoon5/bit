@@ -5,13 +5,16 @@ import BitKit
 /// Mac and the scene's state restoration share it, so there is one
 /// activity, not two. Type `dev.ij5.bit.page`, ids only: `page` (a page, a
 /// collection or a saved search) or `place` (`:journal`, `:tasks`, as the Mac
-/// writes them), and for a
+/// writes them), `day` (a daily note's date: it opens as that day even with no
+/// page yet), and for a
 /// page in the editor `line`, where you are in it (the caret's line while
 /// writing, else the first line on screen). The Library itself is no place:
 /// the activity resigns there.
 @MainActor
 final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     static let type = "dev.ij5.bit.page"
+    /// The top screen now shows another place without a push or pop (the day pager paged).
+    static let placeMoved = Notification.Name("bit.placeMoved")
 
     private weak var scene: UIScene?
     private weak var nav: UINavigationController?
@@ -26,6 +29,11 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         self.nav = nav
         super.init()
         nav.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(placeMoved), name: Self.placeMoved, object: nil)
+    }
+
+    @objc private func placeMoved(_ note: Notification) {
+        if (note.object as AnyObject?) === nav?.topViewController { update() }
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
@@ -75,7 +83,8 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     private func info() -> [String: Any] {
         guard let place else { return [:] }
         var info: [String: Any] = place.pageId.map { ["page": $0] } ?? ["place": place.id]
-        if let editor = nav?.topViewController as? EditorViewController, editor.isViewLoaded {
+        if let day = place.day { info["day"] = day }
+        if let editor = nav?.topViewController?.pageEditor, editor.isViewLoaded {
             info["line"] = editor.textView.currentLine
         }
         return info
@@ -94,6 +103,7 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
     static func place(of vc: UIViewController?) -> Place? {
         switch vc {
         case let editor as EditorViewController: .page(editor.pageId)
+        case let pager as DayPagerViewController: .page(pager.current.pageId)
         case let collection as CollectionViewController: .page(collection.collectionId)
         case let search as SavedSearchViewController: .page(search.searchId)
         case is JournalViewController: .journal
@@ -116,8 +126,11 @@ final class PlaceActivity: NSObject, UINavigationControllerDelegate {
         if let p = info["place"] as? String {
             return Place(id: p).map { ($0, nil) }
         }
+        let line = (info["line"] as? NSNumber)?.intValue
+        // A day opens as a day, made or not (`day`: its id alone can't name one with no page yet).
+        if let day = info["day"] as? String, DailyNotes.date(fromISO: day) != nil { return (.day(day), line) }
         guard let id = info["page"] as? String, let place = target(page: id) else { return nil }
-        return (place, (info["line"] as? NSNumber)?.intValue)
+        return (place, line)
     }
 
     /// A page an `open` signal names, if it is here and not in the Trash.

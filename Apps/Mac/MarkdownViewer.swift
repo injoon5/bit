@@ -432,6 +432,7 @@ final class MarkdownViewerController: NSWindowController, NSWindowDelegate, NSTo
             let icon = NSWorkspace.shared.icon(forFile: app.url.path)
             icon.size = NSSize(width: 16, height: 16)
             item.image = icon
+            item.preferredImageVisibility = .visible
         }
         if !named.isEmpty { menu.addItem(.separator()) }
         menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self

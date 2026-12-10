@@ -13,7 +13,7 @@ enum NearbyPresence {
         return pc.peers.map { peer in
             let name = pc.name(of: peer)
             return UIAction(title: "Open on \(name)", image: UIImage(systemName: symbol(for: name))) { [weak vc] _ in
-                let editor = vc as? EditorViewController
+                let editor = vc?.pageEditor
                 let line = editor?.pageId == pageId && editor?.isViewLoaded == true ? editor?.textView.currentLine : nil
                 pc.open(page: pageId, line: line, on: peer)
             }

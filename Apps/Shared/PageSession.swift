@@ -18,6 +18,10 @@ import UIKit
 ///   (`ParagraphMerge`, base = the last saved body), so neither side loses a
 ///   keystroke. Nothing is applied while Korean IME is composing. A save
 ///   coming back is ours, even after a newer save went out (`SaveEchoes`).
+/// - A day with no page yet (`Store.dailyDraft`) opens unsaved, with the
+///   template's text: its first edit makes it (the store's `modify`); leaving
+///   it untouched writes nothing. Its page arriving from elsewhere merges in
+///   as any change does (base: the template's text).
 final class PageSession {
 
     let pageId: String
@@ -31,15 +35,17 @@ final class PageSession {
     private var retryTimer: Timer?
     /// Called when the page row changes (title, icon, settings…).
     var pageChanged: ((Page?) -> Void)?
+    /// An unsaved day to make recent once its page exists.
+    private var recentWhenMade = false
 
     init(pageId: String, textView: BitTextView, touchRecent: Bool = true) {
         self.pageId = pageId
         self.textView = textView
-        page = App.store.page(pageId)
+        page = App.store.pageOrUnsavedDay(pageId)
         echoes = SaveEchoes(loaded: page?.body ?? "")
         // Folded headings come back on this device for this page (never synced).
         textView.load(echoes.lastSaved, foldKey: pageId)
-        if touchRecent { RecentPages.touch(pageId) }
+        if touchRecent { becomeRecent() }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
         Self.open.add(self)
     }
@@ -134,10 +140,30 @@ final class PageSession {
         observation = nil
     }
 
-    private func observed(_ page: Page?) {
-        self.page = page
-        pageChanged?(page)
-        guard let page, let textView else { return }
+    /// Makes it a recent page: now, or for an unsaved day once its page exists (its
+    /// first edit), so stepping through days leaves Recents alone.
+    func becomeRecent() {
+        if App.store.unsavedDay(pageId) == nil {
+            RecentPages.touch(pageId)
+        } else {
+            recentWhenMade = true
+        }
+    }
+
+    private func observed(_ row: Page?) {
+        // Still an unsaved day: no page to follow yet.
+        if let day = App.store.unsavedDay(pageId) {
+            page = day
+            pageChanged?(day)
+            return
+        }
+        if recentWhenMade, row != nil {
+            recentWhenMade = false
+            RecentPages.touch(pageId)
+        }
+        self.page = row
+        pageChanged?(row)
+        guard let page = row, let textView else { return }
         let current = textView.markdown
         if echoes.isOurs(page.body) || page.body == PageText.normalizedBody(current) { return }
         // Changed elsewhere.

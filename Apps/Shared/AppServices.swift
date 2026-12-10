@@ -137,6 +137,7 @@ enum RevisionLabels {
         case .sync: "Changed on another device"
         case .restore: "Before reverting"
         case .agent: "Agent: \(r.agentName ?? "unknown")"
+        case .trash: "From the Trash"
         default: r.reason.rawValue.capitalized
         }
         let words = PageText.wordCount(r.body)

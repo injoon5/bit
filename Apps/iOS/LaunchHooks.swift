@@ -73,12 +73,12 @@ enum LaunchHooks {
         shown = true
         let o = options
         if o.bench.contains("launch") { return await AuditBench.launch(library: library) }
-        if !o.bench.isEmpty, let editor = library.navigationController?.topViewController as? EditorViewController {
+        if !o.bench.isEmpty, let editor = library.navigationController?.topViewController?.pageEditor {
             runBench(on: editor)
         }
         // `-BitCaretAfter <text>` (as on the Mac): the caret after that text on the open page,
         // the keyboard up, for screenshots of what shows at the caret.
-        if let needle = o.caretAfter, let editor = library.navigationController?.topViewController as? EditorViewController {
+        if let needle = o.caretAfter, let editor = library.navigationController?.topViewController?.pageEditor {
             try? await Task.sleep(for: .milliseconds(700))
             let found = (editor.textView.text as NSString).range(of: needle)
             if found.location != NSNotFound {

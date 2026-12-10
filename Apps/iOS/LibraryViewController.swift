@@ -88,7 +88,7 @@ final class LibraryViewController: UICollectionViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(false, animated: animated)
+        showToolbar(true, animated: animated)
         refreshRecentDates()
     }
 
@@ -445,11 +445,16 @@ final class LibraryViewController: UICollectionViewController {
     /// `keepSearch`: a search result opens over the results, as in Notes and Mail. Ending the search
     /// first played its dismiss animation (the Library showing for a moment) before the push, and
     /// Back now returns to the results.
+    /// A day (Today, ⌘T, Handoff) never stacks on itself (`showDay`).
     func open(_ id: String, animated: Bool, line: Int? = nil, keepSearch: Bool = false) {
         guard let nav = navigationController else { return }
-        let editor = PageRouter.controller(for: id)
-        (editor as? EditorViewController)?.startRevealLine = line
         if !keepSearch, navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
+        // (A day with no page yet, too: an unsaved day.)
+        if let p = App.store.pageOrUnsavedDay(id), p.kind == .daily, let iso = p.dailyDate {
+            return nav.showDay(iso, line: line, animated: animated)
+        }
+        let editor = PageRouter.controller(for: id)
+        editor.pageEditor?.startRevealLine = line
         nav.pushViewController(editor, animated: animated)
     }
 

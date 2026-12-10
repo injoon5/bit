@@ -51,6 +51,18 @@ nonisolated enum Place: Hashable, Sendable {
         }
     }
 
+    /// The day a place shows (a daily note, made or unsaved). Handoff and window restoration
+    /// send it with the id: a day with no page yet has an id the other side can't open.
+    var day: String? {
+        guard let id = pageId, let page = App.store.pageOrUnsavedDay(id), page.kind == .daily else { return nil }
+        return page.dailyDate
+    }
+
+    /// The day `iso` as a place here: its page, or the page it would be, unsaved (`Store.dailyDraft`).
+    static func day(_ iso: String) -> Place {
+        .page(App.store.dailyDraft(iso).id)
+    }
+
     /// Today's note, as the sidebar, the Library, menus and quick actions name it.
     static let todayTitle = "Today"
     static let todaySymbol = "sun.max"

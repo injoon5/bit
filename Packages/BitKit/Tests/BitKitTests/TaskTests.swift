@@ -257,5 +257,9 @@ import Testing
         #expect(JournalStream.skipped(newer: "2026-03-02", older: "2026-02-26") == ["2026-03-01", "2026-02-28", "2026-02-27"])
         #expect(JournalStream.skipped(newer: "2026-11-26", older: "2026-10-01").count == 55)
         #expect(JournalStream(days: [day("2026-11-30", blank: true)], today: "2026-12-01", opened: []).items.isEmpty)
+        // A day opened with no page yet (unsaved, `dailyDraft`) shows in its place.
+        #expect(JournalStream(days: [day("2026-11-30"), day("2026-11-26")], today: "2026-11-30", opened: ["2026-11-28"]).items
+                == [.day("2026-11-30"), .gap(newer: "2026-11-30", older: "2026-11-28"), .day("2026-11-28"),
+                    .gap(newer: "2026-11-28", older: "2026-11-26"), .day("2026-11-26")])
     }
 }

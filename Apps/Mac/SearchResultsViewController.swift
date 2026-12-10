@@ -66,7 +66,8 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         emptyStack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(emptyStack)
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            // Under the toolbar like the page, Tasks and the journal: rows scroll into the soft edge.
+            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),

@@ -129,22 +129,8 @@ final class QuickOpenController: NSObject, NSSearchFieldDelegate, NSTableViewDat
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.listInset),
         ])
         glass.contentView = content
-        // Clip the window itself to the glass shape: otherwise the borderless
-        // panel's square backing shows as gray corners around the slab.
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.cornerRadius = glass.cornerRadius
-        root.layer?.cornerCurve = .continuous
-        root.layer?.masksToBounds = true
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(glass)
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: root.topAnchor),
-            glass.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        ])
-        panel.contentView = root
+        // The glass draws its own rounded slab (its `cornerRadius`) on the clear panel.
+        panel.contentView = glass
         return panel
     }
 

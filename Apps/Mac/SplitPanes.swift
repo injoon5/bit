@@ -8,6 +8,9 @@ final class ContentPane {
     var editor: EditorViewController { content.editor }
     var back: [Place] = []
     var forward: [Place] = []
+    /// A day step on its way (see `MainWindowController.openDay`).
+    var pendingDay: String?
+    var navigations = 0
 
     init() {
         content = ContentController(editor: EditorViewController())

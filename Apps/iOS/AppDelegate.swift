@@ -11,6 +11,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // The store opens before anything touches it. When it can't (locked until first
         // unlock, damaged, disk full) the scene explains and tries again (`openStore`).
         if (try? App.open()) != nil { AppSetup.install() }
+        SoftEdges.install()
         #if DEBUG && targetEnvironment(simulator)
         HotReload.install()
         #endif
@@ -288,7 +289,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             nav.dismiss(animated: false)
         }
         if placeActivity?.place == place {
-            if let line, let editor = nav.topViewController as? EditorViewController { editor.textView.revealLine(line) }
+            if let line, let editor = nav.topViewController?.pageEditor { editor.textView.revealLine(line) }
             return
         }
         library.open(place, animated: true, line: line)

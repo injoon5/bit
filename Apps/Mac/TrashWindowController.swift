@@ -71,7 +71,8 @@ final class TrashWindowController: NSWindowController, NSTableViewDataSource, NS
         let content = NSView()
         for v in [scroll, empty, line, bar] { content.addSubview(v) }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+            // Under the title bar, like the main window's lists: rows scroll into its soft edge.
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: line.topAnchor),

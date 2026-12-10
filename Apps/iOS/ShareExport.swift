@@ -7,6 +7,7 @@ enum ShareExport {
                          sourceItem: UIBarButtonItem? = nil) {
         Task { @MainActor in
             do {
+                if let rootId { try await App.store.makeUnsavedDay(rootId) }
                 let zip = try await Export.zip(rootId: rootId, name: name)
                 present([zip], from: vc, sourceView: sourceView, sourceItem: sourceItem)
             } catch {
@@ -21,6 +22,7 @@ enum ShareExport {
     static func share(_ s: PageSummary, from vc: UIViewController, sourceView: UIView? = nil, sourceItem: UIBarButtonItem? = nil) {
         Task { @MainActor in
             do {
+                try await App.store.makeUnsavedDay(s.id)
                 var items: [Any] = []
                 let tree = PageTree(App.store.summaries())
                 if tree.childCount(of: s.id) > 0 && s.kind != .collection {

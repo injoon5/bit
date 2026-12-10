@@ -40,6 +40,7 @@ struct RecoveryCodeSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Recovery Code")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -97,6 +98,7 @@ struct AddDeviceSheet: View {
                 #endif
             }
             .formStyle(.grouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Add Device")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -204,6 +206,7 @@ struct JoinSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Join Another Device")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -280,6 +283,7 @@ struct ChangeAddressSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Change Address")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

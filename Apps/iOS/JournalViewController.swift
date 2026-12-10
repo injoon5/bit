@@ -41,8 +41,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     private weak var active: BitTextView?
     private let cells = NSHashTable<JournalDayCell>.weakObjects()
     private var scrolledToToday = false
-    /// The day to scroll to (and unfold) once it is in the stream.
-    private var pendingScroll: String?
 
     /// The journal benchmark's one hook: when the stream first laid out its
     /// days, with the scroll view it sweeps.
@@ -52,6 +50,8 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         super.init(nibName: nil, bundle: nil)
         title = Place.journal.title
         navigationItem.largeTitleDisplayMode = .never
+        // Writing happens here too: the bar stays put while the caret scrolls the content.
+        navigationItem.navigationBarMinimization = .never
     }
 
     @available(*, unavailable)
@@ -100,7 +100,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
+        showToolbar(false, animated: animated)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -139,7 +139,7 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         let gapCell = UICollectionView.CellRegistration<JournalGapCell, Item> { [weak self] cell, _, item in
             guard let self, case .gap(let newer, let older) = item else { return }
             let skipped = JournalStream.skipped(newer: newer, older: older)
-            cell.configure(skipped: skipped) { [weak self] iso in self?.goTo(iso) } pickDate: { [weak self] in
+            cell.configure(skipped: skipped) { [weak self] iso in self?.goTo(iso, writing: true) } pickDate: { [weak self] in
                 self?.showDatePicker(from: skipped.last, to: skipped.first)
             }
         }
@@ -157,10 +157,6 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         days = new
         byIso = Dictionary(new.map { ($0.iso, $0) }, uniquingKeysWith: { a, _ in a })
         reloadItems(changedFrom: old)
-        if let iso = pendingScroll, byIso[iso]?.pageId != nil {
-            pendingScroll = nil
-            reveal(iso, focus: true)
-        }
     }
 
     private func reloadItems(changedFrom old: [String: JournalDay]) {
@@ -193,25 +189,43 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         collectionView.scrollToItem(at: ip, at: .top, animated: animated)
     }
 
-    /// Brings a day into view (and, to write, the caret to its end).
+    /// The day the stream is scrolling to, and whether the caret goes into it on arrival.
+    private var arriving: (iso: String, focus: Bool)?
+
+    /// Scrolls a day to the top (and, to write, puts the caret at its end once it's there).
     private func reveal(_ iso: String, focus: Bool) {
         guard let ip = indexPath(of: iso) else { return }
-        collectionView.scrollToItem(at: ip, at: .top, animated: false)
         collectionView.layoutIfNeeded()
-        if focus, let cell = collectionView.cellForItem(at: ip) as? JournalDayCell { cell.focusAtEnd() }
+        let top = -collectionView.adjustedContentInset.top
+        let bottom = max(top, collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height)
+        let y = collectionView.layoutAttributesForItem(at: ip).map { min(max($0.frame.minY + top, top), bottom) }
+        guard let y, abs(y - collectionView.contentOffset.y) > 1 else { return arrived(iso, focus: focus) }
+        arriving = (iso, focus)
+        collectionView.scrollToItem(at: ip, at: .top, animated: true)
     }
 
-    /// A day picked from a gap, the date picker or a date link: its note is
-    /// made if needed, shows in place, scrolls into view with the caret in it.
-    func goTo(_ iso: String) {
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard let (iso, focus) = arriving else { return }
+        arriving = nil
+        // Self-sizing days on the way may have moved it: settle exactly on it.
+        if let ip = indexPath(of: iso) { collectionView.scrollToItem(at: ip, at: .top, animated: false) }
+        arrived(iso, focus: focus)
+    }
+
+    private func arrived(_ iso: String, focus: Bool) {
+        guard focus, let ip = indexPath(of: iso) else { return }
+        collectionView.layoutIfNeeded()
+        (collectionView.cellForItem(at: ip) as? JournalDayCell)?.focusAtEnd()
+    }
+
+    /// A day picked from a gap, the date picker or a date link: it shows in
+    /// place and slides into view. `writing` (a gap's day: a new place to
+    /// write) puts the caret in it; Go to Date and links only show it. A day
+    /// with no note yet shows unsaved; typing in it makes it (`Store.dailyDraft`).
+    func goTo(_ iso: String, writing: Bool = false) {
         opened.insert(iso)
-        if byIso[iso]?.pageId != nil {
-            reloadItems(changedFrom: byIso)
-            reveal(iso, focus: true)
-            return
-        }
-        pendingScroll = iso
-        Task { try? await App.store.dailyPage(iso) }
+        reloadItems(changedFrom: byIso)
+        reveal(iso, focus: writing)
     }
 
     // MARK: - Selection
@@ -228,8 +242,10 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
     @objc private func goToDate() { showDatePicker(from: nil, to: nil) }
 
     func openPage(_ id: String) {
-        guard App.store.page(id) != nil else { return }
+        guard let page = App.store.pageOrUnsavedDay(id) else { return }
         saveAll()
+        // A day: back to its pager if it's on the stack (`showDay`).
+        if let iso = page.dailyDate { return navigationController?.showDay(iso) ?? () }
         navigationController?.pushViewController(PageRouter.controller(for: id), animated: true)
     }
 
@@ -241,7 +257,8 @@ final class JournalViewController: UIViewController, UICollectionViewDelegate {
         let sheet = DateSheet(goTo: to ?? DailyNotes.today(),
                               minimum: from.flatMap { DailyNotes.date(fromISO: $0) },
                               maximum: to.flatMap { DailyNotes.date(fromISO: $0) }) { [weak self] iso in
-            self?.goTo(iso)
+            // A gap's own picker makes a place to write; Go to Date only goes there.
+            self?.goTo(iso, writing: from != nil)
         }
         presentFitting(sheet)
     }
@@ -390,14 +407,8 @@ final class JournalDayCell: UICollectionViewCell {
     func configure(_ day: JournalDay) {
         iso = day.iso
         defer { updatePrompt() }
-        guard let id = day.pageId else {
-            session?.close()
-            session = nil
-            textView.load(DailyNotes.body(for: day.iso, template: nil))
-            textView.isEditable = false
-            return
-        }
-        textView.isEditable = true
+        // A day with no note yet is unsaved until it's typed in (it keeps its session when made).
+        let id = day.pageId ?? App.store.dailyDraft(day.iso).id
         guard session?.pageId != id else { return }
         session?.close()
         let s = PageSession(pageId: id, textView: textView, touchRecent: false)

@@ -20,7 +20,7 @@ import BitTextKit
 /// The bar's gestures (ideas 2B), from any of its buttons: a sideways drag moves the caret
 /// (by words when fast) with the loupe; touch, hold, then drag selects; a swipe up or down
 /// moves the line or block.
-final class FormattingBar: UIView {
+final class FormattingBar: UIView, UIScrollViewDelegate {
     static let height: CGFloat = 52
     weak var textView: BitTextView? {
         didSet {
@@ -35,8 +35,21 @@ final class FormattingBar: UIView {
     /// Attachments (the journal stream and collection pages have none): its slot shows Indent.
     var showsAttach = true { didSet { updateContext() } }
 
+    /// The buttons' glass is drawn together (iOS 26 glass container): they
+    /// sample the page as one surface and morph as the tools and the
+    /// suggestions swap, instead of seven glass views each on its own.
+    private let glass: UIVisualEffectView = {
+        let container = UIGlassContainerEffect()
+        // Below the 8 pt between the buttons: at rest they stay separate circles.
+        container.spacing = 4
+        return UIVisualEffectView(effect: container)
+    }()
     private let tools = UIStackView()
     private let strip = UIScrollView()
+    /// The strip's ends fade where more pills run on past them, so a pill going
+    /// under the edge (or under New) fades out instead of being cut.
+    private let stripFade = CAGradientLayer()
+    private static let fadeWidth: CGFloat = 24
     private let stack = UIStackView()
     /// "New page" / "Create “…”", pinned at the trailing end while completing a link.
     private let create = UIButton(configuration: .glass())
@@ -127,7 +140,11 @@ final class FormattingBar: UIView {
         tools.spacing = 8
         tools.alignment = .center
         tools.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(tools)
+        glass.frame = bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(glass)
+        let content = glass.contentView
+        content.addSubview(tools)
 
         stack.axis = .horizontal
         stack.spacing = 8
@@ -138,8 +155,12 @@ final class FormattingBar: UIView {
         strip.alwaysBounceHorizontal = true
         strip.clipsToBounds = true
         strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.delegate = self
+        stripFade.startPoint = CGPoint(x: 0, y: 0.5)
+        stripFade.endPoint = CGPoint(x: 1, y: 0.5)
+        strip.layer.mask = stripFade
         strip.addSubview(stack)
-        addSubview(strip)
+        content.addSubview(strip)
 
         create.configuration?.image = UIImage(systemName: "plus")
         create.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
@@ -151,7 +172,7 @@ final class FormattingBar: UIView {
         }, for: .primaryActionTriggered)
         create.translatesAutoresizingMaskIntoConstraints = false
         create.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(create)
+        content.addSubview(create)
 
         NSLayoutConstraint.activate([
             tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -226,6 +247,30 @@ final class FormattingBar: UIView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateStripFade()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateStripFade() }
+
+    /// The mask covers what the strip shows (its bounds move as it scrolls); each end
+    /// fades only while pills go on past it.
+    private func updateStripFade() {
+        let b = strip.bounds
+        guard b.width > 0 else { return }
+        let w = min(Self.fadeWidth / b.width, 0.5)
+        let before = b.minX > 0.5
+        let after = strip.contentSize.width - b.maxX > 0.5
+        let solid = UIColor.black.cgColor, clear = UIColor.clear.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stripFade.frame = b
+        stripFade.colors = [before ? clear : solid, solid, solid, after ? clear : solid]
+        stripFade.locations = [0, NSNumber(value: Double(w)), NSNumber(value: Double(1 - w)), 1]
+        CATransaction.commit()
+    }
 
     // MARK: - Following the text
 
@@ -390,6 +435,8 @@ final class FormattingBar: UIView {
         strip.isHidden = !showing
         tools.isHidden = showing
         strip.contentOffset = .zero
+        strip.layoutIfNeeded()
+        updateStripFade()
     }
 }
 

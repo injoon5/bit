@@ -11,7 +11,6 @@ extension MainWindowController {
     static let dateItemID = NSToolbarItem.Identifier("bit.goToDate")
     static let newPageItemID = NSToolbarItem.Identifier("bit.newPage")
     static let shareItemID = NSToolbarItem.Identifier("bit.share")
-    static let searchItemID = NSToolbarItem.Identifier("bit.search")
 
     /// Navigation leads; then the day's own controls; New Page, Aa and Share trail (Share last, as in Notes and Finder).
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -20,13 +19,19 @@ extension MainWindowController {
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [Self.searchItemID, .space, .flexibleSpace]
+        toolbarDefaultItemIdentifiers(toolbar) + [.space, .flexibleSpace]
+    }
+
+    /// The toolbar's live item for `id` (never a Customize Toolbar palette copy).
+    func toolbarItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        window?.toolbar?.items.first { $0.itemIdentifier == id }
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
         case Self.historyItemID:
+            // Always there, like Finder's: disabled with nowhere to go, so the title never shifts.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [
                 NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!,
                 NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!,
@@ -39,43 +44,35 @@ extension MainWindowController {
             group.controlRepresentation = .expanded
             // Like Finder: navigation sits at the leading edge, before the title.
             group.isNavigational = true
-            historyItem = group
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
             return group
         case Self.dayItemID:
-            // One glass capsule of three buttons, like Back/Forward: ‹ Today ›.
-            func button(_ itemId: String, image: String?, title: String, tip: String, action: Selector) -> NSToolbarItem {
-                let item = NSToolbarItem(itemIdentifier: .init(itemId))
-                if let image { item.image = NSImage(systemSymbolName: image, accessibilityDescription: title) } else { item.title = title }
-                item.label = title
-                item.toolTip = tip
-                item.target = self
-                item.action = action
-                return item
-            }
-            let group = NSToolbarItemGroup(itemIdentifier: id)
-            group.subitems = [
-                button("bit.day.previous", image: "chevron.left", title: "Previous Day", tip: "Previous Day (⌥⌘[)", action: #selector(previousDay(_:))),
-                button("bit.day.today", image: nil, title: Place.todayTitle, tip: "Today (⌘T)", action: #selector(goToday(_:))),
-                button("bit.day.next", image: "chevron.right", title: "Next Day", tip: "Next Day (⌥⌘])", action: #selector(nextDay(_:))),
-            ]
-            group.label = "Day"
-            group.paletteLabel = "Previous Day, Today, Next Day"
-            group.controlRepresentation = .expanded
-            dayItem = group
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return group
+            // One glass capsule, like Calendar's: ‹ Today ›.
+            let control = NSSegmentedControl(labels: ["", Place.todayTitle, ""], trackingMode: .momentary,
+                                             target: self, action: #selector(dayStep(_:)))
+            control.segmentStyle = .automatic
+            control.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Day"), forSegment: 0)
+            control.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Day"), forSegment: 2)
+            for (i, tip) in ["Previous Day (⌥⌘[)", "Today (⌘T)", "Next Day (⌥⌘])"].enumerated() { control.setToolTip(tip, forSegment: i) }
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = control
+            item.label = "Day"
+            item.paletteLabel = "Previous Day, Today, Next Day"
+            // Text only, or the overflow menu: the three commands.
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Previous Day", action: #selector(previousDay(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: Place.todayTitle, action: #selector(goToday(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Next Day", action: #selector(nextDay(_:)), keyEquivalent: "").target = self
+            let form = NSMenuItem(title: "Day", action: nil, keyEquivalent: "")
+            form.submenu = menu
+            item.menuFormRepresentation = form
+            return item
         case Self.dateItemID:
             let item = NSToolbarItem(itemIdentifier: id)
             item.label = "Go to Date"
             item.toolTip = "Go to Date (⇧⌘D)"
-            // A button of its own, so the calendar can hang from it.
-            let button = NSButton(image: NSImage(systemSymbolName: "calendar", accessibilityDescription: "Go to Date")!,
-                                  target: self, action: #selector(goToDate(_:)))
-            button.bezelStyle = .toolbar
-            item.view = button
-            dateItem = item
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
+            item.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Go to Date")
+            item.target = self
+            item.action = #selector(goToDate(_:))
             return item
         case Self.newPageItemID:
             let item = NSToolbarItem(itemIdentifier: id)
@@ -93,26 +90,53 @@ extension MainWindowController {
             item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Page Settings")
             item.target = self
             item.action = #selector(showPageSettings(_:))
-            settingsItem = item
             return item
         case Self.shareItemID:
             let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
             item.label = "Share"
             item.toolTip = "Share this page"
             item.delegate = self
-            shareItem = item
-            DispatchQueue.main.async { [weak self] in self?.updateToolbar() }
-            return item
-        case Self.searchItemID:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Open Quickly"
-            item.toolTip = "Open Quickly (⌘O)"
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Open Quickly")
-            item.target = AppDelegate.shared
-            item.action = #selector(AppDelegate.openQuickly(_:))
             return item
         default:
             return nil
+        }
+    }
+
+    /// An item joining the toolbar (at launch, or dragged in from Customize Toolbar)
+    /// takes the place's state at once, so it never shows the wrong state first.
+    func toolbarWillAddItem(_ notification: Notification) {
+        guard let item = notification.userInfo?["item"] as? NSToolbarItem else { return }
+        applyToolbarState(to: item)
+    }
+
+    /// Which items the place shows. Enabled states come from validation
+    /// (`validateToolbarItem`, `validateSegments`).
+    func applyToolbarState(to item: NSToolbarItem) {
+        let page = pageId.flatMap { App.store.summary($0) }
+        let isDay = page?.kind == .daily || currentDay != nil
+        switch item.itemIdentifier {
+        case Self.dayItemID: item.isHidden = !isDay
+        case Self.dateItemID: item.isHidden = !isDay && location != .journal
+        case Self.settingsItemID: item.isHidden = location == .journal || location == .tasks || page?.kind == .search
+        case Self.shareItemID: item.isEnabled = page != nil && page?.kind != .template && page?.kind != .search
+        default: break
+        }
+    }
+
+    /// Back/Forward's and ‹ Today ›'s segments: Back or Forward with somewhere to go,
+    /// Today dimmed while today shows.
+    func validateSegments(in toolbar: NSToolbar) {
+        for item in toolbar.items {
+            switch item.itemIdentifier {
+            case Self.historyItemID:
+                guard let group = item as? NSToolbarItemGroup, group.subitems.count == 2 else { continue }
+                if group.subitems[0].isEnabled != canGoBack { group.subitems[0].isEnabled = canGoBack }
+                if group.subitems[1].isEnabled != canGoForward { group.subitems[1].isEnabled = canGoForward }
+            case Self.dayItemID:
+                guard let control = item.view as? NSSegmentedControl, control.segmentCount == 3 else { continue }
+                if control.isEnabled(forSegment: 1) == isOnToday { control.setEnabled(!isOnToday, forSegment: 1) }
+            default: break
+            }
         }
     }
 
@@ -121,5 +145,17 @@ extension MainWindowController {
         guard let id = pageId else { return [] }
         editor.saveNow()
         return PageShare.items(id)
+    }
+}
+
+/// The main window's toolbar: each validation pass (the window validates its toolbar as it
+/// updates) also sets which segments of Back/Forward and ‹ Today › can be used, rather
+/// than setting them by hand after each move.
+final class MainToolbar: NSToolbar {
+    var validateSegments: ((NSToolbar) -> Void)?
+
+    override func validateVisibleItems() {
+        super.validateVisibleItems()
+        validateSegments?(self)
     }
 }

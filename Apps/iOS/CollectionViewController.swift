@@ -30,6 +30,8 @@ final class CollectionViewController: UICollectionViewController {
     var isGrouped: Bool { sections.first?.group != nil }
     var current = CollectionView(kind: .table)
     var columns: [PropDef] = []
+    /// The bars' items, made once (`makeBars`).
+    var bars: CollectionBarItems?
     private var observation: StoreObservation?
     private var thumbnailObserver: NSObjectProtocol?
     private let tableLayout = TableGridLayout()
@@ -76,6 +78,8 @@ final class CollectionViewController: UICollectionViewController {
         // The page's own title line is the title (as in the editor).
         navigationItem.largeTitleDisplayMode = .never
         hidesBottomBarWhenPushed = false
+        // Writing happens here too: the bar stays put while the caret scrolls the content.
+        navigationItem.navigationBarMinimization = .never
     }
 
     @available(*, unavailable)
@@ -114,6 +118,7 @@ final class CollectionViewController: UICollectionViewController {
         tabEdge.edge = .top
         collectionView.addSubview(tabBar)
         configureText()
+        bars = makeBars()
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
         thumbnailObserver = NotificationCenter.default.addObserver(forName: Attachments.didLoad, object: nil, queue: .main) { [weak self] note in
             let src = note.userInfo?["src"] as? String
@@ -127,13 +132,14 @@ final class CollectionViewController: UICollectionViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(false, animated: animated)
+        showToolbar(true, animated: animated)
     }
 
+    /// The next screen says whether it has a toolbar (hiding it here too
+    /// toggled it twice on a push to a day, and on a cancelled back swipe).
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         session?.save()
-        navigationController?.setToolbarHidden(true, animated: animated)
     }
 
     deinit {
@@ -158,10 +164,7 @@ final class CollectionViewController: UICollectionViewController {
             self?.textHeightMayHaveChanged()
         }
         PageHost.wire(textView, in: self, pageId: { [collectionId] in collectionId }, openPage: { [weak self] id in self?.open(id) }, openDate: { [weak self] iso in
-            Task { @MainActor in
-                guard let page = try? await App.store.dailyPage(iso) else { return }
-                self?.open(page.id)
-            }
+            self?.navigationController?.showDay(iso)
         })
         let session = PageSession(pageId: collectionId, textView: textView)
         session.pageChanged = { [weak self] page in self?.textPageChanged(page) }
@@ -228,6 +231,11 @@ final class CollectionViewController: UICollectionViewController {
         if show && !barHost.isMade {
             barHost.bar.layer.zPosition = 30
             collectionView.addSubview(barHost.bar)
+            // The content's soft edge reaches under the floating buttons, as in the editor.
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = collectionView
+            edge.edge = .bottom
+            barHost.bar.addInteraction(edge)
         }
         guard barHost.isMade else { return }
         placeTabBar()
@@ -270,7 +278,7 @@ final class CollectionViewController: UICollectionViewController {
         byDay = dateDef == nil ? [:] : CollectionQuery.byDay(current, schema: new.schema, rows: new.rows)
         navigationItem.backButtonTitle = new.page.displayTitle
         navigationItem.backButtonDisplayMode = .minimal
-        configureBars()
+        updateBars()
         // A list is inset-grouped: the whole screen takes its background.
         collectionView.backgroundColor = current.kind == .list ? .systemGroupedBackground : .systemBackground
         if layoutKind != current.kind {
@@ -474,6 +482,21 @@ final class CollectionViewController: UICollectionViewController {
         updateFades()
     }
 
+    /// The scroll edge effect lives in a container among the collection view's own
+    /// subviews, and the page's text sits over the rows (zPosition 10), so it slid
+    /// under the bar sharp while the rows blurred. The container goes over the text
+    /// and the stuck tabs (25), under the formatting bar (30). Found by its edge
+    /// views' class name; without them nothing changes. (Made with the bars, after
+    /// the first layout: looked for as the content moves, until found.)
+    private func raiseEdgeEffects() {
+        guard let cv = collectionView, raisedEdges.anyObject == nil else { return }
+        for v in cv.subviews where v.subviews.contains(where: { String(describing: type(of: $0)).hasSuffix("ScrollEdgeEffectView") }) {
+            v.layer.zPosition = 25
+            raisedEdges.add(v)
+        }
+    }
+    private let raisedEdges = NSHashTable<UIView>.weakObjects()
+
     /// The text sits at the top of the content; the switcher right under it,
     /// then sticking under the navigation bar once the text scrolls away; both
     /// stay on screen when a wide table scrolls sideways. The bar floats above
@@ -488,6 +511,7 @@ final class CollectionViewController: UICollectionViewController {
         if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
         if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
         if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
+        raiseEdgeEffects()
         // Past the text, the bar shows the title the text scrolled away with.
         let title = pinned ? snap?.page.displayTitle : nil
         if navigationItem.title != title { navigationItem.title = title }

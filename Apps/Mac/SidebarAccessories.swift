@@ -110,6 +110,8 @@ final class SidebarActionRow: NSControl {
 /// A zero-height top accessory on the editor pane that asks for the soft
 /// scroll edge effect (a progressive blur under the toolbar). The page has no
 /// fill of its own, so at rest the toolbar and page match, like Finder.
+/// (On macOS 27 a window showing its title needs the scroll views' own soft
+/// style too: `SoftEdges`.)
 final class SoftEdgeAccessory: NSSplitViewItemAccessoryViewController {
     init() {
         super.init(nibName: nil, bundle: nil)

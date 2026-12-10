@@ -85,7 +85,7 @@ enum Nearby {
 
     /// Opens a place in the key window (or a new one), the caret on `line` once the text is in.
     static func open(_ place: Place, line: Int?, activate: Bool) {
-        if let id = place.pageId, App.store.page(id) == nil { return }
+        if let id = place.pageId, App.store.pageOrUnsavedDay(id) == nil { return }
         let delegate = AppDelegate.shared
         let wc = NSApp.keyWindow?.windowController as? MainWindowController ?? delegate.windows.first ?? delegate.newWindow(nil)
         wc.open(place)
@@ -119,7 +119,8 @@ enum Nearby {
 
     // MARK: - Handoff
 
-    /// `dev.ij5.bit.page`: `page` (an id) or `place` (`:journal`, `:tasks`), and `line` (the caret's).
+    /// `dev.ij5.bit.page`: `page` (an id) or `place` (`:journal`, `:tasks`), `day` (a daily
+    /// note's date, made or unsaved), and `line` (the caret's).
     static let activityType = "dev.ij5.bit.page"
 
     static func activity(for place: Place) -> NSUserActivity {
@@ -134,6 +135,7 @@ enum Nearby {
 
     static func userInfo(_ place: Place, line: Int?) -> [String: Any] {
         var info: [String: Any] = place.pageId.map { ["page": $0] } ?? ["place": place.id]
+        if let day = place.day { info["day"] = day }
         if let line { info["line"] = line }
         return info
     }
@@ -142,6 +144,8 @@ enum Nearby {
     static func place(of activity: NSUserActivity) -> (Place, Int?)? {
         guard activity.activityType == activityType, let info = activity.userInfo else { return nil }
         let line = info["line"] as? Int
+        // A day opens as a day, made or not (its id alone can't name one with no page yet).
+        if let day = info["day"] as? String, DailyNotes.date(fromISO: day) != nil { return (.day(day), line) }
         if let id = info["page"] as? String { return (.page(id), line) }
         if let id = info["place"] as? String, let p = Place(id: id) { return (p, line) }
         return nil

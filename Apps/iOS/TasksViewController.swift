@@ -90,7 +90,7 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
+        showToolbar(false, animated: animated)
     }
 
     /// Shake, the three-finger swipe and ⌘Z reach "Undo Complete Task" and "Undo Reschedule" (`PageUndo.manager`, as the Library).
@@ -454,7 +454,7 @@ final class TasksViewController: UICollectionViewController, UITextFieldDelegate
 
     private func open(_ task: TaskItem) {
         let vc = PageRouter.controller(for: task.page.id)
-        if !task.isRow, let editor = vc as? EditorViewController { editor.startLine = task.line }
+        if !task.isRow, let editor = vc.pageEditor { editor.startLine = task.line }
         navigationController?.pushViewController(vc, animated: true)
     }
 

@@ -14,6 +14,12 @@ final class TrashViewController: UITableViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // No toolbar (the Library's showed here empty).
+        showToolbar(false, animated: animated)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")

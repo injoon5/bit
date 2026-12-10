@@ -24,7 +24,7 @@ enum PageHost {
                 if !textView.revealHeading(heading) { textView.scrollToTop() }
             } else if App.store.page(id) != nil {
                 let vc = PageRouter.controller(for: id)
-                (vc as? EditorViewController)?.startHeading = heading
+                vc.pageEditor?.startHeading = heading
                 screen.navigationController?.pushViewController(vc, animated: true)
             }
         }
@@ -202,6 +202,8 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     private let context: (BitTextView) -> Completion.Context
     /// A text view started completing (the journal makes the bar then).
     var onComplete: ((BitTextView) -> Void)?
+    /// The bar shown or hidden with the keyboard (a daily note's bottom edge follows it).
+    var onVisible: ((Bool) -> Void)?
     private var items: [CompletionItem] = []
     private var trigger: CompletionTrigger?
     private(set) var isMade = false
@@ -295,6 +297,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         // An interactive dismiss starts where the bar's top edge is, not the keyboard's (6.8).
         screen?.view.keyboardLayoutGuide.keyboardDismissPadding = inset
         fade(show)
+        onVisible?(show)
     }
 
     /// Fades the bar in or out (hidden once gone).

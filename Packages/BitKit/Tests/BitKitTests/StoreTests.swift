@@ -277,6 +277,84 @@ import Testing
         #expect(!Store.isMentionable("Go") && !Store.isMentionable("Art") && !Store.isMentionable("X"))
     }
 
+    /// Stepping through days writes nothing: a day with no page opens unsaved, as the page it
+    /// would be (its id, the template's text). Its first edit makes it, with the edit, in one
+    /// transaction; a day that has a page opens as it is.
+    @Test func visitingADayWritesNothingUntilItsFirstEdit() async throws {
+        let store = try makeStore()
+        let written = try await store.dailyPage("2026-11-29")
+        let ops = store.outbox().count
+        #expect(store.dailyDraft("2026-11-29").body == written.body && store.unsavedDay(written.id) == nil)
+
+        let days = ["2026-11-28", "2026-11-27", "2026-11-26"].map(store.dailyDraft)
+        #expect(days.map(\.id) == ["2026-11-28", "2026-11-27", "2026-11-26"].map(PageID.daily))
+        #expect(days.allSatisfy { store.page($0.id) == nil } && store.outbox().count == ops)
+        let day = days[1]
+        #expect(day.kind == .daily && day.dailyDate == "2026-11-27" && day.title == "2026-11-27" && day.body == written.body.replacingOccurrences(of: "2026-11-29", with: "2026-11-27"))
+        #expect(store.pageOrUnsavedDay(day.id)?.body == day.body)
+
+        try await store.updateBody(day.id, body: day.body + "Walked to the river.\n")
+        let made = try #require(store.page(day.id))
+        #expect(made.body.hasSuffix("Walked to the river.\n") && made.kind == .daily && made.dailyDate == "2026-11-27")
+        #expect(store.unsavedDay(day.id) == nil && store.outbox().filter { $0.entityId == day.id }.count == 2)
+        #expect(store.page(days[0].id) == nil && store.page(days[2].id) == nil)
+        // A page that was never opened unsaved still isn't made by a write.
+        await #expect(throws: StoreError.self) { try await store.updateBody(PageID.daily("2026-11-25"), body: "x") }
+    }
+
+    /// A day in the Trash opens as a fresh start (the template's text). Typing in it, or sharing
+    /// it, brings the page back as it showed, and its old body is kept as a revision first, even
+    /// right after the last one (the 30-minute throttle once lost it: typing restored the page
+    /// with template + typing and nothing held the old text).
+    @Test func startingATrashedDayOverKeepsItsBody() async throws {
+        let store = try makeStore()
+        for (iso, share) in [("2026-11-27", false), ("2026-11-26", true)] {
+            let made = try await store.dailyPage(iso)
+            let written = made.body + "Ten minutes of notes.\n"
+            try await store.updateBody(made.id, body: made.body + "Ten minutes")
+            try await store.updateBody(made.id, body: written)
+            try await store.trash(made.id)
+
+            let draft = store.dailyDraft(iso)
+            #expect(draft.body == made.body)
+            if share {
+                try await store.makeUnsavedDay(made.id)
+            } else {
+                try await store.updateBody(made.id, body: draft.body + "Again.\n")
+            }
+            let page = try #require(store.page(made.id))
+            #expect(page.trashedAt == nil && page.body == draft.body + (share ? "" : "Again.\n"))
+            let kept = store.revisions(made.id).filter { $0.body == written }
+            #expect(kept.map(\.reason) == [.trash])
+            #expect(store.outbox().contains { $0.entity == "revision" && $0.fields["body"] == .string(written) })
+        }
+    }
+
+    /// An unsaved day whose page comes from another device is unsaved no more: a later write
+    /// goes to that page, so one trashed (or deleted) since stays in the Trash (or gone).
+    @Test func anUnsavedDayMadeElsewhereIsAPageHere() async throws {
+        let clock = SimClock()
+        let a = try Store.sim("aaaa0001", clock: clock), b = try Store.sim("bbbb0002", clock: clock)
+        func deliver(_ from: Store, to: Store) async throws {
+            let rows = from.pendingOps(includeInFlight: true, limit: 1_000)
+            try await from.acknowledge(rows.map { SyncAck(opId: $0.opId, seq: 1) })
+            try await to.applyRemote(rows.map(\.op), lastSeq: nil)
+        }
+        let id = b.dailyDraft("2026-11-26").id
+        let made = try await a.dailyPage("2026-11-26")
+        try await a.updateBody(id, body: made.body + "From the Mac.\n")
+        try await deliver(a, to: b)
+        #expect(b.unsavedDays.withLock { $0[id] } == nil)
+
+        clock.advance(1_000)
+        try await b.trash(id)
+        try await b.updateBody(id, body: made.body + "From the Mac.\nLate save.\n")
+        #expect(b.page(id)?.trashedAt != nil)
+        try await b.deleteForever(id)
+        await #expect(throws: StoreError.self) { try await b.updateBody(id, body: "x") }
+        #expect(b.page(id) == nil)
+    }
+
     /// Q-09: a Recent card's preview reads as text: no table pipes, rules, fences or marks.
     @Test func previewSkipsTablesAndRules() {
         let body = "# Page\nIntro **line**\n---\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```swift\nlet x = 1\n```\n- item\ntail line"

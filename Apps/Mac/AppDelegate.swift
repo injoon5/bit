@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var trashWindow: TrashWindowController?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any window: every scroll edge under a bar is soft.
+        SoftEdges.install()
         switch LaunchOptions.current.appearance {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         case "light": NSApp.appearance = NSAppearance(named: .aqua)

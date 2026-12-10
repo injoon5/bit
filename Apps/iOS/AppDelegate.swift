@@ -11,6 +11,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // The store opens before anything touches it. When it can't (locked until first
         // unlock, damaged, disk full) the scene explains and tries again (`openStore`).
         if (try? App.open()) != nil { AppSetup.install() }
+        SoftEdges.install()
         #if DEBUG && targetEnvironment(simulator)
         HotReload.install()
         #endif

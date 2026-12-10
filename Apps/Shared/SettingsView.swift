@@ -313,6 +313,7 @@ struct SettingsView: View {
                     NavigationLink("Agents") {
                         Form { AgentsSettingsSection(model: model) }
                             .formStyle(.grouped)
+                            .scrollEdgeEffectStyle(.soft, for: .all)
                             .navigationTitle("Agents")
                             .task { await model.loadAgents() }
                     }
@@ -332,6 +333,7 @@ struct SettingsView: View {
             #endif
         }
         .formStyle(.grouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .task { await model.load() }
     }
 }
@@ -356,9 +358,9 @@ struct SettingsPaneView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 8, for: .scrollContent)
-        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
@@ -768,6 +770,7 @@ struct NewAgentTokenSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle(minted == nil ? "New Agent Token" : "Agent Token")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

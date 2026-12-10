@@ -241,6 +241,11 @@ final class CollectionViewController: UICollectionViewController {
         if show && !barHost.isMade {
             barHost.bar.layer.zPosition = 30
             collectionView.addSubview(barHost.bar)
+            // The content's soft edge reaches under the floating buttons, as in the editor.
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = collectionView
+            edge.edge = .bottom
+            barHost.bar.addInteraction(edge)
         }
         guard barHost.isMade else { return }
         placeTabBar()

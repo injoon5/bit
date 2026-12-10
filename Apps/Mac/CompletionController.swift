@@ -102,6 +102,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
                 textView?.insertAttachmentLines([choice.markdown])
             }
             item.image = NSImage(systemSymbolName: choice.kind.symbol, accessibilityDescription: nil)
+            item.preferredImageVisibility = .visible
             if choice.kind != .table { item.indentationLevel = 1 }
             menu.addItem(item)
         }
@@ -247,17 +248,11 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
         panel.backgroundColor = .clear
         panel.becomesKeyOnlyIfNeeded = true
 
-        // The stock menu material and corner radius, so it reads as a menu.
-        let effect = MenuMaterialView()
-        effect.material = .menu
-        effect.state = .active
-        effect.blendingMode = .behindWindow
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = Self.radius
-        effect.layer?.cornerCurve = .continuous
-        effect.layer?.masksToBounds = true
-        effect.layer?.borderWidth = 0.5
-        effect.updateBorder()
+        // Glass at a menu's corner radius, so it reads as the system's menus do.
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = Self.radius
+        let effect = NSView()
+        glass.contentView = effect
 
         let column = NSTableColumn(identifier: .init("c"))
         table.addTableColumn(column)
@@ -284,7 +279,7 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
             scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: Self.inset),
             scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -Self.inset),
         ])
-        panel.contentView = effect
+        panel.contentView = glass
         return panel
     }
 
@@ -304,17 +299,4 @@ final class CompletionController: NSObject, BitTextViewCompletionDelegate, NSTab
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRowView(radius: Self.radius - Self.inset) }   // concentric with the panel
-}
-
-/// The menu material with a hairline border that follows light and dark
-/// (a `cgColor` is a fixed color, taken in the appearance current at the time).
-private final class MenuMaterialView: NSVisualEffectView {
-    func updateBorder() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { self.layer?.borderColor = NSColor.separatorColor.cgColor }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBorder()
-    }
 }

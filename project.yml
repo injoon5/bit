@@ -191,8 +191,9 @@ targets:
         # the vault has another device; a scratch store uses the test type.
         NSLocalNetworkUsageDescription: bit syncs your notes directly with your Mac when they're near each other.
         NSBonjourServices: [_bit-peer._tcp, _bit-peer-test._tcp]
-        # Settings ▸ Sync ▸ Join: scanning another device's pairing QR code, asked only then.
-        NSCameraUsageDescription: bit scans the pairing code another device shows, to sync your notes with it.
+        # Asked only when it's used: Take Photo or Scan Document on the formatting bar's attach
+        # menu, or Settings ▸ Sync ▸ Join scanning another device's pairing QR code.
+        NSCameraUsageDescription: bit uses the camera when you take a photo or scan a document for a page, or scan the pairing code another device shows.
         # bit://pair links: a pairing QR code scanned with the Camera app opens bit to join.
         CFBundleURLTypes:
           - CFBundleURLName: dev.ij5.bit.pair

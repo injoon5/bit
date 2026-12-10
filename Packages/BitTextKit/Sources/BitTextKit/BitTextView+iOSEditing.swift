@@ -409,9 +409,15 @@ extension BitTextView {
             return super.paste(sender)
         }
         if insertPastedAttachments() { return }
+        // Paste is the person's own action, so reading the pasteboard here shows no paste alert;
+        // nothing reads it before that to decide.
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         isPasting = true
         defer { isPasting = false }
+        if let (plain, link) = linkPaste(s) {
+            pasteAsLink(plain, link) { insertText($0) }
+            return
+        }
         insertText(pastedText(s))
     }
 }

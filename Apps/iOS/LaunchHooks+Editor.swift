@@ -1,5 +1,6 @@
 import UIKit
 import QuickLook
+import PencilKit
 import BitKit
 @_spi(Checks) import BitTextKit
 
@@ -20,14 +21,17 @@ import BitKit
 ///   does, then follows a link to a heading of the same page: it scrolls there, the keyboard stays down
 /// - `pagelinkhash`: the page-link picker's results for `C#`, which names a page ("C# notes")
 /// - `agents`: Settings open on its Agents list (sign in with `-BitServer … -BitDevSignIn YES`)
+/// - `drawing`: on "Drawing test" (made once), the bar's Attach ▸ Drawing done with one stroke, then
+///   Edit Drawing done with two, then undo: the image carries its strokes and is swapped in one step
 @MainActor
 enum EditorShow {
     static let shows: Set<String> = ["revert", "photos", "gallerymove", "gallerydrop", "viewer", "headings", "headingcomplete",
-                                     "blockundo", "headinglink", "pagelinkhash", "agents"]
+                                     "blockundo", "headinglink", "pagelinkhash", "agents", "drawing"]
 
     static func run(_ what: String, library: LibraryViewController) async {
         switch what {
         case "blockundo": return await checkBlockUndo(library)
+        case "drawing": return await checkDrawing(library)
         case "headinglink": return await checkHeadingLink(library)
         case "pagelinkhash": return await checkPageLinkHash(library)
         case "agents": return library.showSettings()
@@ -183,6 +187,57 @@ extension EditorShow {
         um.undo()
         try? await Task.sleep(for: .milliseconds(600))
         log("saved body clean \(App.store.page(sample.id).map { !$0.body.contains("typed") && !$0.body.contains("(edited)") } ?? false)")
+    }
+
+    private static func checkDrawing(_ library: LibraryViewController) async {
+        func log(_ s: String) { Self.log("drawing", s) }
+        if App.page(matching: "Drawing test") == nil, let p = try? await App.store.createPage(title: "Drawing test") {
+            _ = try? await App.store.updateBody(p.id, body: "# Drawing test\nBefore.\n")
+        }
+        guard let page = App.page(matching: "Drawing test") else { return log("no page") }
+        let editor = EditorViewController(pageId: page.id)
+        library.navigationController?.pushViewController(editor, animated: false)
+        try? await Task.sleep(for: .milliseconds(900))
+        let tv = editor.textView
+        tv.becomeFirstResponder()
+        tv.selectedRange = NSRange(location: (tv.text as NSString).length, length: 0)
+        try? await Task.sleep(for: .milliseconds(800))
+        func strokes(_ n: Int) -> PKDrawing {
+            PKDrawing(strokes: (0..<n).map { i in
+                let points: [PKStrokePoint] = (0..<12).map { (k: Int) -> PKStrokePoint in
+                    let x = CGFloat(40 + k * 20), y = CGFloat(60 + i * 50 + (k % 3) * 8)
+                    return PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: TimeInterval(k) * 0.02,
+                                         size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                }
+                return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+            })
+        }
+        func sheet() async -> DrawingController? {
+            try? await Task.sleep(for: .milliseconds(900))
+            return (editor.presentedViewController as? UINavigationController)?.topViewController as? DrawingController
+        }
+        func carried(_ source: String) -> Int {
+            guard let url = Attachments.file?(source), let png = try? Data(contentsOf: url),
+                  let data = DrawingImage.drawing(in: png), let d = try? PKDrawing(data: data) else { return -1 }
+            return d.strokes.count
+        }
+        guard let bar = tv.pinnedBar as? FormattingBar else { return log("no bar") }
+        bar.onAttach?(.drawing)
+        guard let new = await sheet() else { return log("no sheet") }
+        new.checkDone(strokes(1))
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard let first = tv.attachmentSources().first else { return log("nothing inserted") }
+        log("inserted, strokes carried \(carried(first)), undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
+        guard tv.checkEditDrawing(first) else { return log("no Edit Drawing") }
+        guard let edit = await sheet() else { return log("no edit sheet") }
+        edit.checkDone(strokes(2))
+        try? await Task.sleep(for: .milliseconds(1200))
+        let second = tv.attachmentSources()
+        log("edited: one image \(second.count == 1), swapped \(second.first != first), strokes carried \(second.first.map(carried) ?? -1), "
+            + "undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
+        tv.undoManager?.undo()
+        try? await Task.sleep(for: .milliseconds(400))
+        log("undo: first back \(tv.attachmentSources() == [first]), next undo “\(tv.undoManager?.undoMenuItemTitle ?? "")”")
     }
 
     /// "Heading test": a heading far down, and a link to it near the top.

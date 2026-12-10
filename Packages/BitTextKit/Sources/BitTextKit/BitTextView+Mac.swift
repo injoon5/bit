@@ -18,6 +18,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var ownUndo: UndoManager?
     override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
 
+    /// Undo of its own (journal days, split editors): reusing a view for another
+    /// page clears only its history, never the window's or another view's.
+    /// (iOS needs none: UITextView already keeps one undo manager per view.)
+    public var ownsUndo: Bool {
+        get { ownUndo != nil }
+        set { ownUndo = newValue ? UndoManager() : nil }
+    }
+
     /// Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z) send `undo:` and `redo:` up the responder chain, and the
     /// first that answers is NSWindow, which works its own manager (`NSWindow.undoManager`), not
     /// the first responder's. A view with an undo of its own must answer them itself (M-01).
@@ -935,12 +943,25 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     @objc public func formatTask(_ sender: Any?) { toggleTaskLine(); undoManager?.setActionName("Task") }
 
     override public func paste(_ sender: Any?) {
-        if insertAttachments(from: NSPasteboard.general) { return }
-        if importMarkdownFiles(from: NSPasteboard.general, at: selectedRange().location) { return }
-        guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        if !paste(from: NSPasteboard.general) { super.paste(sender) }
+    }
+
+    /// A paste from `pb`; false when it holds nothing bit reads (the platform's paste runs).
+    @discardableResult
+    func paste(from pb: NSPasteboard) -> Bool {
+        if insertAttachments(from: pb) { return true }
+        if importMarkdownFiles(from: pb, at: selectedRange().location) { return true }
+        // ⌘V is the person's own paste, so reading the pasteboard here asks nothing; a link over
+        // a selection is decided from what was read, never by probing the pasteboard beforehand.
+        guard let s = pb.string(forType: .string) else { return false }
         isPasting = true
         defer { isPasting = false }
+        if let (plain, link) = linkPaste(s) {
+            pasteAsLink(plain, link) { insertText($0, replacementRange: selectedRange()) }
+            return true
+        }
         insertText(pastedText(s), replacementRange: selectedRange())
+        return true
     }
 
     // MARK: - Attachments

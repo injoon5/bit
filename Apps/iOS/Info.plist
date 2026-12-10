@@ -48,7 +48,7 @@
 		<string>_bit-peer-test._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>bit scans the pairing code another device shows, to sync your notes with it.</string>
+	<string>bit uses the camera when you take a photo or scan a document for a page, or scan the pairing code another device shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>bit syncs your notes directly with your Mac when they're near each other.</string>
 	<key>NSUserActivityTypes</key>

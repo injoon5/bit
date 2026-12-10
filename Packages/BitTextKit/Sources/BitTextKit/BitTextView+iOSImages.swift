@@ -7,7 +7,8 @@ import BitKit
 extension BitTextView {
     // MARK: - Selected image: width and caption
 
-    private static let snapHaptic = UIImpactFeedbackGenerator(style: .light)
+    /// The snap tick while resizing, anchored to the text at the handle.
+    private var snapHaptic: UIImpactFeedbackGenerator { UIImpactFeedbackGenerator(style: .light, view: self) }
 
     func selectImage(_ hit: ImageHit) {
         if imageOutline.superview == nil { setUpImageSelection() }
@@ -81,13 +82,11 @@ extension BitTextView {
             resizeStart = hit.rect
             resizeWidth = hit.rect.width
             imageMenu.dismissMenu()
-            Self.snapHaptic.prepare()
         case .changed:
             let raw = resizeStart.width + g.translation(in: self).x
             let w = ImageWidth.snap(raw, column: hit.columnWidth, original: hit.naturalWidth)
             if w != resizeWidth, ImageWidth.snaps(column: hit.columnWidth, original: hit.naturalWidth).contains(w) {
-                Self.snapHaptic.impactOccurred()
-                Self.snapHaptic.prepare()
+                snapHaptic.impactOccurred(at: g.location(in: self))
             }
             resizeWidth = w
             let h = resizeStart.height * w / max(1, resizeStart.width)
@@ -148,7 +147,51 @@ extension BitTextView {
         if hit.width != nil, !hit.inGallery {
             items.append(UIAction(title: "Reset Size") { [weak self] _ in self?.resetImageSize() })
         }
+        // A drawing made in bit opens on its canvas again.
+        if callbacks.editDrawing != nil, let drawing = Self.drawingData(hit.source) {
+            items.insert(UIAction(title: "Edit Drawing") { [weak self] _ in
+                self?.deselectImage()
+                self?.editDrawing(drawing, source: hit.source, line: hit.line)
+            }, at: 1)
+        }
         return unitEditActions() + items
+    }
+
+    /// Opens the drawing's canvas; what it saves replaces the image on `line`.
+    func editDrawing(_ drawing: Data, source: String, line: Int) {
+        callbacks.editDrawing?(drawing) { [weak self] new in
+            self?.replaceAttachmentSource(source, with: new, onLine: line)
+        }
+    }
+
+    /// `-BitShow drawing`: Edit Drawing on the image `source`, as its menu does. False when it
+    /// isn't a drawing.
+    @_spi(Checks) public func checkEditDrawing(_ source: String) -> Bool {
+        let ns = engine.storage.string as NSString
+        let at = ns.range(of: source).location
+        guard at != NSNotFound, let drawing = Self.drawingData(source) else { return false }
+        editDrawing(drawing, source: source, line: engine.document.lineIndex(containing: at))
+        return true
+    }
+
+    /// The PencilKit data a drawing's PNG carries, or nil (not a drawing, not here yet).
+    static func drawingData(_ source: String) -> Data? {
+        guard let url = Attachments.file?(source), url.pathExtension.lowercased() == "png" || source.hasPrefix("blob:"),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return DrawingImage.drawing(in: data)
+    }
+
+    /// The image `old` on line `line` becomes `new` (an edited drawing), as one undo step.
+    func replaceAttachmentSource(_ old: String, with new: String, onLine line: Int) {
+        let doc = engine.document
+        guard line < doc.lines.count else { return }
+        let l = doc.lines[line]
+        let ns = engine.storage.string as NSString
+        let found = ns.range(of: old, options: [], range: NSRange(location: l.start, length: l.length))
+        guard found.location != NSNotFound else { return }
+        let caret = selectionRange
+        apply(TextEdit(range: found.location..<NSMaxRange(found), replacement: new, selection: caret))
+        undoManager?.setActionName("Edit Drawing")
     }
 
     final class ImageMenuDelegate: NSObject, UIEditMenuInteractionDelegate {

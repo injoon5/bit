@@ -69,12 +69,9 @@ extension BitTextView {
         guard open(target), case .task = target else { return }
         undoManager?.setActionName("Toggle Task")
         if !wasEditing { flushStyles() }
-        Self.taskHaptic.impactOccurred()
-        Self.taskHaptic.prepare()
+        // Anchored to the text at the box (UIFeedbackGenerator(view:)).
+        UIImpactFeedbackGenerator(style: .light, view: self).impactOccurred(at: point)
     }
-
-    /// One prepared generator for the checkbox tap.
-    private static let taskHaptic = UIImpactFeedbackGenerator(style: .light)
 
     // MARK: - Link previews
 

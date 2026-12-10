@@ -35,8 +35,9 @@ public final class BitTextView: UITextView {
     let engine: EditorEngine
     public let fullLayout = FullLayoutScheduler()
     public var callbacks = BitTextViewCallbacks()
-    var ownUndo: UndoManager?
-    override public var undoManager: UndoManager? { ownUndo ?? super.undoManager }
+    // No `undoManager` override: UITextView keeps one undo manager per view, and
+    // UITextInputController registers typing on it. Overriding it splits typing
+    // off from the steps bit names, so shake and the bar's Undo would undo nothing.
     public weak var completionDelegate: BitTextViewCompletionDelegate?
     /// Lay out the whole document after load in idle chunks. Benchmarks
     /// turn it off, and so do views that lay out their text themselves.
@@ -57,6 +58,14 @@ public final class BitTextView: UITextView {
     /// The caret is being put inside a component's source on purpose (`openSource(at:)`).
     var isOpeningSource = false
     var isPasting = false
+    /// A view the owner pins over the text's bottom edge (the iPhone's formatting bar): the
+    /// caret is kept clear of it (`unobscuredContentRect`).
+    public weak var pinnedBar: UIView?
+    /// The selection or the text changed (the formatting bar's context group and undo follow it).
+    public var onSelectionChange: (() -> Void)?
+    /// The formatting bar is dragging the caret (`BitTextView+iOSBar`): where it began, the
+    /// selection's fixed end while extending, and the loupe.
+    var barDrag: BarDrag?
     var overlayLayoutPending = false
     /// Measured heights of `bit-view` embeds (plus padding), by the block's number (`EditorEngine.blockID`).
     var embedHeights: [Int: CGFloat] = [:]
@@ -344,15 +353,31 @@ public final class BitTextView: UITextView {
         return textRange(from: start, to: end)
     }
 
+    /// Undoing a command brings back what was selected before it (UIKit's undo selects
+    /// what it put back, after the whole group has run). Redo registers this again for the next undo.
+    private func restoreSelectionOnUndo(_ selection: NSRange) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            guard view.undoManager?.isUndoing == true else { return }
+            let text: String = view.text
+            DispatchQueue.main.async {
+                guard view.text == text, !view.hasComposition, NSMaxRange(selection) <= (text as NSString).length else { return }
+                view.selectedRange = selection
+            }
+            view.undoManager?.registerUndo(withTarget: view) { $0.restoreSelectionOnUndo(selection) }
+        }
+    }
+
     /// Applies a command's edit through the undo-aware path.
     public func apply(_ edit: TextEdit) {
         guard !edit.isNoOp, let range = textRange(edit.range) else { return }
+        // Registered before the text's own undo, so it runs after it.
+        restoreSelectionOnUndo(selectedRange)
         isApplying = true
         replace(range, withText: edit.replacement)
         isApplying = false
         selectedRange = NSRange(location: edit.selection.lowerBound, length: edit.selection.count)
         textDidChange()
-        scrollRangeToVisible(selectedRange)
+        revealSelection()
     }
 
     /// Brings the text to `newText` (a change made elsewhere) with one minimal
@@ -382,6 +407,7 @@ public final class BitTextView: UITextView {
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+        onSelectionChange?()
         scheduleSpelling()
         renumberAfterEdit()
     }
@@ -417,6 +443,7 @@ public final class BitTextView: UITextView {
         if !dragging { updateInputTraits() }
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
+        onSelectionChange?()
     }
 
     // MARK: - Selection gestures
@@ -471,6 +498,17 @@ public final class BitTextView: UITextView {
 
     override public func endFloatingCursor() {
         super.endFloatingCursor()
+        floatingCursor = false
+        selectionGestureEnded()
+    }
+
+    /// The formatting bar drags the caret as the space bar does: reveals hold until it lifts.
+    func beginBarFloatingCursor() {
+        floatingCursor = true
+        engine.revealFrozen = true
+    }
+
+    func endBarFloatingCursor() {
         floatingCursor = false
         selectionGestureEnded()
     }

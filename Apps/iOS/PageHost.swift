@@ -1,6 +1,7 @@
 import UIKit
 import PhotosUI
 import QuickLook
+import PencilKit
 import UniformTypeIdentifiers
 import BitKit
 import BitTextKit
@@ -92,6 +93,14 @@ enum PageHost {
             objc_setAssociatedObject(ql, &PreviewSource.key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             screen.present(ql, animated: true)
         }
+        // Edit Drawing on a drawing made in bit: its strokes on the canvas again; Done stores a
+        // new image and its source replaces the old one in the line.
+        textView.callbacks.editDrawing = { [weak screen] data, save in
+            guard let screen, let drawing = try? PKDrawing(data: data) else { return }
+            DrawingController.present(drawing, on: screen) { line in
+                if let source = PageText.attachments(line).first?.source { save(source) }
+            }
+        }
         textView.callbacks.editTable = { [weak screen] table, save in
             screen?.presentSheet(TableEditorController(table: table, save: save))
         }
@@ -181,9 +190,13 @@ final class PreviewSource: NSObject, QLPreviewControllerDataSource, QLPreviewCon
 final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     /// The text the bar and its pickers act on (a journal's changes with the day being edited).
     weak var textView: BitTextView? {
-        didSet { if isMade { bar.textView = textView } }
+        didSet {
+            guard isMade else { return }
+            bar.textView = textView
+            textView?.pinnedBar = bar
+        }
     }
-    private weak var screen: UIViewController?
+    private(set) weak var screen: UIViewController?
     private let showsAttach: Bool
     /// The page being typed in (left out of `[[`) and where a page made from it goes.
     private let context: (BitTextView) -> Completion.Context
@@ -197,9 +210,19 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         isMade = true
         let bar = FormattingBar()
         bar.textView = textView
+        textView?.pinnedBar = bar
         bar.showsAttach = showsAttach
         bar.onPick = { [weak self] item in self?.accept(item) }
-        bar.onAttach = { [weak self] photos in if photos { self?.pickPhotos() } else { self?.pickFiles() } }
+        bar.onAttach = { [weak self] kind in
+            guard let self else { return }
+            switch kind {
+            case .photos: pickPhotos()
+            case .files: pickFiles()
+            case .camera: takePhoto()
+            case .scan: scanDocument()
+            case .drawing: newDrawing()
+            }
+        }
         return bar
     }()
 
@@ -269,6 +292,8 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         let inset = show ? FormattingBar.height + 4 : 0
         scrollView.contentInset.bottom = inset
         scrollView.verticalScrollIndicatorInsets.bottom = inset
+        // An interactive dismiss starts where the bar's top edge is, not the keyboard's (6.8).
+        screen?.view.keyboardLayoutGuide.keyboardDismissPadding = inset
         fade(show)
     }
 
@@ -440,203 +465,6 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
             let lines = await AttachmentServices.lines(forFiles: urls)
             textView.named(lines.count == 1 ? "Insert File" : "Insert Files") { textView.insertAttachmentLines(lines) }
         }
-    }
-}
-
-/// The keyboard's tool row (Q10): Link, Heading, Task,
-/// Bold, Indent (long-press for Outdent) and Attach on the left, Hide
-/// Keyboard on the right. It's a clear view, not a keyboard-style
-/// `UIInputView`, so the glass buttons float over the page instead of
-/// sitting on a black strip; `FormattingBarHost` places it above the
-/// keyboard, so the text scrolls under it. While completing, the row shows
-/// suggestions.
-final class FormattingBar: UIView {
-    static let height: CGFloat = 52
-    weak var textView: BitTextView?
-    var onPick: ((CompletionItem) -> Void)?
-    /// The attach button: true = photos, false = a file.
-    var onAttach: ((Bool) -> Void)?
-    private let tools = UIStackView()
-    private let strip = UIScrollView()
-    private let stack = UIStackView()
-    /// "New page" / "Create “…”", pinned at the trailing end while completing a link.
-    private let create = UIButton(configuration: .glass())
-    private var createItem: CompletionItem?
-    private var items: [CompletionItem] = []
-    /// The strip ends at the create button while it shows, else at the screen's edge (no cut-off pill short of it).
-    private lazy var stripToCreate = strip.trailingAnchor.constraint(equalTo: create.leadingAnchor, constant: -4)
-    private lazy var stripToEdge = strip.trailingAnchor.constraint(equalTo: trailingAnchor)
-    private weak var attachButton: UIButton?
-    /// The photo-or-file button (the journal stream has none).
-    var showsAttach = true { didSet { attachButton?.isHidden = !showsAttach } }
-
-    init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 390, height: Self.height))
-        backgroundColor = .clear
-        autoresizingMask = .flexibleWidth
-        // Every tool is the same 44 pt glass circle (the system's control
-        // size) with its glyph centered, so
-        // symbols with uneven optical weight ([[, the checklist) still line up.
-        func button(title: String? = nil, symbol: String? = nil, label: String, _ action: @escaping () -> Void) -> UIButton {
-            var config = UIButton.Configuration.glass()
-            config.cornerStyle = .capsule
-            if let title {
-                config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
-                    .font: UIFont.monospacedSystemFont(ofSize: 17, weight: .semibold)]))
-            }
-            if let symbol {
-                config.image = UIImage(systemName: symbol)
-                config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .medium)
-            }
-            config.contentInsets = .zero
-            let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
-            b.accessibilityLabel = label
-            b.contentHorizontalAlignment = .center
-            b.contentVerticalAlignment = .center
-            NSLayoutConstraint.activate([
-                b.widthAnchor.constraint(equalToConstant: 44),
-                b.heightAnchor.constraint(equalToConstant: 44),
-            ])
-            return b
-        }
-        let indent = button(symbol: "increase.indent", label: "Indent") { [weak self] in self?.textView?.indent(outdent: false) }
-        // Long-press for the opposite: a stock menu on the same button.
-        indent.menu = UIMenu(children: [
-            UIAction(title: "Outdent", image: UIImage(systemName: "decrease.indent")) { [weak self] _ in self?.textView?.indent(outdent: true) },
-            UIAction(title: "Indent", image: UIImage(systemName: "increase.indent")) { [weak self] _ in self?.textView?.indent(outdent: false) },
-        ])
-        indent.accessibilityHint = "Touch and hold to outdent"
-        // Photo or file (your note): a stock menu straight from the button.
-        let attach = button(symbol: "photo.badge.plus", label: "Add photo or file") {}
-        attachButton = attach
-        attach.showsMenuAsPrimaryAction = true
-        attach.menu = UIMenu(children: [
-            UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.onAttach?(true) },
-            UIAction(title: "Choose File…", image: UIImage(systemName: "doc")) { [weak self] _ in self?.onAttach?(false) },
-        ])
-        let left = [
-            button(title: "[[", label: "Link to page") { [weak self] in self?.textView?.insertPageLink() },
-            button(title: "#", label: "Heading") { [weak self] in self?.textView?.formatHeading() },
-            button(symbol: "checklist", label: "Task") { [weak self] in self?.textView?.formatTask() },
-            button(symbol: "bold", label: "Bold") { [weak self] in self?.textView?.toggleBoldface(nil) },
-            indent,
-            attach,
-        ]
-        let hide = button(symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in self?.textView?.resignFirstResponder() }
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        for v in left + [spacer, hide] { tools.addArrangedSubview(v) }
-        tools.axis = .horizontal
-        tools.spacing = 8
-        tools.alignment = .center
-        tools.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(tools)
-
-        stack.axis = .horizontal
-        stack.spacing = 8
-        // Pills of one and two lines line up at the top (your note).
-        stack.alignment = .top
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        strip.showsHorizontalScrollIndicator = false
-        strip.alwaysBounceHorizontal = true
-        strip.clipsToBounds = true
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        strip.addSubview(stack)
-        addSubview(strip)
-
-        create.configuration?.image = UIImage(systemName: "plus")
-        create.configuration?.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
-        create.configuration?.imagePadding = 6
-        create.configuration?.cornerStyle = .capsule
-        create.configuration?.titleLineBreakMode = .byTruncatingTail
-        create.addAction(UIAction { [weak self] _ in
-            if let item = self?.createItem { self?.onPick?(item) }
-        }, for: .primaryActionTriggered)
-        create.translatesAutoresizingMaskIntoConstraints = false
-        create.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(create)
-
-        NSLayoutConstraint.activate([
-            tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            tools.centerYAnchor.constraint(equalTo: centerYAnchor),
-            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            strip.topAnchor.constraint(equalTo: topAnchor),
-            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor, constant: -8),
-            stack.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor, constant: 4),
-            stack.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor, constant: -8),
-            create.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            create.centerYAnchor.constraint(equalTo: centerYAnchor),
-            create.heightAnchor.constraint(equalToConstant: 44),
-            create.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
-        ])
-        strip.isHidden = true
-        create.isHidden = true
-        stripToEdge.isActive = true
-    }
-
-    /// Touches between the buttons fall through to the page under the bar.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // The suggestion strip scrolls, so it takes the whole row.
-        guard strip.isHidden else { return super.point(inside: point, with: event) }
-        let p = convert(point, to: tools)
-        return tools.arrangedSubviews.contains { $0 is UIControl && $0.frame.insetBy(dx: -4, dy: -6).contains(p) }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
-
-    func show(suggestions: [CompletionItem], create createItem: CompletionItem?) {
-        items = suggestions
-        self.createItem = createItem
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, item) in suggestions.enumerated() {
-            var config = i == 0 ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
-            config.title = item.title
-            // The characters the query matched in semibold (the color stays the button's).
-            if !item.matched.isEmpty,
-               let title = try? AttributedString(CompletionText.title(item, font: .preferredFont(forTextStyle: .subheadline)), including: \.uiKit) {
-                config.attributedTitle = title
-            }
-            config.subtitle = item.subtitle.isEmpty ? nil : item.subtitle
-            config.image = UIImage(systemName: item.symbol)
-            config.imagePadding = 6
-            config.preferredSymbolConfigurationForImage = .init(textStyle: .footnote)
-            config.cornerStyle = .capsule
-            config.titleLineBreakMode = .byTruncatingTail
-            config.subtitleLineBreakMode = .byTruncatingTail
-            if item.matched.isEmpty {
-                config.titleTextAttributesTransformer = .init { a in
-                    var a = a
-                    a.font = .preferredFont(forTextStyle: .subheadline)
-                    return a
-                }
-            }
-            config.subtitleTextAttributesTransformer = .init { a in
-                var a = a
-                a.font = .preferredFont(forTextStyle: .caption2)
-                return a
-            }
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onPick?(item) })
-            if let tint = item.tint, i != 0 { button.configuration?.imageColorTransformer = .init { _ in tint } }
-            button.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            stack.addArrangedSubview(button)
-        }
-        create.configuration?.title = createItem?.title
-        create.isHidden = createItem == nil
-        // Off before on: the two never hold at once.
-        let (on, off) = createItem == nil ? (stripToEdge, stripToCreate) : (stripToCreate, stripToEdge)
-        off.isActive = false
-        on.isActive = true
-        let showing = !suggestions.isEmpty || createItem != nil
-        strip.isHidden = !showing
-        tools.isHidden = showing
-        strip.contentOffset = .zero
     }
 }
 

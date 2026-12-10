@@ -339,7 +339,6 @@ final class JournalDayCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         textView.automaticFullLayout = false
-        textView.ownsUndo = true
         textView.isScrollEnabled = false
         // Find in the day being written (⌘F on a hardware keyboard), as the Mac's find bar does in the journal.
         textView.isFindInteractionEnabled = true

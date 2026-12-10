@@ -144,8 +144,7 @@ final class CollectionViewController: UICollectionViewController {
 
     private func configureText() {
         textView.automaticFullLayout = false
-        // Its own undo: this screen's undo manager holds the rows' steps.
-        textView.ownsUndo = true
+        // The text keeps UITextView's own undo; this screen's manager holds the rows' steps.
         textView.isScrollEnabled = false
         textView.backgroundColor = .clear
         barHost.textView = textView
@@ -239,7 +238,7 @@ final class CollectionViewController: UICollectionViewController {
     /// ⌘Z reach the undo manager; only while there is something to undo.
     override var canBecomeFirstResponder: Bool { PageUndo.manager.canUndo || PageUndo.manager.canRedo }
 
-    /// The rows' steps; the page's text keeps its own undo (`ownsUndo`).
+    /// The rows' steps; the page's text keeps UITextView's own undo.
     override var undoManager: UndoManager? { PageUndo.manager }
 
     override func viewDidAppear(_ animated: Bool) {

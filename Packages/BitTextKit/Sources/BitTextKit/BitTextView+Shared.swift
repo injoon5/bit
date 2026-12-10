@@ -78,13 +78,6 @@ extension BitTextView {
     /// Whether IME composition (Korean) is going on: the text isn't final yet.
     public var isComposing: Bool { engine.isComposing() }
 
-    /// Undo of its own (journal days): reusing a view for another day
-    /// clears only its history, never the window's or another day's.
-    public var ownsUndo: Bool {
-        get { ownUndo != nil }
-        set { ownUndo = newValue ? UndoManager() : nil }
-    }
-
     /// The look the text is styled with (fixed sizes from `init(theme:)`, the page's font and width).
     public var theme: EditorTheme { engine.theme }
 
@@ -800,6 +793,30 @@ extension BitTextView {
     func pastedText(_ s: String) -> String {
         let clean = Self.cleanPastedText(s)
         return callbacks.transformPaste?(clean) ?? clean
+    }
+
+    /// A web address pasted over selected words: what goes in first (the plain address), and
+    /// the edit that then makes the words its link, as an undo step of its own. Nil for any
+    /// other paste (the owner's reading of it comes first: a share link stays a page link).
+    func linkPaste(_ s: String) -> (plain: String, link: TextEdit)? {
+        let clean = Self.cleanPastedText(s)
+        guard !hasComposition, callbacks.transformPaste?(clean) == nil, let url = SmartPaste.webURL(in: clean),
+              let link = SmartPaste.linkOverSelection(url, text: engine.storage.string as NSString,
+                                                      document: engine.document, selection: selectionRange) else { return nil }
+        return (url, link)
+    }
+
+    /// The plain address goes in (`insert`, the platform's paste), then the words become its
+    /// link as an undo step of its own: the first undo gives back the plain paste, the second
+    /// the words, selected again.
+    func pasteAsLink(_ plain: String, _ link: TextEdit, insert: (String) -> Void) {
+        let words = textSelection
+        // Registered first, so it runs last when the plain paste is undone.
+        undoManager?.registerUndo(withTarget: self) { $0.textSelection = words }
+        insert(plain)
+        closeUndoStep()
+        apply(link)
+        undoManager?.setActionName("Paste as Link")
     }
 
     /// Plain text only, with line endings normalized and Unicode NFC

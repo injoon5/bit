@@ -50,6 +50,9 @@ public struct BitTextViewCallbacks {
     /// Markdown files dropped or pasted: make them pages and return a
     /// link to each (`[[Title|p:id]]`), which goes in where they landed.
     public var importMarkdownFiles: ((_ files: [URL]) async -> [String])?
+    /// iPhone: Edit Drawing on an image that carries its drawing (`DrawingImage`): show the
+    /// canvas on `drawing`; call `save` with the new image's source, which replaces the old one.
+    public var editDrawing: ((_ drawing: Data, _ save: @escaping (_ source: String) -> Void) -> Void)?
     /// iPhone: a table was tapped. Show an editor; call `save` with the result.
     public var editTable: ((_ table: PipeTable, _ save: @escaping (PipeTable) -> Void) -> Void)?
     /// Mac: Insert ▸ Image or PDF… / Collection View…: the owner's picker for that slash command.

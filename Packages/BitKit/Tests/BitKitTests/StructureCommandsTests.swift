@@ -225,3 +225,41 @@ import Testing
         #expect(SlashCommand.matches("section").first == .section)
     }
 }
+
+/// The iPhone formatting bar's trailing group (ideas 2D) and its table buttons.
+@Suite struct BarContextTests {
+    private func context(_ text: String, _ selected: String, length: Int? = nil) -> BarContext {
+        let ns = text as NSString
+        let r = ns.range(of: selected)
+        let doc = MarkdownDocument(text)
+        return EditCommands.barContext(text: ns, document: doc, rules: SelectionRules(document: doc, text: ns),
+                                       selection: r.location..<(r.location + (length ?? r.length)))
+    }
+
+    @Test func contexts() {
+        let text = "# T\nplain words\n- item one\n- item two\nrun `code` here\n```\nfenced\n```\n| a | b |\n| --- | --- |\n| 1 | 2 |\nend"
+        #expect(context(text, "words", length: 0) == .text)
+        #expect(context(text, "one", length: 0) == .list)
+        #expect(context(text, "words") == .selection)
+        #expect(context(text, "one\n- item") == .lines)
+        #expect(context(text, "ode", length: 0) == .code)
+        #expect(context(text, "fenced", length: 0) == .code)
+        #expect(context(text, "| a | b |\n| --- | --- |\n| 1 | 2 |") == .table)
+    }
+
+    @Test func addRowAndColumn() throws {
+        let text = "# T\n| a | b |\n| --- | --- |\n| 1 | 2 |\nend"
+        let ns = text as NSString
+        let doc = MarkdownDocument(text)
+        let rules = SelectionRules(document: doc, text: ns)
+        let table = ns.range(of: "| a | b |\n| --- | --- |\n| 1 | 2 |")
+        let sel = table.location..<NSMaxRange(table)
+        let row = try #require(EditCommands.extendTable(text: ns, document: doc, rules: rules, selection: sel, column: false))
+        #expect(row.replacement == "| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |")
+        #expect(row.selection == sel.lowerBound..<(sel.lowerBound + (row.replacement as NSString).length))
+        let col = try #require(EditCommands.extendTable(text: ns, document: doc, rules: rules, selection: sel, column: true))
+        #expect(col.replacement == "| a | b |  |\n| --- | --- | --- |\n| 1 | 2 |  |")
+        let end = ns.range(of: "end").location
+        #expect(EditCommands.extendTable(text: ns, document: doc, rules: rules, selection: end..<end, column: true) == nil)
+    }
+}

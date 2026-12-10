@@ -264,6 +264,31 @@ import Testing
         #expect(store.page(shelf.id)?.body.contains("| [[Kazuo Ishiguro|p:\(author.id)]] |") == true)
     }
 
+    /// Stepping through days writes nothing: a day with no page opens unsaved, as the page it
+    /// would be (its id, the template's text). Its first edit makes it, with the edit, in one
+    /// transaction; a day that has a page opens as it is.
+    @Test func visitingADayWritesNothingUntilItsFirstEdit() async throws {
+        let store = try makeStore()
+        let written = try await store.dailyPage("2026-11-29")
+        let ops = store.outbox().count
+        #expect(store.dailyDraft("2026-11-29").body == written.body && store.unsavedDay(written.id) == nil)
+
+        let days = ["2026-11-28", "2026-11-27", "2026-11-26"].map(store.dailyDraft)
+        #expect(days.map(\.id) == ["2026-11-28", "2026-11-27", "2026-11-26"].map(PageID.daily))
+        #expect(days.allSatisfy { store.page($0.id) == nil } && store.outbox().count == ops)
+        let day = days[1]
+        #expect(day.kind == .daily && day.dailyDate == "2026-11-27" && day.title == "2026-11-27" && day.body == written.body.replacingOccurrences(of: "2026-11-29", with: "2026-11-27"))
+        #expect(store.pageOrUnsavedDay(day.id)?.body == day.body)
+
+        try await store.updateBody(day.id, body: day.body + "Walked to the river.\n")
+        let made = try #require(store.page(day.id))
+        #expect(made.body.hasSuffix("Walked to the river.\n") && made.kind == .daily && made.dailyDate == "2026-11-27")
+        #expect(store.unsavedDay(day.id) == nil && store.outbox().filter { $0.entityId == day.id }.count == 2)
+        #expect(store.page(days[0].id) == nil && store.page(days[2].id) == nil)
+        // A page that was never opened unsaved still isn't made by a write.
+        await #expect(throws: StoreError.self) { try await store.updateBody(PageID.daily("2026-11-25"), body: "x") }
+    }
+
     /// Q-09: a Recent card's preview reads as text: no table pipes, rules, fences or marks.
     @Test func previewSkipsTablesAndRules() {
         let body = "# Page\nIntro **line**\n---\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```swift\nlet x = 1\n```\n- item\ntail line"

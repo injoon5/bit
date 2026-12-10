@@ -32,6 +32,8 @@ public actor Store {
     nonisolated let localChangesContinuation = LocalChanges()
     /// The body clock each page's last agent body write left (asks-3): a burst goes on while it's still the page's.
     nonisolated let agentBodies = AgentBodies()
+    /// Days opened with no page yet (`dailyDraft`), page id to date: the first write to one makes it.
+    nonisolated let unsavedDays = Mutex<[String: String]>([:])
 
     public init(url: URL) throws {
         try self.init(url: url, device: nil, nowMs: nil)
@@ -240,13 +242,17 @@ public actor Store {
 
     @discardableResult
     func modify(_ id: String, _ change: @escaping @Sendable (inout Page, Tx) throws -> Void) async throws -> Page {
-        try await write { tx in
-            let old = try Self.fetch(id, tx.db)
+        // An unsaved day (`dailyDraft`) is made by its first write, in the same transaction.
+        let day = unsavedDays.withLock { $0[id] }
+        let page = try await write { tx in
+            let old = try day.map { try Self.makeDaily($0, tx: tx) } ?? Self.fetch(id, tx.db)
             var page = old
             try change(&page, tx)
             try Self.commit(&page, old: old, tx: tx)
             return page
         }
+        if day != nil { unsavedDays.withLock { $0[id] = nil } }
+        return page
     }
 }
 

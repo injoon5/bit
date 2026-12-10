@@ -9,8 +9,14 @@ extension Store {
     @discardableResult
     public func dailyPage(_ iso: String) async throws -> Page {
         let id = PageID.daily(iso)
-        if let p = page(id), p.trashedAt == nil { return p }
-        return try await write { tx in try Self.makeDaily(iso, tx: tx) }
+        // Made (or found): no longer an unsaved day, here or in an editor showing it.
+        if let p = page(id), p.trashedAt == nil {
+            unsavedDays.withLock { $0[id] = nil }
+            return p
+        }
+        let page = try await write { tx in try Self.makeDaily(iso, tx: tx) }
+        unsavedDays.withLock { $0[id] = nil }
+        return page
     }
 
     /// The day's page, brought back from the Trash or made from the template.
@@ -34,21 +40,29 @@ extension Store {
     /// A day to show without making its page (stepping through days, a date link): its page,
     /// or with none yet (or only one in the Trash) the page it would be, unsaved, with its id
     /// and the template's text. The first write to that id makes it, with that write
-    /// (`modify`): visiting days writes nothing, and nothing typed is lost.
+    /// (`modify`): visiting days writes nothing, and nothing typed is lost. A day in the Trash
+    /// starts over from the template; its old body is kept as a revision when it does
+    /// (`makeUnsaved`).
     public nonisolated func dailyDraft(_ iso: String) -> Page {
         let id = PageID.daily(iso)
-        if let p = page(id), p.trashedAt == nil { return p }
+        if let p = page(id), p.trashedAt == nil {
+            unsavedDays.withLock { $0[id] = nil }
+            return p
+        }
         unsavedDays.withLock { $0[id] = iso }
         return Self.draft(iso, body: (try? pool.read { db in try Self.dailyBody(iso, db: db) }) ?? DailyNotes.body(for: iso, template: nil))
     }
 
-    /// The unsaved day `id` names: opened with `dailyDraft`, not made yet (nil once it is).
+    /// The unsaved day `id` names: opened with `dailyDraft`, not made yet (nil once it is,
+    /// here or by a page that came from elsewhere).
     public nonisolated func unsavedDay(_ id: String) -> Page? {
         guard let iso = unsavedDays.withLock({ $0[id] }) else { return nil }
-        return try? pool.read { db in
+        let draft = try? pool.read { db -> Page? in
             if let p = try Page.fetchOne(db, key: id), p.trashedAt == nil { return nil }
             return Self.draft(iso, body: try Self.dailyBody(iso, db: db))
         }
+        if draft == nil { unsavedDays.withLock { $0[id] = nil } }
+        return draft
     }
 
     /// The page `id` names, or the unsaved day it names (what an editor shows).
@@ -56,11 +70,40 @@ extension Store {
         unsavedDay(id) ?? page(id)
     }
 
-    /// Makes the unsaved day `id` names (a page action that needs the page: share, export).
+    /// Makes the unsaved day `id` names as it shows (a page action that needs the page: share,
+    /// export): the template's text, even over a page in the Trash (whose body is kept).
     public func makeUnsavedDay(_ id: String) async throws {
-        guard let iso = unsavedDays.withLock({ $0[id] }) else { return }
-        try await dailyPage(iso)
-        unsavedDays.withLock { $0[id] = nil }
+        guard unsavedDays.withLock({ $0[id] }) != nil else { return }
+        try await modify(id) { _, _ in }
+    }
+
+    /// The first write to an unsaved day (`modify`): the page it showed, made. With none, it is
+    /// made from the template. One in the Trash comes back as the day started over, the
+    /// template's text the editor showed; its old body is kept as a revision first, whenever
+    /// the last one was, so starting a trashed day over never loses it. One that arrived
+    /// meanwhile (sync) is used as it is.
+    static func makeUnsaved(_ iso: String, tx: Tx) throws -> Page {
+        let id = PageID.daily(iso)
+        guard let existing = try Page.fetchOne(tx.db, key: id) else { return try makeDaily(iso, tx: tx) }
+        guard existing.trashedAt != nil else { return existing }
+        if !existing.body.isEmpty {
+            try keepRevision(pageId: id, body: existing.body, reason: .trash, device: tx.device, tx: tx)
+        }
+        var page = existing
+        page.trashedAt = nil
+        _ = page.setBody(try dailyBody(iso, db: tx.db), now: tx.now)
+        try commit(&page, old: existing, tx: tx)
+        return page
+    }
+
+    /// Drops the unsaved days among `ids` whose page now exists (it came from elsewhere): a
+    /// later write goes to that page, and it stays in the Trash if it goes there.
+    nonisolated func forgetMadeDays(_ ids: some Sequence<String>, db: Database) throws {
+        let unsaved = unsavedDays.withLock { days in ids.filter { days[$0] != nil } }
+        for id in unsaved {
+            guard let p = try Page.fetchOne(db, key: id), p.trashedAt == nil else { continue }
+            unsavedDays.withLock { $0[id] = nil }
+        }
     }
 
     private static func draft(_ iso: String, body: String) -> Page {

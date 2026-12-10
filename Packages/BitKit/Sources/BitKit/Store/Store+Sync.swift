@@ -161,6 +161,7 @@ extension Store {
             if result.applied > 0 { result.rehomed += try self.rehomeOrphans(db: db) }
             let moved = Set(ops.filter { $0.entity == "page" && $0.fields["parentId"] != nil }.map(\.id))
             if !moved.isEmpty { result.rehomed += try self.breakLoops(moved, db: db) }
+            try self.forgetMadeDays(ops.lazy.filter { $0.entity == "page" }.map(\.id), db: db)
             try Self.setMeta("hlc", self.clock.withLock { $0.last }.description, db: db)
             if let lastSeq { try Self.setMeta(Self.lastSeqKey, String(lastSeq), db: db) }
             return result

@@ -100,9 +100,10 @@ extension Store {
             // two versions (a nearby device and the server) keep one revision, not two. So is
             // the body before an agent's edit: agents on two devices editing the same
             // version kept it twice, two identical entries in Revert To.
-            let named = reason == .sync || reason == .agent
+            let named = reason == .sync || reason == .agent || reason == .trash
             let uid = reason == .sync ? PageID.syncRevision(pageId: pageId, body: body)
-                : reason == .agent ? PageID.agentRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
+                : reason == .agent ? PageID.agentRevision(pageId: pageId, body: body)
+                : reason == .trash ? PageID.trashRevision(pageId: pageId, body: body) : UUID().uuidString.lowercased()
             if named, try Int.fetchOne(tx.db, sql: "SELECT 1 FROM revision WHERE uid = ?", arguments: [uid]) != nil { return }
             r.uid = uid
             try OutboxRow(seq: nil, opId: UUID().uuidString.lowercased(), entity: "revision", entityId: uid,

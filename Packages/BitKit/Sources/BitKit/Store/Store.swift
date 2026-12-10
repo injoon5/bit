@@ -242,16 +242,17 @@ public actor Store {
 
     @discardableResult
     func modify(_ id: String, _ change: @escaping @Sendable (inout Page, Tx) throws -> Void) async throws -> Page {
-        // An unsaved day (`dailyDraft`) is made by its first write, in the same transaction.
-        let day = unsavedDays.withLock { $0[id] }
-        let page = try await write { tx in
-            let old = try day.map { try Self.makeDaily($0, tx: tx) } ?? Self.fetch(id, tx.db)
+        // An unsaved day (`dailyDraft`) is made by its first write, in the same transaction
+        // (still unsaved then: its page may have come from elsewhere since).
+        let page = try await write { [self] tx in
+            let day = unsavedDays.withLock { $0[id] }
+            let old = try day.map { try Self.makeUnsaved($0, tx: tx) } ?? Self.fetch(id, tx.db)
             var page = old
             try change(&page, tx)
             try Self.commit(&page, old: old, tx: tx)
+            if day != nil { unsavedDays.withLock { $0[id] = nil } }
             return page
         }
-        if day != nil { unsavedDays.withLock { $0[id] = nil } }
         return page
     }
 }

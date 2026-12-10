@@ -60,6 +60,12 @@ public enum PageID {
         uuid5(namespace: dailyNamespace, name: "agent-revision\n\(pageId)\n\(body)")
     }
 
+    /// The uid of a trashed day's body kept when the day starts over (`Store.makeUnsavedDay`):
+    /// the same on every device that keeps it.
+    static func trashRevision(pageId: String, body: String) -> String {
+        uuid5(namespace: dailyNamespace, name: "trash-revision\n\(pageId)\n\(body)")
+    }
+
     private static let dailyNamespace: [UInt8] = [
         0x6b, 0x69, 0x74, 0x2e, 0x62, 0x69, 0x74, 0x2d, 0x9d, 0x61, 0x69, 0x6c, 0x79, 0x2d, 0x6e, 0x73,
     ]

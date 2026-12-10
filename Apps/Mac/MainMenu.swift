@@ -364,6 +364,8 @@ final class MoveToMenuDelegate: NSObject, NSMenuDelegate {
             for n in nodes where n.id != page.id && n.summary.kind != .daily {
                 let item = NSMenuItem(title: n.summary.displayTitle, action: #selector(MainWindowController.moveTo(_:)), keyEquivalent: "")
                 item.image = NSImage(systemSymbolName: n.summary.symbol, accessibilityDescription: nil)
+                // Page icons say which page is which (macOS 27 hides menu images unless asked).
+                item.preferredImageVisibility = .visible
                 item.indentationLevel = min(level, 8)
                 item.representedObject = MoveTarget(page: page.id, parent: n.id)
                 item.state = page.parentId == n.id ? .on : .off
@@ -423,6 +425,7 @@ final class RecentFilesMenuDelegate: NSObject, NSMenuDelegate {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             icon.size = NSSize(width: 16, height: 16)
             item.image = icon
+            item.preferredImageVisibility = .visible
         }
         if !urls.isEmpty { menu.addItem(.separator()) }
         menu.addItem(withTitle: "Clear Menu", action: urls.isEmpty ? nil : #selector(AppDelegate.clearRecentFiles(_:)), keyEquivalent: "")

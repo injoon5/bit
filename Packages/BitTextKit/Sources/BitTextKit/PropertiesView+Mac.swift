@@ -264,6 +264,7 @@ public final class MacPropertiesView: NSView, NSTextFieldDelegate, NSComboBoxDel
         for t in PropType.allCases {
             typeMenu.addItem(withTitle: t.title)
             typeMenu.lastItem?.image = NSImage(systemSymbolName: t.symbol, accessibilityDescription: nil)
+            typeMenu.lastItem?.preferredImageVisibility = .visible
             typeMenu.lastItem?.representedObject = t.rawValue
         }
         typeMenu.selectItem(at: PropType.allCases.firstIndex(of: type ?? .text) ?? 0)

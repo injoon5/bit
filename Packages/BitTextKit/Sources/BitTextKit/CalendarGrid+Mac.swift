@@ -259,6 +259,7 @@ final class CalendarGridView: NSView, CursorProviding {
             let id = row.id
             let item = MenuClosure.item(row.displayTitle) { [weak self] in self?.onOpen?(id) }
             item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+            item.preferredImageVisibility = .visible
             menu.addItem(item)
         }
         menu.addItem(.separator())

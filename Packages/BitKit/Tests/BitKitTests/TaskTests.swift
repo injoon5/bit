@@ -234,11 +234,10 @@ import Testing
     /// shown days become one gap.
     @Test func journalListsDaysAndFoldsBlankOnes() async throws {
         let store = try makeStore()
-        let en = Locale(identifier: "en_US")
-        let a = try await store.dailyPage("2026-11-27", locale: en)
+        let a = try await store.dailyPage("2026-11-27")
         try await store.updateBody(a.id, body: a.body + "Wrote something.\n")
-        _ = try await store.dailyPage("2026-11-28", locale: en)          // opened, never written in
-        let c = try await store.dailyPage("2026-12-02", locale: en)      // a future day with a plan
+        _ = try await store.dailyPage("2026-11-28")          // opened, never written in
+        let c = try await store.dailyPage("2026-12-02")      // a future day with a plan
         try await store.updateBody(c.id, body: c.body + "- [ ] Dentist\n")
         let days = store.journalDays(today: "2026-11-30")
         #expect(days.map(\.iso) == ["2026-12-02", "2026-11-30", "2026-11-28", "2026-11-27"])

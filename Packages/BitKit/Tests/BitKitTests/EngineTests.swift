@@ -323,8 +323,8 @@ final class FakeConnection: SyncConnection, @unchecked Sendable {
             let vault = FakeVault()
             let a = try device(vault), b = try device(vault)
             let iso = "2026-11-29"
-            let da = try await a.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
-            let db = try await b.store.dailyPage(iso, locale: Locale(identifier: "en_US"))
+            let da = try await a.store.dailyPage(iso)
+            let db = try await b.store.dailyPage(iso)
             #expect(da.id == db.id)
             try await a.store.updateBody(da.id, body: da.body + "From the Mac\n")
             try await b.store.updateBody(db.id, body: db.body + "From the phone\n")

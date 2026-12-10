@@ -70,7 +70,7 @@ import Testing
         #expect(String(decoding: try encoder.encode(views), as: UTF8.self)
             == #"{"views":[{"dateKey":"k1","filters":[],"id":"v1","kind":"calendar"}]}"#)
 
-        let daily = try await nextOp { _ = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US")) }
+        let daily = try await nextOp { _ = try await store.dailyPage("2026-11-29") }
         #expect(daily["dailyDate"] == .string("2026-11-29") && daily["kind"] == .string("daily") && daily["sortKey"] == .string("2026-11-29"))
         #expect(Set(daily.keys) == Set(create.fields.keys))
 
@@ -105,9 +105,22 @@ import Testing
             try await store.restore(target.id)
             #expect(Set(store.summaries().map(\.id)) == [target.id, child.id, source.id])
 
-            let daily = try await store.dailyPage("2026-11-29", locale: Locale(identifier: "en_US"))
+            let daily = try await store.dailyPage("2026-11-29")
             #expect(daily.id == PageID.daily("2026-11-29"))
-            #expect(daily.title == "Sunday, November 29")
+            #expect(daily.title == "2026-11-29")
+            #expect(daily.body.hasPrefix("# 2026-11-29\n"))
+
+            // Notes made before still titled in words get their date, once; a title written by hand stays.
+            let en = try await store.dailyPage("2026-11-27"), ko = try await store.dailyPage("2026-11-28"), own = try await store.dailyPage("2026-11-26")
+            try await store.updateBody(en.id, body: "# Friday, November 27\nWrote.\n")
+            try await store.updateBody(ko.id, body: "# 11월 28일 토요일\n쓴 것.")
+            try await store.updateBody(own.id, body: "# Thanksgiving\n")
+            #expect(try await store.retitleDailyNotes() == 2)
+            #expect(store.page(en.id)?.body == "# 2026-11-27\nWrote.\n")
+            #expect(store.page(ko.id)?.body == "# 2026-11-28\n쓴 것.")
+            #expect(store.page(own.id)?.title == "Thanksgiving")
+            try await store.updateBody(en.id, body: "# Friday, November 27\n")
+            #expect(try await store.retitleDailyNotes() == 0)          // once per store
         }
         do {
             let store = try makeStore()

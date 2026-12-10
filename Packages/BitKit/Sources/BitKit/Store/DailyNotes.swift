@@ -48,23 +48,17 @@ public enum DailyNotes {
 
     // MARK: - Words
 
-    /// Settings ▸ Journal ▸ Daily Note Titles: `en`, `ko`, or unset
-    /// for the system language. A per-device preference; it names new daily
-    /// notes only (a title is text once it's written).
-    public static let titleLanguageKey = "BitDailyTitleLanguage"
-
-    /// The language new daily notes are titled in.
-    public static var titleLocale: Locale {
-        switch UserDefaults.standard.string(forKey: titleLanguageKey) {
-        case "en": Locale(identifier: "en_US")
-        case "ko": Locale(identifier: "ko_KR")
-        default: .current
-        }
-    }
-
-    /// "Saturday, November 29" / "11월 29일 토요일" (the system language).
+    /// A day in words for menus and labels: "Saturday, November 29" / "11월 29일 토요일" (the
+    /// system language). A daily note's own title is its date, "2026-11-29" (`body(for:template:)`).
     public static func title(for iso: String, locale: Locale = .current, calendar: Calendar = .current) -> String {
         format(iso, locale, calendar) { $0.weekday(.wide).month(.wide).day() }
+    }
+
+    /// The titles daily notes were given before they were titled by their date: the day in
+    /// words in English, Korean or the system language ("Saturday, November 29"). Only these
+    /// are renamed (`Store.retitleDailyNotes`); a title written by hand stays.
+    static func wordTitles(for iso: String) -> Set<String> {
+        Set([Locale(identifier: "en_US"), Locale(identifier: "ko_KR"), .current].map { title(for: iso, locale: $0) })
     }
 
     /// "Sat, Nov 29" for chips' secondary labels.
@@ -110,8 +104,9 @@ public enum DailyNotes {
     /// own title; a daily note takes everything after it.
     public static let defaultTemplate = "# Daily template\n\n"
 
-    public static func body(for iso: String, template: String?, locale: Locale = DailyNotes.titleLocale) -> String {
+    /// A new daily note: titled by its date ("# 2026-11-29"), then the template after its own title.
+    public static func body(for iso: String, template: String?) -> String {
         let rest = template.map { PageText.splitTitle($0).rest } ?? ""
-        return "# \(title(for: iso, locale: locale))\n" + (rest.isEmpty ? "\n" : rest.dropFirst())
+        return "# \(iso)\n" + (rest.isEmpty ? "\n" : rest.dropFirst())
     }
 }

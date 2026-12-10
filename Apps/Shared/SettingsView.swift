@@ -8,7 +8,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Settings: the journal (week start, daily note titles, the template), Sync
+/// Settings: the journal (week start, the template), Sync
 /// (sign in or out) and this account's devices (list, revoke), plus on the
 /// Mac the font and width of pages that don't pick their own. The only sync
 /// UI in the app: no status, no "last synced". SwiftUI forms,
@@ -366,11 +366,10 @@ struct SettingsPaneView: View {
     }
 }
 
-/// Journal: week start, the language of new daily notes' titles, the template.
+/// Journal: week start, the template.
 struct JournalSettingsSection: View {
     let onEditTemplate: () -> Void
     @AppStorage(JournalSettings.weekStartKey) private var weekStart = JournalSettings.monday
-    @AppStorage(DailyNotes.titleLanguageKey) private var titleLanguage = ""
 
     var body: some View {
         Section {
@@ -378,18 +377,13 @@ struct JournalSettingsSection: View {
                 Text("Monday").tag(JournalSettings.monday)
                 Text("Sunday").tag(JournalSettings.sunday)
             }
-            Picker("Daily note titles", selection: $titleLanguage) {
-                Text("System Language").tag("")
-                Text("English").tag("en")
-                Text("한국어").tag("ko")
-            }
             LabeledContent("Template") {
                 Button("Edit Daily Template…", action: onEditTemplate)
             }
         } header: {
             Text("Journal")
         } footer: {
-            Text("Every new daily note starts from the template. Its title is written in the language you pick; notes you already have keep theirs.")
+            Text("Every new daily note starts from the template, titled by its date.")
         }
     }
 }

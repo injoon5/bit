@@ -101,7 +101,7 @@ extension Store {
             for i in 1...options.days {
                 let iso = DailyNotes.adding(days: -i, to: today)
                 guard page(PageID.daily(iso)) == nil else { continue }
-                let day = try await dailyPage(iso, locale: Locale(identifier: "en_US"))
+                let day = try await dailyPage(iso)
                 var body = day.body + Self.fixtureLines(i, count: 2 + i % 4)
                 if i % 3 == 0 { body += "- [\(i % 2 == 0 ? "x" : " ")] Errand number \(i) @\(DailyNotes.adding(days: 2, to: iso))\n" }
                 if i % 7 == 0 { body += "- [ ] Water the plants @\(iso) every week\n" }

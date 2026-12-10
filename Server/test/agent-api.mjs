@@ -204,7 +204,7 @@ const day = await tool(W, "append_daily", { text: `- from the agent ${stamp}`, d
 const day2 = await tool(W, "append_daily", { text: "- a second line", date: "2026-12-25" });
 const dayBody = (await tool(R, "read_page", { id: day.json.id })).json.body;
 check(day.status === 200 && day.json.date === "2026-12-25" && day2.json.id === day.json.id
-  && dayBody.startsWith("# Friday, December 25") && dayBody.includes(`- from the agent ${stamp}\n- a second line`),
+  && dayBody.startsWith("# 2026-12-25\n") && dayBody.includes(`- from the agent ${stamp}\n- a second line`),
   "append_daily makes the day from the template, then appends to the same day", { day: day.json, dayBody });
 
 // MARK: - Revisions and the device socket

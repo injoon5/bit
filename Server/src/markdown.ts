@@ -589,17 +589,10 @@ export const dailyTemplateId = () => uuid5("daily-template");
 
 export const DEFAULT_TEMPLATE = "# Daily template\n\n";
 
-/** "Monday, November 30" (the Worker has no system language: English). */
-export function dailyTitle(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d, 12));
-  return date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-}
-
-/** `DailyNotes.body(for:template:)`, normalized. */
+/** `DailyNotes.body(for:template:)`, normalized: titled by its date ("# 2026-11-30"). */
 export function dailyBody(iso: string, template: string | null): string {
   const rest = splitTitle(template ?? DEFAULT_TEMPLATE).rest;
-  return normalizedBody(`# ${dailyTitle(iso)}\n` + (rest === "" ? "\n" : rest.slice(1)));
+  return normalizedBody(`# ${iso}\n` + (rest === "" ? "\n" : rest.slice(1)));
 }
 
 // MARK: - Paragraph merge (ParagraphMerge)

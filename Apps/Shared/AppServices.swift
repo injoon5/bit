@@ -49,6 +49,8 @@ enum App {
             print("BITDEMO \(made ? "created" : "skipped (Start here exists)")")
         }
         try? await store.purgeTrash(olderThan: Trash.retentionDays)
+        // Daily notes are titled by their date: the ones still titled in words get it, once per store.
+        try? await store.retitleDailyNotes()
     }
 
     /// The place a `-BitPage` argument names (a title prefix, `sample`, `long`, `today`, `journal`, `tasks`).

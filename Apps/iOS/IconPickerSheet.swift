@@ -9,7 +9,7 @@ import BitTextKit
 /// sitting to the left of their selection square). The chosen color is ringed;
 /// the chosen symbol sits white on a disc of the page's color. The sheet opens
 /// as tall as the grid (no scrolling at a half height), up to large.
-final class IconPickerSheet: UICollectionViewController {
+final class IconPickerSheet: UICollectionViewController, FittingSheet {
     nonisolated private enum Item: Hashable, Sendable { case color(String?), symbol(String) }
     private let pageId: String
     private var symbol: String?
@@ -30,20 +30,29 @@ final class IconPickerSheet: UICollectionViewController {
         nav.makeSheetOpaque()
         if let sheet = nav.sheetPresentationController {
             let fit = UISheetPresentationController.Detent.Identifier("fit")
-            sheet.detents = [.custom(identifier: fit) { ctx in min(Self.fittingHeight(), ctx.maximumDetentValue) }, .large()]
+            sheet.detents = [.custom(identifier: fit) { [weak picker] ctx in min(picker?.fittingHeight ?? 400, ctx.maximumDetentValue) }, .large()]
             sheet.selectedDetentIdentifier = fit
             sheet.prefersGrabberVisible = false
         }
         host.present(nav, animated: true)
     }
 
-    /// The sheet's height: its navigation bar (74 pt from the sheet's top edge to
-    /// the bar's bottom, measured on iOS 27.3), then the grid.
-    static let barHeight: CGFloat = 74
-    static func fittingHeight() -> CGFloat {
+    /// The grid's height: both sections and their insets.
+    static func gridHeight() -> CGFloat {
         let swatchRows = (colors.count + columns - 1) / columns
         let symbolRows = (PageSymbols.curated.count + columns - 1) / columns
-        return barHeight + 8 + CGFloat(swatchRows) * swatchRow + sectionGap + CGFloat(symbolRows) * symbolRow + 12
+        return 8 + CGFloat(swatchRows) * swatchRow + sectionGap + CGFloat(symbolRows) * symbolRow + 12
+    }
+
+    /// The sheet's height: its navigation bar as laid out (the safe area's top), then the grid.
+    /// Before the first layout, the bar's own fitting height stands in.
+    private(set) var fittingHeight: CGFloat = 0
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard view.safeAreaInsets.top > 0 else { return }
+        let h = view.safeAreaInsets.top + Self.gridHeight()
+        if abs(h - fittingHeight) > 0.5 { fittingHeight = h; refit() }
     }
 
     init(pageId: String) {
@@ -62,6 +71,7 @@ final class IconPickerSheet: UICollectionViewController {
         }
         super.init(collectionViewLayout: layout)
         title = "Icon & Color"
+        fittingHeight = UINavigationBar().sizeThatFits(CGSize(width: 390, height: 0)).height + Self.gridHeight()
     }
 
     @available(*, unavailable)

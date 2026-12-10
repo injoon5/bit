@@ -36,6 +36,9 @@ final class EditorViewController: UIViewController {
     /// before they're seen, wait until they're paged to).
     var touchesRecent = true
 
+    /// Makes it a recent page (an unsaved day: once its first edit makes it).
+    func becomeRecent() { session?.becomeRecent() }
+
     init(pageId: String) {
         self.pageId = pageId
         super.init(nibName: nil, bundle: nil)
@@ -157,6 +160,7 @@ final class EditorViewController: UIViewController {
     override func updateUserActivityState(_ activity: NSUserActivity) {
         super.updateUserActivityState(activity)
         activity.addUserInfoEntries(from: isViewLoaded ? ["page": pageId, "line": textView.currentLine] : ["page": pageId])
+        if let day = Place.page(pageId).day { activity.addUserInfoEntries(from: ["day": day]) }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

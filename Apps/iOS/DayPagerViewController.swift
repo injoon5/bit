@@ -103,7 +103,7 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
         scroller.delegate = self
         view.addSubview(scroller)
         embed(current, at: 1)
-        RecentPages.touch(current.pageId)
+        current.becomeRecent()
         setContentScrollView(current.textView, for: [.top, .bottom])
     }
 
@@ -188,7 +188,8 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
         sliding = false
         let width = view.bounds.width
         guard width > 0 else { return }
-        let page = Int((scroller.contentOffset.x / width).rounded())
+        // (Clamped: the width can change under a slide.)
+        let page = min(max(Int((scroller.contentOffset.x / width).rounded()), 0), 2)
         if page != 1, let landed = slots[page] {
             let editing = current.textView.isFirstResponder
             if page == 2 {
@@ -199,6 +200,13 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
                 slots = [nil, slots[0], slots[1]]
             }
             iso = landed.iso
+            // A neighbour left from a longer jump (Go to Date, Today, quick taps) isn't the
+            // day either side: it goes, and the right one is made in its place.
+            for (i, days) in [(0, -1), (2, 1)] {
+                guard let slot = slots[i], slot.iso != DailyNotes.adding(days: days, to: iso) else { continue }
+                remove(slot.editor)
+                slots[i] = nil
+            }
             for (i, slot) in slots.enumerated() { slot?.editor.view.frame = frame(at: i) }
             scroller.contentOffset = CGPoint(x: width, y: 0)
             settled(editing: editing)
@@ -212,7 +220,7 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
     private func settled(editing: Bool) {
         updateBars(crossfade: true)
         setContentScrollView(current.textView, for: [.top, .bottom])
-        RecentPages.touch(current.pageId)
+        current.becomeRecent()
         NotificationCenter.default.post(name: PlaceActivity.placeMoved, object: self)
         if editing { current.textView.caretToEnd(ofLine: .max) }
         revealPendingLine()
@@ -333,6 +341,8 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
         super.updateUserActivityState(activity)
         let editor = current
         activity.addUserInfoEntries(from: editor.isViewLoaded ? ["page": editor.pageId, "line": editor.textView.currentLine] : ["page": editor.pageId])
+        // The day by its date too: one with no page yet has an id the other side can't open.
+        activity.addUserInfoEntries(from: ["day": iso])
     }
 }
 

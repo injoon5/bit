@@ -336,15 +336,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class WindowRestorer: NSObject, NSWindowRestoration {
     static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
                               completionHandler: @escaping (NSWindow?, (any Error)?) -> Void) {
-        var place = (state.decodeObject(of: NSString.self, forKey: MainWindowController.pageKey) as String?).flatMap(Place.init(id:))
-        if let id = place?.pageId, App.store.page(id) == nil { place = nil }
+        var place = restored(MainWindowController.pageKey, day: MainWindowController.dayKey, in: state)
+        if let id = place?.pageId, App.store.pageOrUnsavedDay(id) == nil { place = nil }
         let wc = AppDelegate.shared.newWindow(place, show: false)
         // A split comes back with both pages and the focused one.
-        if var split = (state.decodeObject(of: NSString.self, forKey: MainWindowController.splitPageKey) as String?).flatMap(Place.init(id:)) {
-            if let id = split.pageId, App.store.page(id) == nil { split = place ?? .journal }
+        if var split = restored(MainWindowController.splitPageKey, day: MainWindowController.splitDayKey, in: state) {
+            if let id = split.pageId, App.store.pageOrUnsavedDay(id) == nil { split = place ?? .journal }
             wc.restoreSplit(split, active: state.decodeInteger(forKey: MainWindowController.activePaneKey))
         }
         completionHandler(wc.window, nil)
+    }
+
+    /// A pane's place: a day by its date (made or unsaved), else by its id.
+    private static func restored(_ key: String, day dayKey: String, in state: NSCoder) -> Place? {
+        if let day = state.decodeObject(of: NSString.self, forKey: dayKey) as String?, DailyNotes.date(fromISO: day) != nil {
+            return .day(day)
+        }
+        return (state.decodeObject(of: NSString.self, forKey: key) as String?).flatMap(Place.init(id:))
     }
 }
 

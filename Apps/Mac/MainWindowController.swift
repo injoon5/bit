@@ -13,6 +13,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     static let pageKey = "page"
     /// Window restoration with a split: the second pane's place and which pane had the focus.
     static let splitPageKey = "splitPage"
+    static let dayKey = "day"
+    static let splitDayKey = "splitDay"
     static let activePaneKey = "activePane"
 
     let splitViewController = NSSplitViewController()
@@ -369,14 +371,30 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func openDay(_ iso: String, history: HistoryMode, slide: Int = 0) {
         pendingDay = iso
         let asked = navigations
+        // The pane the step was asked in, even if you click into the other one meanwhile.
+        let pane = panes[active]
         Task { @MainActor in
             let page = await TodayNote.page(for: iso)
             // A later step, or a move elsewhere meanwhile, wins.
-            guard pendingDay == iso, navigations == asked else { return }
-            guard let page else { pendingDay = nil; return }
-            open(.page(page.id), history: history)
-            if slide != 0 { content.slideIn(from: slide) }
+            guard pane.pendingDay == iso, pane.navigations == asked,
+                  let i = panes.firstIndex(where: { $0 === pane }) else { return }
+            guard let page else { pane.pendingDay = nil; return }
+            inPane(i) {
+                open(.page(page.id), history: history)
+                if slide != 0 { content.slideIn(from: slide) }
+            }
         }
+    }
+
+    /// `body` against pane `i`, focus staying where it is (a day step finishing in the
+    /// pane it was asked in after you clicked into the other one).
+    private func inPane(_ i: Int, _ body: () -> Void) {
+        guard i != active else { return body() }
+        let focused = active
+        active = i
+        body()
+        active = focused
+        refreshChrome()
     }
 
     /// The day a step heads to: a day already on its way, else the open one.
@@ -835,9 +853,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
         // The left pane's place first (what a window without a split restores), then the split's.
-        if let place = panes[0].content.place { state.encode(place.id as NSString, forKey: Self.pageKey) }
+        // A day also by its date: one with no page yet comes back unsaved.
+        if let place = panes[0].content.place {
+            state.encode(place.id as NSString, forKey: Self.pageKey)
+            if let day = place.day { state.encode(day as NSString, forKey: Self.dayKey) }
+        }
         if isSplit, let place = panes[1].content.place {
             state.encode(place.id as NSString, forKey: Self.splitPageKey)
+            if let day = place.day { state.encode(day as NSString, forKey: Self.splitDayKey) }
             state.encode(active, forKey: Self.activePaneKey)
         }
     }

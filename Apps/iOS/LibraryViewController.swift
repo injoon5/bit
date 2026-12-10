@@ -449,7 +449,8 @@ final class LibraryViewController: UICollectionViewController {
     func open(_ id: String, animated: Bool, line: Int? = nil, keepSearch: Bool = false) {
         guard let nav = navigationController else { return }
         if !keepSearch, navigationItem.searchController?.isActive == true { navigationItem.searchController?.isActive = false }
-        if let s = App.store.summary(id), s.kind == .daily, let iso = s.dailyDate {
+        // (A day with no page yet, too: an unsaved day.)
+        if let p = App.store.pageOrUnsavedDay(id), p.kind == .daily, let iso = p.dailyDate {
             return nav.showDay(iso, line: line, animated: animated)
         }
         let editor = PageRouter.controller(for: id)

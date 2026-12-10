@@ -35,6 +35,8 @@ final class PageSession {
     private var retryTimer: Timer?
     /// Called when the page row changes (title, icon, settings…).
     var pageChanged: ((Page?) -> Void)?
+    /// An unsaved day to make recent once its page exists.
+    private var recentWhenMade = false
 
     init(pageId: String, textView: BitTextView, touchRecent: Bool = true) {
         self.pageId = pageId
@@ -42,7 +44,7 @@ final class PageSession {
         page = App.store.pageOrUnsavedDay(pageId)
         echoes = SaveEchoes(loaded: page?.body ?? "")
         textView.load(echoes.lastSaved)
-        if touchRecent { RecentPages.touch(pageId) }
+        if touchRecent { becomeRecent() }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
         Self.open.add(self)
     }
@@ -137,8 +139,15 @@ final class PageSession {
         observation = nil
     }
 
-    /// True while this is a day with no page yet (its first edit makes it).
-    var isUnsavedDay: Bool { App.store.unsavedDay(pageId) != nil }
+    /// Makes it a recent page: now, or for an unsaved day once its page exists (its
+    /// first edit), so stepping through days leaves Recents alone.
+    func becomeRecent() {
+        if App.store.unsavedDay(pageId) == nil {
+            RecentPages.touch(pageId)
+        } else {
+            recentWhenMade = true
+        }
+    }
 
     private func observed(_ row: Page?) {
         // Still an unsaved day: no page to follow yet.
@@ -146,6 +155,10 @@ final class PageSession {
             page = day
             pageChanged?(day)
             return
+        }
+        if recentWhenMade, row != nil {
+            recentWhenMade = false
+            RecentPages.touch(pageId)
         }
         self.page = row
         pageChanged?(row)

@@ -255,7 +255,12 @@ final class PropertiesGridView: UIView, UITextFieldDelegate {
             }, for: .primaryActionTriggered)
             return b
         default:
-            let f = UITextField()
+            let f = ValueTextField()
+            // The values this property has on other pages, in the QuickType bar as you type.
+            f.values = { [weak self] in
+                guard let self, let page = self.grid.page else { return [] }
+                return CollectionSupport.store?.propertyValues(name: def.name, key: def.key, collection: self.grid.collection?.id, excluding: page.id) ?? []
+            }
             f.font = font
             f.text = value?.formatted ?? ""
             f.placeholder = "Empty"

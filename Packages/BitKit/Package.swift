@@ -15,7 +15,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "BitKit", dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
-                resources: [.copy("Resources/Print")]),
+                resources: [.copy("Resources/Print"), .copy("Resources/Emoji.tsv")]),
         .testTarget(name: "BitKitTests", dependencies: ["BitKit"]),
     ],
     swiftLanguageModes: [.v6]

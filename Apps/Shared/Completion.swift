@@ -2,7 +2,7 @@ import Foundation
 import BitKit
 import BitTextKit
 
-/// One row of `[[` / `@` completion.
+/// One row of `[[` / `@` / `/` / `#` / `:` completion.
 struct CompletionItem: Hashable {
     enum Action: Hashable {
         case page(id: String, title: String)
@@ -11,12 +11,21 @@ struct CompletionItem: Hashable {
         case create(title: String)
         case date(iso: String)
         case slash(SlashCommand)
+        /// A day's journal page (made when picked if it doesn't exist yet).
+        case journal(iso: String)
+        /// A tag as the vault spells it (without `#`).
+        case tag(String)
+        case emoji(String)
     }
     var title: String
     var subtitle: String
     var symbol: String
     var tint: PlatformColor?
     var action: Action
+    /// The title's characters the query matched (UTF-16), drawn emphasized.
+    var matched: [Range<Int>] = []
+    /// An emoji in place of the symbol.
+    var emoji: String?
 }
 
 enum Completion {
@@ -40,9 +49,10 @@ enum Completion {
     /// The "new page" row for a link: pinned in its own button at the end of
     /// the iPhone's strip (always, "New Page" with nothing typed), or listed
     /// last on the Mac (only for a title no page has).
-    private static func createItem(_ query: String, pinned: Bool) -> CompletionItem {
+    private static func createItem(_ query: String, pinned: Bool, similar: String? = nil) -> CompletionItem {
         let title = pinned ? (query.isEmpty ? "New Page" : "Create “\(query)”") : "Create page “\(query)”"
-        return CompletionItem(title: title, subtitle: "New page", symbol: "plus", action: .create(title: query))
+        // A page with nearly this title exists (it's pinned first): said quietly under Create.
+        return CompletionItem(title: title, subtitle: similar.map { "Similar: \($0)" } ?? "New page", symbol: "plus", action: .create(title: query))
     }
 
     /// The iPhone's strip: the rows, and the create row it pins.
@@ -51,8 +61,60 @@ enum Completion {
         guard case .link(_, let query) = trigger else { return (items(for: trigger, excluding: currentId), nil) }
         // Headings (`[[Page#`) never create a page.
         if headingQuery(query) != nil { return (items(for: trigger, excluding: currentId, currentHeadings: currentHeadings), nil) }
-        return (items(for: trigger, excluding: currentId, listsCreate: false),
-                createItem(query.trimmingCharacters(in: .whitespaces), pinned: true))
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let rows = items(for: trigger, excluding: currentId, listsCreate: false)
+        let similar = q.isEmpty ? nil : similarTitle(q, excluding: currentId)
+        return (rows, createItem(q, pinned: true, similar: similar))
+    }
+
+    /// The title of a page that "Create" would nearly duplicate, if any (`LinkRanking.similar`).
+    private static func similarTitle(_ q: String, excluding currentId: String?) -> String? {
+        LinkRanking.similar(to: q, in: linkCandidates(excluding: currentId, aliases: false), tieBreak: tieBreaks(currentId))?.title
+    }
+
+    private static func linkCandidates(excluding currentId: String?, aliases: Bool) -> [LinkRanking.Candidate] {
+        let all = aliases ? App.store.aliases() : [:]
+        return PageFeed.shared.summaries.filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
+            .map { LinkRanking.Candidate(id: $0.id, title: $0.displayTitle, aliases: all[$0.id] ?? []) }
+    }
+
+    /// Frecency on this device, plus a small boost for the current page's parent and siblings.
+    private static func tieBreaks(_ currentId: String?) -> [String: Double] {
+        let f = Frecencies.pages.current
+        var out: [String: Double] = [:]
+        let feed = PageFeed.shared.summaries
+        let parent = currentId.flatMap { id in feed.first { $0.id == id }?.parentId }
+        for s in feed {
+            var v = f.score(s.id)
+            if let parent, s.id == parent || s.parentId == parent { v += 0.5 }
+            if v > 0 { out[s.id] = v }
+        }
+        return out
+    }
+
+    /// The vault's tags, read once per completion (not per keystroke).
+    private static var tagCache: (at: Date, uses: [TagUse])?
+    private static func tagUses() -> [TagUse] {
+        if let tagCache, Date().timeIntervalSince(tagCache.at) < 5 { return tagCache.uses }
+        let uses = App.store.tagUses()
+        tagCache = (Date(), uses)
+        return uses
+    }
+
+    /// The text view's suggestion callbacks, the same in every editor: Link to ‹Title› on a
+    /// selection that names a page, and a pasted share link of a page becoming its link.
+    static func wire(_ textView: BitTextView, pageId: @escaping () -> String?) {
+        textView.callbacks.pageNamed = { text in page(named: text, excluding: pageId()) }
+        textView.callbacks.transformPaste = { text in
+            SmartPaste.replacement(for: text, lookup: .init(pageForShareSlug: { slug in
+                App.store.sharedPage(slug: slug).map { ($0.id, $0.displayTitle) }
+            }))
+        }
+    }
+
+    /// Link to ‹Title›: the page a selection's text names (its title or an alias, any case).
+    static func page(named text: String, excluding currentId: String?) -> (id: String, title: String)? {
+        LinkRanking.exact(text, in: linkCandidates(excluding: currentId, aliases: true)).map { ($0.id, $0.title) }
     }
 
     /// `[[Page#heading` (or `[[#heading` for this page): the page part and the heading part, split at the last `#`.
@@ -106,6 +168,20 @@ enum Completion {
                 return CompletionItem(title: $0.label, subtitle: $0.detail, symbol: day.map { "\($0).calendar" } ?? "calendar",
                                       action: .date(iso: $0.iso))
             }
+        case .tag(_, let query):
+            // The vault's tags, fuzzy, frecency to break ties; the tag as the vault spells it.
+            let local = Frecencies.tags.current
+            let uses = tagUses()
+            let ranked = TagCompletion.rank(query, uses, currentPage: currentId,
+                                            local: Dictionary(uses.map { ($0.tag.lowercased(), local.score($0.tag.lowercased())) }, uniquingKeysWith: max))
+            return ranked.prefix(12).map { u in
+                CompletionItem(title: "#" + u.tag, subtitle: u.count == 1 ? "1 page" : "\(u.count) pages", symbol: "number",
+                               action: .tag(u.tag), matched: (FuzzyMatch.matchedRanges(query, u.tag) ?? []).map { ($0.lowerBound + 1)..<($0.upperBound + 1) })
+            }
+        case .emoji(_, let query):
+            return EmojiShortcodes.matches(query).map {
+                CompletionItem(title: ":\($0.name):", subtitle: "", symbol: "face.smiling", action: .emoji($0.emoji), emoji: $0.emoji)
+            }
         case .link(_, let query):
             if headings, let (page, heading) = headingQuery(query) {
                 return headingItems(page: page, heading: heading, currentId: currentId, currentHeadings: currentHeadings)
@@ -113,6 +189,7 @@ enum Completion {
             // The app's shared summaries and tree (not a fetch and a tree per keystroke, perf audit).
             let feed = PageFeed.shared
             let summaries = feed.summaries.filter { $0.id != currentId && $0.kind != .template && $0.kind != .search }
+            let byId = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let tree = feed.tree
             // Where a page lives, with this page left out (its subpages read as top level, as before).
             func location(_ s: PageSummary) -> String {
@@ -120,36 +197,43 @@ enum Completion {
                 if let currentId, let i = chain.firstIndex(where: { $0.id == currentId }) { chain.removeFirst(i + 1) }
                 return PageTree.locationLabel(kind: s.kind, ancestors: chain)
             }
-            let recentRank = Dictionary(RecentPages.ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
             let q = query.trimmingCharacters(in: .whitespaces)
-            let aliases = q.isEmpty ? [:] : App.store.aliases()
-            var scored: [(PageSummary, Int)] = []
-            var viaAlias: [String: String] = [:]
-            for s in summaries {
-                let recency = recentRank[s.id].map { 30 - min(30, $0) } ?? 0
-                if q.isEmpty {
-                    if recentRank[s.id] != nil { scored.append((s, recency)) }
-                } else if let score = FuzzyMatch.score(q, s.displayTitle) {
-                    // The title typed in full outranks any partial match, however recent.
-                    let exact = s.displayTitle.compare(q, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame ? 100 : 0
-                    scored.append((s, score * 2 + recency + exact))
-                } else if let (alias, score) = (aliases[s.id] ?? []).compactMap({ a in FuzzyMatch.score(q, a).map { (a, $0) } }).max(by: { $0.1 < $1.1 }) {
-                    // Found by an alias: the link shows the alias, like Obsidian.
-                    viaAlias[s.id] = alias
-                    scored.append((s, score * 2 + recency))
+            func row(_ s: PageSummary, text: String, viaAlias: Bool) -> CompletionItem {
+                let matched = FuzzyMatch.matchedRanges(q, text) ?? []
+                if viaAlias {
+                    return CompletionItem(title: text, subtitle: "\(s.displayTitle), alias", symbol: s.symbol, tint: s.tint,
+                                          action: .page(id: s.id, title: text), matched: matched)
                 }
+                return CompletionItem(title: s.displayTitle, subtitle: location(s), symbol: s.symbol, tint: s.tint,
+                                      action: .page(id: s.id, title: s.displayTitle), matched: matched)
             }
-            scored.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.displayTitle < $1.0.displayTitle }
-            var rows = scored.prefix(q.isEmpty ? 8 : 12).map { s, _ in
-                if let alias = viaAlias[s.id] {
-                    return CompletionItem(title: alias, subtitle: "\(s.displayTitle), alias", symbol: s.symbol, tint: s.tint,
-                                          action: .page(id: s.id, title: alias))
+            var rows: [CompletionItem]
+            if q.isEmpty {
+                // Nothing typed: the pages opened last.
+                rows = RecentPages.ids.compactMap { byId[$0] }.prefix(8).map { row($0, text: $0.displayTitle, viaAlias: false) }
+            } else {
+                let ties = tieBreaks(currentId)
+                let candidates = linkCandidates(excluding: currentId, aliases: true)
+                var hits = LinkRanking.rank(q, candidates, tieBreak: ties)
+                // Duplicate guard: a page with nearly this title goes first.
+                if let near = LinkRanking.similar(to: q, in: candidates, tieBreak: ties) {
+                    hits.removeAll { $0.id == near.id && !$0.viaAlias }
+                    hits.insert(.init(id: near.id, text: near.title, viaAlias: false, score: .max), at: 0)
                 }
-                return CompletionItem(title: s.displayTitle, subtitle: location(s),
-                                      symbol: s.symbol, tint: s.tint, action: .page(id: s.id, title: s.displayTitle))
+                rows = hits.prefix(12).compactMap { h in byId[h.id].map { row($0, text: h.text, viaAlias: h.viaAlias) } }
+                // `[[today`, `[[fri`, `[[내일`: that day's journal page, first unless a title is typed in full.
+                if let day = DateQuery.journalDay(for: q) {
+                    let id = PageID.daily(day.iso)
+                    rows.removeAll { if case .page(let p, _) = $0.action { p == id } else { false } }
+                    let journal = CompletionItem(title: day.label, subtitle: "Journal, \(day.detail)",
+                                                 symbol: DailyNotes.parts(ofISO: day.iso).map { "\($0.day).calendar" } ?? "calendar",
+                                                 action: .journal(iso: day.iso))
+                    let exactTitle = hits.first.map { $0.score >= 100 && $0.score != .max } ?? false
+                    rows.insert(journal, at: exactTitle ? 1 : 0)
+                }
             }
             if listsCreate, !q.isEmpty, !summaries.contains(where: { $0.title.compare(q, options: .caseInsensitive) == .orderedSame }) {
-                rows.append(createItem(q, pinned: false))
+                rows.append(createItem(q, pinned: false, similar: similarTitle(q, excluding: currentId)))
             }
             return Array(rows)
         }
@@ -195,7 +279,17 @@ enum Completion {
         case .date(let iso):
             return "@\(iso)"
         case .page(let id, let title):
+            Frecencies.pages.bump(id)
             return PageLink.markdown(id: id, title: title)
+        case .journal(let iso):
+            guard let page = try? await App.store.dailyPage(iso) else { return nil }
+            Frecencies.pages.bump(page.id)
+            return PageLink.markdown(id: page.id, title: page.title.isEmpty ? iso : page.title)
+        case .tag(let tag):
+            Frecencies.tags.bump(tag.lowercased())
+            return "#" + tag
+        case .emoji(let emoji):
+            return emoji
         case .heading(let id, let title, let heading):
             return PageLink.markdown(id: id, title: title, heading: heading)
         case .create(let title):

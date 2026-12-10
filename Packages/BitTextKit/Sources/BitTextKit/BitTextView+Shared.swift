@@ -784,6 +784,20 @@ extension BitTextView {
         runCommand { EditCommands.makeTask(text: $0, document: $1, selection: $2) }
     }
 
+    /// Link to ‹Title›: the page the selected text names, and the edit that links it.
+    var selectionPageLink: (title: String, edit: TextEdit)? {
+        guard let named = callbacks.pageNamed, !hasComposition else { return nil }
+        return EditCommands.linkSelection(text: engine.storage.string as NSString, document: engine.document,
+                                          selection: selectionRange, named: named)
+    }
+
+    /// What a paste inserts: the owner's reading of it (`callbacks.transformPaste`), else the
+    /// text itself, cleaned.
+    func pastedText(_ s: String) -> String {
+        let clean = Self.cleanPastedText(s)
+        return callbacks.transformPaste?(clean) ?? clean
+    }
+
     /// Plain text only, with line endings normalized and Unicode NFC
     /// (decomposed Hangul from some apps).
     static func cleanPastedText(_ s: String) -> String {

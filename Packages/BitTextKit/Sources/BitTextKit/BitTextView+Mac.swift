@@ -929,7 +929,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
         isPasting = true
         defer { isPasting = false }
-        insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
+        insertText(pastedText(s), replacementRange: selectedRange())
     }
 
     // MARK: - Attachments
@@ -1303,7 +1303,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             addFormatSubmenu(to: menu)
             // (The link's items stay first.)
             if linked > 0 { for item in menu.items.prefix(linked + 1).reversed() { menu.removeItem(item); menu.insertItem(item, at: 0) } }
-            // The owner's own commands first (a journal day: Open Page).
+            // The owner's own commands first (a journal day: Open Page), then Link to ‹Title›.
+            if let (title, edit) = selectionPageLink {
+                let link = MenuClosure.item("Link to “\(title)”") { [weak self] in
+                    self?.apply(edit)
+                    self?.undoManager?.setActionName("Link to Page")
+                }
+                menu.insertItem(.separator(), at: 0)
+                menu.insertItem(link, at: 0)
+            }
             let own = callbacks.contextItems?() ?? []
             if !own.isEmpty {
                 menu.insertItem(.separator(), at: 0)

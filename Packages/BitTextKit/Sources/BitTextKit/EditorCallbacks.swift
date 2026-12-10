@@ -31,6 +31,12 @@ public struct BitTextViewCallbacks {
     /// Copy Link on a page link: the markdown link to write for that page (and heading).
     /// Without it, the link's own source is copied.
     public var pageLink: ((_ pageId: String, _ heading: String?) -> String?)?
+    /// The page a selection's text names (its title or an alias, any case): the edit and
+    /// context menus then lead with Link to ‹Title›.
+    public var pageNamed: ((String) -> (id: String, title: String)?)?
+    /// Pasted text the owner turns into something else (a page's share link → `[[Title|p:id]]`,
+    /// `SmartPaste`), or nil to paste it as it is.
+    public var transformPaste: ((String) -> String?)?
     /// A date chip was clicked or tapped (ISO date).
     public var openDate: ((String) -> Void)?
     /// A web or file link was clicked or tapped: true when the owner opened it (else the system does).

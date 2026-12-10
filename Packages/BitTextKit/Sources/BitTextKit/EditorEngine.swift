@@ -287,7 +287,13 @@ import UIKit
 
     /// `[[query` or `@query` right before `caret`, for completion.
     func completionTrigger(caret: Int) -> CompletionTrigger? {
-        EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
+        // `:emoji` shortcodes on the Mac only (the iPhone has the emoji keyboard).
+        #if os(macOS)
+        let emoji = true
+        #else
+        let emoji = false
+        #endif
+        return EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret, emoji: emoji)
     }
 
     // MARK: - Properties grid

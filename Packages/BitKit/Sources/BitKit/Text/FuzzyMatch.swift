@@ -38,6 +38,30 @@ public enum FuzzyMatch {
         return score
     }
 
+    /// The characters of `candidate` that `score` matched, as UTF-16 ranges (runs merged),
+    /// for drawing them emphasized in a row. Nil when it doesn't match.
+    public static func matchedRanges(_ query: String, _ candidate: String) -> [Range<Int>]? {
+        let q = Array(query.lowercased().unicodeScalars).filter { !$0.properties.isWhitespace }
+        guard !q.isEmpty else { return [] }
+        var ranges: [Range<Int>] = []
+        var qi = 0
+        var offset = 0
+        for scalar in candidate.unicodeScalars {
+            let width = scalar.utf16.count
+            defer { offset += width }
+            guard qi < q.count else { break }
+            let lower = String(scalar).lowercased().unicodeScalars.first ?? scalar
+            guard matches(q[qi], lower, isLast: qi == q.count - 1) else { continue }
+            if let last = ranges.last, last.upperBound == offset {
+                ranges[ranges.count - 1] = last.lowerBound..<(offset + width)
+            } else {
+                ranges.append(offset..<(offset + width))
+            }
+            qi += 1
+        }
+        return qi == q.count ? ranges : nil
+    }
+
     private static func isWordChar(_ s: Unicode.Scalar) -> Bool {
         s.properties.isAlphabetic || s.properties.numericType != nil
     }

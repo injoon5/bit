@@ -45,6 +45,7 @@ final class CompletionCell: NSTableCellView {
     private let subtitle = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private var tint: NSColor?
+    private var matched: [Range<Int>] = []
 
     init(style: Style) {
         self.style = style
@@ -93,11 +94,23 @@ final class CompletionCell: NSTableCellView {
 
     func configure(_ item: CompletionItem) {
         title.stringValue = item.title
+        matched = item.matched
         subtitle.stringValue = item.subtitle
         subtitle.isHidden = item.subtitle.isEmpty
-        icon.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+        icon.image = item.emoji.map(Self.image(emoji:)) ?? NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
         tint = item.tint
         updateColors()
+    }
+
+    /// An emoji drawn as the row's icon.
+    private static func image(emoji: String) -> NSImage {
+        let text = emoji as NSString
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14)]
+        let size = text.size(withAttributes: attributes)
+        return NSImage(size: size, flipped: false) { rect in
+            text.draw(at: rect.origin, withAttributes: attributes)
+            return true
+        }
     }
 
     override var backgroundStyle: NSView.BackgroundStyle {
@@ -107,6 +120,15 @@ final class CompletionCell: NSTableCellView {
     private func updateColors() {
         let selected = backgroundStyle == .emphasized
         title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
+        // The characters the query matched, in bold.
+        if !matched.isEmpty, let font = title.font {
+            let text = NSMutableAttributedString(string: title.stringValue, attributes: [.font: font, .foregroundColor: title.textColor ?? .labelColor])
+            let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+            for r in matched where r.upperBound <= text.length {
+                text.addAttribute(.font, value: bold, range: NSRange(location: r.lowerBound, length: r.count))
+            }
+            title.attributedStringValue = text
+        }
         subtitle.textColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
         icon.contentTintColor = selected ? .alternateSelectedControlTextColor : (tint ?? .secondaryLabelColor)
     }

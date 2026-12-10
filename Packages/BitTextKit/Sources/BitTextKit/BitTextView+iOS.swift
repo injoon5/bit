@@ -44,6 +44,9 @@ public final class BitTextView: UITextView {
 
     var composing = false
     var completionActive = false
+    /// The rows `setQuickType` put in the QuickType bar, and what a tap on one calls (its index).
+    var quickTypeTitles: [String] = []
+    public var onQuickTypePick: ((Int) -> Void)?
     var isLoading = false
     /// The selection is being put where the rules want it (the delegate hears of it again).
     var isSnapping = false
@@ -667,7 +670,14 @@ public final class BitTextView: UITextView {
             select.append(UIAction(title: "Select Paragraph", image: UIImage(systemName: "text.justify.left")) { [weak owner] _ in
                 owner?.selectParagraph()
             })
-            return UIMenu(children: suggestedActions + [UIMenu(options: .displayInline, children: select), format])
+            // The selection names a page: Link to ‹Title› leads.
+            var lead: [UIMenuElement] = []
+            if range.length > 0, let (title, edit) = owner.selectionPageLink {
+                lead.append(UIAction(title: "Link to “\(title)”", image: UIImage(systemName: "link")) { [weak owner] _ in
+                    owner?.named("Link to Page") { owner?.apply(edit) }
+                })
+            }
+            return UIMenu(children: lead + suggestedActions + [UIMenu(options: .displayInline, children: select), format])
         }
     }
 

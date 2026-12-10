@@ -11,6 +11,23 @@ enum RecentPages {
         var list = ids.filter { $0 != id }
         list.insert(id, at: 0)
         UserDefaults.standard.set(Array(list.prefix(40)), forKey: key)
+        Frecencies.pages.bump(id)
+    }
+}
+
+/// Frecency on this device (frequency and recency, halved every 28 days): pages opened
+/// or linked from `[[`, tags picked in `#`. Completion's tie-break after the fuzzy score.
+struct Frecencies {
+    private let key: String
+    static let pages = Frecencies(key: "BitPageFrecency")
+    static let tags = Frecencies(key: "BitTagFrecency")
+
+    var current: Frecency { Frecency(data: UserDefaults.standard.data(forKey: key)) }
+
+    func bump(_ id: String) {
+        var f = current
+        f.bump(id)
+        UserDefaults.standard.set(f.data, forKey: key)
     }
 }
 

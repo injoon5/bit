@@ -391,7 +391,7 @@ extension BitTextView {
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         isPasting = true
         defer { isPasting = false }
-        insertText(Self.cleanPastedText(s))
+        insertText(pastedText(s))
     }
 }
 #endif

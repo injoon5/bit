@@ -18,6 +18,10 @@ import UIKit
 ///   (`ParagraphMerge`, base = the last saved body), so neither side loses a
 ///   keystroke. Nothing is applied while Korean IME is composing. A save
 ///   coming back is ours, even after a newer save went out (`SaveEchoes`).
+/// - A day with no page yet (`Store.dailyDraft`) opens unsaved, with the
+///   template's text: its first edit makes it (the store's `modify`); leaving
+///   it untouched writes nothing. Its page arriving from elsewhere merges in
+///   as any change does (base: the template's text).
 final class PageSession {
 
     let pageId: String
@@ -35,7 +39,7 @@ final class PageSession {
     init(pageId: String, textView: BitTextView, touchRecent: Bool = true) {
         self.pageId = pageId
         self.textView = textView
-        page = App.store.page(pageId)
+        page = App.store.pageOrUnsavedDay(pageId)
         echoes = SaveEchoes(loaded: page?.body ?? "")
         textView.load(echoes.lastSaved)
         if touchRecent { RecentPages.touch(pageId) }
@@ -133,10 +137,19 @@ final class PageSession {
         observation = nil
     }
 
-    private func observed(_ page: Page?) {
-        self.page = page
-        pageChanged?(page)
-        guard let page, let textView else { return }
+    /// True while this is a day with no page yet (its first edit makes it).
+    var isUnsavedDay: Bool { App.store.unsavedDay(pageId) != nil }
+
+    private func observed(_ row: Page?) {
+        // Still an unsaved day: no page to follow yet.
+        if let day = App.store.unsavedDay(pageId) {
+            page = day
+            pageChanged?(day)
+            return
+        }
+        self.page = row
+        pageChanged?(row)
+        guard let page = row, let textView else { return }
         let current = textView.markdown
         if echoes.isOurs(page.body) || page.body == PageText.normalizedBody(current) { return }
         // Changed elsewhere.

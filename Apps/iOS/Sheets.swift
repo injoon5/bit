@@ -101,7 +101,8 @@ enum PageActions {
         }
         if !content.isEmpty { sections.append(UIMenu(options: .displayInline, children: content)) }
         sections.append(share)
-        if s.kind != .template { sections.append(UIMenu(options: .displayInline, children: [trash])) }
+        // An unsaved day (`Store.dailyDraft`) has nothing to trash yet.
+        if s.kind != .template, App.store.unsavedDay(s.id) == nil { sections.append(UIMenu(options: .displayInline, children: [trash])) }
         return UIMenu(children: sections)
     }
 

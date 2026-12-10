@@ -277,7 +277,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func open(_ place: Place, recordHistory: Bool = true) {
         // A link can point at a page that doesn't exist (yet, or any more): stay put.
-        if let id = place.pageId, App.store.page(id) == nil { return }
+        if let id = place.pageId, App.store.pageOrUnsavedDay(id) == nil { return }
         guard place != location else { return }
         keepSpot()
         if recordHistory, let current = location {
@@ -346,7 +346,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func openDay(_ iso: String) {
         Task { @MainActor in
-            guard let page = try? await App.store.dailyPage(iso) else { return }
+            guard let page = await TodayNote.page(for: iso) else { return }
             open(page.id)
         }
     }
@@ -366,7 +366,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func updateToolbar() {
         let page = pageId.flatMap { App.store.summary($0) }
-        dayItem?.isHidden = page?.kind != .daily
+        dayItem?.isHidden = page?.kind != .daily && pageId.flatMap(App.store.unsavedDay) == nil
         dateItem?.isHidden = location != .journal
         settingsItem?.isHidden = location == .journal || location == .tasks || page?.kind == .search
         shareItem?.isEnabled = page != nil && page?.kind != .template && page?.kind != .search
@@ -447,7 +447,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func goToday(_ sender: Any?) { openDay(DailyNotes.today()) }
 
-    private var currentDay: String? { pageId.flatMap { App.store.summary($0)?.dailyDate } }
+    private var currentDay: String? { pageId.flatMap { App.store.pageOrUnsavedDay($0)?.dailyDate } }
 
     @objc func previousDay(_ sender: Any?) { openDay(DailyNotes.adding(days: -1, to: currentDay ?? DailyNotes.today())) }
     @objc func nextDay(_ sender: Any?) { openDay(DailyNotes.adding(days: 1, to: currentDay ?? DailyNotes.today())) }

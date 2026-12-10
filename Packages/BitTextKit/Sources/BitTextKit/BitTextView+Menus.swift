@@ -113,26 +113,6 @@ extension BitTextView {
 
     // MARK: - Substitutions and spelling, remembered
 
-    /// Edit ▸ Substitutions and Spelling and Grammar: what the person turned on
-    /// or off, for every editor and across launches. Text Replacement is on
-    /// by default (it is typing, not formatting); smart quotes, dashes and
-    /// copy/paste stay off (the file is markdown) until turned on.
-    enum TextPreferences {
-        static let changed = Notification.Name("BitTextPreferencesChanged")
-        static let quotes = "BitSmartQuotes", dashes = "BitSmartDashes", replacement = "BitTextReplacement"
-        static let smartInsert = "BitSmartCopyPaste", spelling = "BitSpellingWhileTyping"
-
-        static func value(_ key: String) -> Bool {
-            if UserDefaults.standard.object(forKey: key) == nil { return key == replacement || key == spelling }
-            return UserDefaults.standard.bool(forKey: key)
-        }
-
-        static func set(_ key: String, _ on: Bool) {
-            UserDefaults.standard.set(on, forKey: key)
-            NotificationCenter.default.post(name: changed, object: nil)
-        }
-    }
-
     /// Applies the remembered choices (at init, and when another editor changed one).
     func applyTextPreferences() {
         let p = TextPreferences.self

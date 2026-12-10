@@ -728,7 +728,9 @@ extension BitTextView {
         guard let edit = EditCommands.indent(text: engine.storage.string as NSString, document: engine.document,
                                              selection: selectionRange, outdent: outdent) else { return false }
         guard !edit.isNoOp else { return true }
+        renumbersNextEdit = true
         apply(edit)
+        renumbersNextEdit = false
         undoManager?.setActionName(outdent ? "Outdent" : "Indent")
         return true
     }
@@ -736,17 +738,8 @@ extension BitTextView {
     /// Whether text typed at `offset` is code or LaTeX (a code block, a code span, a
     /// formula): autocorrection, capitalisation and spell checking stay out of it.
     func isCodeContext(at offset: Int) -> Bool {
-        let doc = engine.document
-        guard !doc.lines.isEmpty, offset >= 0, offset <= engine.storage.length else { return false }
-        let line = doc.lines[doc.lineIndex(containing: offset)]
-        switch line.style.block {
-        case .code, .codeFence, .math, .mathFence, .mathLine: return true
-        default: break
-        }
-        let at = offset - line.start
-        return line.style.runs.contains {
-            ($0.style.contains(.code) || $0.style.contains(.math)) && $0.range.lowerBound < at && at < $0.range.upperBound
-        }
+        let context = TypingRules.context(text: engine.storage.string as NSString, document: engine.document, at: offset)
+        return context == .code || context == .math
     }
 
     /// Backspace. False when the platform's own delete should run.
@@ -754,6 +747,11 @@ extension BitTextView {
         guard !hasComposition else { return false }
         if let unit = selectedUnit {
             deleteUnit(unit, forward: false)
+            return true
+        }
+        // `[[|]]`, `$$|$$`: both halves.
+        if let edit = TypingRules.deletePair(text: engine.storage.string as NSString, document: engine.document, selection: selectionRange) {
+            apply(edit)
             return true
         }
         if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) || deleteInline(forward: false) { return true }

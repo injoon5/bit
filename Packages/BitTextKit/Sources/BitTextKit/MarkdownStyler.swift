@@ -121,6 +121,33 @@ final class MarkdownStyler {
     func apply(line: MarkdownDocument.Line, to storage: NSTextStorage, selection: Range<Int>?, opened: Range<Int>? = nil,
                mode: BlockLineMode? = nil, captionTail: CGFloat = 0,
                below: AttachmentDrawing? = nil, quoteBefore: Int = 0, quoteAfter: Int = 0) {
+        // Styling sets whole attribute sets; what the system keeps on the text goes back after.
+        let kept = Self.systemAttributes(in: storage, range: NSRange(location: line.start, length: line.fullEnd - line.start))
+        style(line: line, storage: storage, selection: selection, opened: opened, mode: mode, captionTail: captionTail,
+              below: below, quoteBefore: quoteBefore, quoteAfter: quoteAfter)
+        for (key, value, range) in kept { storage.addAttribute(key, value: value, range: range) }
+    }
+
+    /// Attributes the system owns and a restyle must keep: dictation alternatives (tap a dictated
+    /// word for others), the marks that let an autocorrection be reverted, spelling state.
+    static let systemKeys: Set<NSAttributedString.Key> = [
+        NSAttributedString.Key("NSTextAlternatives"), NSAttributedString.Key("NSTextAlternativesDisplayStyle"),
+        NSAttributedString.Key("NSTextCorrection"), NSAttributedString.Key("NSTemporaryTextCorrection"),
+        NSAttributedString.Key("NSSpellingState"),
+    ]
+
+    static func systemAttributes(in storage: NSTextStorage, range: NSRange) -> [(NSAttributedString.Key, Any, NSRange)] {
+        guard range.length > 0, NSMaxRange(range) <= storage.length else { return [] }
+        var kept: [(NSAttributedString.Key, Any, NSRange)] = []
+        storage.enumerateAttributes(in: range, options: []) { attributes, r, _ in
+            for (key, value) in attributes where systemKeys.contains(key) { kept.append((key, value, r)) }
+        }
+        return kept
+    }
+
+    private func style(line: MarkdownDocument.Line, storage: NSTextStorage, selection: Range<Int>?, opened: Range<Int>?,
+                       mode: BlockLineMode?, captionTail: CGFloat,
+                       below: AttachmentDrawing?, quoteBefore: Int, quoteAfter: Int) {
         let style = line.style
         let ctx = context(for: style)
         let full = NSRange(location: line.start, length: line.fullEnd - line.start)

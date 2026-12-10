@@ -63,6 +63,16 @@ public final class BitTextView: UITextView {
     let linkMenuHandler = LinkMenuHandler()
     let imageDrag = ImageDragHandler()
     var isApplying = false
+    /// A change from elsewhere is going in (`applyExternalText`).
+    var isApplyingExternal = false
+    /// The next change renumbers its lists even with no line added or removed (an indent).
+    var renumbersNextEdit = false
+    var isRenumbering = false
+    /// While the caret is in code: an English keyboard, and the one the person had before (`updateInputTraits`).
+    var codeInputMode: UITextInputMode?
+    var savedInputMode: UITextInputMode?
+    /// Set for one reload: the keyboard to go back to.
+    var restoringInputMode: UITextInputMode?
     /// Times UIKit changed a block's replacement and it was put back (`-BitShow blockundo` logs it; expected 0).
     @_spi(Checks) public internal(set) var replacementFixups = 0
     /// What UIKit made of the last replacement it changed.
@@ -350,7 +360,9 @@ public final class BitTextView: UITextView {
         isApplying = false
         selectedRange = NSRange(location: min(sel.location, (text as NSString).length), length: 0)
         setContentOffset(offset, animated: false)
+        isApplyingExternal = true
         textDidChange()
+        isApplyingExternal = false
         // What is being read stays where it is on screen (a change above it moved it).
         restore(anchor, afterReplacing: NSRange(location: range.lowerBound, length: range.count), withLength: (replacement as NSString).length)
     }
@@ -363,6 +375,7 @@ public final class BitTextView: UITextView {
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
         scheduleSpelling()
+        renumberAfterEdit()
     }
 
     fileprivate func selectionDidChange() {
@@ -453,12 +466,28 @@ public final class BitTextView: UITextView {
     }
 
     override public func insertText(_ text: String) {
-        if !isPasting, typeOnUnit(text) || typeOverSpan(text) { return }
+        if !isPasting, typeOnUnit(text) || markedTextRange == nil && applyTypingRule(text) || typeOverSpan(text) { return }
+        let wasComposing = markedTextRange != nil
         isTyping = true
         super.insertText(text)
         isTyping = false
         compositionDidEnd(force: false)
         settleSelectionAfterEdit(typed: true)
+        // The keyboard's own smart punctuation is off (it can't tell code from prose): bit's.
+        if !isPasting, !wasComposing { applySmartPunctuation(text, options: Self.punctuation) }
+    }
+
+    /// Smart quotes, dashes and `...`, as the remembered choices say (on unless turned off).
+    static var punctuation: TypingRules.Punctuation {
+        var options: TypingRules.Punctuation = []
+        if TextPreferences.value(TextPreferences.quotes) { options.insert(.quotes) }
+        if TextPreferences.value(TextPreferences.dashes) { options.formUnion([.dashes, .ellipsis]) }
+        return options
+    }
+
+    /// While the caret is in code: an English keyboard (`updateInputTraits`).
+    override public var textInputMode: UITextInputMode? {
+        restoringInputMode ?? codeInputMode ?? super.textInputMode
     }
 
     // MARK: - Where you are

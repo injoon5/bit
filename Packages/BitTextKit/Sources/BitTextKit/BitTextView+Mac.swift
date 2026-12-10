@@ -69,7 +69,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var embedHeights: [Int: CGFloat] = [:]
     /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
     var heldAnchor: HeldAnchor?
-    private var isApplyingExternal = false
+    var isApplyingExternal = false
+    /// When the last key was typed (`noteTypingPause`).
+    var lastTypingTime: TimeInterval = 0
+    /// The next change renumbers its lists even with no line added or removed (an indent).
+    var renumbersNextEdit = false
+    var isRenumbering = false
+    /// The keyboard the person had before the caret went into code (`updateCodeInput`).
+    var savedInputSource: String?
     /// A page link under the pointer, or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
     var lastHoveredLink: HoveredLink?
@@ -133,7 +140,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         inlinePredictionType = .no
         isGrammarCheckingEnabled = false
         isAutomaticTextCompletionEnabled = false
-        // bit stores raw markdown: no smart substitutions either.
+        // Off until the remembered choices below (smart quotes and dashes are on in prose).
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
@@ -418,6 +425,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+        renumberAfterEdit()
     }
 
     // MARK: - Overlays (title accessory, embeds, tables)
@@ -673,6 +681,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard !stillSelecting else { return }
         flushStyles()
         updateCompletion(textChanged: false)
+        updateCodeInput()
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
         // a merge from elsewhere never moves the view).
         // Not while composing Korean (each jamo moves the selection): the commit
@@ -1141,7 +1150,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard !doc.lines.isEmpty else { return results }
         let text = string as NSString
         var out = results.filter { result in
-            guard result.resultType == .spelling || result.resultType == .grammar else { return true }
+            switch result.resultType {
+            case .quote, .dash, .replacement, .correction:
+                return keepsSubstitution(result, in: text)
+            case .spelling, .grammar:
+                break
+            default:
+                return true
+            }
             guard engine.isProse(result.range) else { return false }
             guard result.resultType == .spelling, NSMaxRange(result.range) <= text.length else { return true }
             let line = text.paragraphRange(for: result.range)
@@ -1169,6 +1185,49 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             }
         }
         return out
+    }
+
+    /// Text replacements and corrections land only in prose: never in code, math, a URL or a
+    /// link's source (`TypingRules.context`). A capital the system puts on the first word after a
+    /// list, task or quote marker, or in code, is dropped too. AppKit's smart quotes and dashes
+    /// never land: bit makes them as they are typed (`applySmartPunctuation`), each its own undo
+    /// step, from the same Edit ▸ Substitutions switches.
+    func keepsSubstitution(_ result: NSTextCheckingResult, in text: NSString) -> Bool {
+        if result.resultType == .quote || result.resultType == .dash { return false }
+        let r = result.range
+        guard r.location != NSNotFound, NSMaxRange(r) <= text.length else { return false }
+        let doc = engine.document
+        guard !doc.lines.isEmpty else { return true }
+        let line = doc.lines[doc.lineIndex(containing: r.location)]
+        guard line.style.block.isProse, NSMaxRange(r) <= line.end,
+              TypingRules.context(text: text, document: doc, at: r.location) == .prose,
+              r.length == 0 || TypingRules.context(text: text, document: doc, at: NSMaxRange(r) - 1) == .prose else { return false }
+        if let replacement = result.replacementString, result.resultType == .correction || result.resultType == .replacement {
+            let original = text.substring(with: r)
+            if replacement != original, replacement.lowercased() == original.lowercased(),
+               TypingRules.keepsCase(text: text, document: doc, at: r.location) { return false }
+        }
+        return true
+    }
+
+    /// Before AppKit checks a range: no automatic capital on the first word after a list, task or
+    /// quote marker, or in code (`NSTextCheckingAutomaticCapitalizationEnabledKey`, macOS 26).
+    public func textView(_ view: NSTextView, willCheckTextIn range: NSRange, options: [NSSpellChecker.OptionKey: Any] = [:],
+                         types checkingTypes: UnsafeMutablePointer<NSTextCheckingTypes>) -> [NSSpellChecker.OptionKey: Any] {
+        // Quotes and dashes are bit's own (see `keepsSubstitution`).
+        checkingTypes.pointee &= ~(NSTextCheckingResult.CheckingType.quote.rawValue | NSTextCheckingResult.CheckingType.dash.rawValue)
+        let text = string as NSString
+        guard NSMaxRange(range) <= text.length, !engine.document.lines.isEmpty else { return options }
+        // The word the check ends on (spaces after it aside) is the one just typed.
+        func isSpace(_ i: Int) -> Bool { CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
+        var start = NSMaxRange(range)
+        while start > range.location, isSpace(start - 1) { start -= 1 }
+        while start > range.location, !isSpace(start - 1) { start -= 1 }
+        guard TypingRules.keepsCase(text: text, document: engine.document, at: start) else { return options }
+        var options = options
+        // `NSTextCheckingAutomaticCapitalizationEnabledKey`, whose name Swift doesn't import.
+        options[NSSpellChecker.OptionKey(rawValue: "AutomaticCapitalizationEnabled")] = false
+        return options
     }
 
     /// bit's Korean issues in the lines touching `range` (in the text), minus learned and ignored ones.
@@ -1399,17 +1458,47 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {
         var replacementRange = replacementRange
+        let typed = string as? String ?? (string as? NSAttributedString)?.string
         if !isPasting, !hasMarkedText(), selectedUnit != nil {
-            if typeOnUnit(string as? String ?? (string as? NSAttributedString)?.string) { return }
+            if typeOnUnit(typed) { return }
             replacementRange = NSRange(location: NSNotFound, length: 0)
         }
         if !isPasting, !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(),
-           typeOverSpan(string as? String ?? (string as? NSAttributedString)?.string) { return }
+           applyTypingRule(typed) || typeOverSpan(typed) { return }
+        let wasComposing = hasMarkedText()
+        if !isPasting, !wasComposing { noteTypingPause() }
         isTyping = true
         super.insertText(string, replacementRange: replacementRange)
         isTyping = false
         compositionDidEnd(force: false)
         settleSelectionAfterEdit(typed: true)
+        // Smart quotes, dashes and `...` as Edit ▸ Substitutions says (`keepsSubstitution`).
+        if !isPasting, !wasComposing {
+            var options: TypingRules.Punctuation = []
+            if isAutomaticQuoteSubstitutionEnabled { options.insert(.quotes) }
+            if isAutomaticDashSubstitutionEnabled { options.formUnion([.dashes, .ellipsis]) }
+            applySmartPunctuation(typed, options: options)
+        }
+    }
+
+    // MARK: - English in code
+
+    /// While the caret is in code (a code block or span), only Roman keyboards: a Korean one
+    /// switches to the person's English one, and back when the caret leaves. Only on a caret
+    /// move, never while composing.
+    func updateCodeInput() {
+        guard !hasMarkedText(), let context = inputContext else { return }
+        let sel = selectedRange()
+        let code = isEditingText && sel.length == 0
+            && TypingRules.context(text: string as NSString, document: engine.document, at: sel.location) == .code
+        if code, savedInputSource == nil {
+            savedInputSource = context.selectedKeyboardInputSource ?? ""
+            context.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+        } else if !code, let saved = savedInputSource {
+            savedInputSource = nil
+            context.allowedInputSourceLocales = nil
+            if !saved.isEmpty, context.selectedKeyboardInputSource != saved { context.selectedKeyboardInputSource = saved }
+        }
     }
 
     // MARK: - Shims for BitTextView+Shared

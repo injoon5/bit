@@ -180,7 +180,9 @@ enum Completion {
                   // The trigger text must still be there (nothing typed meanwhile).
                   trigger.range.upperBound <= (textView.markdown as NSString).length else { return }
             let caret = trigger.range.lowerBound + (insertion as NSString).length
-            textView.apply(TextEdit(range: trigger.range, replacement: insertion, selection: caret..<caret))
+            // A link typed with its closer (`[[que|]]`): the link takes the `]]` too.
+            let range = if case .link = trigger { TypingRules.linkReplacementRange(text: textView.markdown as NSString, trigger: trigger.range) } else { trigger.range }
+            textView.apply(TextEdit(range: range, replacement: insertion, selection: caret..<caret))
         }
         return nil
     }

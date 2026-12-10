@@ -99,6 +99,7 @@ import UIKit
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
+        pendingEdit = nil
         styler.spelling?.markAllDirty(length: storage.length)
         restyleAll(selection: nil)
     }
@@ -125,6 +126,24 @@ import UIKit
         restyle(lines: 0..<document.lines.count, selection: selection)
         stats.lastFullStyleMs = (CACurrentMediaTime() - t0) * 1000
         onFullRestyle?()
+    }
+
+    // MARK: - Edits, for list numbering
+
+    /// The text changed since the view last asked (`takePendingEdit`): where (in the text as it
+    /// is now), how many lines it added (or removed, negative), and the first number of the
+    /// ordered list the change began in, as it was before.
+    struct PendingEdit {
+        var range: Range<Int>
+        var lineDelta: Int
+        var previousStart: (indent: Int, number: Int)?
+    }
+
+    private var pendingEdit: PendingEdit?
+
+    func takePendingEdit() -> PendingEdit? {
+        defer { pendingEdit = nil }
+        return pendingEdit
     }
 
     // MARK: - Called by the text view
@@ -1003,6 +1022,8 @@ import UIKit
         }
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)
         let oldRange = newRange.lowerBound..<(newRange.upperBound - delta)
+        let linesBefore = document.lines.count
+        let listStart = pendingEdit == nil ? TypingRules.listStart(document: document, at: oldRange.lowerBound) : pendingEdit?.previousStart
         let changed = document.applyEdit(replacing: oldRange, newLength: editedRange.length,
                                          in: storage.string as NSString)
         stats.lastParseMs = (CACurrentMediaTime() - t0) * 1000
@@ -1018,6 +1039,13 @@ import UIKit
             d = min(d.lowerBound, document.lines[changed.lowerBound].start)..<max(d.upperBound, lastLine.end)
         }
         dirty = d
+        var edit = PendingEdit(range: newRange, lineDelta: document.lines.count - linesBefore, previousStart: listStart)
+        if let old = pendingEdit {
+            let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.upperBound) }
+            edit.range = min(shift(old.range.lowerBound), newRange.lowerBound)..<max(shift(old.range.upperBound), newRange.upperBound)
+            edit.lineDelta += old.lineDelta
+        }
+        pendingEdit = edit
         styler.spelling?.textChanged(old: oldRange, new: newRange, delta: delta, lines: d)
         if let s = styledSelection {
             // The styled selection is in old coordinates; shift it so flush() compares like with like.

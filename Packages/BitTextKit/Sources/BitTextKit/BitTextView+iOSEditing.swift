@@ -141,17 +141,67 @@ extension BitTextView {
         if !indentLines(outdent: outdent), !outdent { insertText("\t") }
     }
 
-    /// Autocorrection and capitalisation stay out of code and LaTeX (a code block, a code
-    /// span, a formula). The keyboard reads these when it loads them, so crossing the edge
-    /// reloads them; never while text is being composed.
+    /// The keyboard follows what the caret is in (`TypingRules.context`): autocorrection,
+    /// prediction and capitalisation stay out of code and LaTeX, text replacements out of code,
+    /// math and addresses, and code gets an English keyboard. The keyboard reads these when it
+    /// loads them, so crossing an edge reloads them; never while text is being composed.
     func updateInputTraits() {
+        guard markedTextRange == nil else { return }
         let sel = selectedRange
-        let code = sel.length == 0 && isCodeContext(at: sel.location)
+        let context = sel.length == 0 && !engine.document.lines.isEmpty
+            ? TypingRules.context(text: engine.storage.string as NSString, document: engine.document, at: sel.location) : .prose
+        let code = context == .code || context == .math
+        var reload = false
         let correction: UITextAutocorrectionType = code ? .no : .default
-        guard autocorrectionType != correction, markedTextRange == nil else { return }
-        autocorrectionType = correction
-        autocapitalizationType = code ? .none : .sentences
-        if isFirstResponder { reloadInputViews() }
+        if autocorrectionType != correction {
+            autocorrectionType = correction
+            autocapitalizationType = code ? .none : .sentences
+            reload = true
+        }
+        if setShortcutConversion(on: context == .prose) { reload = true }
+        reload = updateCodeInputMode(code: context == .code && isFirstResponder) || reload
+        guard reload, isFirstResponder else { return }
+        reloadInputViews()
+        restoringInputMode = nil
+    }
+
+    /// Text replacements (the person's shortcuts) on or off: the private `shortcutConversionType`
+    /// trait (UITextShortcutConversionType: 0 default, 1 no). True when it changed.
+    private func setShortcutConversion(on: Bool) -> Bool {
+        let key = "shortcutConversionType"
+        guard responds(to: NSSelectorFromString("setShortcutConversionType:")),
+              responds(to: NSSelectorFromString(key)) else { return false }
+        let value = on ? 0 : 1
+        guard (self.value(forKey: key) as? Int) != value else { return false }
+        setValue(value, forKey: key)
+        return true
+    }
+
+    /// Into code: the person's English keyboard, if they have one and aren't on it (a Korean–
+    /// English bilingual keyboard stays). Out of code: the keyboard they had. True when the
+    /// keyboard must reload.
+    private func updateCodeInputMode(code: Bool) -> Bool {
+        if code {
+            guard codeInputMode == nil, let current = super.textInputMode,
+                  current.primaryLanguage?.hasPrefix("en") != true, !Self.isKoreanEnglishBilingual(),
+                  let english = UITextInputMode.activeInputModes.first(where: { $0.primaryLanguage?.hasPrefix("en") == true }) else { return false }
+            savedInputMode = current
+            codeInputMode = english
+            return true
+        }
+        guard codeInputMode != nil else { return false }
+        codeInputMode = nil
+        restoringInputMode = savedInputMode
+        savedInputMode = nil
+        return true
+    }
+
+    /// Whether the keyboard up is the Korean–English bilingual one (UIKit's private
+    /// `UIKeyboardCurrentInputModeIsKoreanEnglishBilingual`, when it exists).
+    private static func isKoreanEnglishBilingual() -> Bool {
+        typealias Check = @convention(c) () -> Bool
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "UIKeyboardCurrentInputModeIsKoreanEnglishBilingual") else { return false }
+        return unsafeBitCast(symbol, to: Check.self)()
     }
 
     /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.

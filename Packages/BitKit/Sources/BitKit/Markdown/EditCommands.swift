@@ -72,6 +72,13 @@ public enum EditCommands {
     /// into an empty line), and in the middle the span closes before the break and opens
     /// again after it (`**ab**` / `**c**`). Nil: the platform's own Return.
     public static func newline(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        // A page link, a fence or a formula kept whole (`TypingRules.newline`).
+        if let keep = TypingRules.newline(text: text, document: doc, selection: selection) {
+            if let edit = keep.edit { return edit }
+            let at = keep.at..<keep.at
+            return lineBreak(text: text, document: doc, selection: at)
+                ?? TextEdit(range: at, replacement: "\n", selection: (keep.at + 1)..<(keep.at + 1))
+        }
         guard selection.isEmpty, !doc.lines.isEmpty, let cut = spanCut(text: text, document: doc, caret: selection.lowerBound) else {
             return lineBreak(text: text, document: doc, selection: selection)
         }
@@ -740,9 +747,10 @@ public enum EditCommands {
         let rel = caret - line.start
         guard rel > 0 else { return nil }
         let units = Array(text.substring(with: NSRange(location: line.start, length: rel)).utf16)
-        // Inside a code span or an existing link: no completion.
+        // Inside a code span or an existing link: no completion. A link without a page (`[[que|]]`,
+        // typed with its closer) is still being typed.
         if line.style.runs.contains(where: { $0.style.contains(.code) && $0.range.lowerBound < rel && rel < $0.range.upperBound }) { return nil }
-        if line.style.runs.contains(where: { $0.style.contains(.link) && $0.range.lowerBound <= rel && rel <= $0.range.upperBound }) { return nil }
+        if line.style.runs.contains(where: { $0.style.contains(.link) && $0.payload != nil && $0.range.lowerBound <= rel && rel <= $0.range.upperBound }) { return nil }
 
         // `[[` with no `]]` or `|` after it.
         var i = units.count - 2

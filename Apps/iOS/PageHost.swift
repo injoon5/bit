@@ -188,6 +188,8 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
     private let context: (BitTextView) -> Completion.Context
     /// A text view started completing (the journal makes the bar then).
     var onComplete: ((BitTextView) -> Void)?
+    /// The bar shown or hidden with the keyboard (a daily note's bottom edge follows it).
+    var onVisible: ((Bool) -> Void)?
     private var items: [CompletionItem] = []
     private var trigger: CompletionTrigger?
     private(set) var isMade = false
@@ -269,6 +271,7 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
         scrollView.contentInset.bottom = inset
         scrollView.verticalScrollIndicatorInsets.bottom = inset
         fade(show)
+        onVisible?(show)
     }
 
     /// Fades the bar in or out (hidden once gone).
@@ -400,7 +403,7 @@ extension FormattingBarHost: UIDocumentPickerDelegate {
 /// sitting on a black strip; `FormattingBarHost` places it above the
 /// keyboard, so the text scrolls under it. While completing, the row shows
 /// suggestions.
-final class FormattingBar: UIView {
+final class FormattingBar: UIView, UIScrollViewDelegate {
     static let height: CGFloat = 52
     weak var textView: BitTextView?
     var onPick: ((CompletionItem) -> Void)?
@@ -417,6 +420,10 @@ final class FormattingBar: UIView {
     }()
     private let tools = UIStackView()
     private let strip = UIScrollView()
+    /// The strip's ends fade where more pills run on past them, so a pill going
+    /// under the edge (or under New) fades out instead of being cut.
+    private let stripFade = CAGradientLayer()
+    private static let fadeWidth: CGFloat = 24
     private let stack = UIStackView()
     /// "New page" / "Create “…”", pinned at the trailing end while completing a link.
     private let create = UIButton(configuration: .glass())
@@ -504,6 +511,10 @@ final class FormattingBar: UIView {
         strip.alwaysBounceHorizontal = true
         strip.clipsToBounds = true
         strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.delegate = self
+        stripFade.startPoint = CGPoint(x: 0, y: 0.5)
+        stripFade.endPoint = CGPoint(x: 1, y: 0.5)
+        strip.layer.mask = stripFade
         strip.addSubview(stack)
         content.addSubview(strip)
 
@@ -553,6 +564,30 @@ final class FormattingBar: UIView {
 
     override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateStripFade()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateStripFade() }
+
+    /// The mask covers what the strip shows (its bounds move as it scrolls); each end
+    /// fades only while pills go on past it.
+    private func updateStripFade() {
+        let b = strip.bounds
+        guard b.width > 0 else { return }
+        let w = min(Self.fadeWidth / b.width, 0.5)
+        let before = b.minX > 0.5
+        let after = strip.contentSize.width - b.maxX > 0.5
+        let solid = UIColor.black.cgColor, clear = UIColor.clear.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stripFade.frame = b
+        stripFade.colors = [before ? clear : solid, solid, solid, after ? clear : solid]
+        stripFade.locations = [0, NSNumber(value: Double(w)), NSNumber(value: Double(1 - w)), 1]
+        CATransaction.commit()
+    }
+
     func show(suggestions: [CompletionItem], create createItem: CompletionItem?) {
         items = suggestions
         self.createItem = createItem
@@ -593,6 +628,8 @@ final class FormattingBar: UIView {
         strip.isHidden = !showing
         tools.isHidden = showing
         strip.contentOffset = .zero
+        strip.layoutIfNeeded()
+        updateStripFade()
     }
 }
 

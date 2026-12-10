@@ -11,8 +11,9 @@ import ObjectiveC
 /// edge a bar or a registered element (`UIScrollEdgeElementContainerInteraction`)
 /// actually covers, so a scroll view with nothing over it looks the same.
 ///
-/// One hook on `UIScrollView.didMoveToWindow` (the runtime's public calls; the
-/// methods are checked before they're swapped, and without them nothing changes).
+/// One hook on `didMoveToWindow` (the runtime's public calls), on UIScrollView and
+/// on each UIKit subclass with its own (UICollectionView's and UITableView's don't
+/// reach UIScrollView's); without them nothing changes.
 @MainActor
 enum SoftEdges {
     private static var installed = false
@@ -20,17 +21,24 @@ enum SoftEdges {
     static func install() {
         guard !installed else { return }
         installed = true
-        let cls: AnyClass = UIScrollView.self
-        let original = #selector(UIView.didMoveToWindow)
-        let replacement = #selector(UIScrollView.bit_softEdgesDidMoveToWindow)
-        guard let originalMethod = class_getInstanceMethod(cls, original),
-              let replacementMethod = class_getInstanceMethod(cls, replacement) else { return }
-        // UIScrollView's own didMoveToWindow, or UIView's inherited one: added to
-        // UIScrollView first, so UIView's (every view's) is never swapped.
-        if class_addMethod(cls, original, method_getImplementation(replacementMethod), method_getTypeEncoding(replacementMethod)) {
-            class_replaceMethod(cls, replacement, method_getImplementation(originalMethod), method_getTypeEncoding(originalMethod))
-        } else {
-            method_exchangeImplementations(originalMethod, replacementMethod)
+        let selector = #selector(UIView.didMoveToWindow)
+        for cls in [UIScrollView.self, UICollectionView.self, UITableView.self, UITextView.self] as [AnyClass] {
+            guard let method = class_getInstanceMethod(cls, selector) else { continue }
+            // A subclass that inherits the method gets it through its superclass's hook.
+            if cls != UIScrollView.self, let parent = class_getSuperclass(cls),
+               let inherited = class_getInstanceMethod(parent, selector),
+               method_getImplementation(inherited) == method_getImplementation(method) { continue }
+            typealias Original = @convention(c) (UIScrollView, Selector) -> Void
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+            let hook: @convention(block) (UIScrollView) -> Void = { view in
+                original(view, selector)
+                if view.window != nil { SoftEdges.apply(to: view) }
+            }
+            let imp = imp_implementationWithBlock(hook)
+            // UIView's own (inherited by UIScrollView) is never replaced: added to the class first.
+            if !class_addMethod(cls, selector, imp, method_getTypeEncoding(method)) {
+                method_setImplementation(method, imp)
+            }
         }
     }
 
@@ -38,13 +46,5 @@ enum SoftEdges {
     static func apply(to scrollView: UIScrollView) {
         if scrollView.topEdgeEffect.style != .soft { scrollView.topEdgeEffect.style = .soft }
         if scrollView.bottomEdgeEffect.style != .soft { scrollView.bottomEdgeEffect.style = .soft }
-    }
-}
-
-extension UIScrollView {
-    /// Swapped with `didMoveToWindow` (`SoftEdges.install`): this calls the original.
-    @objc fileprivate func bit_softEdgesDidMoveToWindow() {
-        bit_softEdgesDidMoveToWindow()
-        if window != nil { SoftEdges.apply(to: self) }
     }
 }

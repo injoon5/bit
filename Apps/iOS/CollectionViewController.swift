@@ -492,6 +492,21 @@ final class CollectionViewController: UICollectionViewController {
         updateFades()
     }
 
+    /// The scroll edge effect lives in a container among the collection view's own
+    /// subviews, and the page's text sits over the rows (zPosition 10), so it slid
+    /// under the bar sharp while the rows blurred. The container goes over the text
+    /// and the stuck tabs (25), under the formatting bar (30). Found by its edge
+    /// views' class name; without them nothing changes. (Made with the bars, after
+    /// the first layout: looked for as the content moves, until found.)
+    private func raiseEdgeEffects() {
+        guard let cv = collectionView, raisedEdges.anyObject == nil else { return }
+        for v in cv.subviews where v.subviews.contains(where: { String(describing: type(of: $0)).hasSuffix("ScrollEdgeEffectView") }) {
+            v.layer.zPosition = 25
+            raisedEdges.add(v)
+        }
+    }
+    private let raisedEdges = NSHashTable<UIView>.weakObjects()
+
     /// The text sits at the top of the content; the switcher right under it,
     /// then sticking under the navigation bar once the text scrolls away; both
     /// stay on screen when a wide table scrolls sideways. The bar floats above
@@ -508,6 +523,7 @@ final class CollectionViewController: UICollectionViewController {
             if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
             if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
         }
+        raiseEdgeEffects()
         // Past the text, the bar shows the title the text scrolled away with.
         let title = pinned ? snap?.page.displayTitle : nil
         if navigationItem.title != title { navigationItem.title = title }

@@ -36,6 +36,12 @@ final class EditorViewController: UIViewController {
     /// before they're seen, wait until they're paged to).
     var touchesRecent = true
 
+    /// A daily note in the day pager: no soft edge over the ‹ Today › toolbar at the
+    /// bottom; only while the keyboard's bar shows does the text blur under it.
+    var bottomEdgeOnlyWithBar = false {
+        didSet { textView.bottomEdgeEffect.isHidden = bottomEdgeOnlyWithBar }
+    }
+
     /// Makes it a recent page (an unsaved day: once its first edit makes it).
     func becomeRecent() { session?.becomeRecent() }
 
@@ -103,6 +109,10 @@ final class EditorViewController: UIViewController {
             }
         }
         textView.completionDelegate = barHost
+        barHost.onVisible = { [weak self] shown in
+            guard let self, self.bottomEdgeOnlyWithBar else { return }
+            self.textView.bottomEdgeEffect.isHidden = !shown
+        }
         // Find in page (the stock find bar; ⌘F on a hardware keyboard).
         textView.isFindInteractionEnabled = true
         // Properties (Q-E): a grid in the space after the title.

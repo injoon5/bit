@@ -84,6 +84,7 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
         let editor = EditorViewController(pageId: App.store.dailyDraft(iso).id)
         // Made before it's seen: it becomes recent once it's paged to.
         editor.touchesRecent = false
+        editor.bottomEdgeOnlyWithBar = true
         return editor
     }
 
@@ -100,6 +101,9 @@ final class DayPagerViewController: UIViewController, UIScrollViewDelegate {
         // The day's text scrolls to the top on a status bar tap, and the bars follow it, not this.
         scroller.scrollsToTop = false
         scroller.contentInsetAdjustmentBehavior = .never
+        // The bars blur the pager (the days in it) at the top; no blur over the
+        // ‹ Today › toolbar at the bottom (the keyboard's bar blurs the day's own text).
+        scroller.bottomEdgeEffect.isHidden = true
         scroller.delegate = self
         view.addSubview(scroller)
         embed(current, at: 1)

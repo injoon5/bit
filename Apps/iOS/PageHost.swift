@@ -413,6 +413,9 @@ final class FormattingBar: UIView {
     private let create = UIButton(configuration: .glass())
     private var createItem: CompletionItem?
     private var items: [CompletionItem] = []
+    /// The strip ends at the create button while it shows, else at the screen's edge (no cut-off pill short of it).
+    private lazy var stripToCreate = strip.trailingAnchor.constraint(equalTo: create.leadingAnchor, constant: -4)
+    private lazy var stripToEdge = strip.trailingAnchor.constraint(equalTo: trailingAnchor)
     private weak var attachButton: UIButton?
     /// The photo-or-file button (the journal stream has none).
     var showsAttach = true { didSet { attachButton?.isHidden = !showsAttach } }
@@ -508,7 +511,6 @@ final class FormattingBar: UIView {
             tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             tools.centerYAnchor.constraint(equalTo: centerYAnchor),
             strip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: create.leadingAnchor, constant: -4),
             strip.topAnchor.constraint(equalTo: topAnchor),
             strip.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor, constant: 12),
@@ -522,6 +524,7 @@ final class FormattingBar: UIView {
         ])
         strip.isHidden = true
         create.isHidden = true
+        stripToEdge.isActive = true
     }
 
     /// Touches between the buttons fall through to the page under the bar.
@@ -569,6 +572,10 @@ final class FormattingBar: UIView {
         }
         create.configuration?.title = createItem?.title
         create.isHidden = createItem == nil
+        // Off before on: the two never hold at once.
+        let (on, off) = createItem == nil ? (stripToEdge, stripToCreate) : (stripToCreate, stripToEdge)
+        off.isActive = false
+        on.isActive = true
         let showing = !suggestions.isEmpty || createItem != nil
         strip.isHidden = !showing
         tools.isHidden = showing

@@ -758,10 +758,11 @@ public enum EditCommands {
 
         if let slash = slashTrigger(units: units, line: line, caret: caret) { return slash }
 
-        // `@` at a word start, then up to 16 date-ish characters with at most one space.
+        // `@` at a word start, then up to 24 date-ish characters with at most
+        // three spaces (`@day after tomorrow`, `@다음 주 금요일`, `@dec 3, 2027`).
         var j = units.count - 1
         var spaces = 0
-        while j >= 0, units.count - j <= 17 {
+        while j >= 0, units.count - j <= 25 {
             let c = units[j]
             if c == A.at {
                 let prevOK = j == 0 || !LineParser.isAlnum(units[j - 1])
@@ -771,8 +772,8 @@ public enum EditCommands {
                 if query.utf16.count == 10, line.style.runs.contains(where: { $0.style.contains(.date) && $0.range.upperBound == rel }) { return nil }
                 return .date(range: (line.start + j)..<caret, query: query)
             }
-            if c == A.space { spaces += 1; if spaces > 1 { return nil } }
-            else if !(LineParser.isAlnum(c) || c == A.dash || c == A.slash) { return nil }
+            if c == A.space { spaces += 1; if spaces > 3 { return nil } }
+            else if !(LineParser.isAlnum(c) || c == A.dash || c == A.slash || c == 0x2B || c == 0x2C) { return nil }   // + ,
             j -= 1
         }
         return nil

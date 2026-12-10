@@ -90,13 +90,21 @@ enum Completion {
                       currentHeadings: [PageHeading]? = nil, headings: Bool = true) -> [CompletionItem] {
         switch trigger {
         case .slash(_, let query):
-            return SlashCommand.matches(query).prefix(12).map {
+            // Nothing typed yet: the ones you used last come first.
+            var commands = SlashCommand.matches(query)
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                let recent = RecentSlash.commands.prefix(3)
+                commands = Array(recent) + commands.filter { !recent.contains($0) }
+            }
+            return commands.prefix(12).map {
                 CompletionItem(title: $0.title, subtitle: $0.hint, symbol: $0.symbol, action: .slash($0))
             }
         case .date(_, let query):
+            // The icon is a calendar page showing the day (`24.calendar`).
             return DateQuery.suggestions(for: query).prefix(8).map {
-                CompletionItem(title: $0.label, subtitle: $0.iso == $0.label ? "" : $0.detail, symbol: "calendar",
-                               action: .date(iso: $0.iso))
+                let day = DailyNotes.parts(ofISO: $0.iso)?.day
+                return CompletionItem(title: $0.label, subtitle: $0.detail, symbol: day.map { "\($0).calendar" } ?? "calendar",
+                                      action: .date(iso: $0.iso))
             }
         case .link(_, let query):
             if headings, let (page, heading) = headingQuery(query) {
@@ -122,7 +130,9 @@ enum Completion {
                 if q.isEmpty {
                     if recentRank[s.id] != nil { scored.append((s, recency)) }
                 } else if let score = FuzzyMatch.score(q, s.displayTitle) {
-                    scored.append((s, score * 2 + recency))
+                    // The title typed in full outranks any partial match, however recent.
+                    let exact = s.displayTitle.compare(q, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame ? 100 : 0
+                    scored.append((s, score * 2 + recency + exact))
                 } else if let (alias, score) = (aliases[s.id] ?? []).compactMap({ a in FuzzyMatch.score(q, a).map { (a, $0) } }).max(by: { $0.1 < $1.1 }) {
                     // Found by an alias: the link shows the alias, like Obsidian.
                     viaAlias[s.id] = alias
@@ -154,6 +164,7 @@ enum Completion {
                        busy: ((Bool) -> Void)? = nil) -> FollowUp? {
         textView.closeCompletion()
         if case .slash(let command) = item.action {
+            RecentSlash.touch(command)
             // Synchronous, so `/date` → `@` opens date completion right away.
             textView.runSlash(command, trigger: trigger.range)
             switch command {

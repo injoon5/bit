@@ -168,12 +168,17 @@ extension BitTextView {
     /// Text replacements (the person's shortcuts) on or off: the private `shortcutConversionType`
     /// trait (UITextShortcutConversionType: 0 default, 1 no). True when it changed.
     private func setShortcutConversion(on: Bool) -> Bool {
-        let key = "shortcutConversionType"
-        guard responds(to: NSSelectorFromString("setShortcutConversionType:")),
-              responds(to: NSSelectorFromString(key)) else { return false }
+        // Message sends, not KVC: UITextView forwards these to its traits, which `responds(to:)`
+        // sees and `value(forKey:)` does not (NSUnknownKeyException).
+        let getter = NSSelectorFromString("shortcutConversionType")
+        let setter = NSSelectorFromString("setShortcutConversionType:")
+        guard responds(to: getter), responds(to: setter),
+              let get = method(for: getter), let set = method(for: setter) else { return false }
+        typealias Get = @convention(c) (AnyObject, Selector) -> Int
+        typealias Set = @convention(c) (AnyObject, Selector, Int) -> Void
         let value = on ? 0 : 1
-        guard (self.value(forKey: key) as? Int) != value else { return false }
-        setValue(value, forKey: key)
+        guard unsafeBitCast(get, to: Get.self)(self, getter) != value else { return false }
+        unsafeBitCast(set, to: Set.self)(self, setter, value)
         return true
     }
 

@@ -458,7 +458,7 @@ enum RenderShow {
     private static func layoutRepair(_ library: LibraryViewController, repairs: Bool) async {
         func log(_ s: String) { Self.log("layoutrepair", s) }
         FullLayoutScheduler.repairs = repairs
-        guard let editor = library.navigationController?.topViewController as? EditorViewController else { return log("open the long note (-BitPage long)") }
+        guard let editor = library.navigationController?.topViewController?.pageEditor else { return log("open the long note (-BitPage long)") }
         let tv = editor.textView
         for _ in 0..<100 where !tv.fullLayout.isComplete { await pause(100) }
         await pause(400)

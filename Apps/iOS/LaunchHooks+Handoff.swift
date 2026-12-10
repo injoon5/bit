@@ -49,7 +49,7 @@ enum HandoffShow {
         incoming.userInfo = ["page": long.id, "line": 120]
         delegate.scene(scene, continue: incoming)
         try? await Task.sleep(for: .milliseconds(1200))
-        let editor = nav.topViewController as? EditorViewController
+        let editor = nav.topViewController?.pageEditor
         log("continued: top \(editor?.pageId == long.id ? "long note" : String(describing: nav.topViewController)) "
             + "line on top \(editor?.textView.currentLine ?? -1) keyboard \(editor?.textView.isFirstResponder ?? false) depth \(nav.viewControllers.count)")
         log("after continue: \(describe())")

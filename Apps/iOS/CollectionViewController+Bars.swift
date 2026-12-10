@@ -2,46 +2,109 @@ import UIKit
 import BitKit
 import BitTextKit
 
+/// The collection screen's toolbar items that change with the view.
+struct CollectionBarItems {
+    let sort: UIBarButtonItem
+    let filter: UIBarButtonItem
+    let group: UIBarButtonItem
+    let showBy: UIBarButtonItem
+}
+
 extension CollectionViewController {
     // MARK: - Bars
 
-    func configureBars() {
-        guard let snap else { return }
-        let view = current, ctx = snap.context
-        let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: CollectionSupport.uiMenu(CollectionSupport.sortMenu(ctx, view: view), title: "Sort By"))
+    /// The bars' items, made once (`viewDidLoad`); a store change only updates
+    /// them in place (`updateBars`), so their glass never rebuilds or flickers
+    /// and an open menu stays open. Menus are read when they open.
+    func makeBars() -> CollectionBarItems {
+        let sort = UIBarButtonItem(image: UIImage(systemName: "arrow.up.arrow.down"), menu: deferredMenu(title: "Sort By") { ctx, view, _ in
+            CollectionSupport.uiMenu(CollectionSupport.sortMenu(ctx, view: view), title: "Sort By").children
+        })
         sort.accessibilityLabel = "Sort"
-        sort.style = view.sort == nil ? .plain : .prominent
+        sort.identifier = "bit.collection.sort"
         // Filters: the sheet; the button is filled while any are on.
-        let filter = UIBarButtonItem(image: UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"),
+        let filter = UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease"),
                                      primaryAction: UIAction { [weak self] _ in self?.showFilters() })
-        filter.accessibilityLabel = CollectionSupport.filterTitle(view)
-        filter.style = view.filters.isEmpty ? .plain : .prominent
+        filter.identifier = "bit.collection.filter"
         // Group By, next to Sort and Filter; a calendar doesn't group.
-        let group = UIBarButtonItem(image: UIImage(systemName: "rectangle.3.group"),
-                                    menu: CollectionSupport.uiMenu(CollectionSupport.groupMenu(ctx, view: view), title: "Group By"))
+        let group = UIBarButtonItem(image: UIImage(systemName: "rectangle.3.group"), menu: deferredMenu(title: "Group By") { ctx, view, _ in
+            CollectionSupport.uiMenu(CollectionSupport.groupMenu(ctx, view: view), title: "Group By").children
+        })
         group.accessibilityLabel = "Group By"
-        group.style = CollectionQuery.groupDef(view, schema: snap.schema) == nil ? .plain : .prominent
-        let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
-        add.accessibilityLabel = "New Page"
-        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters, groups and adds.
-        toolbarItems = view.kind == .calendar ? [sort, filter, .flexibleSpace(), add] : [sort, filter, group, .flexibleSpace(), add]
-        // Calendar: which date property places the rows (when there's a choice).
-        let dates = snap.schema.filter { $0.type == .date }
-        if view.kind == .calendar, dates.count > 1 {
+        group.identifier = "bit.collection.group"
+        // Calendar: which date property places the rows (when there's a choice), in Group's place.
+        let showBy = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: deferredMenu(title: "Show By") { [weak self] _, view, snap in
             let chosen = CollectionQuery.calendarDate(view, schema: snap.schema)?.key
-            let menu = UIMenu(title: "Show By", options: .singleSelection, children: dates.map { def in
+            return [UIMenu(title: "Show By", options: .singleSelection, children: snap.schema.filter { $0.type == .date }.map { def in
                 UIAction(title: def.name, state: def.key == chosen ? .on : .off) { [weak self] _ in
                     guard let self, let snap = self.snap else { return }
                     var v = self.current
                     v.dateKey = def.key
                     CollectionSupport.save(v, in: snap.context)
                 }
-            })
-            let item = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: menu)
-            item.accessibilityLabel = "Date Property"
-            toolbarItems = [sort, filter, item, .flexibleSpace(), add]
-        }
+            })]
+        })
+        showBy.accessibilityLabel = "Date Property"
+        showBy.identifier = "bit.collection.showBy"
+        let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.newRow() })
+        add.accessibilityLabel = "New Page"
+        add.identifier = "bit.collection.add"
+        // The views are tabs under the title (visible, one tap); the toolbar sorts, filters, groups and adds.
+        toolbarItems = [sort, filter, group, showBy, .flexibleSpace(), add]
 
+        // The page's own menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in
+        // Page, Share, Print, Revert To, Move to Trash), with the view, the properties and CSV
+        // in its sections; submenus keep it within the screen.
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let snap = self.snap, let s = App.store.summary(self.collectionId) else { return completion([]) }
+                completion(self.pageMenu(s, extra: self.viewAndPropertyMenus(snap)).children)
+            },
+        ]))
+        more.accessibilityLabel = "More"
+        more.identifier = BarItemID.more
+        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
+        aa.accessibilityLabel = "Page settings"
+        aa.identifier = BarItemID.pageSettings
+        navigationItem.rightBarButtonItems = [more, aa]
+        return CollectionBarItems(sort: sort, filter: filter, group: group, showBy: showBy)
+    }
+
+    /// A menu built from the current view when it opens.
+    private func deferredMenu(title: String,
+                              _ items: @escaping (CollectionContext, CollectionView, CollectionSnapshot) -> [UIMenuElement]) -> UIMenu {
+        UIMenu(title: title, children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let snap = self.snap else { return completion([]) }
+                completion(items(snap.context, self.current, snap))
+            },
+        ])
+    }
+
+    /// The items as the current view has them: active ones prominent, the calendar's swap.
+    func updateBars() {
+        guard let snap, let bars else { return }
+        let view = current
+        let sortStyle: UIBarButtonItem.Style = view.sort == nil ? .plain : .prominent
+        if bars.sort.style != sortStyle { bars.sort.style = sortStyle }
+        let filterStyle: UIBarButtonItem.Style = view.filters.isEmpty ? .plain : .prominent
+        if bars.filter.style != filterStyle {
+            bars.filter.style = filterStyle
+            bars.filter.image = UIImage(systemName: view.filters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        bars.filter.accessibilityLabel = CollectionSupport.filterTitle(view)
+        let groupStyle: UIBarButtonItem.Style = CollectionQuery.groupDef(view, schema: snap.schema) == nil ? .plain : .prominent
+        if bars.group.style != groupStyle { bars.group.style = groupStyle }
+        let calendar = view.kind == .calendar
+        let hidesGroup = calendar
+        let hidesShowBy = !(calendar && snap.schema.filter { $0.type == .date }.count > 1)
+        if bars.group.isHidden != hidesGroup { bars.group.isHidden = hidesGroup }
+        if bars.showBy.isHidden != hidesShowBy { bars.showBy.isHidden = hidesShowBy }
+    }
+
+    /// ⋯'s View and Properties submenus, for the view as it is now.
+    private func viewAndPropertyMenus(_ snap: CollectionSnapshot) -> [UIMenuElement] {
+        let view = current, ctx = snap.context
         // Views: one View submenu (the current view's name under it): New View, this
         // view's Rename, Duplicate and Reorder, Turn into Page, then Delete View.
         let viewItems = CollectionSupport.viewMenu(view, in: ctx, ask: asker)
@@ -74,18 +137,7 @@ extension CollectionViewController {
             UIMenu(options: .displayInline, children: CollectionSupport.uiMenu(
                 CollectionSupport.templateMenu(ctx, hasTemplate: snap.hasTemplate, open: { [weak self] id in self?.open(id) })).children),
         ])
-        // The page's own menu as the editor has it (parity-5: Pin, Move, Duplicate, Find in
-        // Page, Share, Print, Revert To, Move to Trash), with the view, the properties and CSV
-        // in its sections; submenus keep it within the screen.
-        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-                guard let self, let s = App.store.summary(self.collectionId) else { return completion([]) }
-                completion(self.pageMenu(s, extra: [views, properties]).children)
-            },
-        ]))
-        let aa = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), primaryAction: UIAction { [weak self] _ in self?.showSettings() })
-        aa.accessibilityLabel = "Page settings"
-        navigationItem.rightBarButtonItems = [more, aa]
+        return [views, properties]
     }
 
     /// The page's own sections of ⋯ (`PageActions`, as in the editor).

@@ -23,7 +23,7 @@ enum PageHost {
                 if !textView.revealHeading(heading) { textView.scrollToTop() }
             } else if App.store.page(id) != nil {
                 let vc = PageRouter.controller(for: id)
-                (vc as? EditorViewController)?.startHeading = heading
+                vc.pageEditor?.startHeading = heading
                 screen.navigationController?.pushViewController(vc, animated: true)
             }
         }

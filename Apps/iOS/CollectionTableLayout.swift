@@ -6,8 +6,7 @@ extension CollectionViewController: CollectionTableOwner {
     var tableColumns: [PropDef] { columns }
     var sectionRowCounts: [Int] { sections.map(\.shown.count) }
     var collectionContext: CollectionContext? { snap?.context }
-    /// Under the tabs: in the bar's palette they're in the safe area already.
-    var columnHeaderPin: CGFloat { tabsInPalette ? 0 : Self.tabBarHeight }
+    var columnHeaderPin: CGFloat { Self.tabBarHeight }
 
     func ask(_ prompt: CollectionSupport.Prompt, done: @escaping (String) -> Void) { CollectionSupport.ask(prompt, from: self, done: done) }
 

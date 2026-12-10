@@ -44,11 +44,7 @@ final class CollectionViewController: UICollectionViewController {
     var tabIds: [String] = []
     /// More than three views: the tabs size to their titles and scroll sideways.
     let tabScroll = UIScrollView()
-    let tabBar = LayoutReportingView()
-    /// The tabs live in the navigation bar's bottom palette (`NavigationPalette`),
-    /// pinned under the title with the bar's glass; without it they sit under
-    /// the text in the content and stick under the bar by hand.
-    private(set) var tabsInPalette = false
+    let tabBar = UIView()
     /// The soft scroll edge reaches under the switcher only while it sticks.
     private let tabEdge = UIScrollEdgeElementContainerInteraction()
     static let tabBarHeight: CGFloat = 48
@@ -74,7 +70,7 @@ final class CollectionViewController: UICollectionViewController {
     /// The row count under the switcher.
     private static let countHeight: CGFloat = 26
     /// Section 0: the text, the switcher's place and the count; the rows follow.
-    var headerHeight: CGFloat { textHeight + (tabsInPalette ? 0 : Self.tabBarHeight) + Self.countHeight }
+    var headerHeight: CGFloat { textHeight + Self.tabBarHeight + Self.countHeight }
 
     init(collectionId: String) {
         self.collectionId = collectionId
@@ -117,15 +113,10 @@ final class CollectionViewController: UICollectionViewController {
         tabScroll.addSubview(tabs)
         tabBar.addSubview(tabScroll)
         tabBar.preservesSuperviewLayoutMargins = true
-        tabsInPalette = NavigationPalette.install(tabBar, height: Self.tabBarHeight, in: navigationItem)
-        if tabsInPalette {
-            tabBar.onLayout = { [weak self] in self?.layoutTabs() }
-        } else {
-            tabBar.layer.zPosition = 20
-            tabEdge.scrollView = collectionView
-            tabEdge.edge = .top
-            collectionView.addSubview(tabBar)
-        }
+        tabBar.layer.zPosition = 20
+        tabEdge.scrollView = collectionView
+        tabEdge.edge = .top
+        collectionView.addSubview(tabBar)
         configureText()
         bars = makeBars()
         observation = App.store.observeCollection(collectionId) { [weak self] snap in self?.apply(snap) }
@@ -517,12 +508,10 @@ final class CollectionViewController: UICollectionViewController {
         textView.frame = CGRect(x: cv.contentOffset.x, y: 0, width: cv.bounds.width, height: textHeight)
         let top = cv.contentOffset.y + cv.safeAreaInsets.top
         let pinned = top > textHeight
-        if !tabsInPalette {
-            let barFrame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
-            if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
-            if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
-            if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
-        }
+        let barFrame = CGRect(x: cv.contentOffset.x, y: max(textHeight, top), width: cv.bounds.width, height: Self.tabBarHeight)
+        if tabBar.frame.size != barFrame.size { tabBar.frame = barFrame; layoutTabs() } else { tabBar.frame = barFrame }
+        if pinned, !tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.addInteraction(tabEdge) }
+        if !pinned, tabBar.interactions.contains(where: { $0 === tabEdge }) { tabBar.removeInteraction(tabEdge) }
         raiseEdgeEffects()
         // Past the text, the bar shows the title the text scrolled away with.
         let title = pinned ? snap?.page.displayTitle : nil

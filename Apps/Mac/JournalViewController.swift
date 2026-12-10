@@ -371,6 +371,7 @@ final class JournalDayCell: NSTableCellView {
         text.callbacks.storeAttachment = { data, mime, name in await AttachmentServices.store(data, mime: mime, name: name) }
         text.callbacks.openAttachment = { [weak self] _ in self?.openDay() }
         text.callbacks.pick = { [weak self] command in self?.completion.pick(command) }
+        Completion.wire(text) { [weak self] in self?.session?.pageId }
         // Right-click: Open Page, besides the button that shows on hover.
         text.callbacks.contextItems = { [weak self] in
             guard let self, self.day?.pageId != nil else { return [] }

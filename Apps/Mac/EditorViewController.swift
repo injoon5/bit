@@ -101,6 +101,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             return heading.map { PageLink.markdown(id: id, title: here ? nil : s.displayTitle, heading: $0) } ?? PageLink.markdown(id: id, title: s.displayTitle)
         }
         textView.callbacks.openDate = { [weak self] iso in self?.onOpenDate?(iso) }
+        Completion.wire(textView) { [weak self] in self?.session?.pageId }
         textView.callbacks.importMarkdownFiles = { [weak self] urls in
             // Subpages of this page (rows of a collection); a daily note's go to the top level.
             let page = self?.session?.page

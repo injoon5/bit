@@ -300,6 +300,52 @@ final class ValueCell: NSTableCellView, NSTextFieldDelegate, NSTokenFieldDelegat
         }
     }
 
+    // MARK: - Values in use (a text, URL or number field)
+
+    /// The values this property already has elsewhere, read once per edit.
+    private var valueChoices: [String]?
+    private var completingValue = false
+    private var deletingValue = false
+    private var completesValues: Bool { def.map { [.text, .url, .number].contains($0.type) } ?? false }
+
+    func controlTextDidBeginEditing(_ obj: Notification) { valueChoices = nil }
+
+    /// Typing at the end of a value offers the values in use that fit it (the stock completion
+    /// list, nothing chosen until you pick); deleting doesn't, and nor does composing text.
+    func controlTextDidChange(_ obj: Notification) {
+        defer { deletingValue = false }
+        guard completesValues, !completingValue, !deletingValue, let editor = obj.userInfo?["NSFieldEditor"] as? NSTextView,
+              !editor.hasMarkedText(), editor.selectedRange().length == 0,
+              editor.selectedRange().location == (editor.string as NSString).length else { return }
+        completingValue = true
+        editor.complete(nil)
+        completingValue = false
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.deleteBackward(_:)) || commandSelector == #selector(NSResponder.deleteForward(_:)) {
+            deletingValue = true
+        }
+        return false
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, completions words: [String], forPartialWordRange charRange: NSRange,
+                 indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String] {
+        guard completesValues, !(control is NSTokenField), let def else { return words }
+        if valueChoices == nil {
+            valueChoices = CollectionSupport.store?.propertyValues(name: def.name, key: def.key, collection: collection?.pageId, excluding: rowId) ?? []
+        }
+        let typed = textView.string as NSString
+        // The field editor replaces only the word being typed: each value from there on.
+        let head = typed.substring(to: min(charRange.location, typed.length))
+        index.pointee = -1
+        return ValueCompletion.matches(typed as String, in: valueChoices ?? []).compactMap { v in
+            if head.isEmpty { return v }
+            guard v.range(of: head, options: [.caseInsensitive, .anchored]) != nil, (v as NSString).length > (head as NSString).length else { return nil }
+            return (v as NSString).substring(from: (head as NSString).length)
+        }
+    }
+
     func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String, indexOfToken tokenIndex: Int,
                     indexOfSelectedItem selectedIndex: UnsafeMutablePointer<Int>?) -> [Any]? {
         guard let def else { return nil }

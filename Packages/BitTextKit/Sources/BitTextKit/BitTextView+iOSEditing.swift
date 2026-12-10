@@ -141,17 +141,72 @@ extension BitTextView {
         if !indentLines(outdent: outdent), !outdent { insertText("\t") }
     }
 
-    /// Autocorrection and capitalisation stay out of code and LaTeX (a code block, a code
-    /// span, a formula). The keyboard reads these when it loads them, so crossing the edge
-    /// reloads them; never while text is being composed.
+    /// The keyboard follows what the caret is in (`TypingRules.context`): autocorrection,
+    /// prediction and capitalisation stay out of code and LaTeX, text replacements out of code,
+    /// math and addresses, and code gets an English keyboard. The keyboard reads these when it
+    /// loads them, so crossing an edge reloads them; never while text is being composed.
     func updateInputTraits() {
+        guard markedTextRange == nil else { return }
         let sel = selectedRange
-        let code = sel.length == 0 && isCodeContext(at: sel.location)
+        let context = sel.length == 0 && !engine.document.lines.isEmpty
+            ? TypingRules.context(text: engine.storage.string as NSString, document: engine.document, at: sel.location) : .prose
+        let code = context == .code || context == .math
+        var reload = false
         let correction: UITextAutocorrectionType = code ? .no : .default
-        guard autocorrectionType != correction, markedTextRange == nil else { return }
-        autocorrectionType = correction
-        autocapitalizationType = code ? .none : .sentences
-        if isFirstResponder { reloadInputViews() }
+        if autocorrectionType != correction {
+            autocorrectionType = correction
+            autocapitalizationType = code ? .none : .sentences
+            reload = true
+        }
+        if setShortcutConversion(on: context == .prose) { reload = true }
+        reload = updateCodeInputMode(code: context == .code && isFirstResponder) || reload
+        guard reload, isFirstResponder else { return }
+        reloadInputViews()
+        restoringInputMode = nil
+    }
+
+    /// Text replacements (the person's shortcuts) on or off: the private `shortcutConversionType`
+    /// trait (UITextShortcutConversionType: 0 default, 1 no). True when it changed.
+    private func setShortcutConversion(on: Bool) -> Bool {
+        // Message sends, not KVC: UITextView forwards these to its traits, which `responds(to:)`
+        // sees and `value(forKey:)` does not (NSUnknownKeyException).
+        let getter = NSSelectorFromString("shortcutConversionType")
+        let setter = NSSelectorFromString("setShortcutConversionType:")
+        guard responds(to: getter), responds(to: setter),
+              let get = method(for: getter), let set = method(for: setter) else { return false }
+        typealias Get = @convention(c) (AnyObject, Selector) -> Int
+        typealias Set = @convention(c) (AnyObject, Selector, Int) -> Void
+        let value = on ? 0 : 1
+        guard unsafeBitCast(get, to: Get.self)(self, getter) != value else { return false }
+        unsafeBitCast(set, to: Set.self)(self, setter, value)
+        return true
+    }
+
+    /// Into code: the person's English keyboard, if they have one and aren't on it (a Korean–
+    /// English bilingual keyboard stays). Out of code: the keyboard they had. True when the
+    /// keyboard must reload.
+    private func updateCodeInputMode(code: Bool) -> Bool {
+        if code {
+            guard codeInputMode == nil, let current = super.textInputMode,
+                  current.primaryLanguage?.hasPrefix("en") != true, !Self.isKoreanEnglishBilingual(),
+                  let english = UITextInputMode.activeInputModes.first(where: { $0.primaryLanguage?.hasPrefix("en") == true }) else { return false }
+            savedInputMode = current
+            codeInputMode = english
+            return true
+        }
+        guard codeInputMode != nil else { return false }
+        codeInputMode = nil
+        restoringInputMode = savedInputMode
+        savedInputMode = nil
+        return true
+    }
+
+    /// Whether the keyboard up is the Korean–English bilingual one (UIKit's private
+    /// `UIKeyboardCurrentInputModeIsKoreanEnglishBilingual`, when it exists).
+    private static func isKoreanEnglishBilingual() -> Bool {
+        typealias Check = @convention(c) () -> Bool
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "UIKeyboardCurrentInputModeIsKoreanEnglishBilingual") else { return false }
+        return unsafeBitCast(symbol, to: Check.self)()
     }
 
     /// ⌘B (also Edit menu ▸ Bold): markdown, not rich text.
@@ -223,7 +278,30 @@ extension BitTextView {
             UIKeyCommand(title: "Link to Page", action: #selector(insertPageLink), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "Task", action: #selector(formatTask), input: "l", modifierFlags: [.command, .shift]),
         ]
+        // Structure: the Mac's keys (Edit ▸ Selection, Move Line, View ▸ Fold).
+        let structure: [(String, Selector, String, UIKeyModifierFlags)] = [
+            ("Expand Selection", #selector(keyExpandSelection), UIKeyCommand.inputRightArrow, [.control, .shift]),
+            ("Shrink Selection", #selector(keyShrinkSelection), UIKeyCommand.inputLeftArrow, [.control, .shift]),
+            ("Select Line", #selector(keySelectLine), "l", .command),
+            ("Move Line Up", #selector(keyMoveLineUp), UIKeyCommand.inputUpArrow, [.command, .alternate]),
+            ("Move Line Down", #selector(keyMoveLineDown), UIKeyCommand.inputDownArrow, [.command, .alternate]),
+            ("Fold Section", #selector(keyFold), UIKeyCommand.inputLeftArrow, [.command, .alternate]),
+            ("Unfold Section", #selector(keyUnfold), UIKeyCommand.inputRightArrow, [.command, .alternate]),
+            ("Fold All", #selector(keyFoldAll), UIKeyCommand.inputLeftArrow, [.command, .alternate, .shift]),
+            ("Unfold All", #selector(keyUnfoldAll), UIKeyCommand.inputRightArrow, [.command, .alternate, .shift]),
+        ]
+        for (title, action, input, flags) in structure {
+            let c = UIKeyCommand(title: title, action: action, input: input, modifierFlags: flags)
+            c.wantsPriorityOverSystemBehavior = true
+            commands.append(c)
+        }
         for c in commands { c.discoverabilityTitle = c.title }
+        // ⌘←: Smart Home (after a line's `- [ ] ` or indent first, then its start).
+        if markedTextRange == nil {
+            let home = UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: .command, action: #selector(keySmartHome))
+            home.wantsPriorityOverSystemBehavior = true
+            commands.append(home)
+        }
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(keyTab))
         tab.wantsPriorityOverSystemBehavior = true
         let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(keyBacktab))
@@ -262,6 +340,27 @@ extension BitTextView {
     @objc private func keyEscape() { _ = completionDelegate?.textView(self, completionCommand: .cancel) }
     @objc private func keyForwardDeleteAtUnit() { _ = handleDeleteForward() }
     @objc private func keyCloseSource() { _ = closeOpenSource() }
+    @objc private func keyExpandSelection() { expandSelection() }
+    @objc private func keyShrinkSelection() { shrinkSelection() }
+    @objc private func keySelectLine() { selectLine() }
+    @objc private func keyMoveLineUp() { moveLines(up: true) }
+    @objc private func keyMoveLineDown() { moveLines(up: false) }
+    @objc private func keyFold() { fold(true, all: false) }
+    @objc private func keyUnfold() { fold(false, all: false) }
+    @objc private func keyFoldAll() { fold(true, all: true) }
+    @objc private func keyUnfoldAll() { fold(false, all: true) }
+
+    /// ⌘← on a hardware keyboard: to the start of the line as shown, except on a line's first
+    /// row, where the first press stops after its marker or indent and the second goes on.
+    @objc private func keySmartHome() {
+        guard markedTextRange == nil, let pos = position(from: beginningOfDocument, offset: selectedRange.location) else { return }
+        let caret = caretRect(for: pos)
+        var rowStart = selectedRange.location
+        if let p = closestPosition(to: CGPoint(x: textOrigin.x - 1, y: caret.midY)) { rowStart = offset(from: beginningOfDocument, to: p) }
+        let target = selectedRange.length == 0 ? smartHomeTarget(from: selectedRange.location, platformTarget: rowStart) ?? rowStart : rowStart
+        selectedRange = NSRange(location: target, length: 0)
+        resetCaretBlink()
+    }
 
     /// The caret is at the end of the line before a component.
     private var isBeforeUnit: Bool {
@@ -292,7 +391,7 @@ extension BitTextView {
         guard let s = UIPasteboard.general.string else { return super.paste(sender) }
         isPasting = true
         defer { isPasting = false }
-        insertText(Self.cleanPastedText(s))
+        insertText(pastedText(s))
     }
 }
 #endif

@@ -31,6 +31,7 @@ extension BitTextView {
         let p = convert(event.locationInWindow, from: nil)
         updateImageHandle(at: p)
         updateWebLinkHover(at: p)
+        updateFoldHover(at: p)
         guard let onHoverLink else { return }
         let link = hoveredLink(at: p)
         if link != lastHoveredLink {
@@ -43,6 +44,10 @@ extension BitTextView {
     func endHover() {
         if !(imageHandle?.isDragging ?? false) { imageHandle?.isHidden = true }
         clearWebLinkHover()
+        if engine.foldHover != nil {
+            engine.foldHover = nil
+            updateFoldMarks()
+        }
         if lastHoveredLink != nil {
             lastHoveredLink = nil
             onHoverLink?(nil)

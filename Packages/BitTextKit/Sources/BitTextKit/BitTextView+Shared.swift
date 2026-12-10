@@ -32,7 +32,10 @@ extension BitTextView {
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
         layoutManager.textContainer = container
-        return (container, EditorEngine(storage: contentStorage.textStorage!, theme: theme))
+        let engine = EditorEngine(storage: contentStorage.textStorage!, theme: theme)
+        // Folded sections are left out of layout (the delegate is weak; the engine keeps it).
+        contentStorage.delegate = engine.folds
+        return (container, engine)
     }
 
     /// Hooks the engine, the layout delegate and the full layout to the view (after `super.init`).
@@ -51,6 +54,10 @@ extension BitTextView {
         engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
         engine.onLayoutInvalidated = { [unowned self] range in layoutInvalidated(range) }
         engine.embedHeight = { [unowned self] id in embedHeights[id] ?? EditorMetrics.embedDefaultHeight }
+        engine.onFoldsChanged = { [unowned self] range in
+            foldsChanged(range)
+            engine.saveFolds()
+        }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -634,6 +641,8 @@ extension BitTextView {
             }
         }
         engine.sourceOpen = r.isEmpty && (rules.leaf(at: r.lowerBound) != nil || rules.isOnClosingFence(r.lowerBound))
+        // A selection in a folded section unfolds it.
+        unfoldForSelection(r)
         // A link opened on purpose closes when the caret leaves it.
         if let open = engine.openSpan, !(r.isEmpty && r.lowerBound >= open.lowerBound && r.lowerBound <= open.upperBound) {
             engine.openSpan = nil
@@ -728,7 +737,9 @@ extension BitTextView {
         guard let edit = EditCommands.indent(text: engine.storage.string as NSString, document: engine.document,
                                              selection: selectionRange, outdent: outdent) else { return false }
         guard !edit.isNoOp else { return true }
+        renumbersNextEdit = true
         apply(edit)
+        renumbersNextEdit = false
         undoManager?.setActionName(outdent ? "Outdent" : "Indent")
         return true
     }
@@ -736,17 +747,8 @@ extension BitTextView {
     /// Whether text typed at `offset` is code or LaTeX (a code block, a code span, a
     /// formula): autocorrection, capitalisation and spell checking stay out of it.
     func isCodeContext(at offset: Int) -> Bool {
-        let doc = engine.document
-        guard !doc.lines.isEmpty, offset >= 0, offset <= engine.storage.length else { return false }
-        let line = doc.lines[doc.lineIndex(containing: offset)]
-        switch line.style.block {
-        case .code, .codeFence, .math, .mathFence, .mathLine: return true
-        default: break
-        }
-        let at = offset - line.start
-        return line.style.runs.contains {
-            ($0.style.contains(.code) || $0.style.contains(.math)) && $0.range.lowerBound < at && at < $0.range.upperBound
-        }
+        let context = TypingRules.context(text: engine.storage.string as NSString, document: engine.document, at: offset)
+        return context == .code || context == .math
     }
 
     /// Backspace. False when the platform's own delete should run.
@@ -754,6 +756,11 @@ extension BitTextView {
         guard !hasComposition else { return false }
         if let unit = selectedUnit {
             deleteUnit(unit, forward: false)
+            return true
+        }
+        // `[[|]]`, `$$|$$`: both halves.
+        if let edit = TypingRules.deletePair(text: engine.storage.string as NSString, document: engine.document, selection: selectionRange) {
+            apply(edit)
             return true
         }
         if deleteAtUnitEdge(forward: false) || deleteAtCodeEdge(forward: false) || deleteInline(forward: false) { return true }
@@ -775,6 +782,20 @@ extension BitTextView {
 
     func toggleTaskLine() {
         runCommand { EditCommands.makeTask(text: $0, document: $1, selection: $2) }
+    }
+
+    /// Link to ‹Title›: the page the selected text names, and the edit that links it.
+    var selectionPageLink: (title: String, edit: TextEdit)? {
+        guard let named = callbacks.pageNamed, !hasComposition else { return nil }
+        return EditCommands.linkSelection(text: engine.storage.string as NSString, document: engine.document,
+                                          selection: selectionRange, named: named)
+    }
+
+    /// What a paste inserts: the owner's reading of it (`callbacks.transformPaste`), else the
+    /// text itself, cleaned.
+    func pastedText(_ s: String) -> String {
+        let clean = Self.cleanPastedText(s)
+        return callbacks.transformPaste?(clean) ?? clean
     }
 
     /// Plain text only, with line endings normalized and Unicode NFC
@@ -808,6 +829,8 @@ extension BitTextView {
             #else
             UIApplication.shared.open(url)
             #endif
+        case .fold(let line):
+            toggleFold(line: line)
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection

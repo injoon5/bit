@@ -157,8 +157,14 @@ public enum DateQuery {
     private static func squash(_ s: String) -> String { s.lowercased().filter { !$0.isWhitespace } }
 
     private static func phrases(_ q: String, _ c: Context) -> [Suggestion] {
+        let (exact, hits) = phraseHits(q, c)
+        return (exact + hits).compactMap { p in p.iso.map { c.phrase(p.label, iso: $0) } }
+    }
+
+    /// The phrases `q` names: those whose word it is in full, and all it begins (best first).
+    private static func phraseHits(_ q: String, _ c: Context) -> (exact: [Phrase], hits: [Phrase]) {
         let key = squash(q)
-        guard !key.isEmpty else { return [] }
+        guard !key.isEmpty else { return ([], []) }
         // One Latin letter is too little to mean a weekday or a month.
         let oneLetter = key.count == 1 && key.unicodeScalars.allSatisfy { $0.isASCII }
         var list: [Phrase] = [
@@ -188,7 +194,7 @@ public enum DateQuery {
             let abbrev = String(ko.prefix(1))
             let short = String(en.prefix(3))   // `next mon` names Monday in full, not the start of "next month"
             let name = c.weekdayName(wd)
-            let plain = Phrase(label: name, iso: c.iso(c.next(wd)), words: [en, local, ko, abbrev])
+            let plain = Phrase(label: name, iso: c.iso(c.next(wd)), words: [en, local, ko, abbrev, short])
             let this = Phrase(label: "This \(name)", iso: c.iso(c.thisWeek(weekday: wd)),
                               words: ["this \(en)", "this \(short)", "이번 주 \(ko)", "이번 \(ko)", "이번 주 \(abbrev)"])
             let next = Phrase(label: "Next \(name)", iso: c.iso(c.nextWeek(weekday: wd)),
@@ -210,7 +216,28 @@ public enum DateQuery {
         let hits = bareWeekday + begun
         // A word typed in full outranks one only begun (`@next mon` → Next Monday, not Next month).
         let exact = hits.filter { p in p.words.contains { squash($0) == key } }
-        return (exact + hits).compactMap { p in p.iso.map { c.phrase(p.label, iso: $0) } }
+        return (exact, hits)
+    }
+
+    /// The day a whole query names, for the journal row in `[[` (`[[today`, `[[fri`, `[[내일`,
+    /// `[[dec 18`, `[[3일 후`): a phrase typed in full (a weekday's first three letters do), a
+    /// date with its month, or a count with its unit. A word only begun (`[[to`) stays a
+    /// title search, and so does a bare number.
+    public static func journalDay(for raw: String, today: Date = Date(), calendar: Calendar = DailyNotes.calendar,
+                                  locale: Locale = .current) -> Suggestion? {
+        let q = raw.lowercased().trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return nil }
+        let ctx = Context(today: today, calendar: calendar, locale: locale)
+        if LineParser.isISODate(q) || monthDay(q, today: today, calendar: calendar) != nil, let d = explicitDates(q, ctx).first { return d }
+        let units = ["day", "days", "week", "weeks", "month", "months", "year", "years", "ago", "later", "후", "뒤", "전"]
+        if q.contains(where: { $0.isNumber || "한두세네".contains($0) }), units.contains(where: { q.hasSuffix($0) }), let o = offsets(q, ctx).first {
+            return o
+        }
+        guard let p = phraseHits(q, ctx).exact.first, let iso = p.iso else { return nil }
+        // Three Latin letters name a weekday (`fri`), not much else (`tod` may be "Todo").
+        let key = squash(q)
+        if key.count <= 3, key.unicodeScalars.allSatisfy(\.isASCII), !english.contains(p.label.lowercased()) { return nil }
+        return ctx.phrase(p.label, iso: iso)
     }
 
     private static func matches(_ key: String, _ p: Phrase, oneLetter: Bool) -> Bool {

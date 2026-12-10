@@ -43,7 +43,8 @@ final class PageSession {
         self.textView = textView
         page = App.store.pageOrUnsavedDay(pageId)
         echoes = SaveEchoes(loaded: page?.body ?? "")
-        textView.load(echoes.lastSaved)
+        // Folded headings come back on this device for this page (never synced).
+        textView.load(echoes.lastSaved, foldKey: pageId)
         if touchRecent { becomeRecent() }
         observation = App.store.observePage(pageId) { [weak self] page in self?.observed(page) }
         Self.open.add(self)

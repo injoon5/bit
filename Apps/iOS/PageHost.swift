@@ -38,6 +38,7 @@ enum PageHost {
             }
         }
         textView.callbacks.openPage = openPage
+        Completion.wire(textView, pageId: pageId)
         // Touch and hold a link: the page's start (at the heading for a
         // heading link), read-only; Open, Copy Page Link.
         textView.callbacks.openHeading = { id, heading in openHeading(id, heading) }
@@ -284,6 +285,19 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
 
     // MARK: - Completion (the bar becomes a suggestion strip)
 
+    /// Completion at the caret while the bar is hidden (a hardware keyboard).
+    private lazy var popover: CompletionPopover = {
+        let p = CompletionPopover()
+        p.onPick = { [weak self] item in self?.accept(item) }
+        return p
+    }()
+    private var popoverShown = false
+    /// How many rows the QuickType bar mirrors.
+    private static let quickTypeRows = 3
+
+    /// The bar is on screen (the software keyboard is up).
+    private var barShowing: Bool { isMade && !bar.isHidden && bar.alpha > 0.01 }
+
     func textView(_ textView: BitTextView, completionChanged trigger: CompletionTrigger?) {
         onComplete?(textView)
         self.textView = textView
@@ -296,21 +310,57 @@ final class FormattingBarHost: NSObject, BitTextViewCompletionDelegate {
             Completion.strip(for: $0, excluding: context(textView).pageId, currentHeadings: headings)
         } ?? ([], nil)
         items = suggestions + (create.map { [$0] } ?? [])
+        // One surface at a time: the bar's strip (its first rows mirrored in QuickType, in place of
+        // the keyboard's word predictions), or with the bar hidden, the list at the caret.
+        if let trigger, !items.isEmpty, !barShowing {
+            if isMade { bar.show(suggestions: [], create: nil) }
+            showPopover(trigger, in: textView)
+            textView.setQuickType(nil)
+            return
+        }
+        hidePopover()
         if isMade { bar.show(suggestions: suggestions, create: create) }
+        textView.onQuickTypePick = { [weak self] i in
+            guard let self, self.items.indices.contains(i) else { return }
+            self.accept(self.items[i])
+        }
+        textView.setQuickType(trigger == nil || items.isEmpty ? nil : items.prefix(Self.quickTypeRows).map(\.title))
+    }
+
+    private func showPopover(_ trigger: CompletionTrigger, in textView: BitTextView) {
+        guard let container = screen?.view,
+              let start = textView.position(from: textView.beginningOfDocument, offset: trigger.range.lowerBound),
+              let end = textView.position(from: start, offset: trigger.range.count),
+              let range = textView.textRange(from: start, to: end) else { return hidePopover() }
+        let anchor = textView.convert(textView.firstRect(for: range), to: container)
+        var area = container.bounds.inset(by: container.safeAreaInsets)
+        area.size.height = min(area.height, container.keyboardLayoutGuide.layoutFrame.minY - area.minY)
+        popover.show(items, in: container, anchor: anchor, area: area.insetBy(dx: 8, dy: 4))
+        popoverShown = true
+    }
+
+    private func hidePopover() {
+        guard popoverShown else { return }
+        popoverShown = false
+        popover.hide()
     }
 
     func textView(_ textView: BitTextView, completionCommand command: CompletionCommand) -> Bool {
         guard trigger != nil, !items.isEmpty else { return false }
         switch command {
-        case .accept: accept(items[0])
+        case .accept: accept(popoverShown ? popover.selectedItem ?? items[0] : items[0])
         case .cancel: textView.closeCompletion()
-        case .up, .down: return false
+        case .up, .down:
+            guard popoverShown else { return false }
+            popover.move(command == .up ? -1 : 1)
         }
         return true
     }
 
     private func accept(_ item: CompletionItem) {
         guard let trigger, let textView else { return }
+        hidePopover()
+        textView.setQuickType(nil)
         switch Completion.accept(item, trigger: trigger, in: textView, context: context(textView)) {
         case .pickImage: pickPhotos()
         case .pickCollection: pickCollection()
@@ -595,6 +645,11 @@ final class FormattingBar: UIView, UIScrollViewDelegate {
         for (i, item) in suggestions.enumerated() {
             var config = i == 0 ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
             config.title = item.title
+            // The characters the query matched in semibold (the color stays the button's).
+            if !item.matched.isEmpty,
+               let title = try? AttributedString(CompletionText.title(item, font: .preferredFont(forTextStyle: .subheadline)), including: \.uiKit) {
+                config.attributedTitle = title
+            }
             config.subtitle = item.subtitle.isEmpty ? nil : item.subtitle
             config.image = UIImage(systemName: item.symbol)
             config.imagePadding = 6
@@ -602,10 +657,12 @@ final class FormattingBar: UIView, UIScrollViewDelegate {
             config.cornerStyle = .capsule
             config.titleLineBreakMode = .byTruncatingTail
             config.subtitleLineBreakMode = .byTruncatingTail
-            config.titleTextAttributesTransformer = .init { a in
-                var a = a
-                a.font = .preferredFont(forTextStyle: .subheadline)
-                return a
+            if item.matched.isEmpty {
+                config.titleTextAttributesTransformer = .init { a in
+                    var a = a
+                    a.font = .preferredFont(forTextStyle: .subheadline)
+                    return a
+                }
             }
             config.subtitleTextAttributesTransformer = .init { a in
                 var a = a

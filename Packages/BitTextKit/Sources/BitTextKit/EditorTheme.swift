@@ -126,6 +126,16 @@ nonisolated public enum EditorMetrics {
     static let embedMinHeight: CGFloat = 40
     static let embedDefaultHeight: CGFloat = 120
 
+    /// The room between a fold chevron and the heading (or its hanging `##`).
+    static let foldChevronGap: CGFloat = 6
+
+    /// How far into the margin before a heading its fold chevron's click or tap reaches.
+    #if os(macOS)
+    static let foldReach: CGFloat = 64
+    #else
+    static let foldReach: CGFloat = 20
+    #endif
+
     /// The text's inset from the editor's sides (left and right alike).
     #if os(macOS)
     public static let textMargin: CGFloat = 24
@@ -177,7 +187,7 @@ nonisolated public enum EditorMetrics {
     /// False only in `-BitShow overlaps:before`: pills are padded from their glyphs' advances, as
     /// they were, not from their ink, so the check can be seen to catch the uneven room.
     @_spi(Checks) public nonisolated(unsafe) static var pillsFollowInk = true
-    /// False only in `-BitShow overlaps:before`: a highlight or a pill takes its height and its
+    /// False only in `-BitShow overlaps:before`: a pill takes its height and its
     /// baseline from the run it starts on, as it did, so the check can be seen to catch marks
     /// that stand at different heights on one line.
     @_spi(Checks) public nonisolated(unsafe) static var marksFollowLine = true
@@ -198,10 +208,6 @@ nonisolated public enum EditorMetrics {
     static func linkArrowGap(size: CGFloat) -> CGFloat { max(1, (size * 0.1).rounded()) }
     /// The room after the arrow, before what follows the link.
     static let linkArrowTail: CGFloat = 1.5
-    /// A highlight's stroke reaches up to this far past the ink of its text, the same at both
-    /// ends. No room is reserved for it: the words stand as they would without the highlight,
-    /// and the reach is less where a glyph stands closer than this (`drawHighlights`).
-    static let highlightBleed: CGFloat = 2
 
     /// The Mac's click target over the checkbox: the marker's characters up to its
     /// bracket (`- [ ]`), not the gap before the text, where a click places the caret.

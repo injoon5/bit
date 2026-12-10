@@ -69,7 +69,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     var embedHeights: [Int: CGFloat] = [:]
     /// What was being read when a change from elsewhere landed above it (`restore(_:afterReplacing:withLength:)`).
     var heldAnchor: HeldAnchor?
-    private var isApplyingExternal = false
+    var isApplyingExternal = false
+    /// When the last key was typed (`noteTypingPause`).
+    var lastTypingTime: TimeInterval = 0
+    /// The next change renumbers its lists even with no line added or removed (an indent).
+    var renumbersNextEdit = false
+    var isRenumbering = false
+    /// The keyboard the person had before the caret went into code (`updateCodeInput`).
+    var savedInputSource: String?
     /// A page link under the pointer, or nil when it leaves one: the owner shows a preview.
     public var onHoverLink: ((HoveredLink?) -> Void)?
     var lastHoveredLink: HoveredLink?
@@ -133,7 +140,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         inlinePredictionType = .no
         isGrammarCheckingEnabled = false
         isAutomaticTextCompletionEnabled = false
-        // bit stores raw markdown: no smart substitutions either.
+        // Off until the remembered choices below (smart quotes and dashes are on in prose).
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
@@ -334,8 +341,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     /// Replaces the whole text (opening a page) and goes to the top. Clears undo. The Mac shows
     /// every page of a window in this one view: nothing kept for the last page carries over.
-    public func load(_ text: String) {
+    /// `foldKey` (the page's id) keeps its folded headings on this device; nil keeps none.
+    public func load(_ text: String, foldKey: String? = nil) {
         isLoading = true
+        engine.foldKey = foldKey
         closeCompletion()
         clearWebLinkHover()
         embedHeights = [:]
@@ -418,6 +427,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         flushStyles()
         if !isLoading { callbacks.textChanged?() }
         updateCompletion(textChanged: true)
+        renumberAfterEdit()
     }
 
     // MARK: - Overlays (title accessory, embeds, tables)
@@ -673,6 +683,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard !stillSelecting else { return }
         flushStyles()
         updateCompletion(textChanged: false)
+        updateCodeInput()
         // Keyboard, menu and find moves keep the caret on screen (clicks are already there;
         // a merge from elsewhere never moves the view).
         // Not while composing Korean (each jamo moves the selection): the commit
@@ -851,6 +862,48 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if !closeOpenSource() { super.cancelOperation(sender) }
     }
 
+    // MARK: - Smart Home
+
+    // ⌘←, ⌃← and ⌃A: on a line's first row, the first press stops after its marker or indent.
+    override public func moveToLeftEndOfLine(_ sender: Any?) { smartHome { super.moveToLeftEndOfLine(sender) } }
+    override public func moveToBeginningOfLine(_ sender: Any?) { smartHome { super.moveToBeginningOfLine(sender) } }
+    override public func moveToBeginningOfParagraph(_ sender: Any?) { smartHome { super.moveToBeginningOfParagraph(sender) } }
+
+    private func smartHome(_ platform: () -> Void) {
+        let old = selectedRange()
+        platform()
+        guard old.length == 0, !hasMarkedText() else { return }
+        let now = selectedRange()
+        guard now.length == 0, let target = smartHomeTarget(from: old.location, platformTarget: now.location), target != now.location else { return }
+        setSelectedRange(NSRange(location: target, length: 0))
+    }
+
+    // MARK: - Smart double- and triple-click
+
+    /// A triple-click on a line selects its text without its block marker (`- [ ] `, `> `,
+    /// `## `); Select Line takes the marker too. A double-click's word is left to the selection
+    /// rules: a word that is a styled span's whole content takes its hidden marks along (it
+    /// looks the same, and copying it keeps the style).
+    override public func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
+        let r = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+        guard granularity == .selectByParagraph, !hasMarkedText(), !engine.document.lines.isEmpty else { return r }
+        let doc = engine.document
+        let i = doc.lineIndex(containing: proposedCharRange.location)
+        let line = doc.lines[i]
+        // Only a paragraph that is this one line (a drag over several keeps them whole).
+        guard r.location <= line.start, NSMaxRange(r) >= line.end, NSMaxRange(r) <= line.fullEnd,
+              let text = EditCommands.lineText(document: doc, rules: engine.selectionRules, at: line.start) else { return r }
+        return NSRange(location: text.lowerBound, length: text.count)
+    }
+
+    /// Find's yellow bounce over `range`, once the layout a jump caused is done.
+    func showFindIndicatorSoon(_ range: NSRange) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, NSMaxRange(range) <= (self.string as NSString).length else { return }
+            self.showFindIndicator(for: range)
+        }
+    }
+
     /// Return on a selected table: its first cell. False for a component with nothing to focus.
     func focusUnitView(_ leaf: SelectionRules.Leaf) -> Bool {
         guard leaf.kind == .table, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
@@ -876,7 +929,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard let s = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
         isPasting = true
         defer { isPasting = false }
-        insertText(Self.cleanPastedText(s), replacementRange: selectedRange())
+        insertText(pastedText(s), replacementRange: selectedRange())
     }
 
     // MARK: - Attachments
@@ -985,7 +1038,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if g === imagePan { return imagePanShouldBegin(g) }
         guard g === attachmentClick else { return true }
         let p = g.location(in: self)
-        return attachment(at: p) != nil || clickableLink(at: p) != nil
+        return attachment(at: p) != nil || clickableLink(at: p) != nil || foldChevronLine(at: p) != nil
     }
 
     /// The image pan looks only at presses on an image, so every other click reaches the text at once.
@@ -997,7 +1050,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if g === imagePan || g === attachmentClick, isOnImageHandle(p) { return false }
         if g === attachmentClick {
             guard event.modifierFlags.intersection([.option, .shift, .control]).isEmpty else { return false }
-            return attachment(at: p) != nil || clickableLink(at: p) != nil
+            return attachment(at: p) != nil || clickableLink(at: p) != nil || foldChevronLine(at: p) != nil
         }
         guard g === imagePan else { return true }
         return isEditable && imageHit(at: p) != nil
@@ -1012,6 +1065,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) { openClick(at: g.location(in: self)) }
 
     private func openClick(at p: NSPoint) {
+        if let line = foldChevronLine(at: p) { return toggleFold(line: line) }
         if let src = attachment(at: p) { open(.attachment(src)) } else if let hit = clickableLink(at: p) { open(hit.target) }
     }
 
@@ -1141,7 +1195,14 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         guard !doc.lines.isEmpty else { return results }
         let text = string as NSString
         var out = results.filter { result in
-            guard result.resultType == .spelling || result.resultType == .grammar else { return true }
+            switch result.resultType {
+            case .quote, .dash, .replacement, .correction:
+                return keepsSubstitution(result, in: text)
+            case .spelling, .grammar:
+                break
+            default:
+                return true
+            }
             guard engine.isProse(result.range) else { return false }
             guard result.resultType == .spelling, NSMaxRange(result.range) <= text.length else { return true }
             let line = text.paragraphRange(for: result.range)
@@ -1169,6 +1230,49 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             }
         }
         return out
+    }
+
+    /// Text replacements and corrections land only in prose: never in code, math, a URL or a
+    /// link's source (`TypingRules.context`). A capital the system puts on the first word after a
+    /// list, task or quote marker, or in code, is dropped too. AppKit's smart quotes and dashes
+    /// never land: bit makes them as they are typed (`applySmartPunctuation`), each its own undo
+    /// step, from the same Edit ▸ Substitutions switches.
+    func keepsSubstitution(_ result: NSTextCheckingResult, in text: NSString) -> Bool {
+        if result.resultType == .quote || result.resultType == .dash { return false }
+        let r = result.range
+        guard r.location != NSNotFound, NSMaxRange(r) <= text.length else { return false }
+        let doc = engine.document
+        guard !doc.lines.isEmpty else { return true }
+        let line = doc.lines[doc.lineIndex(containing: r.location)]
+        guard line.style.block.isProse, NSMaxRange(r) <= line.end,
+              TypingRules.context(text: text, document: doc, at: r.location) == .prose,
+              r.length == 0 || TypingRules.context(text: text, document: doc, at: NSMaxRange(r) - 1) == .prose else { return false }
+        if let replacement = result.replacementString, result.resultType == .correction || result.resultType == .replacement {
+            let original = text.substring(with: r)
+            if replacement != original, replacement.lowercased() == original.lowercased(),
+               TypingRules.keepsCase(text: text, document: doc, at: r.location) { return false }
+        }
+        return true
+    }
+
+    /// Before AppKit checks a range: no automatic capital on the first word after a list, task or
+    /// quote marker, or in code (`NSTextCheckingAutomaticCapitalizationEnabledKey`, macOS 26).
+    public func textView(_ view: NSTextView, willCheckTextIn range: NSRange, options: [NSSpellChecker.OptionKey: Any] = [:],
+                         types checkingTypes: UnsafeMutablePointer<NSTextCheckingTypes>) -> [NSSpellChecker.OptionKey: Any] {
+        // Quotes and dashes are bit's own (see `keepsSubstitution`).
+        checkingTypes.pointee &= ~(NSTextCheckingResult.CheckingType.quote.rawValue | NSTextCheckingResult.CheckingType.dash.rawValue)
+        let text = string as NSString
+        guard NSMaxRange(range) <= text.length, !engine.document.lines.isEmpty else { return options }
+        // The word the check ends on (spaces after it aside) is the one just typed.
+        func isSpace(_ i: Int) -> Bool { CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
+        var start = NSMaxRange(range)
+        while start > range.location, isSpace(start - 1) { start -= 1 }
+        while start > range.location, !isSpace(start - 1) { start -= 1 }
+        guard TypingRules.keepsCase(text: text, document: engine.document, at: start) else { return options }
+        var options = options
+        // `NSTextCheckingAutomaticCapitalizationEnabledKey`, whose name Swift doesn't import.
+        options[NSSpellChecker.OptionKey(rawValue: "AutomaticCapitalizationEnabled")] = false
+        return options
     }
 
     /// bit's Korean issues in the lines touching `range` (in the text), minus learned and ignored ones.
@@ -1199,7 +1303,15 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
             addFormatSubmenu(to: menu)
             // (The link's items stay first.)
             if linked > 0 { for item in menu.items.prefix(linked + 1).reversed() { menu.removeItem(item); menu.insertItem(item, at: 0) } }
-            // The owner's own commands first (a journal day: Open Page).
+            // The owner's own commands first (a journal day: Open Page), then Link to ‹Title›.
+            if let (title, edit) = selectionPageLink {
+                let link = MenuClosure.item("Link to “\(title)”") { [weak self] in
+                    self?.apply(edit)
+                    self?.undoManager?.setActionName("Link to Page")
+                }
+                menu.insertItem(.separator(), at: 0)
+                menu.insertItem(link, at: 0)
+            }
             let own = callbacks.contextItems?() ?? []
             if !own.isEmpty {
                 menu.insertItem(.separator(), at: 0)
@@ -1399,17 +1511,47 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {
         var replacementRange = replacementRange
+        let typed = string as? String ?? (string as? NSAttributedString)?.string
         if !isPasting, !hasMarkedText(), selectedUnit != nil {
-            if typeOnUnit(string as? String ?? (string as? NSAttributedString)?.string) { return }
+            if typeOnUnit(typed) { return }
             replacementRange = NSRange(location: NSNotFound, length: 0)
         }
         if !isPasting, !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(),
-           typeOverSpan(string as? String ?? (string as? NSAttributedString)?.string) { return }
+           applyTypingRule(typed) || typeOverSpan(typed) { return }
+        let wasComposing = hasMarkedText()
+        if !isPasting, !wasComposing { noteTypingPause() }
         isTyping = true
         super.insertText(string, replacementRange: replacementRange)
         isTyping = false
         compositionDidEnd(force: false)
         settleSelectionAfterEdit(typed: true)
+        // Smart quotes, dashes and `...` as Edit ▸ Substitutions says (`keepsSubstitution`).
+        if !isPasting, !wasComposing {
+            var options: TypingRules.Punctuation = []
+            if isAutomaticQuoteSubstitutionEnabled { options.insert(.quotes) }
+            if isAutomaticDashSubstitutionEnabled { options.formUnion([.dashes, .ellipsis]) }
+            applySmartPunctuation(typed, options: options)
+        }
+    }
+
+    // MARK: - English in code
+
+    /// While the caret is in code (a code block or span), only Roman keyboards: a Korean one
+    /// switches to the person's English one, and back when the caret leaves. Only on a caret
+    /// move, never while composing.
+    func updateCodeInput() {
+        guard !hasMarkedText(), let context = inputContext else { return }
+        let sel = selectedRange()
+        let code = isEditingText && sel.length == 0
+            && TypingRules.context(text: string as NSString, document: engine.document, at: sel.location) == .code
+        if code, savedInputSource == nil {
+            savedInputSource = context.selectedKeyboardInputSource ?? ""
+            context.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+        } else if !code, let saved = savedInputSource {
+            savedInputSource = nil
+            context.allowedInputSourceLocales = nil
+            if !saved.isEmpty, context.selectedKeyboardInputSource != saved { context.selectedKeyboardInputSource = saved }
+        }
     }
 
     // MARK: - Shims for BitTextView+Shared

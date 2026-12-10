@@ -18,7 +18,7 @@ public struct TextEdit: Sendable, Equatable {
     public var isNoOp: Bool { range.isEmpty && replacement.isEmpty }
 }
 
-/// What the caret is completing: `[[query` or `@query`.
+/// What the caret is completing: `[[query`, `@query`, `/query`, `#query` or `:query`.
 public enum CompletionTrigger: Sendable, Equatable {
     /// `range` covers `[[query` (from the brackets to the caret).
     case link(range: Range<Int>, query: String)
@@ -26,9 +26,17 @@ public enum CompletionTrigger: Sendable, Equatable {
     case date(range: Range<Int>, query: String)
     /// `range` covers `/query` (slash commands).
     case slash(range: Range<Int>, query: String)
+    /// `range` covers `#query` (the vault's tags).
+    case tag(range: Range<Int>, query: String)
+    /// `range` covers `:query` (emoji shortcodes, Mac only).
+    case emoji(range: Range<Int>, query: String)
 
     public var range: Range<Int> {
-        switch self { case .link(let r, _), .date(let r, _), .slash(let r, _): r }
+        switch self { case .link(let r, _), .date(let r, _), .slash(let r, _), .tag(let r, _), .emoji(let r, _): r }
+    }
+
+    public var query: String {
+        switch self { case .link(_, let q), .date(_, let q), .slash(_, let q), .tag(_, let q), .emoji(_, let q): q }
     }
 }
 
@@ -72,6 +80,13 @@ public enum EditCommands {
     /// into an empty line), and in the middle the span closes before the break and opens
     /// again after it (`**ab**` / `**c**`). Nil: the platform's own Return.
     public static func newline(text: NSString, document doc: MarkdownDocument, selection: Range<Int>) -> TextEdit? {
+        // A page link, a fence or a formula kept whole (`TypingRules.newline`).
+        if let keep = TypingRules.newline(text: text, document: doc, selection: selection) {
+            if let edit = keep.edit { return edit }
+            let at = keep.at..<keep.at
+            return lineBreak(text: text, document: doc, selection: at)
+                ?? TextEdit(range: at, replacement: "\n", selection: (keep.at + 1)..<(keep.at + 1))
+        }
         guard selection.isEmpty, !doc.lines.isEmpty, let cut = spanCut(text: text, document: doc, caret: selection.lowerBound) else {
             return lineBreak(text: text, document: doc, selection: selection)
         }
@@ -677,13 +692,38 @@ public enum EditCommands {
         }
     }
 
-    /// ⌘K: start a page link. The selection becomes the completion query.
-    public static func link(text: NSString, selection: Range<Int>) -> TextEdit {
+    /// ⌘K: start a page link. The selection becomes the completion query. Link to Section
+    /// starts with `[[#`, which lists the page's headings.
+    public static func link(text: NSString, selection: Range<Int>, section: Bool = false) -> TextEdit {
         let inner = text.substring(with: NSRange(location: selection.lowerBound, length: selection.count))
             .replacingOccurrences(of: "\n", with: " ")
-        let replacement = "[[" + inner
+        let replacement = (section ? "[[#" : "[[") + inner
         let caret = selection.lowerBound + (replacement as NSString).length
         return TextEdit(range: selection, replacement: replacement, selection: caret..<caret)
+    }
+
+    /// Link to ‹Title›: the selected text, on one line of prose and outside code, links and
+    /// dates, as the page `named` finds for it (its title or an alias). The link keeps the
+    /// words as written; spaces at the selection's ends stay outside it.
+    public static func linkSelection(text: NSString, document doc: MarkdownDocument, selection: Range<Int>,
+                                     named: (String) -> (id: String, title: String)?) -> (title: String, edit: TextEdit)? {
+        guard !selection.isEmpty, selection.upperBound <= text.length, !doc.lines.isEmpty else { return nil }
+        let raw = text.substring(with: NSRange(location: selection.lowerBound, length: selection.count))
+        let words = raw.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty, !raw.contains("\n") else { return nil }
+        let line = doc.lines[doc.lineIndex(containing: selection.lowerBound)]
+        guard line.style.block.isProse, !line.style.isTitle, selection.upperBound <= line.end else { return nil }
+        let lo = selection.lowerBound - line.start, hi = selection.upperBound - line.start
+        if line.style.runs.contains(where: { !$0.style.intersection(InlineStyle.notProse.union(.url)).isEmpty && $0.range.lowerBound < hi && lo < $0.range.upperBound }) {
+            return nil
+        }
+        guard let page = named(words) else { return nil }
+        let lead = (raw.prefix { $0 == " " } as Substring).utf16.count
+        let trail = (raw.reversed().prefix { $0 == " " }).count
+        let range = (selection.lowerBound + lead)..<(selection.upperBound - trail)
+        let link = PageLink.markdown(id: page.id, title: words)
+        let caret = range.lowerBound + (link as NSString).length
+        return (page.title, TextEdit(range: range, replacement: link, selection: caret..<caret))
     }
 
     /// Inserts a task marker at the start of the caret's line (or turns a bullet into a task).
@@ -729,8 +769,8 @@ public enum EditCommands {
 
     // MARK: - Completion
 
-    /// `[[query` or `@query` right before the caret, or `nil`.
-    public static func completionTrigger(text: NSString, document doc: MarkdownDocument, caret: Int) -> CompletionTrigger? {
+    /// `[[query`, `/query`, `#tag`, `:emoji` (only with `emoji`) or `@query` right before the caret, or `nil`.
+    public static func completionTrigger(text: NSString, document doc: MarkdownDocument, caret: Int, emoji: Bool = false) -> CompletionTrigger? {
         guard !doc.lines.isEmpty, caret <= text.length else { return nil }
         let line = doc.lines[doc.lineIndex(containing: caret)]
         switch line.style.block {
@@ -740,9 +780,10 @@ public enum EditCommands {
         let rel = caret - line.start
         guard rel > 0 else { return nil }
         let units = Array(text.substring(with: NSRange(location: line.start, length: rel)).utf16)
-        // Inside a code span or an existing link: no completion.
+        // Inside a code span or an existing link: no completion. A link without a page (`[[que|]]`,
+        // typed with its closer) is still being typed.
         if line.style.runs.contains(where: { $0.style.contains(.code) && $0.range.lowerBound < rel && rel < $0.range.upperBound }) { return nil }
-        if line.style.runs.contains(where: { $0.style.contains(.link) && $0.range.lowerBound <= rel && rel <= $0.range.upperBound }) { return nil }
+        if line.style.runs.contains(where: { $0.style.contains(.link) && $0.payload != nil && $0.range.lowerBound <= rel && rel <= $0.range.upperBound }) { return nil }
 
         // `[[` with no `]]` or `|` after it.
         var i = units.count - 2
@@ -757,6 +798,8 @@ public enum EditCommands {
         }
 
         if let slash = slashTrigger(units: units, line: line, caret: caret) { return slash }
+        if let tag = tagTrigger(units: units, line: line, caret: caret) { return tag }
+        if emoji, let e = emojiTrigger(units: units, line: line, caret: caret) { return e }
 
         // `@` at a word start, then up to 24 date-ish characters with at most
         // three spaces (`@day after tomorrow`, `@다음 주 금요일`, `@dec 3, 2027`).
@@ -777,5 +820,51 @@ public enum EditCommands {
             j -= 1
         }
         return nil
+    }
+
+    /// Prose a `#tag` or `:emoji` may be typed in: not a heading (or the title), code, math,
+    /// a URL or a link's target.
+    private static func isPlainProse(units: [UInt16], line: MarkdownDocument.Line, at j: Int) -> Bool {
+        guard line.style.block.isProse, !line.style.isTitle else { return false }
+        if case .heading = line.style.block { return false }
+        let rel = units.count
+        if line.style.runs.contains(where: { !$0.style.intersection([.code, .math, .url, .date]).isEmpty && $0.range.lowerBound < rel && j < $0.range.upperBound }) {
+            return false
+        }
+        // A code span still open before it (`` `a #b``).
+        var ticks = 0
+        var k = line.style.contentStart
+        while k < j {
+            if units[k] == A.backslash { k += 2; continue }
+            if units[k] == A.backtick { ticks += 1 }
+            k += 1
+        }
+        if ticks % 2 == 1 { return false }
+        // `[text](#anchor`: a link's target being typed.
+        if j >= 2, units[j - 1] == A.lparen, units[j - 2] == A.rbracket { return false }
+        return !TypingRules.isAddressToken(units, at: j)
+    }
+
+    /// `#tag`: a `#` at a word start, then a letter and tag characters (`a/b` nests).
+    static func tagTrigger(units: [UInt16], line: MarkdownDocument.Line, caret: Int) -> CompletionTrigger? {
+        var j = units.count - 1
+        while j >= 0, units.count - j <= 41, LineParser.isTagChar(units[j]) { j -= 1 }
+        guard j >= 0, units[j] == A.hash, j + 1 < units.count, LineParser.isLetter(units[j + 1]) else { return nil }
+        let prevOK = j == 0 || LineParser.isWhitespace(units[j - 1]) || units[j - 1] == A.lparen
+        guard prevOK, isPlainProse(units: units, line: line, at: j) else { return nil }
+        return .tag(range: (line.start + j)..<caret, query: String(decoding: units[(j + 1)...], as: UTF16.self))
+    }
+
+    /// `:sm`: a `:` after a space (or at the line's start), then two letters and shortcode
+    /// characters. "Note:", "10:30" and "http://" never start one.
+    static func emojiTrigger(units: [UInt16], line: MarkdownDocument.Line, caret: Int) -> CompletionTrigger? {
+        func isASCIILetter(_ c: UInt16) -> Bool { c < 0x80 && LineParser.isLetter(c) }
+        func isShortcode(_ c: UInt16) -> Bool { isASCIILetter(c) || (c >= 0x30 && c <= 0x39) || c == A.underscore || c == A.dash || c == 0x2B }
+        var j = units.count - 1
+        while j >= 0, units.count - j <= 31, isShortcode(units[j]) { j -= 1 }
+        guard j >= 0, units[j] == 0x3A, units.count - j >= 3, isASCIILetter(units[j + 1]), isASCIILetter(units[j + 2]) else { return nil }
+        let prevOK = j == 0 || j == line.style.contentStart || LineParser.isWhitespace(units[j - 1])
+        guard prevOK, isPlainProse(units: units, line: line, at: j) else { return nil }
+        return .emoji(range: (line.start + j)..<caret, query: String(decoding: units[(j + 1)...], as: UTF16.self))
     }
 }

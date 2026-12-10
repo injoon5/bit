@@ -61,6 +61,29 @@ import UIKit
     private var arrivedFormulas: Set<String> = []
     private var embedsChanged = false
 
+    // MARK: - Folds and structure commands
+
+    /// The folded headings; the content storage's delegate, which leaves their sections out of layout.
+    let folds = FoldState()
+    /// Called after an edit moved, added or dropped folds: the offsets whose layout changed.
+    var onFoldsChanged: ((Range<Int>) -> Void)?
+    /// Where folds are kept on this device (`BitTextView.foldKey`).
+    var foldKey: String?
+    /// The heading line (its start) under the pointer, whose chevron shows (Mac).
+    var foldHover: Int?
+    /// Where Expand Selection began, and the selection it made last (Shrink walks back to it).
+    var expansion: (origin: Range<Int>, last: Range<Int>)?
+
+    private static func foldsDefaultsKey(_ key: String) -> String { "bit.folds." + key }
+
+    /// Keeps the folds' names for this page on this device (never synced).
+    func saveFolds() {
+        guard let foldKey else { return }
+        let keys = folds.keys(document, storage.string as NSString)
+        let k = Self.foldsDefaultsKey(foldKey)
+        if keys.isEmpty { UserDefaults.standard.removeObject(forKey: k) } else { UserDefaults.standard.set(keys, forKey: k) }
+    }
+
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
@@ -96,9 +119,14 @@ import UIKit
         openSpan = nil
         styledOpenSpan = nil
         revealFrozen = false
+        expansion = nil
+        foldHover = nil
+        folds.set([], document)
+        folds.pendingKeys = foldKey.flatMap { UserDefaults.standard.stringArray(forKey: Self.foldsDefaultsKey($0)) }
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
+        pendingEdit = nil
         styler.spelling?.markAllDirty(length: storage.length)
         restyleAll(selection: nil)
     }
@@ -125,6 +153,24 @@ import UIKit
         restyle(lines: 0..<document.lines.count, selection: selection)
         stats.lastFullStyleMs = (CACurrentMediaTime() - t0) * 1000
         onFullRestyle?()
+    }
+
+    // MARK: - Edits, for list numbering
+
+    /// The text changed since the view last asked (`takePendingEdit`): where (in the text as it
+    /// is now), how many lines it added (or removed, negative), and the first number of the
+    /// ordered list the change began in, as it was before.
+    struct PendingEdit {
+        var range: Range<Int>
+        var lineDelta: Int
+        var previousStart: (indent: Int, number: Int)?
+    }
+
+    private var pendingEdit: PendingEdit?
+
+    func takePendingEdit() -> PendingEdit? {
+        defer { pendingEdit = nil }
+        return pendingEdit
     }
 
     // MARK: - Called by the text view
@@ -241,7 +287,13 @@ import UIKit
 
     /// `[[query` or `@query` right before `caret`, for completion.
     func completionTrigger(caret: Int) -> CompletionTrigger? {
-        EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret)
+        // `:emoji` shortcodes on the Mac only (the iPhone has the emoji keyboard).
+        #if os(macOS)
+        let emoji = true
+        #else
+        let emoji = false
+        #endif
+        return EditCommands.completionTrigger(text: storage.string as NSString, document: document, caret: caret, emoji: emoji)
     }
 
     // MARK: - Properties grid
@@ -691,6 +743,8 @@ import UIKit
         case tag(String)
         /// A web link (`[text](https://…)`): its URL.
         case web(String)
+        /// A heading's fold chevron: fold or unfold the heading on this line.
+        case fold(line: Int)
     }
 
     /// The target on the character at `index`: a page link, a date chip, or
@@ -1003,6 +1057,8 @@ import UIKit
         }
         let newRange = editedRange.location..<(editedRange.location + editedRange.length)
         let oldRange = newRange.lowerBound..<(newRange.upperBound - delta)
+        let linesBefore = document.lines.count
+        let listStart = pendingEdit == nil ? TypingRules.listStart(document: document, at: oldRange.lowerBound) : pendingEdit?.previousStart
         let changed = document.applyEdit(replacing: oldRange, newLength: editedRange.length,
                                          in: storage.string as NSString)
         stats.lastParseMs = (CACurrentMediaTime() - t0) * 1000
@@ -1018,6 +1074,13 @@ import UIKit
             d = min(d.lowerBound, document.lines[changed.lowerBound].start)..<max(d.upperBound, lastLine.end)
         }
         dirty = d
+        var edit = PendingEdit(range: newRange, lineDelta: document.lines.count - linesBefore, previousStart: listStart)
+        if let old = pendingEdit {
+            let shift: (Int) -> Int = { $0 >= oldRange.upperBound ? $0 + delta : min($0, newRange.upperBound) }
+            edit.range = min(shift(old.range.lowerBound), newRange.lowerBound)..<max(shift(old.range.upperBound), newRange.upperBound)
+            edit.lineDelta += old.lineDelta
+        }
+        pendingEdit = edit
         styler.spelling?.textChanged(old: oldRange, new: newRange, delta: delta, lines: d)
         if let s = styledSelection {
             // The styled selection is in old coordinates; shift it so flush() compares like with like.
@@ -1025,6 +1088,10 @@ import UIKit
             styledSelection = shift(s.lowerBound)..<max(shift(s.lowerBound), shift(s.upperBound))
         }
         revealed = [:]
+        // Folds move with their headings, before the layout this edit causes.
+        if !folds.isEmpty, let changed = folds.textChanged(oldRange: oldRange, delta: delta, document, storage.string as NSString) {
+            DispatchQueue.main.async { [weak self] in self?.onFoldsChanged?(changed) }
+        }
     }
 }
 

@@ -245,7 +245,13 @@ final class TableRowCell: UICollectionViewCell, UITextFieldDelegate {
             b.addAction(UIAction { [weak self] _ in self?.pickPages(column: i - 1) }, for: .primaryActionTriggered)
             return b
         case let type?:
-            let f = UITextField()
+            let f = ValueTextField()
+            // The column's values in other rows, in the QuickType bar as you type.
+            f.values = { [weak self] in
+                guard let self, let r = self.row, let c = self.owner?.collectionContext, i - 1 < self.columns.count else { return [] }
+                let def = self.columns[i - 1]
+                return CollectionSupport.store?.propertyValues(name: def.name, key: def.key, collection: c.pageId, excluding: r.id) ?? []
+            }
             f.font = .systemFont(ofSize: 16)
             f.delegate = self
             f.configureForValue(type)

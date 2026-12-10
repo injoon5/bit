@@ -254,9 +254,8 @@ final class MarkdownStyler {
         for run in style.runs {
             let range = NSRange(location: line.start + run.range.lowerBound, length: run.range.count)
             var attributes = attributes(for: run.style, payload: run.payload, ctx: ctx, base: base)
-            if run.style.contains(.highlight) {
-                attributes[.bitHighlight] = HighlightDrawing(bleed: chips.shownHighlights.contains { $0.overlaps(run.range) } ? 0 : EditorMetrics.highlightBleed)
-            }
+            // `==text==`: the system's own text highlight (TextKit 2 draws it with the text).
+            if run.style.contains(.highlight) { attributes[.textHighlightStyle] = NSAttributedString.TextHighlightStyle.default }
             if chips.dates.contains(run.range.lowerBound), let iso = run.payload {
                 // The first character reserves the chip's width; the rest are collapsed behind it.
                 let (first, rest) = dateChipAttributes(iso, block: style.block, ctx: ctx, from: attributes)
@@ -281,9 +280,9 @@ final class MarkdownStyler {
             if let room = chips.padded[marker.range.lowerBound], marker.range.count > 0 {
                 attributes[.kern] = room / CGFloat(marker.range.count)
             }
-            if !revealed, marker.kind == .inline, let within = chips.highlights.first(where: { $0.lowerBound < marker.range.lowerBound && marker.range.upperBound < $0.upperBound }) {
-                // A hidden marker inside a highlight (the `**` of bold text in it): the stroke runs on through it.
-                attributes[.bitHighlight] = HighlightDrawing(bleed: chips.shownHighlights.contains(within) ? 0 : EditorMetrics.highlightBleed)
+            if !revealed, marker.kind == .inline, chips.highlights.contains(where: { $0.lowerBound < marker.range.lowerBound && marker.range.upperBound < $0.upperBound }) {
+                // A hidden marker inside a highlight (the `**` of bold text in it): the highlight runs on through it.
+                attributes[.textHighlightStyle] = NSAttributedString.TextHighlightStyle.default
             }
             if let kind = chips.sourceMarkers[marker.range.lowerBound] {
                 // The caret is on the chip: its marker shows, inside the chip.
@@ -753,9 +752,8 @@ final class MarkdownStyler {
     struct ChipPlan {
         /// Hidden markers (by their start) that carry room after them (a kern): a chip's padding.
         var padded: [Int: CGFloat] = [:]
-        /// Every highlight on the line (its span, `==` included), and those whose `==` show.
+        /// Every highlight on the line (its span, `==` included).
         var highlights: [Range<Int>] = []
-        var shownHighlights: [Range<Int>] = []
         /// Date runs (by their start) that read in words.
         var dates = Set<Int>()
         /// Runs (by their start) and markers (by theirs) of a chip the caret is on: its
@@ -799,13 +797,11 @@ final class MarkdownStyler {
                 }
             }
         }
-        // Highlights: the stroke runs a little past its text, over the space that is there
-        // anyway (no room is reserved: the words keep their own spacing).
+        // Highlights: a hidden marker inside one keeps it going.
         for marker in style.markers where marker.kind == .inline && marker.range.count == 2 {
             guard let span = marker.revealRange, span.lowerBound == marker.range.lowerBound,
                   style.runs.contains(where: { $0.style.contains(.highlight) && $0.range.lowerBound == span.lowerBound }) else { continue }
             plan.highlights.append(span)
-            if let sel = lineSelection, marker.isRevealed(by: sel, opened: opened) { plan.shownHighlights.append(span) }
         }
         return plan
     }

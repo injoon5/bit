@@ -40,6 +40,42 @@ extension BitTextView {
         }
     }
 
+    // MARK: - Structure (Edit ▸ Selection, Move Line, View ▸ Fold, Format ▸ Make)
+
+    /// Edit ▸ Selection ▸ Expand Selection (⌃⇧→).
+    @objc public func expandSelection(_ sender: Any?) { expandSelection() }
+    /// Edit ▸ Selection ▸ Shrink Selection (⌃⇧←).
+    @objc public func shrinkSelection(_ sender: Any?) { shrinkSelection() }
+    /// Edit ▸ Selection ▸ Select Line (⌘L).
+    override public func selectLine(_ sender: Any?) { selectLine() }
+    /// Edit ▸ Selection ▸ Select Paragraph.
+    override public func selectParagraph(_ sender: Any?) { selectParagraph() }
+    /// Edit ▸ Move Line Up (⌥⌘↑).
+    @objc public func moveLineUp(_ sender: Any?) { moveLines(up: true) }
+    /// Edit ▸ Move Line Down (⌥⌘↓).
+    @objc public func moveLineDown(_ sender: Any?) { moveLines(up: false) }
+    /// View ▸ Fold Section (⌥⌘←).
+    @objc public func foldSection(_ sender: Any?) { fold(true, all: false) }
+    /// View ▸ Unfold Section (⌥⌘→).
+    @objc public func unfoldSection(_ sender: Any?) { fold(false, all: false) }
+    /// View ▸ Fold All (⇧⌥⌘←).
+    @objc public func foldAll(_ sender: Any?) { fold(true, all: true) }
+    /// View ▸ Unfold All (⇧⌥⌘→).
+    @objc public func unfoldAll(_ sender: Any?) { fold(false, all: true) }
+    /// Format ▸ Make List.
+    @objc public func makeBulletList(_ sender: Any?) { makeList(.bullets) }
+    /// Format ▸ Make Tasks.
+    @objc public func makeTaskList(_ sender: Any?) { makeList(.tasks) }
+    /// Format ▸ Make Numbered List.
+    @objc public func makeNumberedList(_ sender: Any?) { makeList(.numbered) }
+    /// Format ▸ Make Table.
+    @objc public func makeTableFromLines(_ sender: Any?) { makeTable() }
+    /// Format ▸ Link to Section…
+    @objc public func insertSectionLink(_ sender: Any?) {
+        startSectionLink()
+        undoManager?.setActionName("Link to Section")
+    }
+
     /// The right-click menu's Format submenu (as on the iPhone): after the
     /// Cut / Copy / Paste group, the same commands as the menu bar's Format.
     func addFormatSubmenu(to menu: NSMenu) {
@@ -49,11 +85,20 @@ extension BitTextView {
         format.addItem(withTitle: "Italic", action: #selector(formatItalic(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Code", action: #selector(formatCode(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Link to Page…", action: #selector(insertPageLink(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Link to Section…", action: #selector(insertSectionLink(_:)), keyEquivalent: "")
         format.addItem(.separator())
         for (title, f) in [("Heading", EditCommands.LineFormat.heading), ("Subheading", .subheading), ("Body", .body)] {
             format.addItem(withTitle: title, action: #selector(formatLine(_:)), keyEquivalent: "").tag = EditCommands.LineFormat.allCases.firstIndex(of: f)!
         }
         format.addItem(withTitle: "Task", action: #selector(formatTask(_:)), keyEquivalent: "")
+        // Several lines selected: they can become one list or a table (pull, never automatic).
+        if selectsSeveralLines {
+            format.addItem(.separator())
+            format.addItem(withTitle: "Make List", action: #selector(makeBulletList(_:)), keyEquivalent: "")
+            format.addItem(withTitle: "Make Tasks", action: #selector(makeTaskList(_:)), keyEquivalent: "")
+            format.addItem(withTitle: "Make Numbered List", action: #selector(makeNumberedList(_:)), keyEquivalent: "")
+            format.addItem(withTitle: "Make Table", action: #selector(makeTableFromLines(_:)), keyEquivalent: "")
+        }
         for item in format.items { item.target = self }
         let item = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
         item.submenu = format
@@ -104,8 +149,22 @@ extension BitTextView {
             let mine = EditCommands.LineFormat.allCases.indices.contains(item.tag) ? EditCommands.LineFormat.allCases[item.tag] : nil
             item.state = format != nil && format == mine ? .on : .off
             return editable && format != nil
-        case #selector(insertBlock(_:)), #selector(insertPageLink(_:)):
+        case #selector(insertBlock(_:)), #selector(insertPageLink(_:)), #selector(insertSectionLink(_:)), #selector(moveLineUp(_:)), #selector(moveLineDown(_:)):
             return editable
+        case #selector(makeBulletList(_:)), #selector(makeTaskList(_:)), #selector(makeNumberedList(_:)), #selector(makeTableFromLines(_:)):
+            return editable && selectsSeveralLines
+        case #selector(expandSelection(_:)), #selector(selectLine(_:)), #selector(selectParagraph(_:)):
+            return true
+        case #selector(shrinkSelection(_:)):
+            return selectedRange().length > 0
+        case #selector(foldSection(_:)):
+            return canFoldAtCaret
+        case #selector(unfoldSection(_:)):
+            return canUnfoldAtCaret
+        case #selector(foldAll(_:)):
+            return !Folding.headings(engine.document, engine.storage.string as NSString).isEmpty
+        case #selector(unfoldAll(_:)):
+            return hasFolds
         default:
             return super.validateMenuItem(item)
         }

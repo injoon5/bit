@@ -273,7 +273,30 @@ extension BitTextView {
             UIKeyCommand(title: "Link to Page", action: #selector(insertPageLink), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "Task", action: #selector(formatTask), input: "l", modifierFlags: [.command, .shift]),
         ]
+        // Structure: the Mac's keys (Edit ▸ Selection, Move Line, View ▸ Fold).
+        let structure: [(String, Selector, String, UIKeyModifierFlags)] = [
+            ("Expand Selection", #selector(keyExpandSelection), UIKeyCommand.inputRightArrow, [.control, .shift]),
+            ("Shrink Selection", #selector(keyShrinkSelection), UIKeyCommand.inputLeftArrow, [.control, .shift]),
+            ("Select Line", #selector(keySelectLine), "l", .command),
+            ("Move Line Up", #selector(keyMoveLineUp), UIKeyCommand.inputUpArrow, [.command, .alternate]),
+            ("Move Line Down", #selector(keyMoveLineDown), UIKeyCommand.inputDownArrow, [.command, .alternate]),
+            ("Fold Section", #selector(keyFold), UIKeyCommand.inputLeftArrow, [.command, .alternate]),
+            ("Unfold Section", #selector(keyUnfold), UIKeyCommand.inputRightArrow, [.command, .alternate]),
+            ("Fold All", #selector(keyFoldAll), UIKeyCommand.inputLeftArrow, [.command, .alternate, .shift]),
+            ("Unfold All", #selector(keyUnfoldAll), UIKeyCommand.inputRightArrow, [.command, .alternate, .shift]),
+        ]
+        for (title, action, input, flags) in structure {
+            let c = UIKeyCommand(title: title, action: action, input: input, modifierFlags: flags)
+            c.wantsPriorityOverSystemBehavior = true
+            commands.append(c)
+        }
         for c in commands { c.discoverabilityTitle = c.title }
+        // ⌘←: Smart Home (after a line's `- [ ] ` or indent first, then its start).
+        if markedTextRange == nil {
+            let home = UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: .command, action: #selector(keySmartHome))
+            home.wantsPriorityOverSystemBehavior = true
+            commands.append(home)
+        }
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(keyTab))
         tab.wantsPriorityOverSystemBehavior = true
         let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(keyBacktab))
@@ -312,6 +335,27 @@ extension BitTextView {
     @objc private func keyEscape() { _ = completionDelegate?.textView(self, completionCommand: .cancel) }
     @objc private func keyForwardDeleteAtUnit() { _ = handleDeleteForward() }
     @objc private func keyCloseSource() { _ = closeOpenSource() }
+    @objc private func keyExpandSelection() { expandSelection() }
+    @objc private func keyShrinkSelection() { shrinkSelection() }
+    @objc private func keySelectLine() { selectLine() }
+    @objc private func keyMoveLineUp() { moveLines(up: true) }
+    @objc private func keyMoveLineDown() { moveLines(up: false) }
+    @objc private func keyFold() { fold(true, all: false) }
+    @objc private func keyUnfold() { fold(false, all: false) }
+    @objc private func keyFoldAll() { fold(true, all: true) }
+    @objc private func keyUnfoldAll() { fold(false, all: true) }
+
+    /// ⌘← on a hardware keyboard: to the start of the line as shown, except on a line's first
+    /// row, where the first press stops after its marker or indent and the second goes on.
+    @objc private func keySmartHome() {
+        guard markedTextRange == nil, let pos = position(from: beginningOfDocument, offset: selectedRange.location) else { return }
+        let caret = caretRect(for: pos)
+        var rowStart = selectedRange.location
+        if let p = closestPosition(to: CGPoint(x: textOrigin.x - 1, y: caret.midY)) { rowStart = offset(from: beginningOfDocument, to: p) }
+        let target = selectedRange.length == 0 ? smartHomeTarget(from: selectedRange.location, platformTarget: rowStart) ?? rowStart : rowStart
+        selectedRange = NSRange(location: target, length: 0)
+        resetCaretBlink()
+    }
 
     /// The caret is at the end of the line before a component.
     private var isBeforeUnit: Bool {

@@ -88,8 +88,6 @@ nonisolated extension NSAttributedString.Key {
     /// On the last character of a web link's text: the arrow drawn after it (a `SymbolDrawing`),
     /// in the room that character's kern reserves.
     static let bitLinkArrow = NSAttributedString.Key("bit.linkArrow")
-    /// On highlighted text (`==text==`): the marker stroke behind it (a `HighlightDrawing`).
-    static let bitHighlight = NSAttributedString.Key("bit.highlight")
     /// On every character of a line of text: the line's own measures (a `LineDrawing`).
     static let bitLine = NSAttributedString.Key("bit.line")
 }
@@ -122,12 +120,6 @@ nonisolated struct SymbolDrawing: Hashable, Sendable {
     /// The symbol's width; the text size it sits beside (for its place on the line).
     var width: CGFloat
     var textSize: CGFloat
-}
-
-/// A highlight's stroke.
-nonisolated struct HighlightDrawing: Hashable, Sendable {
-    /// How far the stroke runs past its text at each end (room the styler reserved), 0 when its `==` show.
-    var bleed: CGFloat
 }
 
 /// A list mark drawn in place of a hidden marker, and the text size it is drawn for (the

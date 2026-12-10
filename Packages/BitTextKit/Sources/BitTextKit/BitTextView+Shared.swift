@@ -32,7 +32,10 @@ extension BitTextView {
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
         layoutManager.textContainer = container
-        return (container, EditorEngine(storage: contentStorage.textStorage!, theme: theme))
+        let engine = EditorEngine(storage: contentStorage.textStorage!, theme: theme)
+        // Folded sections are left out of layout (the delegate is weak; the engine keeps it).
+        contentStorage.delegate = engine.folds
+        return (container, engine)
     }
 
     /// Hooks the engine, the layout delegate and the full layout to the view (after `super.init`).
@@ -51,6 +54,10 @@ extension BitTextView {
         engine.onRedraw = { [unowned self] range in redrawFragments(in: range) }
         engine.onLayoutInvalidated = { [unowned self] range in layoutInvalidated(range) }
         engine.embedHeight = { [unowned self] id in embedHeights[id] ?? EditorMetrics.embedDefaultHeight }
+        engine.onFoldsChanged = { [unowned self] range in
+            foldsChanged(range)
+            engine.saveFolds()
+        }
         fullLayout.viewDidComplete = { [weak self] in
             // The height is the estimate until the viewport lays out again.
             self?.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -634,6 +641,8 @@ extension BitTextView {
             }
         }
         engine.sourceOpen = r.isEmpty && (rules.leaf(at: r.lowerBound) != nil || rules.isOnClosingFence(r.lowerBound))
+        // A selection in a folded section unfolds it.
+        unfoldForSelection(r)
         // A link opened on purpose closes when the caret leaves it.
         if let open = engine.openSpan, !(r.isEmpty && r.lowerBound >= open.lowerBound && r.lowerBound <= open.upperBound) {
             engine.openSpan = nil
@@ -806,6 +815,8 @@ extension BitTextView {
             #else
             UIApplication.shared.open(url)
             #endif
+        case .fold(let line):
+            toggleFold(line: line)
         case .task(let line):
             guard let edit = EditCommands.toggleTask(text: engine.storage.string as NSString, document: engine.document, line: line) else { return false }
             let keep = textSelection

@@ -27,6 +27,11 @@ extension BitTextView {
     public func revealHeading(_ name: String) -> Bool {
         guard let h = PageHeadings.find(name, in: headings) else { return false }
         reveal(caret: h.location, line: h.line)
+        #if os(macOS)
+        // Where the link went, shown the way Find shows a match.
+        let end = engine.document.lines[h.line].end
+        if end > h.location { showFindIndicatorSoon(NSRange(location: h.location, length: end - h.location)) }
+        #endif
         return true
     }
 

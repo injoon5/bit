@@ -203,8 +203,10 @@ public final class BitTextView: UITextView {
     // MARK: - Text
 
     /// Replaces the whole text (opening a page) and goes to the top. Clears undo.
-    public func load(_ text: String) {
+    /// `foldKey` (the page's id) keeps its folded headings on this device; nil keeps none.
+    public func load(_ text: String, foldKey: String? = nil) {
         isLoading = true
+        engine.foldKey = foldKey
         overlaysSettled = false
         closeCompletion()
         embedHeights = [:]
@@ -385,6 +387,16 @@ public final class BitTextView: UITextView {
         // UIKit has already moved the selection: put it where the rules allow (a caret never
         // rests in source that isn't shown; a range takes components whole).
         let dragging = trackSelectionGesture()
+        if normalizesSelection, selectedRange.length > 0, isTripleTap(),
+           let line = EditCommands.lineText(document: engine.document, rules: engine.selectionRules, at: selectedRange.location) {
+            // A triple-tap on one line: its text, without its block marker (Select Line takes that too).
+            let l = engine.document.lines[engine.document.lineIndex(containing: selectedRange.location)]
+            if selectedRange.location <= l.start, NSMaxRange(selectedRange) >= l.end, NSMaxRange(selectedRange) <= l.fullEnd {
+                isSnapping = true
+                selectedRange = NSRange(location: line.lowerBound, length: line.count)
+                isSnapping = false
+            }
+        }
         if normalizesSelection {
             let move: SelectionRules.Move = dragging && selectedRange.length == 0 ? .drag : tapHandler.lastTouchWasTap() ? .pointer : .other
             let to = normalizedSelection(selectedRange, from: lastSelection, move: move)
@@ -395,12 +407,21 @@ public final class BitTextView: UITextView {
             }
         }
         flushStyles()
+        updateFoldMarks()
         if !dragging { updateInputTraits() }
         updateCompletion(textChanged: false)
         showSpellingMenuIfTapped()
     }
 
     // MARK: - Selection gestures
+
+    /// Whether the selection change comes from the text's own triple-tap (a paragraph).
+    private func isTripleTap() -> Bool {
+        gestureRecognizers?.contains { g in
+            guard let tap = g as? UITapGestureRecognizer, tap.numberOfTapsRequired == 3 else { return false }
+            return tap.state == .ended
+        } ?? false
+    }
 
     /// The space bar or a trackpad is dragging the caret (`beginFloatingCursor` to `endFloatingCursor`).
     private var floatingCursor = false
@@ -590,11 +611,13 @@ public final class BitTextView: UITextView {
         }
         func textViewDidBeginEditing(_ textView: UITextView) {
             owner?.flushStyles()
+            owner?.updateFoldMarks()
             owner?.setSpellingVisible(true)
         }
         func textViewDidEndEditing(_ textView: UITextView) {
             owner?.closeCompletion()
             owner?.flushStyles()
+            owner?.updateFoldMarks()
             owner?.setSpellingVisible(false)
         }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -606,19 +629,45 @@ public final class BitTextView: UITextView {
             guard let owner, owner.isEditable else { return nil }
             let unit = owner.unitEditActions()
             if !unit.isEmpty { return UIMenu(children: unit) }
-            let format = UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), options: [], children: [
+            var formats: [UIMenuElement] = [
                 UIAction(title: "Bold", image: UIImage(systemName: "bold")) { [weak owner] _ in owner?.toggleBoldface(nil) },
                 UIAction(title: "Italic", image: UIImage(systemName: "italic")) { [weak owner] _ in owner?.toggleItalics(nil) },
                 UIAction(title: "Code", image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { [weak owner] _ in
                     owner?.formatCode()
                 },
                 UIAction(title: "Link to Page", image: UIImage(systemName: "link")) { [weak owner] _ in owner?.insertPageLink() },
+                UIAction(title: "Link to Section", image: UIImage(systemName: "number")) { [weak owner] _ in
+                    owner?.named("Link to Section") { owner?.startSectionLink() }
+                },
                 UIMenu(options: .displayInline, children: [
                     UIAction(title: "Heading", image: UIImage(systemName: "textformat.size")) { [weak owner] _ in owner?.formatHeading() },
                     UIAction(title: "Task", image: UIImage(systemName: "checkmark.square")) { [weak owner] _ in owner?.formatTask() },
                 ]),
-            ])
-            return UIMenu(children: suggestedActions + [format])
+            ]
+            // Several lines selected: one list, or a table (pull, never automatic).
+            if owner.selectsSeveralLines {
+                formats.append(UIMenu(options: .displayInline, children: [
+                    UIAction(title: "Make List", image: UIImage(systemName: "list.bullet")) { [weak owner] _ in owner?.makeList(.bullets) },
+                    UIAction(title: "Make Tasks", image: UIImage(systemName: "checklist")) { [weak owner] _ in owner?.makeList(.tasks) },
+                    UIAction(title: "Make Numbered List", image: UIImage(systemName: "list.number")) { [weak owner] _ in owner?.makeList(.numbered) },
+                    UIAction(title: "Make Table", image: UIImage(systemName: "tablecells")) { [weak owner] _ in owner?.makeTable() },
+                ]))
+            }
+            let format = UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), options: [], children: formats)
+            // Selecting by structure: a selection grows a step (word, span, line, block, section).
+            var select: [UIMenuElement] = []
+            if range.length > 0 {
+                select.append(UIAction(title: "Expand Selection", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak owner] _ in
+                    owner?.expandSelection()
+                })
+            }
+            select.append(UIAction(title: "Select Line", image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { [weak owner] _ in
+                owner?.selectLine()
+            })
+            select.append(UIAction(title: "Select Paragraph", image: UIImage(systemName: "text.justify.left")) { [weak owner] _ in
+                owner?.selectParagraph()
+            })
+            return UIMenu(children: suggestedActions + [UIMenu(options: .displayInline, children: select), format])
         }
     }
 

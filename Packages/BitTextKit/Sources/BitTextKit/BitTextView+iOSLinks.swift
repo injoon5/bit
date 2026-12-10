@@ -26,6 +26,7 @@ extension BitTextView {
 
     func tapTarget(at point: CGPoint) -> EditorEngine.Target? {
         if let src = attachment(at: point) { return .attachment(src) }
+        if let line = foldChevronLine(at: point) { return .fold(line: line) }
         guard !engine.document.lines.isEmpty, let pos = closestPosition(to: point) else { return nil }
         let offset = self.offset(from: beginningOfDocument, to: pos)
         let doc = engine.document

@@ -127,6 +127,21 @@ enum MainMenu {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        // The editor's structure commands (BitTextView+Menus): ⌃⇧→/← take over AppKit's second
+        // binding for "select to the line's end/start" (⇧⌘→/← still do that).
+        let selection = NSMenu(title: "Selection")
+        selection.addItem(withTitle: "Expand Selection", action: #selector(BitTextView.expandSelection(_:)), keyEquivalent: MenuKeys.right)
+            .keyEquivalentModifierMask = [.control, .shift]
+        selection.addItem(withTitle: "Shrink Selection", action: #selector(BitTextView.shrinkSelection(_:)), keyEquivalent: MenuKeys.left)
+            .keyEquivalentModifierMask = [.control, .shift]
+        selection.addItem(.separator())
+        selection.addItem(withTitle: "Select Line", action: #selector(NSResponder.selectLine(_:)), keyEquivalent: "l")
+        selection.addItem(withTitle: "Select Paragraph", action: #selector(NSResponder.selectParagraph(_:)), keyEquivalent: "")
+        add(selection, to: edit)
+        edit.addItem(withTitle: "Move Line Up", action: #selector(BitTextView.moveLineUp(_:)), keyEquivalent: MenuKeys.up)
+            .keyEquivalentModifierMask = [.command, .option]
+        edit.addItem(withTitle: "Move Line Down", action: #selector(BitTextView.moveLineDown(_:)), keyEquivalent: MenuKeys.down)
+            .keyEquivalentModifierMask = [.command, .option]
         edit.addItem(.separator())
 
         // Tasks: the selected task's context-menu commands, in the menu bar too (HIG Context menus).
@@ -209,6 +224,7 @@ enum MainMenu {
         format.addItem(withTitle: "Italic", action: #selector(BitTextView.formatItalic(_:)), keyEquivalent: "i")
         format.addItem(withTitle: "Code", action: #selector(BitTextView.formatCode(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Link to Page…", action: #selector(BitTextView.insertPageLink(_:)), keyEquivalent: "k")
+        format.addItem(withTitle: "Link to Section…", action: #selector(BitTextView.insertSectionLink(_:)), keyEquivalent: "")
         format.addItem(.separator())
         let lines: [(String, EditCommands.LineFormat, String)] = [
             ("Heading", .heading, "1"), ("Subheading", .subheading, "2"), ("Body", .body, "0"),
@@ -220,6 +236,12 @@ enum MainMenu {
             if !key.isEmpty { item.keyEquivalentModifierMask = [.command, .option] }
         }
         format.addItem(withTitle: "Task", action: #selector(BitTextView.formatTask(_:)), keyEquivalent: "L")
+        format.addItem(.separator())
+        // Several selected lines become one list or a table.
+        format.addItem(withTitle: "Make List", action: #selector(BitTextView.makeBulletList(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Make Tasks", action: #selector(BitTextView.makeTaskList(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Make Numbered List", action: #selector(BitTextView.makeNumberedList(_:)), keyEquivalent: "")
+        format.addItem(withTitle: "Make Table", action: #selector(BitTextView.makeTableFromLines(_:)), keyEquivalent: "")
         format.addItem(.separator())
         format.addItem(withTitle: "Add Property", action: #selector(EditorViewController.addProperty(_:)), keyEquivalent: "")
         format.addItem(withTitle: "Turn into Collection", action: #selector(EditorViewController.toggleCollection(_:)), keyEquivalent: "")
@@ -253,6 +275,14 @@ enum MainMenu {
         view.addItem(withTitle: "Split View", action: #selector(MainWindowController.toggleSplitView(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Focus Mode", action: #selector(MainWindowController.toggleFocusMode(_:)), keyEquivalent: "")
         view.addItem(withTitle: "Word Count", action: #selector(EditorViewController.toggleWordCount(_:)), keyEquivalent: "")
+        view.addItem(.separator())
+        // Folding a heading's section: per device, never written to the page.
+        for (title, action, key, shift) in [("Fold Section", #selector(BitTextView.foldSection(_:)), MenuKeys.left, false),
+                                            ("Unfold Section", #selector(BitTextView.unfoldSection(_:)), MenuKeys.right, false),
+                                            ("Fold All", #selector(BitTextView.foldAll(_:)), MenuKeys.left, true),
+                                            ("Unfold All", #selector(BitTextView.unfoldAll(_:)), MenuKeys.right, true)] {
+            view.addItem(withTitle: title, action: action, keyEquivalent: key).keyEquivalentModifierMask = shift ? [.command, .option, .shift] : [.command, .option]
+        }
         view.addItem(.separator())
         // A collection page's views, grouping and filters, filled from the open collection.
         for (title, kind) in [("Collection View", CollectionMenuDelegate.Kind.views), ("Group By", .group)] {
@@ -304,6 +334,10 @@ enum MainMenu {
 enum MenuKeys {
     /// ⌫ (Move to Trash is ⌘⌫, as in Finder).
     static let delete = String(Character(UnicodeScalar(NSBackspaceCharacter)!))
+    static let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+    static let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+    static let left = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
+    static let right = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
 }
 
 /// View: Show Toolbar / Hide Toolbar follows the window (AppKit retitles the

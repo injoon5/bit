@@ -20,9 +20,9 @@ import UIKit
 /// date in words, bullets and checkboxes, the quote bar, a hanging heading marker, an inline
 /// formula. Each is measured against the ink of the glyph before it and after it on its line,
 /// and against the edge of its fragment's drawing surface. Nothing may touch a neighbour, and
-/// nothing may be cut. A pill (a chip, a date, a highlight) must also have the same room left and
+/// nothing may be cut. A pill (a chip, a date) must also have the same room left and
 /// right of its text, measured from the ink of its first and last glyph, within half a point.
-/// And the marks of one kind in a paragraph (its highlights; its pills) stand at one height:
+/// And the pills of a paragraph stand at one height:
 /// the same top and the same bottom from their line's baseline, within half a point, whatever
 /// run each starts on (bold, italic, code, a link, a collapsed marker) and on whichever line of
 /// a wrapped paragraph it is.
@@ -77,7 +77,7 @@ extension BitTextView {
                         ?? fragment.textLineFragments.first else { continue }
                 let lineRange = line.characterRange
                 // Its top and bottom from its line's baseline, against the first of its family.
-                if let family = d.kind == "highlight" ? "highlight" : d.kind.contains("chip") ? "pill" : nil {
+                if let family = d.kind.contains("chip") ? "pill" : nil {
                     let baseline = line.typographicBounds.minY + line.glyphOrigin.y
                     let top = d.rect.minY - baseline, bottom = d.rect.maxY - baseline
                     if let first = heights[family] {

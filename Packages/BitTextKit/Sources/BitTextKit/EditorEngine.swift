@@ -61,6 +61,29 @@ import UIKit
     private var arrivedFormulas: Set<String> = []
     private var embedsChanged = false
 
+    // MARK: - Folds and structure commands
+
+    /// The folded headings; the content storage's delegate, which leaves their sections out of layout.
+    let folds = FoldState()
+    /// Called after an edit moved, added or dropped folds: the offsets whose layout changed.
+    var onFoldsChanged: ((Range<Int>) -> Void)?
+    /// Where folds are kept on this device (`BitTextView.foldKey`).
+    var foldKey: String?
+    /// The heading line (its start) under the pointer, whose chevron shows (Mac).
+    var foldHover: Int?
+    /// Where Expand Selection began, and the selection it made last (Shrink walks back to it).
+    var expansion: (origin: Range<Int>, last: Range<Int>)?
+
+    private static func foldsDefaultsKey(_ key: String) -> String { "bit.folds." + key }
+
+    /// Keeps the folds' names for this page on this device (never synced).
+    func saveFolds() {
+        guard let foldKey else { return }
+        let keys = folds.keys(document, storage.string as NSString)
+        let k = Self.foldsDefaultsKey(foldKey)
+        if keys.isEmpty { UserDefaults.standard.removeObject(forKey: k) } else { UserDefaults.standard.set(keys, forKey: k) }
+    }
+
     init(storage: NSTextStorage, theme: EditorTheme) {
         self.storage = storage
         self.styler = MarkdownStyler(theme: theme)
@@ -96,6 +119,10 @@ import UIKit
         openSpan = nil
         styledOpenSpan = nil
         revealFrozen = false
+        expansion = nil
+        foldHover = nil
+        folds.set([], document)
+        folds.pendingKeys = foldKey.flatMap { UserDefaults.standard.stringArray(forKey: Self.foldsDefaultsKey($0)) }
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
@@ -710,6 +737,8 @@ import UIKit
         case tag(String)
         /// A web link (`[text](https://…)`): its URL.
         case web(String)
+        /// A heading's fold chevron: fold or unfold the heading on this line.
+        case fold(line: Int)
     }
 
     /// The target on the character at `index`: a page link, a date chip, or
@@ -1053,6 +1082,10 @@ import UIKit
             styledSelection = shift(s.lowerBound)..<max(shift(s.lowerBound), shift(s.upperBound))
         }
         revealed = [:]
+        // Folds move with their headings, before the layout this edit causes.
+        if !folds.isEmpty, let changed = folds.textChanged(oldRange: oldRange, delta: delta, document, storage.string as NSString) {
+            DispatchQueue.main.async { [weak self] in self?.onFoldsChanged?(changed) }
+        }
     }
 }
 

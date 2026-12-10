@@ -23,7 +23,7 @@ while read -r f; do
     Packages/BitKit/Tests/BitKitTests/PeerFuzzTests.swift) fuzz=1;;
     Packages/BitKit/Tests/BitKitTests/*.swift) add "$(basename "$f" .swift)";;
     Packages/BitKit/Tests/*) full=1;;
-    Packages/BitKit/Sources/BitKit/Markdown/*) add ParserTests KoreanTests RenderGoldenTests;;
+    Packages/BitKit/Sources/BitKit/Markdown/*) add ParserTests KoreanTests RenderGoldenTests EditCommandTests TypingRulesTests SelectionRulesTests StructureCommandsTests;;
     Packages/BitKit/Sources/BitKit/Render/*|Packages/BitKit/Sources/BitKit/Export/*|Packages/BitKit/Sources/BitKit/Resources/*) add RendererTests RenderGoldenTests;;
     Packages/BitKit/Sources/BitKit/Agent/*) add AgentTests;;
     Packages/BitKit/Sources/BitKit/Peer/*) add PeerTests PeerTransportTests;;

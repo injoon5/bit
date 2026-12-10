@@ -4,7 +4,7 @@ import Foundation
 /// completion UI as `[[` and `@`. Every command is a plain markdown edit, so
 /// storage stays the text you'd have typed.
 public enum SlashCommand: String, Sendable, CaseIterable {
-    case table, task, heading, subheading, bullet, numbered, quote, code, math, inlineMath, date, image, collection, divider, link
+    case table, task, heading, subheading, bullet, numbered, quote, code, math, inlineMath, date, image, collection, divider, link, section
 
     public var title: String {
         switch self {
@@ -23,6 +23,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .collection: "Collection View"
         case .divider: "Divider"
         case .link: "Link to Page"
+        case .section: "Link to Section"
         }
     }
 
@@ -44,6 +45,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .collection: "square.grid.2x2"
         case .divider: "minus"
         case .link: "link"
+        case .section: "number"
         }
     }
 
@@ -65,6 +67,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .collection: "```bit-view"
         case .divider: "---"
         case .link: "[["
+        case .section: "[[#"
         }
     }
 
@@ -86,6 +89,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .collection: ["database", "view", "embed", "gallery", "board", "컬렉션", "데이터베이스"]
         case .divider: ["rule", "hr", "line", "구분선"]
         case .link: ["page", "링크"]
+        case .section: ["heading link", "anchor", "섹션", "제목 링크"]
         }
     }
 
@@ -187,6 +191,9 @@ extension EditCommands {
             return inline("@", caretAt: 1)
         case .link:
             return inline("[[", caretAt: 2)
+        case .section:
+            // `[[#` lists this page's headings; a page's title before the `#` lists that page's.
+            return inline("[[#", caretAt: 3)
         case .image, .collection:
             return inline("", caretAt: 0)   // the app opens a picker and inserts at the caret
         }

@@ -341,8 +341,10 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
 
     /// Replaces the whole text (opening a page) and goes to the top. Clears undo. The Mac shows
     /// every page of a window in this one view: nothing kept for the last page carries over.
-    public func load(_ text: String) {
+    /// `foldKey` (the page's id) keeps its folded headings on this device; nil keeps none.
+    public func load(_ text: String, foldKey: String? = nil) {
         isLoading = true
+        engine.foldKey = foldKey
         closeCompletion()
         clearWebLinkHover()
         embedHeights = [:]
@@ -860,6 +862,48 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if !closeOpenSource() { super.cancelOperation(sender) }
     }
 
+    // MARK: - Smart Home
+
+    // ⌘←, ⌃← and ⌃A: on a line's first row, the first press stops after its marker or indent.
+    override public func moveToLeftEndOfLine(_ sender: Any?) { smartHome { super.moveToLeftEndOfLine(sender) } }
+    override public func moveToBeginningOfLine(_ sender: Any?) { smartHome { super.moveToBeginningOfLine(sender) } }
+    override public func moveToBeginningOfParagraph(_ sender: Any?) { smartHome { super.moveToBeginningOfParagraph(sender) } }
+
+    private func smartHome(_ platform: () -> Void) {
+        let old = selectedRange()
+        platform()
+        guard old.length == 0, !hasMarkedText() else { return }
+        let now = selectedRange()
+        guard now.length == 0, let target = smartHomeTarget(from: old.location, platformTarget: now.location), target != now.location else { return }
+        setSelectedRange(NSRange(location: target, length: 0))
+    }
+
+    // MARK: - Smart double- and triple-click
+
+    /// A triple-click on a line selects its text without its block marker (`- [ ] `, `> `,
+    /// `## `); Select Line takes the marker too. A double-click's word is left to the selection
+    /// rules: a word that is a styled span's whole content takes its hidden marks along (it
+    /// looks the same, and copying it keeps the style).
+    override public func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
+        let r = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+        guard granularity == .selectByParagraph, !hasMarkedText(), !engine.document.lines.isEmpty else { return r }
+        let doc = engine.document
+        let i = doc.lineIndex(containing: proposedCharRange.location)
+        let line = doc.lines[i]
+        // Only a paragraph that is this one line (a drag over several keeps them whole).
+        guard r.location <= line.start, NSMaxRange(r) >= line.end, NSMaxRange(r) <= line.fullEnd,
+              let text = EditCommands.lineText(document: doc, rules: engine.selectionRules, at: line.start) else { return r }
+        return NSRange(location: text.lowerBound, length: text.count)
+    }
+
+    /// Find's yellow bounce over `range`, once the layout a jump caused is done.
+    func showFindIndicatorSoon(_ range: NSRange) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, NSMaxRange(range) <= (self.string as NSString).length else { return }
+            self.showFindIndicator(for: range)
+        }
+    }
+
     /// Return on a selected table: its first cell. False for a component with nothing to focus.
     func focusUnitView(_ leaf: SelectionRules.Leaf) -> Bool {
         guard leaf.kind == .table, let n = engine.tables.firstIndex(where: { $0.range == leaf.range }), n < tableViews.count else { return false }
@@ -994,7 +1038,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if g === imagePan { return imagePanShouldBegin(g) }
         guard g === attachmentClick else { return true }
         let p = g.location(in: self)
-        return attachment(at: p) != nil || clickableLink(at: p) != nil
+        return attachment(at: p) != nil || clickableLink(at: p) != nil || foldChevronLine(at: p) != nil
     }
 
     /// The image pan looks only at presses on an image, so every other click reaches the text at once.
@@ -1006,7 +1050,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
         if g === imagePan || g === attachmentClick, isOnImageHandle(p) { return false }
         if g === attachmentClick {
             guard event.modifierFlags.intersection([.option, .shift, .control]).isEmpty else { return false }
-            return attachment(at: p) != nil || clickableLink(at: p) != nil
+            return attachment(at: p) != nil || clickableLink(at: p) != nil || foldChevronLine(at: p) != nil
         }
         guard g === imagePan else { return true }
         return isEditable && imageHit(at: p) != nil
@@ -1021,6 +1065,7 @@ public final class BitTextView: NSTextView, NSTextViewDelegate, NSGestureRecogni
     @objc private func attachmentClicked(_ g: NSClickGestureRecognizer) { openClick(at: g.location(in: self)) }
 
     private func openClick(at p: NSPoint) {
+        if let line = foldChevronLine(at: p) { return toggleFold(line: line) }
         if let src = attachment(at: p) { open(.attachment(src)) } else if let hit = clickableLink(at: p) { open(hit.target) }
     }
 

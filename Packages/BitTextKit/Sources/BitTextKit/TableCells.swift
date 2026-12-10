@@ -54,7 +54,7 @@ public enum TableLook {
 /// How a table cell's markdown looks inside the table views: every inline style renders as the
 /// text's own styler sets it (bold, italic, code, links, web links, dates, tags, strike,
 /// highlight, math) and the markers hide, like in the text (B-14). What only the text's own
-/// fragments draw (chips, the highlighter's stroke, formula images) becomes what a stock text
+/// fragments draw (chips, the text highlight, formula images) becomes what a stock text
 /// field draws: a highlight is a background, math stays its source in the code face. Editing a
 /// cell shows its raw markdown.
 enum TableCellText {
@@ -89,7 +89,11 @@ enum TableCellText {
                 // A click in a cell edits it: no link opens from one, and nothing is left for the
                 // text's fragments to draw.
                 for key in [NSAttributedString.Key.bitChip, .bitDate, .bitLink, .bitURL, .link] { attrs[key] = nil }
-                if run.style.contains(.highlight) { attrs[.backgroundColor] = PlatformColor.systemYellow.withAlphaComponent(0.4) }
+                // A stock field doesn't draw the text highlight: a background in its colors (the accent's).
+                if run.style.contains(.highlight) {
+                    attrs[.textHighlightStyle] = nil
+                    attrs[.backgroundColor] = PlatformColor.bitAccent.withAlphaComponent(0.22)
+                }
             }
             out.append(NSAttributedString(string: text, attributes: attrs))
         }

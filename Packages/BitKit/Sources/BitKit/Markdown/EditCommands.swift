@@ -684,11 +684,12 @@ public enum EditCommands {
         }
     }
 
-    /// ⌘K: start a page link. The selection becomes the completion query.
-    public static func link(text: NSString, selection: Range<Int>) -> TextEdit {
+    /// ⌘K: start a page link. The selection becomes the completion query. Link to Section
+    /// starts with `[[#`, which lists the page's headings.
+    public static func link(text: NSString, selection: Range<Int>, section: Bool = false) -> TextEdit {
         let inner = text.substring(with: NSRange(location: selection.lowerBound, length: selection.count))
             .replacingOccurrences(of: "\n", with: " ")
-        let replacement = "[[" + inner
+        let replacement = (section ? "[[#" : "[[") + inner
         let caret = selection.lowerBound + (replacement as NSString).length
         return TextEdit(range: selection, replacement: replacement, selection: caret..<caret)
     }

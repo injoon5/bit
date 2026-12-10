@@ -106,4 +106,40 @@ extension EditCommands {
         }
         return ns.replacingCharacters(in: edit, with: replacement)
     }
+
+    /// A task line's dates taken off (Tasks ▸ Reschedule ▸ Remove Date, a drop on No Date):
+    /// each `@date` goes with its `@` and the space before it (after it, when the date
+    /// leads the text), so no later date becomes its due date. Returns the new body; nil
+    /// when line `index` isn't a task, has no date, or repeats (the rule needs its date).
+    public static func clearTaskDate(in body: String, line index: Int) -> String? {
+        guard var out = clearFirstTaskDate(in: body, line: index) else { return nil }
+        for _ in 0..<32 {
+            guard let next = clearFirstTaskDate(in: out, line: index) else { break }
+            out = next
+        }
+        return out
+    }
+
+    private static func clearFirstTaskDate(in body: String, line index: Int) -> String? {
+        let ns = body as NSString
+        let doc = MarkdownDocument(text: ns)
+        guard index < doc.lines.count, case .task = doc.lines[index].style.block else { return nil }
+        let line = doc.lines[index]
+        let units = ns.utf16Units(in: line.start..<line.end)
+        guard EditCommands.repeatingDate(line.style, units: units) == nil,
+              let run = line.style.runs.first(where: { $0.style.contains(.date) && $0.payload.map(LineParser.isISODate) == true }),
+              run.range.lowerBound > 0, units[run.range.lowerBound - 1] == 0x40 else { return nil }
+        func isBlank(_ u: UInt16) -> Bool { u == 0x20 || u == 0x09 }
+        var lower = run.range.lowerBound - 1, upper = run.range.upperBound
+        var before = lower
+        while before > line.style.contentStart, isBlank(units[before - 1]) { before -= 1 }
+        if before < lower {
+            lower = before
+            // Last on the line: the blanks after it go too.
+            if units[upper...].allSatisfy(isBlank) { upper = units.count }
+        } else {
+            while upper < units.count, isBlank(units[upper]) { upper += 1 }
+        }
+        return ns.replacingCharacters(in: NSRange(location: line.start + lower, length: upper - lower), with: "")
+    }
 }

@@ -131,6 +131,104 @@ import Testing
         }
     }
 
+    /// Upcoming a day at a time: the six days after today each their own section, then Later.
+    /// A drop's date: a day takes its date, Later the date of the task dropped on, No Date
+    /// none, Overdue nothing; a repeating task or a row never goes to No Date. Remove Date
+    /// takes a line's `@date` off (with its space), never a repeating one's, and a row's
+    /// date property.
+    @Test func sectionsDropsAndRemoveDate() async throws {
+        let today = "2026-11-30"
+        #expect(TaskSection(due: "2026-11-29", today: today) == .overdue)
+        #expect(TaskSection(due: today, today: today) == .today)
+        #expect(TaskSection(due: "2026-12-01", today: today) == .day("2026-12-01"))
+        #expect(TaskSection(due: "2026-12-06", today: today) == .day("2026-12-06"))
+        #expect(TaskSection(due: "2026-12-07", today: today) == .later)
+        #expect(TaskSection(due: nil, today: today) == .noDate)
+        let all = TaskSection.all(today: today)
+        #expect(all.count == 10 && all.first == .overdue && all.last == .noDate && all[2] == .day("2026-12-01") && all[7] == .day("2026-12-06"))
+
+        let store = try makeStore()
+        let page = try await store.createPage(body: """
+            # Plans
+            - [ ] Lunch @2026-12-02
+            - [ ] Party @2026-12-20
+            - [ ] Water @2026-12-01 every week
+            - [ ] @2026-12-03 Dentist
+            - [ ] Someday
+            """)
+        let shelf = try await store.createCollection(title: "Shelf")
+        let date = try #require(shelf.schema?.first { $0.type == .date })
+        try await store.addRow(to: shelf.id, title: "Return book", props: [date.key: .date("2026-12-04")])
+        let sections = store.taskGroups(today: today).bySection(today: today)
+        #expect(sections[.day("2026-12-02")]?.map(\.text) == ["Lunch"])
+        #expect(sections[.later]?.map(\.text) == ["Party"])
+        #expect(sections[.day("2026-12-04")]?.first?.isRow == true)
+        let lunch = try #require(sections[.day("2026-12-02")]?.first)
+        let party = try #require(sections[.later]?.first)
+        let water = try #require(sections[.day("2026-12-01")]?.first)
+        let row = try #require(sections[.day("2026-12-04")]?.first)
+        let someday = try #require(sections[.noDate]?.first)
+
+        #expect(TaskSection.day("2026-12-05").dropDue(today: today) == .on("2026-12-05"))
+        #expect(TaskSection.today.dropDue(today: today) == .on(today))
+        #expect(TaskSection.later.dropDue(today: today, near: party) == .on("2026-12-20"))
+        #expect(TaskSection.later.dropDue(today: today) == nil)
+        #expect(TaskSection.overdue.dropDue(today: today) == nil)
+        #expect(TaskSection.noDate.dropDue(today: today) == TaskDue.none)
+        #expect(TaskDue.none.changes(lunch) && !TaskDue.none.changes(water) && !TaskDue.none.changes(row) && !TaskDue.none.changes(someday))
+        #expect(!TaskDue.on("2026-12-02").changes(lunch) && TaskDue.on(today).changes(lunch))
+
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] Call @2026-12-03 mom\n", line: 1) == "# P\n- [ ] Call mom\n")
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] Call mom @2026-12-03  \n", line: 1) == "# P\n- [ ] Call mom\n")
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] @2026-12-03 Dentist\n", line: 1) == "# P\n- [ ] Dentist\n")
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] Water @2026-12-01 every week\n", line: 1) == nil)
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] No date\n", line: 1) == nil)
+        #expect(EditCommands.clearTaskDate(in: "# P\nme@2026-12-03\n", line: 1) == nil)
+
+        try await store.reschedule(lunch, to: nil)
+        let dentist = try #require(store.taskGroups(today: today).bySection(today: today)[.day("2026-12-03")]?.first)
+        try await store.reschedule(dentist, to: nil)
+        try await store.reschedule(water, to: nil)        // repeats: stays as it was
+        #expect(store.page(page.id)?.body == "# Plans\n- [ ] Lunch\n- [ ] Party @2026-12-20\n- [ ] Water @2026-12-01 every week\n- [ ] Dentist\n- [ ] Someday")
+        // Undo puts the date back where Tasks would: at the end.
+        try await store.reschedule(TaskItem(page: lunch.page, line: 1, text: "Lunch", due: nil, checked: false), to: "2026-12-02")
+        #expect(store.page(page.id)?.body.hasPrefix("# Plans\n- [ ] Lunch @2026-12-02\n") == true)
+        try await store.reschedule(row, to: nil)
+        #expect(store.page(row.page.id)?.props[date.key] == nil)
+
+        // Every date comes off (a second one would become the due date); a repeating line keeps them.
+        #expect(EditCommands.clearTaskDate(in: "# P\n- [ ] Ship @2026-12-03 review @2026-12-10\n", line: 1) == "# P\n- [ ] Ship review\n")
+    }
+
+    /// Undo Reschedule puts the line back exactly as it was (its date where it stood, a second
+    /// date it lost): where it was, or where it moved to since; a line edited since is left alone.
+    @Test func revertPutsTheLineBackExactly() async throws {
+        let store = try makeStore()
+        let page = try await store.createPage(body: "# Plans\n- [ ] Ship @2026-12-03 review @2026-12-10\n- [ ] Call @2026-12-04 mom")
+        let today = "2026-11-30"
+        let tasks = store.taskGroups(today: today).bySection(today: today)
+        let ship = try #require(tasks[.day("2026-12-03")]?.first)
+        let call = try #require(tasks[.day("2026-12-04")]?.first)
+
+        let removed = try #require(try await store.reschedule(ship, to: nil))
+        #expect(removed == TaskLineEdit(pageId: page.id, line: 1, before: "- [ ] Ship @2026-12-03 review @2026-12-10", after: "- [ ] Ship review"))
+        let redo = try #require(try await store.revert(removed))
+        #expect(store.page(page.id)?.body == "# Plans\n- [ ] Ship @2026-12-03 review @2026-12-10\n- [ ] Call @2026-12-04 mom")
+        #expect(redo.before == removed.after && redo.after == removed.before)
+
+        // A line added above it since: the line is found by its text.
+        let moved = try #require(try await store.reschedule(call, to: "2026-12-05"))
+        try await store.updateBody(page.id, body: "# Plans\nNew first line\n- [ ] Ship @2026-12-03 review @2026-12-10\n- [ ] Call @2026-12-05 mom")
+        try await store.revert(moved)
+        #expect(store.page(page.id)?.body.hasSuffix("- [ ] Call @2026-12-04 mom") == true)
+
+        // Edited since: nothing is written.
+        let again = try #require(try await store.reschedule(TaskItem(page: call.page, line: 3, text: "Call mom", due: "2026-12-04", checked: false), to: "2026-12-06"))
+        try await store.updateBody(page.id, body: "# Plans\nNew first line\n- [ ] Ship @2026-12-03 review @2026-12-10\n- [ ] Call @2026-12-06 dad")
+        #expect(try await store.revert(again) == nil)
+        #expect(store.page(page.id)?.body.hasSuffix("- [ ] Call @2026-12-06 dad") == true)
+    }
+
     /// Every day with a note, newest first; today always; blank days marked. The stream shows
     /// only days with writing, today and days opened this session; skipped days between two
     /// shown days become one gap.

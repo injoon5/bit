@@ -2,8 +2,8 @@ import AppKit
 import BitKit
 import BitTextKit
 
-/// Tasks: every open task line and dated collection row, grouped
-/// Overdue / Today / Upcoming / No Date.
+/// Tasks: every open task line and dated collection row, by section:
+/// Overdue, Today, each of the next six days, Later, No Date (`TaskSection`).
 ///
 /// One line a task, in the editor's column: the editor's own checkbox, the
 /// title, then at the right the page it is written in and its date. A New
@@ -12,8 +12,11 @@ import BitTextKit
 ///
 /// A click opens the task's page; from the keyboard (the list has the focus
 /// when Tasks opens) the arrows move, Space checks, Return opens and ⌘↩ opens
-/// in a new window. The right-click menu and the button a row shows under the
-/// pointer reschedule (Things 3).
+/// in a new window. ⌘- and ⇧-clicks select several, and every command takes
+/// the whole selection. The right-click menu and the button a row shows under
+/// the pointer reschedule (Things 3); so does dragging tasks onto a day (the
+/// empty days of the coming week show while a task is dragged), or onto No
+/// Date. Overdue's header moves all of them to today. Every reschedule undoes.
 final class TasksViewController: NSViewController, NSMenuItemValidation, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
 
     var onOpenPage: ((String) -> Void)?
@@ -23,9 +26,17 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     private enum Row: Equatable {
         case add
-        case header(TaskGroups.Group, Int)
-        case task(TaskItem, TaskGroups.Group)
+        case header(TaskSection, Int)
+        /// An empty day while a task is dragged: room to drop it.
+        case slot(TaskSection)
+        case task(TaskItem, TaskSection)
+
+        var isTask: Bool { if case .task = self { true } else { false } }
+        var isHeader: Bool { if case .header = self { true } else { false } }
     }
+
+    /// A task dragged within Tasks: its id.
+    private static let taskType = NSPasteboard.PasteboardType("dev.ij5.bit.task")
 
     let scrollView = NSScrollView()
     private let table = TasksTableView()
@@ -39,8 +50,8 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
     private var rows: [Row] = [.add]
     private var observation: StoreObservation?
     private let linger = TaskLinger()
-    /// The task ticked a moment ago: its row animates the tick when it is next configured.
-    private var justChecked: String?
+    /// Tasks ticked a moment ago: their rows animate the tick when they are next configured.
+    private var justChecked: Set<String> = []
 
     override func loadView() {
         scrollView.hasVerticalScroller = true
@@ -55,6 +66,7 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         table.usesAutomaticRowHeights = false
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.floatsGroupRows = false
+        table.allowsMultipleSelection = true
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -63,6 +75,11 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         table.doubleAction = #selector(doubleClicked)
         table.onSpace = { [weak self] in self?.toggleSelected() }
         table.onReturn = { [weak self] newWindow in self?.openSelected(newWindow: newWindow) }
+        // Drag tasks onto a day; out of Tasks a task is its text.
+        table.registerForDraggedTypes([Self.taskType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.draggingDestinationFeedbackStyle = .none
         let menu = NSMenu()
         menu.delegate = self
         table.menu = menu
@@ -109,7 +126,7 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     private func applyFocus() {
         guard pendingFocus, let window = view.window else { return }
-        guard let first = rows.firstIndex(where: { if case .task = $0 { true } else { false } }) else {
+        guard let first = rows.firstIndex(where: \.isTask) else {
             // Nothing to move through yet: the New Task row is where to start.
             pendingFocus = false
             beginNewTask()
@@ -150,52 +167,37 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     private func rebuild() {
         var out: [Row] = [.add]
-        for (g, items) in linger.shown {
-            out.append(.header(g, items.filter { !$0.checked }.count))
-            out += items.map { Row.task($0, g) }
+        for (s, items) in linger.shown {
+            out.append(.header(s, items.filter { !$0.checked }.count))
+            out += items.isEmpty ? [.slot(s)] : items.map { Row.task($0, s) }
         }
         let old = rows
-        let selected = table.selectedRow >= 0 && table.selectedRow < old.count ? Self.key(old[table.selectedRow]) : nil
+        let selected = table.selectedRowIndexes.filter { $0 < old.count }
+        let selectedKeys = Set(selected.map { Self.key(old[$0]) })
         // The New Task field keeps its text and the caret through a reload.
         let adding = (table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? TaskAddCell)?.field
         let typing = adding.flatMap { $0.currentEditor() != nil ? $0.stringValue : nil }
         rows = out
-        if !animateRemoval(from: old) {
+        if !animateChanges(from: old) {
             let scroll = scrollView.contentView.bounds.origin
-            if old.count == rows.count, typing != nil {
-                // Same shape: redraw the rows under the field, not the field.
-                table.reloadData(forRowIndexes: IndexSet(integersIn: 1..<rows.count), columnIndexes: [0])
-            } else if typing != nil, rows.count > old.count, Array(rows.prefix(old.count)) != old, let tail = insertedRows(from: old) {
-                table.insertRows(at: tail, withAnimation: [.effectFade, .slideDown])
-                table.reloadData(forRowIndexes: IndexSet(integersIn: 1..<rows.count).subtracting(tail), columnIndexes: [0])
-            } else {
-                table.reloadData()
-                if let typing { restoreTyping(typing) }
-            }
+            table.reloadData()
+            if let typing { restoreTyping(typing) }
             scrollView.contentView.scroll(to: scroll)
         }
         table.refreshHover()
-        // The selection stays on its task (or the row that took its place).
-        if let selected, table.window?.firstResponder === table {
-            let row = rows.firstIndex { Self.key($0) == selected } ?? min(table.selectedRow, rows.count - 1)
-            if row >= 0, case .task = rows[row] { table.selectRowIndexes([row], byExtendingSelection: false) }
+        // The selection stays on its tasks (or, when they left, the row that took the first one's place).
+        if !selectedKeys.isEmpty, table.window?.firstResponder === table {
+            var keep = IndexSet(rows.indices.filter { rows[$0].isTask && selectedKeys.contains(Self.key(rows[$0])) })
+            if keep.isEmpty, let first = selected.first {
+                let row = min(first, rows.count - 1)
+                if row >= 0, rows[row].isTask { keep = [row] }
+            }
+            if !keep.isEmpty { table.selectRowIndexes(keep, byExtendingSelection: false) }
         }
         let isEmpty = rows.count == 1
         empty.isHidden = !isEmpty
         emptyDetail.isHidden = !isEmpty
         applyFocus()
-    }
-
-    /// The rows that are new when `rows` is `old` with rows added (a task just typed, and
-    /// its group's header if it is the group's first); nil when anything else differs.
-    private func insertedRows(from old: [Row]) -> IndexSet? {
-        let oldKeys = old.map(Self.key)
-        var inserted = IndexSet()
-        var j = 0
-        for (i, row) in rows.enumerated() {
-            if j < oldKeys.count, Self.key(row) == oldKeys[j] { j += 1 } else { inserted.insert(i) }
-        }
-        return j == oldKeys.count && !inserted.isEmpty ? inserted : nil
     }
 
     private func restoreTyping(_ text: String) {
@@ -208,28 +210,53 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
     private static func key(_ row: Row) -> String {
         switch row {
         case .add: "add"
-        case .header(let g, _): "h:" + g.rawValue
+        case .header(let s, _): "h:" + key(s)
+        case .slot(let s): "s:" + key(s)
         case .task(let item, _): item.id
         }
     }
 
-    /// A checked task that leaves (after its moment, `TaskLinger`) fades out and
-    /// the rows below slide up, instead of the list redrawing (stock table animation).
-    /// False when the change isn't only removals: then the table reloads.
-    private func animateRemoval(from old: [Row]) -> Bool {
-        guard !old.isEmpty, rows.count < old.count, table.window != nil else { return false }
-        let newKeys = rows.map(Self.key)
-        var removed = IndexSet()
-        var j = 0
-        for (i, row) in old.enumerated() {
-            if j < newKeys.count, Self.key(row) == newKeys[j] { j += 1 } else { removed.insert(i) }
+    private static func key(_ s: TaskSection) -> String {
+        switch s {
+        case .overdue: "overdue"
+        case .today: "today"
+        case .day(let iso): iso
+        case .later: "later"
+        case .noDate: "none"
         }
-        guard j == newKeys.count else { return false }
+    }
+
+    /// Rows that leave (a checked task after its moment, `TaskLinger`; a task moved to
+    /// another day) fade out and the rows below slide up; rows that arrive (a task just
+    /// typed or moved, a day's header) fade in; rows that only changed (a header's count)
+    /// redraw in place. The stock table animations, instead of the list redrawing; the New
+    /// Task row is never touched, so its field keeps the text and the caret. False for the
+    /// first fill or a change too big to animate: then the table reloads.
+    private func animateChanges(from old: [Row]) -> Bool {
+        guard old.count > 1, rows.count > 1, table.window != nil else { return false }
+        let oldKeys = old.map(Self.key), newKeys = rows.map(Self.key)
+        let diff = newKeys.difference(from: oldKeys)
+        guard diff.count <= 60 else { return false }
+        var removed = IndexSet(), inserted = IndexSet()
+        for change in diff {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        table.removeRows(at: removed, withAnimation: reduce ? [] : [.effectFade, .slideUp])
-        // Rows that stayed but changed (a header's count): redraw in place.
-        let changed = IndexSet(old.enumerated().filter { !removed.contains($0.offset) }.enumerated().compactMap { n, pair in
-            pair.element != rows[n] && n > 0 ? n : nil
+        if !removed.isEmpty || !inserted.isEmpty {
+            // Within one update the table applies these in turn: the removals by their old
+            // places, then the insertions by their new ones (as `CollectionDifference` counts them).
+            table.beginUpdates()
+            if !removed.isEmpty { table.removeRows(at: removed, withAnimation: reduce ? [] : [.effectFade, .slideUp]) }
+            if !inserted.isEmpty { table.insertRows(at: inserted, withAnimation: reduce ? [] : [.effectFade, .slideDown]) }
+            table.endUpdates()
+        }
+        var before: [String: Row] = [:]
+        for row in old { before[Self.key(row)] = row }
+        let changed = IndexSet(rows.indices.filter { i in
+            i > 0 && !inserted.contains(i) && before[newKeys[i]].map { $0 != rows[i] } == true
         })
         if !changed.isEmpty { table.reloadData(forRowIndexes: changed, columnIndexes: [0]) }
         return true
@@ -239,30 +266,26 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        if case .header = rows[row] { return true }
-        return false
-    }
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { rows[row].isHeader }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         switch rows[row] {
         case .add: 40
         case .header: 36
+        case .slot: 26
         case .task: 30
         }
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = tableView.makeView(withIdentifier: TaskRowView.id, owner: self) as? TaskRowView ?? TaskRowView()
-        if case .task = rows[row] { view.isTask = true } else { view.isTask = false }
+        view.isTask = rows[row].isTask
         view.hovered = row == table.hoveredRow
+        view.dropEdges = table.dropEdges(row)
         return view
     }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if case .task = rows[row] { return true }
-        return false
-    }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].isTask }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
@@ -270,19 +293,21 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
             let cell = tableView.makeView(withIdentifier: TaskAddCell.id, owner: self) as? TaskAddCell ?? TaskAddCell()
             cell.field.delegate = self
             return cell
-        case .header(let g, let count):
+        case .header(let s, let count):
             let cell = tableView.makeView(withIdentifier: .init("header"), owner: self) as? TaskHeaderCell ?? TaskHeaderCell()
-            cell.configure(g, count: count)
+            cell.configure(s, count: count)
+            cell.onMoveToToday = s == .overdue ? { [weak self] in self?.moveOverdueToToday() } : nil
             return cell
-        case .task(let item, let group):
+        case .slot:
+            return tableView.makeView(withIdentifier: TaskSlotCell.id, owner: self) as? TaskSlotCell ?? TaskSlotCell()
+        case .task(let item, let section):
             let cell = tableView.makeView(withIdentifier: TaskCell.id, owner: self) as? TaskCell ?? TaskCell()
-            let animate = justChecked == item.id && item.checked
-            if animate { justChecked = nil }
-            cell.configure(item, group: group, animateCheck: animate)
+            let animate = item.checked && justChecked.remove(item.id) != nil
+            cell.configure(item, section: section, animateCheck: animate)
             cell.onToggle = { [weak self] in self?.check(item) }
             cell.onReschedule = { [weak self, weak cell] in
                 guard let self, let cell else { return }
-                let menu = self.rescheduleMenu(for: item)
+                let menu = self.rescheduleMenu(for: self.targets(clicked: item))
                 menu.popUp(positioning: nil, at: NSPoint(x: cell.rescheduleAnchor.minX, y: cell.rescheduleAnchor.minY - 4), in: cell)
             }
             return cell
@@ -291,7 +316,7 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     /// The box or Space: ticks an open task, unticks one still lingering (it stays, open).
     private func check(_ item: TaskItem) {
-        if !linger.contains(item.id) { justChecked = item.id }
+        if !linger.contains(item.id) { justChecked.insert(item.id) }
         linger.toggle(item)
         rebuild()
     }
@@ -308,54 +333,145 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         onOpenPage?(item.page.id)
     }
 
-    // MARK: - Menu bar (Edit ▸ Mark as Done, Edit ▸ Reschedule): the selected task
+    // MARK: - Drag and drop: onto a day
 
-    @objc func markTaskDone(_ sender: Any?) {
-        guard let item = selectedItem else { return }
-        check(item)
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard case .task(let item, _) = rows[row], !item.checked else { return nil }
+        let p = NSPasteboardItem()
+        p.setString(item.id, forType: Self.taskType)
+        p.setString(item.text, forType: .string)
+        return p
     }
 
-    /// Edit ▸ Reschedule ▸ Today / Tomorrow / Next Week (tag: the choice), Pick Date… (tag -1).
+    /// A drag starts: the empty days of the coming week show, to drop on.
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
+                   forRowIndexes rowIndexes: IndexSet) {
+        linger.showsEmptyDays = true
+        rebuild()
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                   operation: NSDragOperation) {
+        table.dropHighlight = nil
+        linger.showsEmptyDays = false
+        rebuild()
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        guard (info.draggingSource as? NSTableView) === table, let drop = dropTarget(row: row, operation: dropOperation),
+              TaskMoves.canMove(draggedItems(info), to: drop.due) else {
+            table.dropHighlight = nil
+            return []
+        }
+        // The drop is on the section (its header), never between two rows: a day has no order to keep.
+        table.setDropRow(drop.row, dropOperation: .on)
+        table.dropHighlight = drop.highlight
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        table.dropHighlight = nil
+        guard let drop = dropTarget(row: row, operation: dropOperation) else { return false }
+        let items = draggedItems(info)
+        guard TaskMoves.canMove(items, to: drop.due) else { return false }
+        TaskMoves.move(items, to: drop.due, undoManager: view.window?.undoManager)
+        return true
+    }
+
+    /// The open tasks on the drag's pasteboard, as Tasks shows them now.
+    private func draggedItems(_ info: any NSDraggingInfo) -> [TaskItem] {
+        let ids = Set(info.draggingPasteboard.pasteboardItems?.compactMap { $0.string(forType: Self.taskType) } ?? [])
+        return rows.compactMap { if case .task(let item, _) = $0, ids.contains(item.id), !item.checked { item } else { nil } }
+    }
+
+    /// Where a drop at `row` lands: the section it falls in (the row it retargets to, its
+    /// header, and the rows to light up), and the date it gives. A day gives its date and No
+    /// Date none; in Later a drop is on one task and gives that task's date; Overdue and the
+    /// New Task row take nothing. Its own result maps to itself (`acceptDrop` gets it back).
+    private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> (row: Int, due: TaskDue, highlight: IndexSet)? {
+        let r = operation == .above ? row - 1 : row
+        guard r >= 1, r < rows.count, let header = (1...r).reversed().first(where: { rows[$0].isHeader }),
+              case .header(let section, _) = rows[header] else { return nil }
+        let today = DailyNotes.today()
+        if section == .later {
+            guard case .task(let near, _) = rows[r], let due = section.dropDue(today: today, near: near) else { return nil }
+            return (r, due, [r])
+        }
+        guard let due = section.dropDue(today: today) else { return nil }
+        let end = rows[(header + 1)...].firstIndex(where: \.isHeader) ?? rows.count
+        return (header, due, IndexSet(header..<end))
+    }
+
+    // MARK: - Menu bar (Edit ▸ Mark as Done, Edit ▸ Reschedule): the selected tasks
+
+    @objc func markTaskDone(_ sender: Any?) {
+        for item in selectedItems where !item.checked { check(item) }
+    }
+
+    /// Edit ▸ Reschedule ▸ Today / Tomorrow / Next Week (tag: the choice), Pick Date… (tag -1), Remove Date (tag -2).
     @objc func rescheduleTask(_ sender: NSMenuItem) {
-        guard let item = selectedItem else { return }
-        menuItem = item
-        if sender.tag < 0 { return menuPickDate(sender) }
+        // Ticked tasks (still lingering) keep their date, as in the context menu.
+        let items = selectedItems.filter { !$0.checked }
+        guard !items.isEmpty else { return }
+        menuItems = items
+        if sender.tag == -1 { return menuPickDate(sender) }
+        guard let due = Self.due(forTag: sender.tag) else { return }
+        TaskMoves.move(items, to: due, undoManager: view.window?.undoManager)
+    }
+
+    /// A Reschedule item's date: a choice (its index), or Remove Date (-2).
+    private static func due(forTag tag: Int) -> TaskDue? {
+        if tag == -2 { return TaskDue.none }
         let choices = Reschedule.choices()
-        guard choices.indices.contains(sender.tag) else { return }
-        reschedule(item, to: choices[sender.tag].iso)
+        return choices.indices.contains(tag) ? .on(choices[tag].iso) : nil
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(markTaskDone(_:)):
-            return selectedItem.map { !$0.checked } ?? false
+            return selectedItems.contains { !$0.checked }
         case #selector(rescheduleTask(_:)):
-            guard let task = selectedItem else { return false }
-            let choices = Reschedule.choices()
-            if choices.indices.contains(item.tag) {
-                item.state = task.due == choices[item.tag].iso ? .on : .off
-                return task.due != choices[item.tag].iso
-            }
-            return true
+            let tasks = selectedItems.filter { !$0.checked }
+            guard !tasks.isEmpty else { return false }
+            if item.tag == -1 { return true }
+            guard let due = Self.due(forTag: item.tag) else { return false }
+            if case .on(let iso) = due { item.state = tasks.allSatisfy { $0.due == iso } ? .on : .off }
+            return TaskMoves.canMove(tasks, to: due)
         default:
             return true
         }
     }
 
-    private var selectedItem: TaskItem? {
-        let row = table.selectedRow
-        guard row >= 0, row < rows.count, case .task(let item, _) = rows[row] else { return nil }
-        return item
+    private var selectedItems: [TaskItem] {
+        table.selectedRowIndexes.compactMap { row in
+            guard row < rows.count, case .task(let item, _) = rows[row] else { return nil }
+            return item
+        }
+    }
+
+    /// What a row's command acts on: the whole selection when the row is in it, else that row's task.
+    private func targets(clicked item: TaskItem) -> [TaskItem] {
+        let selected = selectedItems
+        return selected.contains { $0.id == item.id } ? selected : [item]
     }
 
     private func toggleSelected() {
-        guard let item = selectedItem, !item.checked || linger.contains(item.id) else { NSSound.beep(); return }
-        check(item)
+        let items = selectedItems.filter { !$0.checked || linger.contains($0.id) }
+        guard !items.isEmpty else { NSSound.beep(); return }
+        for item in items { check(item) }
     }
 
     private func openSelected(newWindow: Bool) {
-        guard let item = selectedItem else { return }
+        guard let item = selectedItems.first else { return }
         newWindow ? onOpenInNewWindow?(item.page.id) : onOpenPage?(item.page.id)
+    }
+
+    /// Overdue's Move to Today: every overdue task, today (one undo).
+    private func moveOverdueToToday() {
+        let overdue = linger.shown.first { $0.section == .overdue }?.items.filter { !$0.checked } ?? []
+        TaskMoves.move(overdue, to: .on(DailyNotes.today()), undoManager: view.window?.undoManager)
     }
 
     // MARK: - Checks (`-BitShow tasks:tick`)
@@ -365,9 +481,10 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         rows.map { row in
             switch row {
             case .add: "+"
-            case .header(let g, let n): "\(g.title) \(n)"
-            case .task(let item, let g):
-                "[\(item.checked ? "x" : " ")] \(item.text) | \(TaskWording.source(of: item)) | \(g == .today ? "" : item.due.map { DailyNotes.dueWords($0) } ?? "")"
+            case .header(let s, let n): "\(TaskWording.title(s)) \(n)"
+            case .slot: "-"
+            case .task(let item, let s):
+                "[\(item.checked ? "x" : " ")] \(item.text) | \(TaskWording.source(of: item)) | \(TaskWording.rowsShowDate(s) ? item.due.map { DailyNotes.dueWords($0) } ?? "" : "")"
             }
         }
     }
@@ -375,6 +492,29 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
     /// The first open task that doesn't repeat (a repeating one moves on instead of staying), ticked as by a click on its box.
     func checkTickFirst() {
         for case .task(let item, _) in rows where !item.checked && item.repeats == nil { return check(item) }
+    }
+
+    /// `-BitShow tasks:drag`: the list as a drag shows it (the empty days in, or not), and the
+    /// drop block lit on `section` (nil: none).
+    func checkDragState(_ dragging: Bool, lit section: TaskSection? = nil) {
+        linger.showsEmptyDays = dragging
+        rebuild()
+        let header = section.flatMap { s in rows.firstIndex { Self.key($0) == "h:" + Self.key(s) } }
+        table.dropHighlight = header.flatMap { dropTarget(row: $0, operation: .on)?.highlight }
+        // In sight for the capture, a few rows of the section before it above.
+        if let header { table.scroll(NSPoint(x: 0, y: table.rect(ofRow: max(header - 4, 0)).minY)) }
+    }
+
+    /// The first open task outside `section` that can go there, dropped on its header as
+    /// `acceptDrop` drops it. Returns its title, nil when there was none or the drop was refused.
+    func checkDropFirst(on section: TaskSection) -> String? {
+        guard let header = rows.firstIndex(where: { Self.key($0) == "h:" + Self.key(section) }),
+              let drop = dropTarget(row: header, operation: .on) else { return nil }
+        for case .task(let item, let s) in rows where s != section && !item.checked && !item.isRow && drop.due.changes(item) {
+            TaskMoves.move([item], to: drop.due, undoManager: view.window?.undoManager)
+            return item.text
+        }
+        return nil
     }
 
     // MARK: - New Task
@@ -391,7 +531,7 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
             return true
         case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.moveDown(_:)):
             if selector == #selector(NSResponder.cancelOperation(_:)) { control.stringValue = "" }
-            guard let first = rows.firstIndex(where: { if case .task = $0 { true } else { false } }) else { return true }
+            guard let first = rows.firstIndex(where: \.isTask) else { return true }
             view.window?.makeFirstResponder(table)
             if table.selectedRow < 0 { table.selectRowIndexes([first], byExtendingSelection: false) }
             return true
@@ -402,14 +542,18 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
 
     // MARK: - Context menu (Open, Reschedule)
 
-    /// The task under the right-click (or the selected one).
-    private var menuItem: TaskItem?
+    /// The tasks under the right-click (the selection when it is on one of them) or the selected ones.
+    private var menuItems: [TaskItem] = []
+    /// The task right-clicked itself: what Open Page opens.
+    private var menuClicked: TaskItem?
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
-        guard row >= 0, row < rows.count, case .task(let item, _) = rows[row] else { menuItem = nil; return }
-        menuItem = item
+        guard row >= 0, row < rows.count, case .task(let item, _) = rows[row] else { menuItems = []; menuClicked = nil; return }
+        let items = targets(clicked: item)
+        menuClicked = item
+        menuItems = items
         func add(_ title: String, _ action: Selector) {
             let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             i.target = self
@@ -417,48 +561,51 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         add("Open Page", #selector(menuOpen(_:)))
         add("Open in New Window", #selector(menuOpenInNewWindow(_:)))
         menu.addItem(.separator())
-        if !item.checked { add("Mark as Done", #selector(menuCheck(_:))) }
-        let r = menu.addItem(withTitle: "Reschedule", action: nil, keyEquivalent: "")
-        r.submenu = rescheduleMenu(for: item)
+        if items.contains(where: { !$0.checked }) { add("Mark as Done", #selector(menuCheck(_:))) }
+        let open = items.filter { !$0.checked }
+        if !open.isEmpty {
+            let r = menu.addItem(withTitle: "Reschedule", action: nil, keyEquivalent: "")
+            r.submenu = rescheduleMenu(for: open)
+        }
     }
 
-    /// Today, Tomorrow, Next Week, Pick Date…: the context menu's submenu and the row's own button.
-    private func rescheduleMenu(for item: TaskItem) -> NSMenu {
-        menuItem = item
+    /// Today, Tomorrow, Next Week, Pick Date…, Remove Date: the context menu's submenu and the row's own button.
+    private func rescheduleMenu(for items: [TaskItem]) -> NSMenu {
+        menuItems = items
         let menu = NSMenu(title: "Reschedule")
+        menu.autoenablesItems = false
         for (n, choice) in Reschedule.choices().enumerated() {
             let i = menu.addItem(withTitle: choice.title, action: #selector(menuReschedule(_:)), keyEquivalent: "")
             i.target = self
             i.tag = n
-            i.state = item.due == choice.iso ? .on : .off
-            i.isEnabled = item.due != choice.iso
+            i.state = items.allSatisfy { $0.due == choice.iso } ? .on : .off
+            i.isEnabled = TaskMoves.canMove(items, to: .on(choice.iso))
         }
         menu.addItem(.separator())
         let pick = menu.addItem(withTitle: "Pick Date…", action: #selector(menuPickDate(_:)), keyEquivalent: "")
         pick.target = self
+        if TaskMoves.canMove(items, to: .none) {
+            let remove = menu.addItem(withTitle: "Remove Date", action: #selector(menuReschedule(_:)), keyEquivalent: "")
+            remove.target = self
+            remove.tag = -2
+        }
         return menu
     }
 
-    @objc private func menuOpen(_ sender: Any?) { if let id = menuItem?.page.id { onOpenPage?(id) } }
-    @objc private func menuOpenInNewWindow(_ sender: Any?) { if let id = menuItem?.page.id { onOpenInNewWindow?(id) } }
-    @objc private func menuCheck(_ sender: Any?) { if let item = menuItem { check(item) } }
+    @objc private func menuOpen(_ sender: Any?) { if let id = menuClicked?.page.id { onOpenPage?(id) } }
+    @objc private func menuOpenInNewWindow(_ sender: Any?) { if let id = menuClicked?.page.id { onOpenInNewWindow?(id) } }
+    @objc private func menuCheck(_ sender: Any?) { for item in menuItems where !item.checked { check(item) } }
 
     @objc private func menuReschedule(_ sender: NSMenuItem) {
-        guard let item = menuItem else { return }
-        let choices = Reschedule.choices()
-        guard choices.indices.contains(sender.tag) else { return }
-        reschedule(item, to: choices[sender.tag].iso)
-    }
-
-    private func reschedule(_ item: TaskItem, to iso: String) {
-        Task { try? await App.store.reschedule(item, to: iso) }
+        guard !menuItems.isEmpty, let due = Self.due(forTag: sender.tag) else { return }
+        TaskMoves.move(menuItems, to: due, undoManager: view.window?.undoManager)
     }
 
     private var datePopover: NSPopover?
 
-    /// Reschedule ▸ Pick Date…: the stock calendar, hung from the task's row.
+    /// Reschedule ▸ Pick Date…: the stock calendar, hung from the (first) task's row.
     @objc private func menuPickDate(_ sender: Any?) {
-        guard let item = menuItem, let row = rows.firstIndex(where: { Self.key($0) == item.id }),
+        guard let item = menuItems.first, let row = rows.firstIndex(where: { Self.key($0) == item.id }),
               let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) else { return }
         let picker = NSDatePicker()
         picker.datePickerStyle = .clockAndCalendar
@@ -477,17 +624,16 @@ final class TasksViewController: NSViewController, NSMenuItemValidation, NSTable
         popover.behavior = .transient
         popover.contentViewController = vc
         datePopover = popover
-        pickedItem = item
+        pickedItems = menuItems
         picker.target = self
         picker.action = #selector(datePicked(_:))
         popover.show(relativeTo: cell.bounds, of: cell, preferredEdge: .maxY)
     }
-    private var pickedItem: TaskItem?
+    private var pickedItems: [TaskItem] = []
 
     @objc private func datePicked(_ sender: NSDatePicker) {
         datePopover?.close()
-        guard let item = pickedItem else { return }
-        reschedule(item, to: DailyNotes.isoDate(sender.dateValue))
+        TaskMoves.move(pickedItems, to: .on(DailyNotes.isoDate(sender.dateValue)), undoManager: view.window?.undoManager)
     }
 }
 
@@ -610,37 +756,81 @@ final class TaskCheckbox: NSControl {
 
 // MARK: - Cells
 
-/// "Overdue 6": the group's name and how many are open, at the checkboxes' edge.
+/// "Overdue 6", "Friday Dec 12 2": the section's name, a day's date, and how many are
+/// open, at the checkboxes' edge. Overdue's carries Move to Today at the right (Todoist).
 final class TaskHeaderCell: NSTableCellView {
+    var onMoveToToday: (() -> Void)? { didSet { move.isHidden = onMoveToToday == nil } }
     private let label = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
+    private let move = NSButton(title: "Move to Today", target: nil, action: nil)
 
     init() {
         super.init(frame: .zero)
         identifier = .init("header")
         label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detail.textColor = .secondaryLabelColor
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.textColor = .tertiaryLabelColor
-        let stack = NSStackView(views: [label, count])
+        move.isBordered = false
+        move.bezelStyle = .accessoryBarAction
+        move.controlSize = .small
+        move.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        move.contentTintColor = .controlAccentColor
+        move.target = self
+        move.action = #selector(moveClicked)
+        move.isHidden = true
+        let stack = NSStackView(views: [label, detail, count])
         stack.spacing = 6
         stack.alignment = .firstBaseline
-        stack.translatesAutoresizingMaskIntoConstraints = false
         let column = TaskColumn.add(to: self)
-        column.addSubview(stack)
+        for v in [stack, move] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; column.addSubview(v) }
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: TaskColumn.boxEdge),
             stack.bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: -6),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: move.leadingAnchor, constant: -12),
+            move.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -4),
+            move.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ g: TaskGroups.Group, count n: Int) {
-        label.stringValue = g.title
-        label.textColor = g == .overdue ? .systemRed : .labelColor
+    func configure(_ s: TaskSection, count n: Int) {
+        let today = DailyNotes.today()
+        label.stringValue = TaskWording.title(s, today: today)
+        label.textColor = s == .overdue ? .systemRed : .labelColor
+        detail.stringValue = TaskWording.detail(s, today: today) ?? ""
+        detail.isHidden = detail.stringValue.isEmpty
         count.stringValue = n > 0 ? "\(n)" : ""
     }
+
+    @objc private func moveClicked() { onMoveToToday?() }
+}
+
+/// An empty day while a task is dragged: room under its header to drop on.
+final class TaskSlotCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("task-slot")
+    private let label = NSTextField(labelWithString: "No Tasks")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.id
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .tertiaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let column = TaskColumn.add(to: self)
+        column.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: TaskColumn.textEdge),
+            label.centerYAnchor.constraint(equalTo: column.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 
 /// The New Task row: a plus where a task's box stands, and a field.
@@ -760,7 +950,7 @@ final class TaskCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ item: TaskItem, group: TaskGroups.Group, animateCheck: Bool) {
+    func configure(_ item: TaskItem, section: TaskSection, animateCheck: Bool) {
         self.item = item
         box.setChecked(item.checked, animated: animateCheck)
         // A ticked task still lingering takes a click: it unticks (and stays).
@@ -772,8 +962,8 @@ final class TaskCell: NSTableCellView {
         let label = TaskWording.source(of: item, today: today)
         source.stringValue = label
         source.isHidden = label.isEmpty
-        // Today's group says the day already.
-        let due = group == .today ? nil : item.due
+        // A day's header says the day already.
+        let due = TaskWording.rowsShowDate(section) ? item.due : nil
         date.stringValue = due.map { DailyNotes.dueWords($0, today: today) } ?? ""
         date.isHidden = due == nil
         overdue = item.isOverdue(today: today)
@@ -920,6 +1110,25 @@ final class TasksTableView: NSTableView {
         enumerateAvailableRowViews { view, r in (view as? TaskRowView)?.hovered = r == row }
     }
 
+    /// The rows a drag would drop into (a day's header and its tasks, or one task in Later), lit as one block.
+    var dropHighlight: IndexSet? {
+        didSet {
+            guard dropHighlight != oldValue else { return }
+            enumerateAvailableRowViews { view, r in (view as? TaskRowView)?.dropEdges = dropEdges(r) }
+        }
+    }
+
+    /// Whether `row` is lit for a drop, and whether it is the block's first or last row.
+    func dropEdges(_ row: Int) -> TaskRowView.DropEdges? {
+        guard let rows = dropHighlight, rows.contains(row) else { return nil }
+        return .init(top: row == rows.first, bottom: row == rows.last)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        super.draggingExited(sender)
+        dropHighlight = nil
+    }
+
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         switch event.keyCode {
@@ -957,7 +1166,34 @@ final class TaskRowView: NSTableRowView {
         NSBezierPath(roundedRect: columnRect, xRadius: 6, yRadius: 6).fill()
     }
 
+    struct DropEdges: Equatable {
+        var top: Bool
+        var bottom: Bool
+    }
+
+    /// Part of the block a drag would drop into (`TasksTableView.dropHighlight`): rounded only at the block's ends.
+    var dropEdges: DropEdges? { didSet { if dropEdges != oldValue { needsDisplay = true } } }
+
+    /// The table's own drop feedback is off (`draggingDestinationFeedbackStyle`): the block above says it.
+    override func drawDraggingDestinationFeedback(in dirtyRect: NSRect) {}
+
     override func drawBackground(in dirtyRect: NSRect) {
+        if let edges = dropEdges {
+            // Each lit row draws its part of one rounded block: past its own top or bottom
+            // edge where the block goes on (clipped there), so only the ends are round.
+            var shape = columnRect.insetBy(dx: 0.75, dy: 0.75)
+            let goesOnAtMinY = isFlipped ? !edges.top : !edges.bottom
+            let goesOnAtMaxY = isFlipped ? !edges.bottom : !edges.top
+            if goesOnAtMinY { shape.size.height += shape.minY + 10; shape.origin.y = -10 }
+            if goesOnAtMaxY { shape.size.height = bounds.maxY + 10 - shape.minY }
+            let path = NSBezierPath(roundedRect: shape, xRadius: 6, yRadius: 6)
+            NSColor.controlAccentColor.withAlphaComponent(0.1).setFill()
+            path.fill()
+            path.lineWidth = 1.5
+            NSColor.controlAccentColor.withAlphaComponent(0.7).setStroke()
+            path.stroke()
+            return
+        }
         guard hovered, isTask, !isSelected else { return }
         // Quieter than the selection (unemphasized selection is a grey of its own), so a
         // hovered row never reads as selected.

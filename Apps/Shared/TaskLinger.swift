@@ -1,7 +1,7 @@
 import Foundation
 import BitKit
 
-/// Tasks' groups as both platforms show them: a task checked here stays
+/// Tasks' sections as both platforms show them: a task checked here stays
 /// where it was, checked, while you keep ticking: every tick or untick starts
 /// one shared pause over, and when it ends every ticked task leaves together
 /// (one animated removal). An untick during the pause keeps the task, open.
@@ -16,15 +16,19 @@ final class TaskLinger {
     /// Where "Undo Complete Task" goes (the window's on the Mac, `PageUndo.manager` on iPhone).
     var undoManager: (() -> UndoManager?)?
 
-    /// The groups to show, in order, without the empty ones.
-    private(set) var shown: [(group: TaskGroups.Group, items: [TaskItem])] = []
+    /// The sections to show, in order, without the empty ones (but see `showsEmptyDays`).
+    private(set) var shown: [(section: TaskSection, items: [TaskItem])] = []
+    /// While a task is dragged: Today and the coming days show even when empty, as places to drop it.
+    var showsEmptyDays = false {
+        didSet { if showsEmptyDays != oldValue { rebuild() } }
+    }
     /// A checked task left.
     var onChange: (() -> Void)?
 
     /// A checked task as it was observed, and where it was.
     private struct Entry {
         var item: TaskItem
-        var group: TaskGroups.Group
+        var section: TaskSection
         var index: Int
     }
 
@@ -55,11 +59,11 @@ final class TaskLinger {
     /// Checks a task (`Store.toggle`) and keeps it in place until the pause ends.
     func check(_ item: TaskItem) {
         guard entries[item.id] == nil else { return }
-        let group = shown.first { $0.items.contains { $0.id == item.id } }
+        let section = shown.first { $0.items.contains { $0.id == item.id } }
         var open = item
         open.checked = false
-        entries[item.id] = Entry(item: open, group: group?.group ?? TaskGroups.Group(due: item.due, today: DailyNotes.today()),
-                                 index: group?.items.firstIndex { $0.id == item.id } ?? 0)
+        entries[item.id] = Entry(item: open, section: section?.section ?? TaskSection(due: item.due, today: DailyNotes.today()),
+                                 index: section?.items.firstIndex { $0.id == item.id } ?? 0)
         reopened[item.id] = nil
         rebuild()
         write { try await App.store.toggle(open) }
@@ -143,20 +147,22 @@ final class TaskLinger {
             item.checked = true
             return item
         }
+        let today = DailyNotes.today()
+        let bySection = groups.bySection(today: today)
         shown = []
-        for g in TaskGroups.Group.allCases {
+        for s in TaskSection.all(today: today) {
             // Until the store has it, the observed task is the one checked here.
-            var items = groups[g].map { entries[$0.id]?.item == $0 ? checked($0) : $0 }
+            var items = (bySection[s] ?? []).map { entries[$0.id]?.item == $0 ? checked($0) : $0 }
             // Unticked, before the store has it open again: open, where it was.
-            for (id, entry) in reopened.sorted(by: { $0.value.index < $1.value.index }) where entry.group == g && !observed.contains(id) {
+            for (id, entry) in reopened.sorted(by: { $0.value.index < $1.value.index }) where entry.section == s && !observed.contains(id) {
                 items.insert(entry.item, at: min(entry.index, items.count))
             }
             // Once the store has it done, its checked copy stays where it was;
             // a repeating one the store moved shows where it moved to.
-            for (id, entry) in entries.sorted(by: { $0.value.index < $1.value.index }) where entry.group == g && !observed.contains(id) {
+            for (id, entry) in entries.sorted(by: { $0.value.index < $1.value.index }) where entry.section == s && !observed.contains(id) {
                 items.insert(checked(entry.item), at: min(entry.index, items.count))
             }
-            if !items.isEmpty { shown.append((g, items)) }
+            if !items.isEmpty || (showsEmptyDays && s.isDay) { shown.append((s, items)) }
         }
     }
 }

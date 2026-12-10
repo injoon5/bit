@@ -137,6 +137,7 @@ enum MainMenu {
         }
         reschedule.addItem(.separator())
         reschedule.addItem(withTitle: "Pick Date…", action: #selector(TasksViewController.rescheduleTask(_:)), keyEquivalent: "").tag = -1
+        reschedule.addItem(withTitle: "Remove Date", action: #selector(TasksViewController.rescheduleTask(_:)), keyEquivalent: "").tag = -2
         add(reschedule, to: edit)
         edit.addItem(.separator())
 

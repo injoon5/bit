@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 // Tasks: task lines anywhere, and collection rows with a date,
 // in the Tasks view, the "Due today" footer and the Today ring.
@@ -47,6 +48,106 @@ public struct TaskGroups: Sendable, Equatable {
         case .upcoming: upcoming.append(item)
         case .noDate: noDate.append(item)
         }
+    }
+}
+
+/// Where the Tasks view shows a task: Overdue, Today, each of the next six
+/// days on its own (Tomorrow, then by weekday), Later, No Date. Upcoming, a
+/// day at a time, as Things, Todoist and Reminders plan it; a task dropped on
+/// a day takes that day.
+public enum TaskSection: Hashable, Sendable {
+    case overdue, today
+    /// One of the six days after today (an ISO date).
+    case day(String)
+    case later, noDate
+
+    /// How many days after today get a section of their own.
+    public static let daysAhead = 6
+
+    public init(due: String?, today: String) {
+        guard let due else { self = .noDate; return }
+        if due < today { self = .overdue }
+        else if due == today { self = .today }
+        else if due <= DailyNotes.adding(days: Self.daysAhead, to: today) { self = .day(due) }
+        else { self = .later }
+    }
+
+    /// Every section, in the order they show.
+    public static func all(today: String) -> [TaskSection] {
+        [.overdue, .today] + (1...daysAhead).map { .day(DailyNotes.adding(days: $0, to: today)) } + [.later, .noDate]
+    }
+
+    /// The day a section stands for (Today's or one of the coming days), nil for the others.
+    public func day(today: String) -> String? {
+        switch self {
+        case .today: today
+        case .day(let iso): iso
+        case .overdue, .later, .noDate: nil
+        }
+    }
+
+    /// Today and the coming days: shown even when empty while a task is dragged, as places to drop it.
+    public var isDay: Bool {
+        switch self {
+        case .today, .day: true
+        case .overdue, .later, .noDate: false
+        }
+    }
+
+    /// What a task dropped in this section gets: a day's date, or no date (No Date).
+    /// Overdue takes nothing; Later takes the date of the task it is dropped on (`near`).
+    public func dropDue(today: String, near item: TaskItem? = nil) -> TaskDue? {
+        switch self {
+        case .today, .day: day(today: today).map(TaskDue.on)
+        case .later: item?.due.map(TaskDue.on)
+        case .noDate: TaskDue.none
+        case .overdue: nil
+        }
+    }
+}
+
+/// One task line rewritten by Tasks (a reschedule): the line before and after, so it can be put back exactly.
+public struct TaskLineEdit: Sendable, Hashable {
+    public var pageId: String
+    public var line: Int
+    public var before: String
+    public var after: String
+}
+
+/// What a `modify` closure made, handed out of it.
+private final class EditSlot: Sendable {
+    let edit = Mutex<TaskLineEdit?>(nil)
+}
+
+/// A task's date as Tasks sets it: a day, or none.
+public enum TaskDue: Hashable, Sendable {
+    case on(String)
+    case none
+
+    public var iso: String? {
+        if case .on(let iso) = self { return iso }
+        return nil
+    }
+
+    /// Whether `item` can take this date and doesn't have it already. A
+    /// repeating task keeps a date (its rule counts from it), and a collection
+    /// row without one would leave Tasks altogether: neither goes to No Date.
+    public func changes(_ item: TaskItem) -> Bool {
+        switch self {
+        case .on(let iso): item.due != iso
+        case .none: item.due != nil && !item.isRow && item.repeats == nil
+        }
+    }
+}
+
+extension TaskGroups {
+    /// The tasks by section (`TaskSection`), in each group's order.
+    public func bySection(today: String) -> [TaskSection: [TaskItem]] {
+        var out: [TaskSection: [TaskItem]] = [:]
+        for g in Group.allCases {
+            for item in self[g] { out[TaskSection(due: item.due, today: today), default: []].append(item) }
+        }
+        return out
     }
 }
 
@@ -226,24 +327,54 @@ extension Store {
         }
     }
 
-    /// Moves a task to another day (Tasks ▸ Reschedule): a line's date is
+    /// Moves a task to another day (Tasks ▸ Reschedule, a drop on a day): a line's date is
     /// rewritten in its text (`EditCommands.setTaskDate`), a collection row's
     /// date property set (the one it shows by, else its collection's first date column).
-    public func reschedule(_ item: TaskItem, to iso: String) async throws {
+    /// With `iso` nil the date comes off: a line's `@date`s (`EditCommands.clearTaskDate`,
+    /// not on a repeating one), a row's date property. For a line, returns the line as it
+    /// was and as it is now, which `revert` puts back exactly (Undo Reschedule).
+    @discardableResult
+    public func reschedule(_ item: TaskItem, to iso: String?) async throws -> TaskLineEdit? {
         if item.isRow {
-            guard let schema = schema(forRow: item.page.id) else { return }
+            guard let schema = schema(forRow: item.page.id) else { return nil }
             let dates = schema.filter { $0.type == .date }
             try await modify(item.page.id) { page, _ in
-                let key = dates.first { page.props[$0.key]?.coerced(to: .date).string.map(LineParser.isISODate) == true }?.key ?? dates.first?.key
-                if let key { page.props[key] = .date(iso) }
+                let shown = dates.first { page.props[$0.key]?.coerced(to: .date).string.map(LineParser.isISODate) == true }?.key
+                if let iso, let key = shown ?? dates.first?.key { page.props[key] = .date(iso) }
+                if iso == nil, let shown { page.props[shown] = nil }
             }
-        } else {
-            let line = item.line
-            try await modify(item.page.id) { page, tx in
-                guard let body = EditCommands.setTaskDate(in: page.body, line: line, to: iso) else { return }
-                page.setBody(body, now: tx.now)
-            }
+            return nil
         }
+        let line = item.line, pageId = item.page.id
+        let made = EditSlot()
+        try await modify(pageId) { page, tx in
+            let body = iso.map { EditCommands.setTaskDate(in: page.body, line: line, to: $0) } ?? EditCommands.clearTaskDate(in: page.body, line: line)
+            guard let body else { return }
+            let before = page.body.components(separatedBy: "\n"), after = body.components(separatedBy: "\n")
+            // Exactly that one line changed (else there is nothing exact to undo, and nothing is written).
+            guard before.count == after.count, before.indices.contains(line),
+                  before.indices.filter({ before[$0] != after[$0] }) == [line] else { return }
+            made.edit.withLock { $0 = TaskLineEdit(pageId: pageId, line: line, before: before[line], after: after[line]) }
+            page.setBody(body, now: tx.now)
+        }
+        return made.edit.withLock { $0 }
+    }
+
+    /// Puts a rescheduled line back as it was (Undo Reschedule): where it was, or where it
+    /// went since (lines added above it), found by its text. When the line has changed
+    /// since (or is gone), nothing is written. Returns the edit that undoes this one (Redo).
+    @discardableResult
+    public func revert(_ edit: TaskLineEdit) async throws -> TaskLineEdit? {
+        let made = EditSlot()
+        try await modify(edit.pageId) { page, tx in
+            var lines = page.body.components(separatedBy: "\n")
+            let matches = lines.indices.filter { lines[$0] == edit.after }
+            guard let at = matches.contains(edit.line) ? edit.line : matches.count == 1 ? matches[0] : nil else { return }
+            lines[at] = edit.before
+            made.edit.withLock { $0 = TaskLineEdit(pageId: edit.pageId, line: at, before: edit.after, after: edit.before) }
+            page.setBody(lines.joined(separator: "\n"), now: tx.now)
+        }
+        return made.edit.withLock { $0 }
     }
 
     /// Checks a task wherever it lives, or unchecks a checked one: a line is
